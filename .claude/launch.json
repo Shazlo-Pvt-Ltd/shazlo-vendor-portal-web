@@ -1,0 +1,182 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "vendor-portal",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace",
+        "@shazlo/vendor-portal"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "shazlo-one",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace",
+        "@shazlo/shazlo-one"
+      ],
+      "port": 5174
+    },
+    {
+      "name": "vendor-admin",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace",
+        "@shazlo/vendor-admin"
+      ],
+      "port": 5175
+    },
+    {
+      "name": "seller-ui-picks",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace",
+        "@shazlo/vendor-portal",
+        "--",
+        "--port",
+        "5190",
+        "--strictPort"
+      ],
+      "port": 5190
+    },
+    {
+      "name": "b2-seller-portal",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2",
+        "run",
+        "dev",
+        "-w",
+        "@shazlo/vendor-portal",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "b2-mock-vendor-api",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2",
+        "run",
+        "serve",
+        "-w",
+        "@shazlo/mock-vendor-api"
+      ],
+      "port": 5194
+    },
+    {
+      "name": "b2-vendor-admin",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2",
+        "run",
+        "dev",
+        "-w",
+        "@shazlo/vendor-admin",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5193
+    },
+    {
+      "name": "b2-shazlo-one",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2",
+        "run",
+        "dev",
+        "-w",
+        "@shazlo/shazlo-one",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5192
+    },
+    {
+      "name": "b2-seller-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2",
+        "run",
+        "preview",
+        "-w",
+        "@shazlo/vendor-portal"
+      ],
+      "port": 4173
+    },
+    {
+      "name": "b2m-mock-vendor-api",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2m",
+        "run",
+        "serve",
+        "-w",
+        "@shazlo/mock-vendor-api"
+      ],
+      "port": 5194
+    },
+    {
+      "name": "b2m-vendor-admin",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2m",
+        "run",
+        "dev",
+        "-w",
+        "@shazlo/vendor-admin",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5193
+    },
+    {
+      "name": "b2m-shazlo-one",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2m",
+        "run",
+        "dev",
+        "-w",
+        "@shazlo/shazlo-one",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5192
+    },
+    {
+      "name": "b2m-seller-portal",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "D:/DevCaches/UserTemp/claude/f24bd43975c68560/773998f8-7766-4be1-89a8-1ba256156514/scratchpad/b2m",
+        "run",
+        "dev",
+        "-w",
+        "@shazlo/vendor-portal",
+        "--",
+        "--strictPort"
+      ],
+      "port": 5174
+    }
+  ]
+}
