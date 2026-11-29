@@ -64,7 +64,7 @@ These are used as reference only. None of the code is reused.
 ## Phases
 Each phase matches a milestone in this repo. The bullets are the proposed scope; the actual issues are filed when the phase starts.
 
-Status (2026-11-19): Phases 0 to 4 are delivered, and Phase 5 (the vendor portal) is in progress (its sign-in, dashboard, brand page editor, products list, product form, bulk import, team and account pages, and submission status are merged; the end-to-end test and accessibility checks remain). Phase 6 (the Shazlo One shell) and Phase 7 (its Vendors module) are built (#301); Phase 8 has not started. One decision is still open from Phase 4: the central-app team has not signed off [ADR 0003](adr/0003-central-app-publishing-contract.md), so it is still `proposed` (issue #179).
+Status (2026-11-29): Phases 0 to 4 are delivered. Phase 5 (the vendor portal) is built on the real vendor-api in Build 2's design (#301); #223 (end-to-end test, accessibility checks and docs) is still open, and the routes the portal needs that vendor-api lacks are tracked in #288. Phase 6 (the Shazlo One shell) is built (#301), with browser tests against the real stack (#346). Phase 7 (its Vendors module) is built (#301); its queue, review and commission screens use vendor-api's admin routes, and its vendor, publishing and dashboard-summary screens still use routes only the mock serves (#296, #298). Phase 8 has not started. One decision is still open from Phase 4: the central-app team has not signed off [ADR 0003](adr/0003-central-app-publishing-contract.md), so it is still `proposed` (issue #179).
 
 ### Phase 0: Foundation & security hygiene
 - Repo hygiene: untrack local env files and `node_modules`, fix `.gitignore`, and add `.env.example` files.
@@ -82,7 +82,7 @@ Delivered. The iframe protocol ([0001](adr/0001-iframe-postmessage-protocol.md))
 - Argon2 hashes and a seed CLI for the first `super_admin`, who must change the password at the first login.
 - RS256 signing keys, `/.well-known/jwks.json` and a [key-rotation runbook](runbooks/jwt-key-rotation.md).
 - Login, refresh (rotating refresh tokens in Redis, reuse detection), logout and change-password.
-- Token exchange (`POST /v1/auth/token`): a 15-minute token for one service, by the roles allowed for it. `GET /v1/me`.
+- Token exchange (`POST /v1/auth/token`): a 5-minute token for one service (never past the parent token's expiry), by the roles allowed for it. `GET /v1/me`.
 - Admin user management (super_admin only): list, create, update, deactivate, reset password, `GET /v1/roles`.
 - Rate limiting on auth endpoints (Redis), with trusted-proxy handling and a per-endpoint fail-open or fail-closed choice.
 - `packages/py-auth`: the shared token verifier, JWKS client and `require_role` that every service uses.
@@ -144,6 +144,8 @@ Delivered (as the issues #179 to #189), with these differences from the list abo
 ### Phase 5: Vendor Portal web
 Status (2026-11-19): in progress. Merged so far: the scaffold (Vite, React Router, TanStack Query, the shared theme, `VITE_VENDOR_API_URL`), the typed API client generated from `openapi.json`, the security baseline (CSP and headers, safe rendering), the session (in-memory access token, silent renewal, route guards, blocked page), signup and email verification, sign in, forgot, set and reset password and accepting an invite (the emailed links carry the token in the URL fragment), sign out, the dashboard shell with an overview, the image uploader, the brand page editor with live preview and submit for review, the products list, the product create/edit form (variants, images, live and working versions, submit for review), the bulk import (template, validate first, a per-row report with a downloadable error CSV, then import), the team and account pages (the owner invites, resends, disables and enables staff; everyone sees their profile and changes their password), and the submission-status screen (every review with its status, the admin's reason as plain text and a link to fix it, refreshed every minute, plus the overview card). On the API side, `GET /v1/vendor/submissions` and the `review` block on brand-page outputs give the portal the outcome of each submission. Not merged yet: the end-to-end test and accessibility checks (#223). Where the code and this list differ, the code is right; `apps/vendor-portal/README.md` describes what the app does today.
 
+Update (2026-11-29): #301 replaced these screens with Build 2's design ([docs/ui-plan/build2-on-main.md](ui-plan/build2-on-main.md)), keeping the behaviour and tests above and main's API client, session, security baseline and upload pipeline. It adds store details, commission and size charts on vendor-api's #265 routes (#281), Playwright journeys and axe checks (`apps/vendor-portal/e2e`), and a demo mode on mocks (`VITE_MOCK_API=on`). What the screens need that vendor-api does not serve yet is written in `apps/vendor-portal/openapi/proposed.yaml` and tracked in #288.
+
 Planned scope:
 
 - Scaffold: Vite, React Router, TanStack Query, typed API client, `VITE_VENDOR_API_URL`.
@@ -155,7 +157,7 @@ Planned scope:
 - Team (owner only: invite, resend, disable and enable staff) and account (profile, password change).
 
 ### Phase 6: Shazlo-One shell
-Status (2026-11-28): built. The shell in `apps/shazlo-one` is the one from Build 2 (#301), which replaced the first Phase 6 shell (#303 to #311 and #313) at the owner's choice; that shell's audited hardening (the session store, the module host's token handling, the protocol channel, the security headers and fail-closed settings, the return-to check, admin management) was ported into it. [ADR 0001](adr/0001-iframe-postmessage-protocol.md) records the decision. `apps/shazlo-one/README.md` describes what the app does today. Still to do: browser (Playwright) tests for the shell.
+Status (2026-11-28): built. The shell in `apps/shazlo-one` is the one from Build 2 (#301), which replaced the first Phase 6 shell (#303 to #311 and #313) at the owner's choice; that shell's audited hardening (the session store, the module host's token handling, the protocol channel, the security headers and fail-closed settings, the return-to check, admin management) was ported into it. [ADR 0001](adr/0001-iframe-postmessage-protocol.md) records the decision. `apps/shazlo-one/README.md` describes what the app does today. Browser (Playwright) tests of the shell framing the real Vendors module against the real stack landed in #346 (`apps/shazlo-one/e2e`, CI workflow `e2e-shazlo-one.yml`). Still to do: #321, #322, #324 and the production module registry (#350).
 
 - Scaffold, admin login against identity-api, and session handling.
 - Module registry and a nav that only shows the modules an admin's roles allow.
@@ -167,7 +169,7 @@ Status (2026-11-28): built. The shell in `apps/shazlo-one` is the one from Build
 - Admin user management UI.
 
 ### Phase 7: Vendor admin module
-Status (2026-11-28): built (#301; #318 to #320, #327 and #328 in Build 2). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and calls vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). Some screens still use proposed routes that only the mock serves, until #294 to #298 move them to `/v1/admin/*`. The Playwright smoke test is still to do.
+Status (2026-11-29): built (#301; #314, #318 to #320 and #327 to #330 in Build 2). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and calls vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The review queue (#294), review detail with reason codes (#295) and the commission card (#297) use `/v1/admin/*`; the vendor list, vendor page and its actions (#296), publishing (#298), the dashboard's summary and bulk approve (#337) still use routes that only the mock serves. The shell's browser tests (#346) frame the module's queue and dashboard on the real stack; running the whole module end to end on the real services is #300.
 
 - Scaffold. It accepts auth only through postMessage from the Shazlo-One origin and sets `Content-Security-Policy: frame-ancestors`.
 - Review queue with stats and filters.
