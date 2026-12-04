@@ -288,6 +288,36 @@ def test_the_brand_profile_migration_alone_can_be_undone_and_redone(
     assert {"assets", "brand_profiles"} <= _tables(migrated_db)
 
 
+SUMMARY_INDEXES = {
+    "ix_reviews_decided_at",
+    "ix_vendor_status_events_created_at",
+    "ix_vendor_change_events_subject_created_at",
+    "ix_outbox_events_sent_at",
+}
+
+
+def _existing_indexes(engine: Engine, names: set[str]) -> set[str]:
+    query = text("SELECT indexname FROM pg_indexes WHERE indexname = ANY(:names)")
+    with engine.connect() as connection:
+        return {str(name) for name in connection.scalars(query, {"names": list(names)})}
+
+
+def test_the_summary_indexes_migration_alone_can_be_undone_and_redone(
+    alembic_config: Config, migrated_db: str
+) -> None:
+    engine = create_engine(sync_url(migrated_db))
+    try:
+        assert _existing_indexes(engine, SUMMARY_INDEXES) == SUMMARY_INDEXES
+        try:
+            command.downgrade(alembic_config, "0013")
+            assert _existing_indexes(engine, SUMMARY_INDEXES) == set()
+        finally:
+            command.upgrade(alembic_config, "head")
+        assert _existing_indexes(engine, SUMMARY_INDEXES) == SUMMARY_INDEXES
+    finally:
+        engine.dispose()
+
+
 def test_models_match_migrations(alembic_config: Config, migrated_db: str) -> None:
     # Fails if a model changes without a migration.
     command.check(alembic_config)
