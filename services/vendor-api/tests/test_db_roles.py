@@ -51,6 +51,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "commissions": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
     "size_charts": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "vendor_change_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
+    "app_deployment_markers": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
 }
 
 # Rights on single columns (the rest of the table stays out of reach).
@@ -311,6 +312,14 @@ async def test_db_logins_again_changes_the_password(
         await connect_as(migrated_db, logins["worker_user"], logins["worker"])
     fresh = await connect_as(migrated_db, logins["worker_user"], "a-brand-new-password-0123")
     await fresh.close()
+
+
+def test_db_logins_refuses_a_password_that_breaks_a_url(
+    logins: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("VENDOR_SELLER_DB_PASSWORD", "has/a:slash-and-at@sign-1234")
+    assert cli.main(["db-logins"]) == 1
+    assert "VENDOR_SELLER_DB_PASSWORD may only hold letters, digits" in capsys.readouterr().err
 
 
 def test_db_logins_refuses_a_short_or_missing_password(
