@@ -10,8 +10,15 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from vendor_api.core.settings import Settings
-from vendor_api.db.roles import POWER_SQL, power_problems
-from vendor_api.db.session import libpq_url
+from vendor_api.db.roles import (
+    GROUP_ROLES,
+    GROUPS_SQL,
+    POWER_SQL,
+    group_problems,
+    power_problems,
+)
+from vendor_api.db.session import create_engine, create_sessionmaker, libpq_url
+from vendor_api.services.deployment_marker import WebApp, marker_problems
 from vendor_api.services.outbox_admin import outbox_stats
 
 logger = logging.getLogger(__name__)
@@ -75,7 +82,9 @@ async def _run(name: str, check: ReadinessCheck) -> tuple[str, str]:
     return name, "ok"
 
 
-def default_readiness_checks(settings: Settings) -> dict[str, ReadinessCheck]:
+def default_readiness_checks(
+    settings: Settings, app: WebApp | None = None
+) -> dict[str, ReadinessCheck]:
     async def postgres() -> None:
         dsn = libpq_url(settings.database_url)
         connection = await asyncpg.connect(dsn, timeout=CHECK_TIMEOUT_SECONDS)
@@ -105,7 +114,41 @@ def default_readiness_checks(settings: Settings) -> dict[str, ReadinessCheck]:
             logger.error("the database login can do too much", extra={"problems": problems})
             raise PermissionError("; ".join(problems))
 
+    async def app_group() -> None:
+        # The login must be in this app's group and no other's: the admin app on the seller
+        # login has no power problem, so database_role passes, and then fails on requests.
+        if app is None:
+            raise RuntimeError("the readiness check needs the app it runs in")
+        dsn = libpq_url(settings.database_url)
+        connection = await asyncpg.connect(dsn, timeout=CHECK_TIMEOUT_SECONDS)
+        try:
+            rows = await connection.fetch(GROUPS_SQL, list(GROUP_ROLES.values()))
+        finally:
+            await connection.close()
+        problems = group_problems(app, {row["name"] for row in rows})
+        if problems:
+            logger.error("the database login is not this app's", extra={"problems": problems})
+            raise PermissionError(f"the {app} app's login " + "; ".join(problems))
+
+    async def shared_settings() -> None:
+        # ADR 0011: REDIS_URL and OUTBOX_EVENTS_ENABLED must match the other app's. Compared
+        # with the row the other app wrote at its startup (deployment_marker.py).
+        if app is None:
+            raise RuntimeError("the readiness check needs the app it runs in")
+        engine = create_engine(settings.database_url)
+        try:
+            async with create_sessionmaker(engine)() as db:
+                problems = await marker_problems(db, app, settings)
+        finally:
+            await engine.dispose()
+        if problems:
+            logger.error("the apps' shared settings differ", extra={"problems": problems})
+            raise RuntimeError("; ".join(problems))
+
     checks: dict[str, ReadinessCheck] = {"postgres": postgres, "redis": redis}
     if settings.env == "prod":
         checks["database_role"] = database_role
+        if app is not None:
+            checks["app_group"] = app_group
+            checks["shared_settings"] = shared_settings
     return checks

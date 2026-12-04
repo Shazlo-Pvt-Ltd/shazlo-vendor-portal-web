@@ -44,7 +44,7 @@ half-working shell). `.env.example` lists them.
 |---|---|---|
 | `VITE_MOCK_API` | unset or `on`: the browser mock; `off`: the real identity-api | unset or `off`: no mock. Only `on`, by name, builds a demo with the mock and its demo passwords. Any other value fails |
 | `VITE_IDENTITY_API_URL` | optional: without it the shell calls its own origin and Vite forwards `/v1` (below) | required (unless a demo): identity-api's https origin with a plain host (letters, digits, dots, hyphens), no path, query or credentials |
-| `VITE_SHELL_REGISTRY` | optional: `registry/mock.json` with the mock, `registry/development.json` without | required: a registry of exact https URLs (`registry/example.production.json` is the one CI builds with) |
+| `VITE_SHELL_REGISTRY` | optional: `registry/mock.json` with the mock, `registry/development.json` without | required: a registry of exact https URLs (`registry/example.production.json` is the one CI builds with; copy it to `registry/production.json`, put the deployed hostnames of the Vendors module and the admin app in it, and set `VITE_SHELL_REGISTRY=registry/production.json` in the hosting project's build settings) |
 
 The mock sits behind a build-time constant (`__MOCK_API__`), so a production build without it contains none of
 its code, its handlers, the demo passwords or `mockServiceWorker.js`. `src/security/build.test.ts` builds the
