@@ -27,12 +27,29 @@ export function legacyAdminEnabled(env = process.env) {
 
 // CORS_ORIGIN is a comma-separated list of allowed origins. Unset (undefined) keeps every origin
 // allowed. Not null: CodeQL treats a null origin as permissive, even behind the check below.
-export function corsOrigins(env = process.env) {
-  const origins = String(env.CORS_ORIGIN ?? "")
+// Entries are lower-cased (browsers send the origin in lower case; an origin has no path) and lose
+// trailing slashes. "*" is refused: the cors package matches list entries exactly, so it would
+// silently block every origin.
+function parseCorsOrigins(env) {
+  return String(env.CORS_ORIGIN ?? "")
     .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .map((origin) => origin.trim().replace(/\/+$/, "").toLowerCase())
     .filter(Boolean);
+}
+
+export function corsOrigins(env = process.env) {
+  const origins = parseCorsOrigins(env);
+  if (origins.includes("*")) {
+    throw new Error(
+      'CORS_ORIGIN contains "*", which would block every origin. List the allowed origins (for example https://shazlo.store,https://www.shazlo.store), or leave CORS_ORIGIN unset to allow every origin.'
+    );
+  }
   return origins.length ? origins : undefined;
+}
+
+// True when CORS_ORIGIN has text but no origin in it (for example "," or " , "), as opposed to unset.
+export function corsOriginsEmpty(env = process.env) {
+  return String(env.CORS_ORIGIN ?? "").trim() !== "" && parseCorsOrigins(env).length === 0;
 }
 
 /**

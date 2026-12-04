@@ -14,7 +14,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server-core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { v2 as cloudinary } from 'cloudinary'
 import express from 'express'
-import { corsOrigins, createApp, legacyAdminEnabled } from '../app.js'
+import { corsOrigins, corsOriginsEmpty, createApp, legacyAdminEnabled } from '../app.js'
 import { createPreRegisterRouter } from '../routes/preRegister.js'
 import Brand from '../models/Brand.js'
 import Product from '../models/Product.js'
@@ -988,6 +988,26 @@ describe('CORS allow-list (#264)', () => {
     expect(corsOrigins({ CORS_ORIGIN: ' ' })).toBeUndefined()
     expect(corsOrigins({ CORS_ORIGIN: ',' })).toBeUndefined()
     expect(corsOrigins({})).toBeUndefined()
+  })
+
+  it('matches an entry typed with capital letters against the browser\'s lower-case origin (#289)', async () => {
+    const env = { CORS_ORIGIN: 'https://Shazlo.store' }
+    expect(corsOrigins(env)).toEqual(['https://shazlo.store'])
+    expect(await origin(env, 'https://shazlo.store')).toBe('https://shazlo.store')
+  })
+
+  it('refuses CORS_ORIGIN=* with a clear message instead of blocking every origin (#289)', () => {
+    expect(() => corsOrigins({ CORS_ORIGIN: '*' })).toThrow(/CORS_ORIGIN.*\*/)
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://a.test, *' })).toThrow(/CORS_ORIGIN/)
+    expect(() => createApp({ env: { CORS_ORIGIN: ' * ' } })).toThrow(/CORS_ORIGIN/)
+  })
+
+  it('tells a set-but-empty value from an unset one (#289)', () => {
+    expect(corsOriginsEmpty({ CORS_ORIGIN: ',' })).toBe(true)
+    expect(corsOriginsEmpty({ CORS_ORIGIN: ' , ' })).toBe(true)
+    expect(corsOriginsEmpty({ CORS_ORIGIN: '' })).toBe(false)
+    expect(corsOriginsEmpty({})).toBe(false)
+    expect(corsOriginsEmpty({ CORS_ORIGIN: 'https://a.test' })).toBe(false)
   })
 
   it.each([{}, { CORS_ORIGIN: '' }, { CORS_ORIGIN: ' , ' }])('allows every origin while CORS_ORIGIN is unset (%j)', async (env) => {
