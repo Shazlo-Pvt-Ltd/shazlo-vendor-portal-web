@@ -82,8 +82,8 @@ async function openDialog(user: View['user'], k: number, brand = 'Kalki Studio')
 
 describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   it('shows no ticks and no toolbar when nothing waits', async () => {
-    await openProducts('v_kalki', 'Kalki Studio', (db) => {
-      for (const p of db.products) if (p.vendorId === 'v_kalki') p.status = 'approved'
+    await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio', (db) => {
+      for (const p of db.products) if (p.vendorId === '5a2e0000-0000-4000-8000-000000000001') p.status = 'approved'
     })
     expect(within(list()).getAllByRole('listitem')).toHaveLength(4)
     expect(screen.queryByRole('group', { name: 'Approve waiting products' })).not.toBeInTheDocument()
@@ -92,7 +92,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('has no toolbar for a brand without products', async () => {
-    await openProducts('v_morpankh', 'Mor Pankh Clothing')
+    await openProducts('5a2e0000-0000-4000-8000-000000000003', 'Mor Pankh Clothing')
     expect(await screen.findByRole('heading', { name: 'No products yet' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Approve waiting products' })).not.toBeInTheDocument()
   })
@@ -100,8 +100,8 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   // Approving together publishes; a suspended brand's products are hidden from the app, so each
   // waiting one is reviewed on its own page.
   it('has no ticks for a suspended brand, whose waiting products still open', async () => {
-    await openProducts('v_kalki', 'Kalki Studio', (db) => {
-      db.vendors.find((v) => v.id === 'v_kalki')!.status = 'suspended'
+    await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio', (db) => {
+      db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!.status = 'suspended'
     })
     expect(screen.queryByRole('group', { name: 'Approve waiting products' })).not.toBeInTheDocument()
     expect(within(list()).queryAllByRole('checkbox')).toHaveLength(0)
@@ -111,7 +111,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('ticks two of Kalki Studio’s four and approves them, each as its own decision', async () => {
-    const { user, db, shell } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db, shell } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     const bodies = spyOnApprove()
     const all = within(toolbar()).getByRole('checkbox', { name: 'Select all 4 waiting products' })
     expect(all).not.toBeChecked()
@@ -177,8 +177,8 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('selects all waiting and approves all four', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
-    const live = db.vendors.find((v) => v.id === 'v_kalki')!.live_products
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
+    const live = db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!.live_products
     const all = within(toolbar()).getByRole('checkbox', { name: 'Select all 4 waiting products' })
     await user.click(all)
     expect(all).toBeChecked()
@@ -198,7 +198,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     for (const id of ['p_ajrakh', 'p_dabu_skirt', 'p_handloom', 'p_pochampally']) expect(product(db, id).status).toBe('approved')
     // An edit to a live product updates it; the three new ones are published.
     expect(db.outbox.slice(0, 4).map((e) => e.event).sort()).toEqual(['product.published', 'product.published', 'product.published', 'product.updated'])
-    expect(db.vendors.find((v) => v.id === 'v_kalki')!.live_products).toBe(live + 3)
+    expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!.live_products).toBe(live + 3)
 
     // Nothing waits now: the toolbar and the ticks go, and keyboard focus stays in the list.
     await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument())
@@ -209,7 +209,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('says one product in the singular', async () => {
-    const { user, db, shell } = await openProducts('v_nila', 'Nila Handloom')
+    const { user, db, shell } = await openProducts('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom')
     const all = within(toolbar()).getByRole('checkbox', { name: 'Select the 1 waiting product' })
     await user.click(all)
     expect(within(toolbar()).getByText('1 selected')).toBeInTheDocument()
@@ -223,7 +223,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
 
   it('says which products lack required photos before approving them', async () => {
     // Indigo Loom's kurta set has 2 of the 5 try-on photos the review page asks for.
-    const { user, db } = await openProducts('v_indigo', 'Indigo Loom')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000005', 'Indigo Loom')
     await user.click(tickFor('Indigo Dabu Kurta Set'))
     const dialog = await openDialog(user, 1, 'Indigo Loom')
     const [item] = within(within(dialog).getByRole('list', { name: 'Products to approve' })).getAllByRole('listitem')
@@ -235,7 +235,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('holds the dialog while the approval is on its way', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     let release = () => {}
     const held = new Promise<void>((resolve) => {
       release = resolve
@@ -270,7 +270,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('approves the others when one was already decided, and says which and why', async () => {
-    const { user, db, shell } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db, shell } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     for (const title of [AJRAKH, DABU, POCHAMPALLY]) await user.click(tickFor(title))
     const dialog = await openDialog(user, 3)
     // Someone else approves the skirt while the dialog is open.
@@ -293,7 +293,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('does not approve a product that changed since the reviewer looked', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     await user.click(tickFor(AJRAKH))
     await user.click(tickFor(SHIRT))
     const dialog = await openDialog(user, 2)
@@ -316,7 +316,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('says so when none were approved', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     await user.click(tickFor(AJRAKH))
     await user.click(tickFor(DABU))
     const dialog = await openDialog(user, 2)
@@ -330,7 +330,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('keeps the dialog open with the reason, and the ticks, when the request fails', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     await user.click(tickFor(AJRAKH))
     await user.click(tickFor(POCHAMPALLY))
     server.use(http.post(ROUTE, () => HttpResponse.json({ error: { code: 'server_error', message: 'Something went wrong on our side. Try again in a moment.', request_id: 'req-test' } }, { status: 500 })))
@@ -362,7 +362,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('sends nothing on Cancel or Escape', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     const bodies = spyOnApprove()
     await user.click(tickFor(DABU))
     await user.click(tickFor(SHIRT))
@@ -383,7 +383,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
   })
 
   it('works from the keyboard: Space ticks, Tab moves on, Enter approves', async () => {
-    const { user, db } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user, db } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     // A row's tick is its own stop, before the row's link.
     tickFor(AJRAKH).focus()
     await user.keyboard(' ')
@@ -409,12 +409,12 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(within(dialog).getByRole('button', { name: 'Approve 4 products' })).toHaveFocus()
     await user.keyboard('{Enter}')
     expect(await screen.findByText('Approved 4 products from Kalki Studio. They are being published to the Shazlo app.')).toBeInTheDocument()
-    expect(db.products.filter((p) => p.vendorId === 'v_kalki' && p.status === 'approved')).toHaveLength(4)
+    expect(db.products.filter((p) => p.vendorId === '5a2e0000-0000-4000-8000-000000000001' && p.status === 'approved')).toHaveLength(4)
   })
 
   it('approves up to 50 at a time', async () => {
     // 47 more waiting from Kalki Studio: 51 in all.
-    const { user } = await openProducts('v_kalki', 'Kalki Studio', (db) => {
+    const { user } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio', (db) => {
       const ajrakh = product(db, 'p_ajrakh')
       for (let i = 1; i <= 47; i += 1) db.products.push({ ...structuredClone(ajrakh), id: `p_extra_${i}`, submitted: { ...structuredClone(ajrakh.submitted), title: `Extra kurta ${i}` } })
     })
@@ -430,7 +430,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
 
   it('fills the screen with the dialog on a phone', async () => {
     setViewport(390)
-    const { user } = await openProducts('v_kalki', 'Kalki Studio')
+    const { user } = await openProducts('5a2e0000-0000-4000-8000-000000000001', 'Kalki Studio')
     // 44 px to touch: a 24 px box with 10 px around it, and the toolbar's button.
     const boxes = [within(toolbar()).getByRole('checkbox'), ...within(list()).getAllByRole('checkbox')]
     expect(boxes).toHaveLength(5)
