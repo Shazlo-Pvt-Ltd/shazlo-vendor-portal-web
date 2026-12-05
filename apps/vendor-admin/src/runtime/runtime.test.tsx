@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -118,6 +120,46 @@ describe('module runtime (ADR 0001, module side)', () => {
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(2))
     await new Promise((r) => setTimeout(r, 50))
     expect(shell.sent.filter((m) => m.type === 'token:request')).toHaveLength(1)
+  })
+
+  // ADR 0001 §3: the token comes from the shell's `auth` message and from nowhere else, and lives in memory.
+  describe('auth only through postMessage', () => {
+    it('takes no token from the URL: one in the query string or hash is not auth', async () => {
+      const shell = fakeShell({ autoAuth: false })
+      renderModule({ shell, route: '/queue?token=from-the-url&access_token=x#access_token=y' })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.getByRole('status', { name: 'Connecting to Shazlo One' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { level: 1, name: 'Review queue' })).not.toBeInTheDocument()
+    })
+
+    it('has no sign-in screen: it waits for the shell and offers no field for a password or token', () => {
+      renderModule({ shell: fakeShell({ autoAuth: false }) })
+      expect(screen.queryByLabelText(/password|token|email/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /sign in|log in|login/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    })
+
+    it('keeps the token in memory only: nothing in web storage, a cookie or the address after auth', async () => {
+      const { shell } = renderModule({ route: '/queue' })
+      await screen.findByRole('heading', { level: 1, name: 'Review queue' })
+      const token = (shell.auth().payload as { accessToken: string }).accessToken.split('.')[0]!
+      expect(localStorage.length).toBe(0)
+      expect(sessionStorage.length).toBe(0)
+      expect(document.cookie).toBe('')
+      expect(window.location.href).not.toContain(token)
+    })
+
+    it('never reaches for web storage or cookies in its own code', () => {
+      const root = join(__dirname, '..')
+      const walk = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+          const path = join(dir, e.name)
+          if (e.isDirectory()) return e.name === 'test' ? [] : walk(path)
+          return /\.tsx?$/.test(e.name) && !/\.test\.tsx?$|\.d\.ts$/.test(e.name) ? [path] : []
+        })
+      const offenders = walk(root).filter((f) => /localStorage|sessionStorage|document\.cookie|indexedDB/.test(readFileSync(f, 'utf8')))
+      expect(offenders).toEqual([])
+    })
   })
 
   it('refuses to start with a shell origin that is not one exact origin', () => {
