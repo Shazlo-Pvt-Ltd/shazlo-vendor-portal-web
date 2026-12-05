@@ -30,7 +30,7 @@ const changeRow = (changes: HTMLElement, field: string) => within(changes).getBy
 
 describe('A-07 Brand page review: an edit to a live page', () => {
   it('shows the header and both phones, and tells the shell its title', async () => {
-    const { shell } = await open('v_nila', 'Nila Handloom · brand page')
+    const { shell } = await open('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom · brand page')
     expect(screen.getByText('Edit to live page')).toBeInTheDocument()
     expect(screen.getByText('Pending review')).toBeInTheDocument()
     expect(screen.getByText('Nila Handloom · submitted today, 08:40 · waiting 5 h')).toBeInTheDocument()
@@ -46,11 +46,11 @@ describe('A-07 Brand page review: an edit to a live page', () => {
     expect(within(draft).queryByText('Bengaluru')).toBeNull()
     expect(within(draft).getByText('14-day returns')).toBeInTheDocument()
     expect(within(draft).getByText('NH')).toBeInTheDocument()
-    await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/brand/${rev('v_nila')}`, title: 'Nila Handloom brand page' }))
+    await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/brand/${rev('5a2e0000-0000-4000-8000-000000000002')}`, title: 'Nila Handloom brand page' }))
   })
 
   it('lists each change with the old value struck through', async () => {
-    await open('v_nila', 'Nila Handloom · brand page')
+    await open('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom · brand page')
     const changes = screen.getByRole('region', { name: 'Changes from the live page' })
     const fields = within(changes).getAllByRole('rowheader').map((c) => c.textContent)
     expect(fields).toEqual(['Tagline', 'Story', 'Cover image', 'Instagram', 'Website'])
@@ -65,14 +65,14 @@ describe('A-07 Brand page review: an edit to a live page', () => {
   })
 
   it('approves: the page goes live, an event is queued, the shell gets a toast', async () => {
-    const { user, db, shell } = await open('v_nila', 'Nila Handloom · brand page')
+    const { user, db, shell } = await open('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom · brand page')
     const approve = screen.getByRole('button', { name: 'Approve and publish' })
     expect(approve).toBeDisabled()
     for (const name of CHECKS) await user.click(screen.getByRole('checkbox', { name }))
     await user.click(approve)
 
     expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
-    const b = db.brands.find((x) => x.vendorId === 'v_nila')!
+    const b = db.brands.find((x) => x.vendorId === '5a2e0000-0000-4000-8000-000000000002')!
     expect(b.status).toBe('approved')
     expect(db.outbox[0]).toMatchObject({ event: 'brand_profile.published', subject: 'Nila Handloom' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved the Nila Handloom brand page. Publishing to the app.' })
@@ -83,7 +83,7 @@ describe('A-07 Brand page review: an edit to a live page', () => {
   })
 
   it('moves to the neighbours in the queue', async () => {
-    await open('v_nila', 'Nila Handloom · brand page')
+    await open('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom · brand page')
     expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', '/review/product/rev_p_pochampally')
     expect(screen.getByRole('link', { name: 'Next item in the queue' })).toHaveAttribute('href', '/review/product/rev_p_dabu_set')
     expect(screen.getByRole('link', { name: 'Review queue' })).toHaveAttribute('href', '/queue')
@@ -92,7 +92,7 @@ describe('A-07 Brand page review: an edit to a live page', () => {
 
 describe('A-07 Brand page review: a first page', () => {
   it('shows only the draft, says it is not live yet, and has no changes list', async () => {
-    await open('v_morpankh', 'Mor Pankh Clothing · brand page')
+    await open('5a2e0000-0000-4000-8000-000000000003', 'Mor Pankh Clothing · brand page')
     expect(screen.getByText('First brand page')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Live now' })).toBeNull()
     const draft = screen.getByRole('region', { name: 'Submitted draft' })
@@ -109,8 +109,8 @@ describe('A-07 Brand page review: a first page', () => {
         return undefined
       }),
     )
-    const { user, db, shell } = await open('v_morpankh', 'Mor Pankh Clothing · brand page')
-    const owner = db.vendors.find((v) => v.id === 'v_morpankh')!.email
+    const { user, db, shell } = await open('5a2e0000-0000-4000-8000-000000000003', 'Mor Pankh Clothing · brand page')
+    const owner = db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000003')!.email
     await user.click(screen.getByRole('button', { name: 'Send back' }))
     const dialog = await screen.findByRole('dialog', { name: 'Send back Mor Pankh Clothing brand page' })
     expect(within(dialog).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['Images', 'Contact details in the text', 'Something else'])
@@ -121,7 +121,7 @@ describe('A-07 Brand page review: a first page', () => {
 
     expect(await screen.findByText(`Sent back. ${owner} will see your message on the brand page.`)).toBeInTheDocument()
     expect(rejections).toEqual([{ version: 1, reason_code: 'contact_details', reason: template }])
-    const b = db.brands.find((x) => x.vendorId === 'v_morpankh')!
+    const b = db.brands.find((x) => x.vendorId === '5a2e0000-0000-4000-8000-000000000003')!
     expect(b.status).toBe('rejected')
     expect(b.history[0]).toMatchObject({ event: 'rejected', by: 'Priya Mehta', note: template })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: `Sent back the Mor Pankh Clothing brand page. ${owner} will see your message.` })
@@ -142,8 +142,8 @@ describe('A-07 Brand page review: a first page', () => {
 
 describe('A-07 Brand page review: what vendor-api does not have', () => {
   it('reads returns and delivery from the vendor’s store details', async () => {
-    const view = renderModule({ route: `/review/brand/${rev('v_nila')}` })
-    const nila = view.db.vendors.find((v) => v.id === 'v_nila')!
+    const view = renderModule({ route: `/review/brand/${rev('5a2e0000-0000-4000-8000-000000000002')}` })
+    const nila = view.db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000002')!
     nila.application.returns = { window_days: 7, condition: 'any_reason', refund_days: 5 }
     nila.application.delivery = { by: 'own', all_india: true, places: [], days: '5_7' }
     await screen.findByRole('heading', { level: 1, name: 'Nila Handloom · brand page' }, { timeout: 10_000 })
@@ -154,7 +154,7 @@ describe('A-07 Brand page review: what vendor-api does not have', () => {
 
   it('still opens, without returns and delivery, when the store details cannot be read', async () => {
     server.use(http.get(`${VENDOR_API_URL}/v1/admin/vendors/:id/store-details`, () => HttpResponse.json({ error: { code: 'internal_error', message: 'Down', request_id: 'r' } }, { status: 500 })))
-    await open('v_nila', 'Nila Handloom · brand page')
+    await open('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom · brand page')
     const draft = screen.getByRole('region', { name: 'Submitted draft' })
     expect(within(draft).getByText('Handloom sarees from the Deccan, woven to order.')).toBeInTheDocument()
     expect(within(draft).queryByText(/returns/)).toBeNull()
@@ -162,9 +162,9 @@ describe('A-07 Brand page review: what vendor-api does not have', () => {
   })
 
   it('opens for a vendor that was suspended after it submitted, and when it is decided by someone else first (409)', async () => {
-    const { user, db } = await open('v_nila', 'Nila Handloom · brand page')
-    db.vendors.find((v) => v.id === 'v_nila')!.status = 'suspended'
-    const b = db.brands.find((x) => x.vendorId === 'v_nila')!
+    const { user, db } = await open('5a2e0000-0000-4000-8000-000000000002', 'Nila Handloom · brand page')
+    db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000002')!.status = 'suspended'
+    const b = db.brands.find((x) => x.vendorId === '5a2e0000-0000-4000-8000-000000000002')!
     b.status = 'approved'
     b.history.unshift({ at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), event: 'approved', by: 'Rahul Desai' })
     for (const name of CHECKS) await user.click(screen.getByRole('checkbox', { name }))

@@ -46,7 +46,7 @@ describe('Phone layout', { timeout: 40_000 }, () => {
       expect(getComputedStyle(links[0]!).minHeight).toBe('64px')
       expect(item.querySelector('[data-chevron]')!.closest('[aria-hidden="true"]')).not.toBeNull()
     }
-    expect(within(list).getByRole('link', { name: /^Kalki Studio/ })).toHaveAttribute('href', '/vendors/v_kalki?tab=products')
+    expect(within(list).getByRole('link', { name: /^Kalki Studio/ })).toHaveAttribute('href', '/vendors/5a2e0000-0000-4000-8000-000000000001?tab=products')
 
     // A banner's button moves under its words, so the words keep the card's width.
     const vendors = screen.getByRole('region', { name: 'Vendors' })
@@ -82,8 +82,8 @@ describe('Phone layout', { timeout: 40_000 }, () => {
     expect(within(ajrakh).getByText('Resubmission #1')).toBeInTheDocument()
     expect(within(ajrakh).getByText('2 h')).toBeInTheDocument()
     expect(within(card(list, 'Patola Silk Stole')).getByText('34 h')).toHaveAttribute('data-overdue', 'true')
-    expect(within(list).getByRole('link', { name: 'Nila Handloom brand page' })).toHaveAttribute('href', '/review/brand/rev_brand_v_nila')
-    expect(within(list).getByRole('link', { name: 'Kaaya Ethnic' })).toHaveAttribute('href', '/vendors/v_kaaya')
+    expect(within(list).getByRole('link', { name: 'Nila Handloom brand page' })).toHaveAttribute('href', '/review/brand/rev_brand_5a2e0000-0000-4000-8000-000000000002')
+    expect(within(list).getByRole('link', { name: 'Kaaya Ethnic' })).toHaveAttribute('href', '/vendors/5a2e0000-0000-4000-8000-000000000013')
 
     // The figures and filters are still there, the tabs scroll.
     expect(screen.getByRole('group', { name: 'Waiting' })).toBeInTheDocument()
@@ -101,7 +101,7 @@ describe('Phone layout', { timeout: 40_000 }, () => {
 
     for (const item of within(list).getAllByRole('listitem')) expectWholeCardLink(item)
     const kalki = card(list, 'Kalki Studio')
-    expect(within(kalki).getByRole('link', { name: 'Kalki Studio' })).toHaveAttribute('href', '/vendors/v_kalki')
+    expect(within(kalki).getByRole('link', { name: 'Kalki Studio' })).toHaveAttribute('href', '/vendors/5a2e0000-0000-4000-8000-000000000001')
     // The menu sits beside the link and above its cover, never inside it.
     const menu = within(kalki).getByRole('button', { name: 'Actions for Kalki Studio' })
     expect(menu.closest('a')).toBeNull()
@@ -121,7 +121,7 @@ describe('Phone layout', { timeout: 40_000 }, () => {
     expect(within(card(list, 'Kaaya Ethnic')).queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument()
 
     await user.click(within(list).getByRole('link', { name: 'Kaaya Ethnic' }))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/vendors/v_kaaya'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/vendors/5a2e0000-0000-4000-8000-000000000013'))
   })
 
   it('shows outbox events as cards and opens the chosen one full screen', async () => {
@@ -147,7 +147,7 @@ describe('Phone layout', { timeout: 40_000 }, () => {
   })
 
   it('puts the commission card first on a brand’s page, with its actions full width, and opens its dialogs full screen', async () => {
-    const { user } = renderModule({ route: '/vendors/v_indigo' })
+    const { user } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000005' })
     await screen.findByRole('heading', { level: 1, name: 'Indigo Loom' }, { timeout: 10_000 })
     const commission = screen.getByRole('region', { name: 'Commission' })
     const application = screen.getByRole('region', { name: 'Application' })

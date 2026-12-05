@@ -31,6 +31,18 @@ describe('mock vendor-api: GET /v1/admin/queue', () => {
     expect(body.total).toBe(body.counts.all)
   })
 
+  it('uses UUID vendor ids, which is all vendor-api accepts in the vendor filter (it answers 422 otherwise)', async () => {
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    const { body } = await get('?limit=100')
+    const ids = [...body.items.map((i) => i.vendor.id), ...body.vendors.map((v) => v.id)]
+    expect(ids.length).toBeGreaterThan(0)
+    for (const id of ids) expect(id).toMatch(UUID)
+    // and the mock accepts such an id as the filter
+    const filtered = await get(`?vendor=${ids[0]}`)
+    expect(filtered.status).toBe(200)
+    expect(filtered.body.items.every((i) => i.vendor.id === ids[0])).toBe(true)
+  })
+
   it('pages: no item repeats or is skipped, and counts do not follow the page', async () => {
     const first = await get('?limit=5&offset=0')
     const second = await get('?limit=5&offset=5')
