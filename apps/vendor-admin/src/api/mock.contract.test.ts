@@ -1,0 +1,221 @@
+// @vitest-environment node
+import { parseYaml } from '@redocly/openapi-core'
+import Ajv2020 from 'ajv/dist/2020'
+import addFormats from 'ajv-formats'
+import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi } from '@shazlo/mock-vendor-api'
+import { getResponse, type RequestHandler } from 'msw'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+// Every answer packages/mock-vendor-api gives must be what the specs document, or a screen works on
+// the mock and breaks on the real service. Three documents; the first that has an operation wins:
+//   1. openapi/proposed.yaml: what vendor-api still has to build (#294 to #298 add theirs here)
+//   2. services/vendor-api/openapi.admin.json: the routes vendor-api serves under /v1/admin
+//   3. openapi/vendor-admin.yaml: the screens' original /api/v1/admin routes (retired area by area)
+// The scenario below calls every mock route with success and the main refusals. A route that
+// proposed.yaml documents but the mock does not answer, or answers unlike the proposal, fails.
+
+type Operation = { responses?: Record<string, { content?: Record<string, { schema?: unknown }> }> }
+type Doc = { paths: Record<string, Record<string, Operation>> }
+type Name = 'proposed.yaml' | 'openapi.admin.json' | 'vendor-admin.yaml'
+type Info = { method: string; path: string }
+
+const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
+const REAL_REF = '../../../services/vendor-api/openapi.admin.json#'
+const docs: Record<Name, Doc> = {
+  'proposed.yaml': parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join('openapi.admin.json#')) as Doc,
+  'openapi.admin.json': JSON.parse(read('../../../../services/vendor-api/openapi.admin.json')) as Doc,
+  'vendor-admin.yaml': parseYaml(read('../../openapi/vendor-admin.yaml')) as Doc,
+}
+const ORDER: Name[] = ['proposed.yaml', 'openapi.admin.json', 'vendor-admin.yaml']
+
+const ajv = new Ajv2020({ strict: false, allErrors: true })
+addFormats(ajv)
+// Known gap, not an oversight: the mock's ids are readable ('v_nila', 'rev_p_handloom') where the real
+// service sends UUIDs, so `format: uuid` is not checked. Everything else about an id (a string, required,
+// nullable) still is.
+ajv.addFormat('uuid', true)
+for (const name of ORDER) ajv.addSchema({ ...docs[name], $id: name })
+
+const METHODS = ['get', 'put', 'post', 'delete', 'patch']
+const templateRegex = (template: string) => new RegExp(`^${template.replace(/\{[^}]+\}/g, '[^/]+')}$`)
+const pointer = (...parts: string[]) => parts.map((p) => p.replace(/~/g, '~0').replace(/\//g, '~1')).join('/')
+
+/** The document and path template that describe a request, or null when none does. */
+function operation(method: string, path: string): { doc: Name; template: string } | null {
+  for (const doc of ORDER) {
+    for (const [template, item] of Object.entries(docs[doc].paths)) {
+      if (templateRegex(template).test(path) && item[method]) return { doc, template }
+    }
+  }
+  return null
+}
+
+interface Exchange {
+  method: string
+  path: string
+  status: number
+  contentType: string
+  body: unknown
+  requestId: string | null
+}
+
+// vendor-api's error envelope is {error: {code, message, request_id, details?}}. The real spec leaves
+// it out (FastAPI documents only its own 422), so it is checked here, request id in both places.
+function envelopeProblems(x: Exchange): string[] {
+  const error = (x.body as { error?: Record<string, unknown> } | null)?.error
+  const out: string[] = []
+  if (!error || typeof error.code !== 'string' || typeof error.message !== 'string' || typeof error.request_id !== 'string') out.push(`${x.method.toUpperCase()} ${x.path} ${x.status}: not an {error: {code, message, request_id}} envelope`)
+  else if (!x.requestId || x.requestId !== error.request_id) out.push('X-Request-Id must be sent and equal error.request_id')
+  if (error?.details !== undefined && !Array.isArray(error.details)) out.push('error.details must be a list')
+  return out
+}
+
+function problems(x: Exchange): string[] {
+  if (x.status >= 400) return envelopeProblems(x)
+  const op = operation(x.method, x.path)
+  if (!op) return [`no documented operation for ${x.method.toUpperCase()} ${x.path}`]
+  const documented = docs[op.doc].paths[op.template]![x.method]!.responses?.[String(x.status)]
+  if (!documented) return [`status ${x.status} is not documented in ${op.doc} for ${x.method.toUpperCase()} ${op.template}`]
+  const type = x.contentType.split(';')[0]!.trim()
+  if (!documented.content?.[type]) return [`content type ${type || '(none)'} is not documented for ${x.method.toUpperCase()} ${op.template} ${x.status}`]
+  const ref = `${op.doc}#/${pointer('paths', op.template, x.method, 'responses', String(x.status), 'content', type, 'schema')}`
+  const validate = ajv.getSchema(ref)
+  if (!validate) return [`no schema at ${ref}`]
+  return validate(x.body) ? [] : [`${x.method.toUpperCase()} ${x.path} ${x.status} (${op.doc}): ${ajv.errorsText(validate.errors)}`]
+}
+
+// A mock route (`*/v1/admin/vendors/:id/commission/:step`) answers a spec path
+// (`/v1/admin/vendors/{vendor_id}/commission/approve`) when the segments agree, a parameter on either
+// side standing for any one segment.
+function matchesRoute(route: string, template: string): boolean {
+  const a = route.replace(/^\*/, '').split('/')
+  const b = template.split('/')
+  return a.length === b.length && a.every((seg, i) => seg.startsWith(':') || b[i]!.startsWith('{') || seg === b[i])
+}
+
+const infoOf = (handlers: RequestHandler[]) => handlers.map((h) => (h as unknown as { info: Info }).info)
+
+/** Calls the handlers directly (no server, no network) and records every exchange. */
+function harness(db: MockVendorApi) {
+  const handlers: RequestHandler[] = createVendorApiHandlers(() => db)
+  const exchanges: Exchange[] = []
+  const token = mockModuleToken({ id: 'a_priya', name: 'Priya Mehta' }, Math.floor(db.now().getTime() / 1000) + 300)
+  async function send(method: string, path: string, options: { body?: unknown; auth?: boolean } = {}) {
+    const headers = new Headers()
+    if (options.auth !== false) headers.set('Authorization', `Bearer ${token}`)
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+    const request = new Request(`https://api.test${path}`, { method: method.toUpperCase(), headers, body: options.body !== undefined ? JSON.stringify(options.body) : undefined })
+    const response = await getResponse(handlers, request)
+    if (!response) throw new Error(`no mock answers ${method.toUpperCase()} ${path}`)
+    const contentType = response.headers.get('Content-Type') ?? ''
+    const text = await response.text()
+    const body: unknown = text === '' ? null : contentType.includes('json') ? JSON.parse(text) : text
+    exchanges.push({ method, path: path.split('?')[0]!, status: response.status, contentType, body, requestId: response.headers.get('X-Request-Id') })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: body as any }
+  }
+  return { send, exchanges, handlers }
+}
+
+describe('the mock vendor-api against the contract', () => {
+  it('answers every route as the specs say', async () => {
+    const db = createMockVendorApi({ now: () => new Date('2026-11-21T10:00:00Z') })
+    const { send, exchanges, handlers } = harness(db)
+    const ok = (status: number) => expect(status).toBeLessThan(300)
+
+    // Signed out.
+    for (const path of ['/v1/admin/queue', '/v1/admin/summary', '/api/v1/admin/vendors']) expect((await send('get', path, { auth: false })).status).toBe(401)
+
+    // The real /v1/admin routes.
+    ok((await send('get', '/v1/admin/summary')).status)
+    ok((await send('get', '/v1/admin/module-summary')).status)
+    ok((await send('get', '/v1/admin/queue?limit=5&kind=product&sort=newest')).status)
+    expect((await send('get', '/v1/admin/queue?limit=0')).status).toBe(422)
+    const review = await send('get', '/v1/admin/reviews/rev_p_handloom')
+    ok(review.status)
+    ok((await send('get', '/v1/admin/reviews/rev_brand_v_nila')).status)
+    expect((await send('get', '/v1/admin/reviews/rev_nope')).status).toBe(404)
+    ok((await send('get', '/v1/admin/vendors/v_kaaya/store-details')).status)
+    expect((await send('get', '/v1/admin/vendors/v_nope/store-details')).status).toBe(404)
+    expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: 99 } })).status).toBe(409)
+    expect((await send('post', '/v1/admin/reviews/rev_p_handloom/reject', { body: { version: 1 } })).status).toBe(422)
+    ok((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status)
+    expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status).toBe(409)
+    const dabu = await send('get', '/v1/admin/reviews/rev_p_dabu_skirt')
+    ok((await send('post', '/v1/admin/reviews/rev_p_dabu_skirt/reject', { body: { version: dabu.body.version, reason: 'The photos are too dark to judge the fabric.', reason_code: 'photos' } })).status)
+    ok((await send('post', '/v1/admin/vendors/v_nila/commission/set', { body: { commission_bps: 1500 } })).status)
+    expect((await send('post', '/v1/admin/vendors/v_nila/commission/set', { body: { commission_bps: 9999 } })).status).toBe(422)
+    expect((await send('post', '/v1/admin/vendors/v_nila/commission/approve', { body: { proposed_bps: 1500 } })).status).toBe(409)
+    expect((await send('post', '/v1/admin/vendors/v_nila/commission/send-back', { body: { note: 'Too short' } })).status).toBe(409)
+    expect((await send('post', '/v1/admin/vendors/v_nope/commission/set', { body: { commission_bps: 1000 } })).status).toBe(404)
+
+    // The screens' original /api/v1/admin routes.
+    ok((await send('get', '/api/v1/admin/summary')).status)
+    ok((await send('get', '/api/v1/admin/vendors?status=approved&sort=products')).status)
+    ok((await send('get', '/api/v1/admin/vendors/v_kaaya')).status)
+    expect((await send('get', '/api/v1/admin/vendors/v_nope')).status).toBe(404)
+    expect((await send('post', '/api/v1/admin/vendors/v_kaaya/approve', { body: {} })).status).toBe(422)
+    expect((await send('post', '/api/v1/admin/vendors/v_rann/reject', { body: { reason: 'x' } })).status).toBe(422)
+    expect((await send('post', '/api/v1/admin/vendors/v_nila/reject', { body: { reason: 'Not an open application, so this is refused.' } })).status).toBe(409)
+    ok((await send('post', '/api/v1/admin/vendors/v_kaaya/request-info', { body: { message: 'Please send your GST certificate.' } })).status)
+    ok((await send('post', '/api/v1/admin/vendors/v_rann/reject', { body: { reason: 'The brand does not meet the quality bar.' } })).status)
+    ok((await send('post', '/api/v1/admin/vendors/v_kaaya/approve', { body: { commission_bps: 1200, agreement_ref: 'AGR-1', owner_email: 'sana@kaayaethnic.in' } })).status)
+    ok((await send('post', '/api/v1/admin/vendors/v_kalki/suspend', { body: { reason: 'Repeated counterfeit complaints.' } })).status)
+    ok((await send('post', '/api/v1/admin/vendors/v_kalki/reactivate', { body: {} })).status)
+    expect((await send('post', '/api/v1/admin/vendors/v_kalki/archive', { body: {} })).status).toBe(404)
+    const waiting = db.products.find((p) => p.vendorId === 'v_nila' && p.status === 'pending_review')
+    expect(waiting, 'the seed keeps a waiting product for Nila Handloom').toBeDefined()
+    ok((await send('post', '/api/v1/admin/vendors/v_nila/products/approve', { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
+    expect((await send('post', '/api/v1/admin/vendors/v_nila/products/approve', { body: { products: [] } })).status).toBe(422)
+    ok((await send('get', '/api/v1/admin/outbox?status=failed')).status)
+    const failed = db.outbox.find((e) => e.status === 'failed')!
+    ok((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status)
+    expect((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status).toBe(409)
+    expect((await send('post', '/api/v1/admin/outbox/nope/retry')).status).toBe(404)
+    ok((await send('post', '/api/v1/admin/outbox/retry-failed')).status)
+
+    expect(exchanges.flatMap(problems)).toEqual([])
+
+    // Every mock route answered at least once with success.
+    const successes = exchanges.filter((x) => x.status < 300)
+    const unexercised = infoOf(handlers)
+      .filter((info) => {
+        const pattern = new RegExp(`^${String(info.path).replace(/^\*/, '').replace(/:[a-z_]+/g, '[^/]+')}$`)
+        return !successes.some((x) => x.method.toUpperCase() === String(info.method) && pattern.test(x.path))
+      })
+      .map((info) => `${String(info.method)} ${String(info.path)}`)
+    expect(unexercised).toEqual([])
+  })
+
+  it('catches an answer that breaks the contract', () => {
+    const base = { contentType: 'application/json', requestId: 'req-1' }
+    // A field missing, a field of the wrong type, an undocumented status, an envelope that is not vendor-api's.
+    expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 200, body: { items: [] } })).not.toEqual([])
+    expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 200, body: { items: 'none', total: 'x', limit: 1, offset: 0, counts: {}, vendors: [] } })).not.toEqual([])
+    expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 204, body: null })).not.toEqual([])
+    expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 401, body: { detail: 'Not authenticated' } })).not.toEqual([])
+    expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 401, body: { error: { code: 'unauthorized', message: 'x', request_id: 'other' } } })).not.toEqual([])
+    expect(problems({ ...base, method: 'get', path: '/api/v1/admin/vendors', status: 200, body: { items: [] } })).not.toEqual([])
+    expect(problems({ ...base, method: 'get', path: '/v1/admin/nothing-here', status: 200, body: {} })).not.toEqual([])
+  })
+
+  it('documents every proposed operation as a proposal, and the mock answers each one', () => {
+    const raw = parseYaml(read('../../openapi/proposed.yaml')) as { components?: { schemas?: Record<string, Record<string, unknown>> } }
+    const mocked = infoOf(createVendorApiHandlers(() => createMockVendorApi()))
+    for (const [path, item] of Object.entries(docs['proposed.yaml'].paths)) {
+      for (const method of METHODS) {
+        const op = item[method] as Record<string, unknown> | undefined
+        if (!op) continue
+        expect({ path, method, proposal: op['x-proposal'] }).toEqual({ path, method, proposal: true })
+        const served = mocked.some((info) => String(info.method) === method.toUpperCase() && matchesRoute(String(info.path), path))
+        expect({ path, method, mocked: served }).toEqual({ path, method, mocked: true })
+      }
+    }
+    // A schema that extends or replaces a real one names it.
+    for (const [name, schema] of Object.entries(raw.components?.schemas ?? {})) {
+      if (name.startsWith('Proposed')) expect({ name, names: Boolean(schema['x-extends'] ?? schema['x-replaces']) }).toEqual({ name, names: true })
+    }
+  })
+})
