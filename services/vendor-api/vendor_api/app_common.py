@@ -12,6 +12,7 @@ transaction (ADR 0003). Both need the same `REDIS_URL` (the admin app ends vendo
 seller app's refresh store) and the same `OUTBOX_EVENTS_ENABLED`.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -27,12 +28,35 @@ from vendor_api.core.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
 from vendor_api.core.settings import Settings
 from vendor_api.db.session import create_engine, create_sessionmaker
 from vendor_api.services.commission import CommissionService
+from vendor_api.services.deployment_marker import WebApp, marker_problems, record_marker
 from vendor_api.services.email import EmailService, build_sender
 from vendor_api.services.outbox import OutboxWriter
+
+logger = logging.getLogger(__name__)
+
+
+async def record_shared_settings(app: FastAPI) -> None:
+    """In production, writes what this app started with that the other app must share (REDIS_URL,
+    OUTBOX_EVENTS_ENABLED) and logs if the other app's differ. It never stops the app: a rolling
+    deploy that changes Redis restarts the apps one by one, and `/ready` is what reports it."""
+    settings: Settings = app.state.settings
+    if settings.env != "prod":
+        return
+    web_app: WebApp = app.state.web_app
+    try:
+        async with app.state.sessionmaker() as db:
+            await record_marker(db, web_app, settings)
+            problems = await marker_problems(db, web_app, settings)
+    except Exception as exc:
+        logger.warning("could not record shared settings", extra={"error": type(exc).__name__})
+        return
+    if problems:
+        logger.error("the apps' shared settings differ", extra={"problems": problems})
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    await record_shared_settings(app)
     yield
     await app.state.engine.dispose()
     await app.state.redis.aclose()
@@ -41,7 +65,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await http.aclose()
 
 
-def new_app(settings: Settings, title: str) -> FastAPI:
+def new_app(settings: Settings, title: str, web_app: WebApp) -> FastAPI:
     configure_logging(settings.log_level)
     # OpenAPI docs are for development; production does not serve them.
     docs_enabled = settings.env != "prod"
@@ -54,6 +78,7 @@ def new_app(settings: Settings, title: str) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.web_app = web_app
     return app
 
 
@@ -76,7 +101,7 @@ def add_common_state(
     app.state.readiness_checks = (
         readiness_checks
         if readiness_checks is not None
-        else health.default_readiness_checks(settings)
+        else health.default_readiness_checks(settings, app.state.web_app)
     )
 
 

@@ -43,6 +43,11 @@ NO_VENDOR_INDEX_NEEDED = {
     "product_revisions": "reached through products",
     "product_images": "reached through product_revisions",
 }
+# Tables that hold no vendor data at all: deployment state of the apps themselves, not owned by
+# or about any vendor. Each needs a reason; a table of vendor data never goes here.
+PLATFORM_TABLES = {
+    "app_deployment_markers": "per-app startup fingerprint for /ready (ADR 0011, #338)",
+}
 TENANT_ROOT = "vendors"
 
 
@@ -85,10 +90,11 @@ def isolation_problems(
     metadata: MetaData,
     through_parent: dict[str, str] = SCOPED_THROUGH_PARENT,
     no_index: Iterable[str] = NO_VENDOR_INDEX_NEEDED,
+    platform_tables: Iterable[str] = PLATFORM_TABLES,
 ) -> list[str]:
     problems: list[str] = []
     for table in metadata.sorted_tables:
-        if table.name == TENANT_ROOT:
+        if table.name == TENANT_ROOT or table.name in set(platform_tables):
             continue
         parent = through_parent.get(table.name)
         if parent is not None:
@@ -170,6 +176,8 @@ def test_every_route_under_vendor_depends_on_the_current_vendor_user() -> None:
 def test_the_exemptions_name_real_reasons() -> None:
     assert all(SCOPED_THROUGH_PARENT.values())
     assert all(NO_VENDOR_INDEX_NEEDED.values())
+    assert all(PLATFORM_TABLES.values())
+    assert not set(PLATFORM_TABLES) & set(SCOPED_THROUGH_PARENT)
     tables = Base.metadata.tables
     assert TENANT_ROOT in tables
     # Once an exempt table exists, the parent that scopes it must exist too.
@@ -193,6 +201,11 @@ def test_a_table_without_vendor_id_is_reported() -> None:
     problems = isolation_problems(_sample("notes"))
     assert len(problems) == 1
     assert "notes: no vendor_id" in problems[0]
+
+
+def test_a_platform_table_is_exempt_only_when_listed() -> None:
+    assert isolation_problems(_sample("flags"), platform_tables=["flags"]) == []
+    assert len(isolation_problems(_sample("flags"), platform_tables=[])) == 1
 
 
 def test_a_vendor_id_that_leads_nowhere_is_reported() -> None:
