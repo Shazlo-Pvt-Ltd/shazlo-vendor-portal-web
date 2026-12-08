@@ -1,4 +1,4 @@
-import { mockModuleToken } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { describe, expect, it } from 'vitest'
 import type { components } from './schema'
 
@@ -17,7 +17,7 @@ const EVENT_KEYS = ['action', 'actor_id', 'actor_type', 'created_at', 'detail', 
 
 describe('mock vendor-api: GET /v1/admin/reviews/{id}', () => {
   it('has the shape of ReviewDetailOut for a product and for a brand page', async () => {
-    for (const [id, subject] of [['rev_p_handloom', 'product'], ['rev_brand_v_nila', 'brand_profile']] as const) {
+    for (const [id, subject] of [['rev_p_handloom', 'product'], [`rev_brand_${VENDOR_IDS.nila}`, 'brand_profile']] as const) {
       const { status, body } = await call('GET', `/v1/admin/reviews/${id}`)
       expect(status).toBe(200)
       expect(Object.keys(body).sort()).toEqual(DETAIL_KEYS)
@@ -46,7 +46,7 @@ describe('mock vendor-api: GET /v1/admin/reviews/{id}', () => {
   })
 
   it('is a 404 in the error envelope for an unknown review, and needs a token', async () => {
-    const missing = await call('GET', '/v1/admin/reviews/rev_nope')
+    const missing = await call('GET', '/v1/admin/reviews/re5a2e0000-0000-4000-8000-0000000000ff')
     expect(missing.status).toBe(404)
     expect(missing.body.error).toMatchObject({ code: 'review_not_found' })
     expect(missing.body.error!.request_id).toBeTruthy()
@@ -99,16 +99,16 @@ describe('mock vendor-api: approve and reject', () => {
   })
 
   it('answers 404 for an unknown review', async () => {
-    expect((await call('POST', '/v1/admin/reviews/rev_nope/approve', { version: 1 })).status).toBe(404)
-    expect((await call('POST', '/v1/admin/reviews/rev_nope/reject', { version: 1, reason: 'x' })).status).toBe(404)
+    expect((await call('POST', '/v1/admin/reviews/re5a2e0000-0000-4000-8000-0000000000ff/approve', { version: 1 })).status).toBe(404)
+    expect((await call('POST', '/v1/admin/reviews/re5a2e0000-0000-4000-8000-0000000000ff/reject', { version: 1, reason: 'x' })).status).toBe(404)
   })
 })
 
 describe('mock vendor-api: store details', () => {
   it('has the fields the admin reads, and 404s for an unknown vendor', async () => {
-    const { status, body } = await call('GET', '/v1/admin/vendors/v_nila/store-details')
+    const { status, body } = await call('GET', `/v1/admin/vendors/${VENDOR_IDS.nila}/store-details`)
     expect(status).toBe(200)
     expect(body).toMatchObject({ brand_name: 'Nila Handloom', complete: true, returns: { window_days: 14 }, delivery: { mode: 'own', delivery_days: '2_3' } })
-    expect((await call('GET', '/v1/admin/vendors/v_nope/store-details')).status).toBe(404)
+    expect((await call('GET', '/v1/admin/vendors/5a2e0000-0000-4000-8000-0000000000ff/store-details')).status).toBe(404)
   })
 })

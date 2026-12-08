@@ -1,4 +1,4 @@
-import { mockModuleToken } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -141,13 +141,13 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     rows.forEach((row, i) => expect(within(row).getByText(expected[i]!.name)).toBeInTheDocument())
 
     // Kalki Studio's four waiting products are one row, at the top.
-    const kalkiProducts = pendingProducts(db).filter((p) => p.vendorId === 'v_kalki')
+    const kalkiProducts = pendingProducts(db).filter((p) => p.vendorId === VENDOR_IDS.kalki)
     expect(kalkiProducts).toHaveLength(4)
     expect(within(list).getAllByText('Kalki Studio')).toHaveLength(1)
     const kalki = rows[0]!
     expect(within(kalki).getByText('Kalki Studio')).toBeInTheDocument()
     expect(within(kalki).getAllByRole('link')).toHaveLength(1)
-    expect(within(kalki).getByRole('link')).toHaveAttribute('href', '/vendors/v_kalki?tab=products')
+    expect(within(kalki).getByRole('link')).toHaveAttribute('href', `/vendors/${VENDOR_IDS.kalki}?tab=products`)
     expect(within(kalki).getByText('4 products waiting')).toBeInTheDocument()
     const oldest = kalkiProducts.map((p) => p.submittedAt).sort()[0]!
     expect(within(kalki).getByText(dashboardCopy.brands.oldest(formatRelative(oldest)))).toHaveAttribute('datetime', oldest)
@@ -157,7 +157,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
 
     await user.click(within(kalki).getByRole('link'))
     await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' }, { timeout: 10_000 })
-    expect(router.state.location.pathname + router.state.location.search).toBe('/vendors/v_kalki?tab=products')
+    expect(router.state.location.pathname + router.state.location.search).toBe(`/vendors/${VENDOR_IDS.kalki}?tab=products`)
     expect(screen.getByRole('tab', { name: /^Products/, selected: true })).toBeInTheDocument()
   })
 
@@ -181,7 +181,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
   // The queue answers a page (50) at a time; a brand's count must include every page, not the first.
   it('counts every waiting product of a brand, past the queue’s first page', async () => {
     const { db } = renderModule({ route: '/dashboard' })
-    const template = pendingProducts(db).find((p) => p.vendorId === 'v_kalki')!
+    const template = pendingProducts(db).find((p) => p.vendorId === VENDOR_IDS.kalki)!
     for (let i = 0; i < 120; i += 1) db.products.push({ ...structuredClone(template), id: `p_many_${i}`, sku: `MANY-${i}` })
     const kalki = expectedBrands(db).find((b) => b.name === 'Kalki Studio')!
     expect(kalki.count).toBe(124)
@@ -289,7 +289,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
 
     await user.click(within(alert).getByRole('button', { name: 'Try again to load brands with products waiting' }))
     const list = await within(card).findByRole('list', { name: 'Brands with products waiting' }, { timeout: 10_000 })
-    expect(within(list).getByRole('link', { name: /^Kalki Studio/ })).toHaveAttribute('href', '/vendors/v_kalki?tab=products')
+    expect(within(list).getByRole('link', { name: /^Kalki Studio/ })).toHaveAttribute('href', `/vendors/${VENDOR_IDS.kalki}?tab=products`)
     await waitFor(() => expect(within(card).queryByRole('alert')).not.toBeInTheDocument())
   })
 

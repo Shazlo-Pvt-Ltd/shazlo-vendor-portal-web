@@ -95,6 +95,15 @@ describe('the Vite config', () => {
     expect(directives(config.server.headers['Content-Security-Policy']!)['connect-src']).toContain('http://localhost:5194')
   })
 
+  it('serves preview framed only by the shell, and refuses every other ancestor', async () => {
+    // Preview serves the production build, so it needs the production settings.
+    process.env.VITE_SHELL_ORIGIN = 'https://one.shazlo.store'
+    process.env.VITE_VENDOR_API_URL = 'https://vendor-admin-api.shazlo.store'
+    const config = await load({ mode: 'production', command: 'serve', isPreview: true })
+    expect(directives(config.preview.headers['Content-Security-Policy']!)['frame-ancestors']).toEqual(['https://one.shazlo.store'])
+    expect(config.preview.headers['X-Frame-Options']).toBeUndefined()
+  })
+
   it('refuses to build for production without the shell origin and vendor-api', async () => {
     delete process.env.VITE_SHELL_ORIGIN
     delete process.env.VITE_VENDOR_API_URL

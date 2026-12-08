@@ -1,3 +1,4 @@
+import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -161,8 +162,8 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
       expect(r.querySelector('[data-chevron]')!.closest('[aria-hidden="true"]')).not.toBeNull()
     }
     expect(within(table).getByRole('link', { name: 'Ajrakh Block-Print Kurta' })).toHaveAttribute('href', '/review/product/rev_p_ajrakh')
-    expect(within(table).getByRole('link', { name: 'Nila Handloom brand page' })).toHaveAttribute('href', '/review/brand/rev_brand_v_nila')
-    expect(within(table).getByRole('link', { name: 'Kaaya Ethnic' })).toHaveAttribute('href', '/vendors/v_kaaya')
+    expect(within(table).getByRole('link', { name: 'Nila Handloom brand page' })).toHaveAttribute('href', `/review/brand/rev_brand_${VENDOR_IDS.nila}`)
+    expect(within(table).getByRole('link', { name: 'Kaaya Ethnic' })).toHaveAttribute('href', `/vendors/${VENDOR_IDS.kaaya}`)
   })
 
   it('opens an item from the keyboard: Tab reaches each title link, Enter opens it', async () => {
@@ -174,7 +175,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
     // The next stop is the next row's link: no Review button in between.
     expect(within(table).getByRole('link', { name: 'Rann Weaves' })).toHaveFocus()
     await user.keyboard('{Enter}')
-    await waitFor(() => expect(router.state.location.pathname).toBe('/vendors/v_rann'))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/vendors/${VENDOR_IDS.rann}`))
   })
 
   it('points to the commission rates brands proposed, which are decided on the vendor', async () => {
@@ -212,7 +213,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
   })
 
   it('opens on the filters in the link', async () => {
-    renderModule({ route: '/queue?kind=product&vendor=v_kalki&sort=newest' })
+    renderModule({ route: `/queue?kind=product&vendor=${VENDOR_IDS.kalki}&sort=newest` })
     await waitForTitles(['Ajrakh Block-Print Kurta', 'Pochampally Ikat Kurta', 'Dabu Print Wrap Skirt', 'Handloom Cotton Shirt — Rust'])
     expect(screen.getByRole('tab', { name: 'Products 9' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveTextContent('Kalki Studio')
@@ -251,7 +252,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
     await waitForTitles(OLDEST_FIRST)
 
     await choose(user, 'Vendor', 'Kalki Studio')
-    expect(params(router).get('vendor')).toBe('v_kalki')
+    expect(params(router).get('vendor')).toBe(VENDOR_IDS.kalki)
     await waitForTitles(['Handloom Cotton Shirt — Rust', 'Dabu Print Wrap Skirt', 'Pochampally Ikat Kurta', 'Ajrakh Block-Print Kurta'])
 
     await choose(user, 'Sort', 'Newest first')
@@ -290,13 +291,13 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
 
     await user.click(within(again).getByRole('link', { name: 'Nila Handloom brand page' }))
     await onPage('Nila Handloom · brand page')
-    expect(router.state.location.pathname).toBe('/review/brand/rev_brand_v_nila')
+    expect(router.state.location.pathname).toBe(`/review/brand/rev_brand_${VENDOR_IDS.nila}`)
     // One click, one history entry: back returns to the queue.
     const third = await backToQueue(router)
 
     await user.click(within(third).getByRole('link', { name: 'Kaaya Ethnic' }))
     await onPage('Kaaya Ethnic')
-    expect(router.state.location.pathname).toBe('/vendors/v_kaaya')
+    expect(router.state.location.pathname).toBe(`/vendors/${VENDOR_IDS.kaaya}`)
   })
 
   it('exports the listed rows as a CSV file', async () => {
@@ -314,7 +315,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
       click.mockRestore()
     })
 
-    const { user, shell } = renderModule({ route: '/queue?vendor=v_kalki' })
+    const { user, shell } = renderModule({ route: `/queue?vendor=${VENDOR_IDS.kalki}` })
     await waitForTitles(['Handloom Cotton Shirt — Rust', 'Dabu Print Wrap Skirt', 'Pochampally Ikat Kurta', 'Ajrakh Block-Print Kurta'])
     await user.click(screen.getByRole('button', { name: 'Export CSV' }))
 
@@ -332,7 +333,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
   })
 
   describe('a long queue', () => {
-    const vendor = { id: 'v_many', name: 'Many Looms' }
+    const vendor = { id: '5a2e0000-0000-4000-8000-0000000000fe', name: 'Many Looms' }
     // `count` items, oldest first, served like vendor-api does: a page at a time, counts for the whole queue.
     function serveQueue(count: number, seen: URLSearchParams[] = [], overrides: (offset: number) => Response | undefined = () => undefined) {
       const all = Array.from({ length: count }, (_, n) => ({
