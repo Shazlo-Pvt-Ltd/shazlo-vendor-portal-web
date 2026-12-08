@@ -10,7 +10,7 @@ One file per decision, named `NNNN-short-title.md`. Copy [0000-template.md](0000
 | [0010](0010-shared-security-package.md) | Share the security plumbing between identity-api and vendor-api; copy the glue | proposed |
 | [0011](0011-vendor-portal-and-vendors-module-as-microservices.md) | The Vendor Portal and Shazlo One's Vendors module as two microservices over one vendor database | proposed |
 
-Status of the two `proposed` decisions that are already built: ADR 0003 waits for the central-app team to confirm its answers (issue #179; vendor-api and `central-stub` implement it), and ADR 0010 is implemented in `packages/py-security` but has not been marked accepted. ADR 0001 (iframe protocol) belongs to Phases 6 and 7, which have not started.
+Every `proposed` decision above is already built: ADR 0003 waits for the central-app team to confirm its answers (issue #179; vendor-api and `central-stub` implement it); ADR 0010 is implemented in `packages/py-security`; ADR 0001 (iframe protocol) is implemented by the Shazlo One shell (`apps/shazlo-one`), the Vendors module (`apps/vendor-admin`) and `packages/shell-protocol` (Phases 6 and 7, landed by #301); ADR 0011 is implemented by vendor-api's seller and admin apps and the shell's registry, manifest and summary. None of 0001, 0010 or 0011 has been marked accepted yet.
 
 The earlier architecture ADRs (written 2026-10-19 and 2026-10-20, in the format of the design documents; see the [design docs index](../README.md)):
 
