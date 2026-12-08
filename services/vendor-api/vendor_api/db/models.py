@@ -212,6 +212,8 @@ class VendorStatusEvent(Base):
         # An admin or a vendor user acted as someone; only the system acts as nobody.
         CheckConstraint("actor_type = 'system' OR actor_id IS NOT NULL", name="actor_id_required"),
         Index("ix_vendor_status_events_vendor_id_id", "vendor_id", "id"),
+        # The admins' summary: the latest application decisions, and those since midnight (#335).
+        Index("ix_vendor_status_events_created_at", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -795,6 +797,8 @@ class Review(Base):
         ),
         Index("ix_reviews_vendor_id_status", "vendor_id", "status"),
         Index("ix_reviews_status_submitted_at", "status", "submitted_at"),
+        # The admins' summary: decided today, and the latest decisions (#335).
+        Index("ix_reviews_decided_at", "decided_at"),
         # Full indexes for the two subject foreign keys (the unique ones above are partial).
         Index("ix_reviews_brand_profile_id", "brand_profile_id"),
         Index("ix_reviews_product_revision_id", "product_revision_id"),
@@ -942,6 +946,8 @@ class OutboxEvent(Base):
         Index("ix_outbox_events_vendor_id_status", "vendor_id", "status"),
         # The admins' view of what is stuck (`dead` first) and the retention job's scan.
         Index("ix_outbox_events_status_created_at", "status", "created_at"),
+        # The admins' summary counts what was sent in the last day (#335).
+        Index("ix_outbox_events_sent_at", "sent_at"),
     )
     __mapper_args__ = {"eager_defaults": True}
 
@@ -1271,6 +1277,8 @@ class VendorChangeEvent(Base):
         CheckConstraint("actor_type = 'system' OR actor_id IS NOT NULL", name="actor_id_required"),
         CheckConstraint("length(action) BETWEEN 1 AND 32", name="action_bounded"),
         Index("ix_vendor_change_events_vendor_id_id", "vendor_id", "id"),
+        # The admins' summary: the latest commission decisions (#335).
+        Index("ix_vendor_change_events_subject_created_at", "subject", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)

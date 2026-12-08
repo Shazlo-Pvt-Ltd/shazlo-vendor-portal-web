@@ -155,7 +155,8 @@ def summary_out(found: AdminSummary) -> AdminSummaryOut:
 @router.get("")
 async def get_summary(response: Response, db: Db, summarizer: Summarizer) -> AdminSummaryOut:
     """What waits for a reviewer, what was decided today (midnight IST), the outbox in four
-    numbers, and the latest decisions. Every figure is a count, so the cost does not grow with
-    the queue."""
+    numbers, and the latest decisions. Each query reads through an index, so the cost follows the
+    rows it counts (the open reviews and outbox events, the day's decisions, the latest five),
+    not the history of the tables."""
     no_store(response)
     return summary_out(await summarizer.summary(db))
