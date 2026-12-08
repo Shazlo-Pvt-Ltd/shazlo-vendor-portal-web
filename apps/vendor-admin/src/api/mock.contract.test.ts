@@ -2,7 +2,7 @@
 import { parseYaml } from '@redocly/openapi-core'
 import Ajv2020 from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
-import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi } from '@shazlo/mock-vendor-api'
+import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi, VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { getResponse, type RequestHandler } from 'msw'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -32,10 +32,12 @@ const ORDER: Name[] = ['proposed.yaml', 'openapi.admin.json', 'vendor-admin.yaml
 
 const ajv = new Ajv2020({ strict: false, allErrors: true })
 addFormats(ajv)
-// Known gap, not an oversight: the mock's ids are readable ('v_nila', 'rev_p_handloom') where the real
-// service sends UUIDs, so `format: uuid` is not checked. Everything else about an id (a string, required,
-// nullable) still is.
+// Known gap, not an oversight: the mock's vendor ids are UUIDs (#336), but its review, product and event
+// ids are still readable ('rev_p_handloom', 'evt_1') where the real service sends UUIDs, so `format: uuid`
+// is not checked. Everything else about an id (a string, required, nullable) still is.
 ajv.addFormat('uuid', true)
+// A well-formed vendor id that no seed vendor has: the real service answers 404 for it (422 for a non-UUID).
+const UNKNOWN_VENDOR = '5a2e0000-0000-4000-8000-00000000ffff'
 for (const name of ORDER) ajv.addSchema({ ...docs[name], $id: name })
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch']
@@ -135,40 +137,40 @@ describe('the mock vendor-api against the contract', () => {
     expect((await send('get', '/v1/admin/queue?limit=0')).status).toBe(422)
     const review = await send('get', '/v1/admin/reviews/rev_p_handloom')
     ok(review.status)
-    ok((await send('get', '/v1/admin/reviews/rev_brand_v_nila')).status)
+    ok((await send('get', `/v1/admin/reviews/rev_brand_${VENDOR_IDS.nila}`)).status)
     expect((await send('get', '/v1/admin/reviews/rev_nope')).status).toBe(404)
-    ok((await send('get', '/v1/admin/vendors/v_kaaya/store-details')).status)
-    expect((await send('get', '/v1/admin/vendors/v_nope/store-details')).status).toBe(404)
+    ok((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/store-details`)).status)
+    expect((await send('get', `/v1/admin/vendors/${UNKNOWN_VENDOR}/store-details`)).status).toBe(404)
     expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: 99 } })).status).toBe(409)
     expect((await send('post', '/v1/admin/reviews/rev_p_handloom/reject', { body: { version: 1 } })).status).toBe(422)
     ok((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status)
     expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status).toBe(409)
     const dabu = await send('get', '/v1/admin/reviews/rev_p_dabu_skirt')
     ok((await send('post', '/v1/admin/reviews/rev_p_dabu_skirt/reject', { body: { version: dabu.body.version, reason: 'The photos are too dark to judge the fabric.', reason_code: 'photos' } })).status)
-    ok((await send('post', '/v1/admin/vendors/v_nila/commission/set', { body: { commission_bps: 1500 } })).status)
-    expect((await send('post', '/v1/admin/vendors/v_nila/commission/set', { body: { commission_bps: 9999 } })).status).toBe(422)
-    expect((await send('post', '/v1/admin/vendors/v_nila/commission/approve', { body: { proposed_bps: 1500 } })).status).toBe(409)
-    expect((await send('post', '/v1/admin/vendors/v_nila/commission/send-back', { body: { note: 'Too short' } })).status).toBe(409)
-    expect((await send('post', '/v1/admin/vendors/v_nope/commission/set', { body: { commission_bps: 1000 } })).status).toBe(404)
+    ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 1500 } })).status)
+    expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 9999 } })).status).toBe(422)
+    expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/approve`, { body: { proposed_bps: 1500 } })).status).toBe(409)
+    expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/send-back`, { body: { note: 'Too short' } })).status).toBe(409)
+    expect((await send('post', `/v1/admin/vendors/${UNKNOWN_VENDOR}/commission/set`, { body: { commission_bps: 1000 } })).status).toBe(404)
 
     // The screens' original /api/v1/admin routes.
     ok((await send('get', '/api/v1/admin/summary')).status)
     ok((await send('get', '/api/v1/admin/vendors?status=approved&sort=products')).status)
-    ok((await send('get', '/api/v1/admin/vendors/v_kaaya')).status)
-    expect((await send('get', '/api/v1/admin/vendors/v_nope')).status).toBe(404)
-    expect((await send('post', '/api/v1/admin/vendors/v_kaaya/approve', { body: {} })).status).toBe(422)
-    expect((await send('post', '/api/v1/admin/vendors/v_rann/reject', { body: { reason: 'x' } })).status).toBe(422)
-    expect((await send('post', '/api/v1/admin/vendors/v_nila/reject', { body: { reason: 'Not an open application, so this is refused.' } })).status).toBe(409)
-    ok((await send('post', '/api/v1/admin/vendors/v_kaaya/request-info', { body: { message: 'Please send your GST certificate.' } })).status)
-    ok((await send('post', '/api/v1/admin/vendors/v_rann/reject', { body: { reason: 'The brand does not meet the quality bar.' } })).status)
-    ok((await send('post', '/api/v1/admin/vendors/v_kaaya/approve', { body: { commission_bps: 1200, agreement_ref: 'AGR-1', owner_email: 'sana@kaayaethnic.in' } })).status)
-    ok((await send('post', '/api/v1/admin/vendors/v_kalki/suspend', { body: { reason: 'Repeated counterfeit complaints.' } })).status)
-    ok((await send('post', '/api/v1/admin/vendors/v_kalki/reactivate', { body: {} })).status)
-    expect((await send('post', '/api/v1/admin/vendors/v_kalki/archive', { body: {} })).status).toBe(404)
-    const waiting = db.products.find((p) => p.vendorId === 'v_nila' && p.status === 'pending_review')
+    ok((await send('get', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}`)).status)
+    expect((await send('get', `/api/v1/admin/vendors/${UNKNOWN_VENDOR}`)).status).toBe(404)
+    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: {} })).status).toBe(422)
+    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'x' } })).status).toBe(422)
+    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/reject`, { body: { reason: 'Not an open application, so this is refused.' } })).status).toBe(409)
+    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/request-info`, { body: { message: 'Please send your GST certificate.' } })).status)
+    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'The brand does not meet the quality bar.' } })).status)
+    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: { commission_bps: 1200, agreement_ref: 'AGR-1', owner_email: 'sana@kaayaethnic.in' } })).status)
+    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/suspend`, { body: { reason: 'Repeated counterfeit complaints.' } })).status)
+    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/reactivate`, { body: {} })).status)
+    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/archive`, { body: {} })).status).toBe(404)
+    const waiting = db.products.find((p) => p.vendorId === VENDOR_IDS.nila && p.status === 'pending_review')
     expect(waiting, 'the seed keeps a waiting product for Nila Handloom').toBeDefined()
-    ok((await send('post', '/api/v1/admin/vendors/v_nila/products/approve', { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
-    expect((await send('post', '/api/v1/admin/vendors/v_nila/products/approve', { body: { products: [] } })).status).toBe(422)
+    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
+    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [] } })).status).toBe(422)
     ok((await send('get', '/api/v1/admin/outbox?status=failed')).status)
     const failed = db.outbox.find((e) => e.status === 'failed')!
     ok((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status)
