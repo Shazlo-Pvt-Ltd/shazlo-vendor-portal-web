@@ -17,8 +17,14 @@ from vendor_api.db.roles import (
     group_problems,
     power_problems,
 )
-from vendor_api.db.session import create_engine, create_sessionmaker, libpq_url
-from vendor_api.services.deployment_marker import WebApp, marker_problems
+from vendor_api.db.session import libpq_url
+from vendor_api.services.deployment_marker import (
+    OTHER_MARKER_SQL,
+    Marker,
+    WebApp,
+    other_app,
+    problems_with,
+)
 from vendor_api.services.outbox_admin import outbox_stats
 
 logger = logging.getLogger(__name__)
@@ -135,12 +141,16 @@ def default_readiness_checks(
         # with the row the other app wrote at its startup (deployment_marker.py).
         if app is None:
             raise RuntimeError("the readiness check needs the app it runs in")
-        engine = create_engine(settings.database_url)
+        dsn = libpq_url(settings.database_url)
+        connection = await asyncpg.connect(dsn, timeout=CHECK_TIMEOUT_SECONDS)
         try:
-            async with create_sessionmaker(engine)() as db:
-                problems = await marker_problems(db, app, settings)
+            row = await connection.fetchrow(OTHER_MARKER_SQL, other_app(app))
         finally:
-            await engine.dispose()
+            await connection.close()
+        other = (
+            None if row is None else Marker(row["redis_fingerprint"], row["outbox_events_enabled"])
+        )
+        problems = problems_with(settings, other)
         if problems:
             logger.error("the apps' shared settings differ", extra={"problems": problems})
             raise RuntimeError("; ".join(problems))

@@ -29,9 +29,14 @@ class Marker:
 
 
 def redis_fingerprint(redis_url: str) -> str:
-    """Host, port and database number of the Redis URL; credentials and scheme do not count."""
+    """Host, port and database number of the Redis URL; credentials and scheme do not count.
+    The database is read as redis-py reads it: `?db=` first, then the path, then 0."""
     url = make_url(redis_url)
-    where = f"{(url.host or '').lower()}:{url.port or 6379}/{url.database or '0'}"
+    query_db = url.query.get("db")
+    if isinstance(query_db, tuple):
+        query_db = query_db[0] if query_db else None
+    database = query_db or url.database or "0"
+    where = f"{(url.host or '').lower()}:{url.port or 6379}/{database}"
     return hashlib.sha256(where.encode()).hexdigest()
 
 
@@ -74,14 +79,23 @@ async def record_marker(db: AsyncSession, app: WebApp, settings: Settings) -> No
     await db.commit()
 
 
-async def marker_problems(db: AsyncSession, app: WebApp, settings: Settings) -> list[str]:
-    """What differs between this app's settings and the other app's recorded ones. Empty when
+def problems_with(settings: Settings, other: Marker | None) -> list[str]:
+    """What differs between this app's settings and the other app's recorded marker. Empty when
     they agree, or when the other app has not started yet (nothing to compare)."""
+    return [] if other is None else mismatches(marker_for(settings), other)
+
+
+# The other app's row for `/ready`, which reads it on its own short connection like its other
+# checks (no engine per probe).
+OTHER_MARKER_SQL = (
+    "SELECT redis_fingerprint, outbox_events_enabled FROM app_deployment_markers WHERE app = $1"
+)
+
+
+async def marker_problems(db: AsyncSession, app: WebApp, settings: Settings) -> list[str]:
+    """`problems_with` the other app's row, read through the app's own session (at startup)."""
     row = await db.scalar(
         select(AppDeploymentMarker).where(AppDeploymentMarker.app == other_app(app))
     )
-    if row is None:
-        return []
-    return mismatches(
-        marker_for(settings), Marker(row.redis_fingerprint, row.outbox_events_enabled)
-    )
+    other = None if row is None else Marker(row.redis_fingerprint, row.outbox_events_enabled)
+    return problems_with(settings, other)

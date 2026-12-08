@@ -11,6 +11,7 @@ The pure rules are tested without a database; the rest needs Postgres like the o
 import secrets
 import uuid
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 
 import asyncpg
 import pytest
@@ -21,9 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api import cli
 from vendor_api.api.health import default_readiness_checks
+from vendor_api.app_common import record_shared_settings
 from vendor_api.core.settings import Settings
 from vendor_api.db.roles import group_problems, password_problems
-from vendor_api.db.session import libpq_url
+from vendor_api.db.session import create_engine, create_sessionmaker, libpq_url
 from vendor_api.services.deployment_marker import (
     Marker,
     marker_for,
@@ -42,6 +44,14 @@ def test_the_redis_fingerprint_ignores_credentials_but_not_the_instance() -> Non
     assert same != redis_fingerprint("redis://cache.internal:6379/1")
     assert same != redis_fingerprint("redis://cache-2.internal:6379/0")
     assert "secret" not in same
+
+
+def test_the_redis_fingerprint_reads_the_database_from_the_query_too() -> None:
+    # redis-py takes `?db=` over the path, so these name the same database or different ones.
+    assert redis_fingerprint("redis://cache:6379?db=1") == redis_fingerprint("redis://cache:6379/1")
+    assert redis_fingerprint("redis://cache:6379?db=1") != redis_fingerprint("redis://cache:6379/0")
+    assert redis_fingerprint("redis://cache:6379/0?db=2") == redis_fingerprint("redis://cache/2")
+    assert redis_fingerprint("redis://cache:6379/") == redis_fingerprint("redis://cache")
 
 
 def test_a_different_redis_or_outbox_setting_is_reported(settings: Settings) -> None:
@@ -71,6 +81,70 @@ async def test_the_admin_app_on_another_redis_is_not_ready(
         update={"outbox_events_enabled": not settings.outbox_events_enabled}
     )
     assert await marker_problems(session, "admin", no_outbox) == ["OUTBOX_EVENTS_ENABLED differs"]
+
+
+async def test_ready_compares_with_the_other_apps_row(migrated_db: str, settings: Settings) -> None:
+    # Through the readiness check itself, on its own connection: the row is committed for real.
+    prod = settings.model_copy(update={"env": "prod", "database_url": migrated_db})
+    marker = marker_for(prod)
+    connection = await asyncpg.connect(libpq_url(migrated_db))
+    try:
+        await connection.execute(
+            "INSERT INTO app_deployment_markers (app, redis_fingerprint, outbox_events_enabled)"
+            " VALUES ('seller', $1, $2)",
+            marker.redis_fingerprint,
+            marker.outbox_events_enabled,
+        )
+        await default_readiness_checks(prod, "admin")["shared_settings"]()
+        moved = prod.model_copy(update={"redis_url": "redis://elsewhere:6379/0"})
+        with pytest.raises(RuntimeError, match="REDIS_URL differs"):
+            await default_readiness_checks(moved, "admin")["shared_settings"]()
+        no_outbox = prod.model_copy(
+            update={"outbox_events_enabled": not prod.outbox_events_enabled}
+        )
+        with pytest.raises(RuntimeError, match="OUTBOX_EVENTS_ENABLED differs"):
+            await default_readiness_checks(no_outbox, "admin")["shared_settings"]()
+        # The seller app compares with the admin app's row, which is not there yet.
+        await default_readiness_checks(moved, "seller")["shared_settings"]()
+    finally:
+        await connection.execute("DELETE FROM app_deployment_markers")
+        await connection.close()
+
+
+async def test_startup_records_the_marker_in_production_only(
+    migrated_db: str, settings: Settings
+) -> None:
+    engine = create_engine(migrated_db)
+    connection = await asyncpg.connect(libpq_url(migrated_db))
+    try:
+        for env, rows in (("test", 0), ("prod", 1)):
+            state = SimpleNamespace(
+                settings=settings.model_copy(update={"env": env}),
+                web_app="seller",
+                sessionmaker=create_sessionmaker(engine),
+            )
+            await record_shared_settings(SimpleNamespace(state=state))  # type: ignore[arg-type]
+            found = await connection.fetchval(
+                "SELECT count(*) FROM app_deployment_markers WHERE app = 'seller'"
+            )
+            assert found == rows, env
+    finally:
+        await connection.execute("DELETE FROM app_deployment_markers")
+        await connection.close()
+        await engine.dispose()
+
+
+async def test_startup_runs_on_when_the_marker_cannot_be_written(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken() -> object:
+        raise OSError("connection refused")
+
+    state = SimpleNamespace(
+        settings=settings.model_copy(update={"env": "prod"}), web_app="admin", sessionmaker=broken
+    )
+    await record_shared_settings(SimpleNamespace(state=state))  # type: ignore[arg-type]
+    assert "could not record shared settings" in caplog.text
 
 
 async def test_the_marker_is_replaced_by_a_restart(
