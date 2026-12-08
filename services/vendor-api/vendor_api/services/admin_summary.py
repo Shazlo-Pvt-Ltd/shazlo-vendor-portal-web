@@ -1,8 +1,9 @@
 """The figures on the admins' home and on the review queue's header (#299).
 
-Every figure is one query over indexed columns: counts over reviews, vendors, commissions and the
-outbox, one median, and the latest few decisions. Nothing is loaded row by row, so ten thousand
-waiting items cost the same as ten.
+Every figure is a query that reads through an index (a test checks the plans, #335): counts over
+reviews, vendors, commissions and the outbox, one median, and the latest few decisions. Nothing is
+loaded row by row, and no query scans a whole table, so the cost follows the rows counted, not the
+history kept.
 
 "Today" starts at midnight in India (IST, UTC+05:30, no daylight saving), whatever the server's
 clock zone is: a decision at 23:59 IST belongs to that day and one at 00:01 IST to the next.
@@ -210,7 +211,13 @@ class AdminSummaryService:
                     func.count().filter(OutboxEvent.status == OutboxStatus.DEAD),
                 )
                 # The `sent` rows are by far the most (kept 30 days); only the last day's count.
-                .where((OutboxEvent.status != OutboxStatus.SENT) | (OutboxEvent.sent_at >= since))
+                # Not `status <> 'sent'`: an index cannot answer a "not equal", but it can a
+                # list, so the open rows come from the status index and the sent ones from the
+                # `sent_at` index (#335).
+                .where(
+                    OutboxEvent.status.in_([*open_, OutboxStatus.DEAD])
+                    | (OutboxEvent.sent_at >= since)
+                )
             )
         ).one()
         return int(row[0]), int(row[1]), int(row[2]), int(row[3])

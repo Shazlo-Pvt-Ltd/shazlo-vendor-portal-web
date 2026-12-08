@@ -76,7 +76,7 @@ def create_seller_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     check_seller_settings(settings)
-    app = new_app(settings, "vendor-api")
+    app = new_app(settings, "vendor-api", "seller")
     # Keys are loaded now, so a missing or broken key stops the service at startup.
     app.state.keyring = load_keyring(key_ring_config(settings))
     app.state.vendor_tokens = VendorTokens(
