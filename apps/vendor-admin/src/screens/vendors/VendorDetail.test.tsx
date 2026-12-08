@@ -1,3 +1,4 @@
+import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -23,7 +24,7 @@ async function openTab(user: User, name: RegExp) {
 
 describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   it('shows an application with its checks and approval settings, and names itself to the shell', async () => {
-    const { shell } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000012' })
+    const { shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
     expect(within(header()).getByText('Applied')).toBeInTheDocument()
     const subtitle = screen.getByText(/Applied 2 days ago · Bhuj, Gujarat ·/)
@@ -31,7 +32,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(site).toHaveAttribute('href', 'https://instagram.com/rannweaves')
     expect(site).toHaveAttribute('target', '_blank')
     expect(screen.getByRole('link', { name: 'Vendors' })).toHaveAttribute('href', '/vendors')
-    await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors/5a2e0000-0000-4000-8000-000000000012', title: 'Rann Weaves' }))
+    await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/vendors/${VENDOR_IDS.rann}`, title: 'Rann Weaves' }))
 
     const app = screen.getByRole('region', { name: 'Application' })
     expect(within(app).getByText('Aarti Chauhan')).toBeInTheDocument()
@@ -52,7 +53,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('shows everything the brand gave at sign-up: Shazlo delivery and a bank account', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000001' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     await heading('Kalki Studio')
     const app = screen.getByRole('region', { name: 'Application' })
     const value = (term: string) => within(app).getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
@@ -88,7 +89,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('sets the page in a hierarchy: semibold titles, labels and names, regular supporting text, an icon per part', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000013' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.kaaya}` })
     await heading('Kaaya Ethnic')
     const app = screen.getByRole('region', { name: 'Application' })
     const checks = screen.getByRole('region', { name: 'Automatic checks' })
@@ -111,7 +112,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('draws its tabs as pressable, in semibold', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000001' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     await heading('Kalki Studio')
     const tabs = within(screen.getByRole('tablist', { name: 'Vendor details' })).getAllByRole('tab')
     expect(tabs.map((t) => t.textContent)).toEqual(['Application', 'Products 4', 'Brand page', expect.stringMatching(/^Activity \d+$/)])
@@ -122,7 +123,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('shows own delivery, a UPI payout and a proposed rate', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000002' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.nila}` })
     await heading('Nila Handloom')
     const app = screen.getByRole('region', { name: 'Application' })
     const value = (term: string) => within(app).getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
@@ -140,7 +141,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('says what a brand did not give, and keeps no returns plain', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000008' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.kutch}` })
     await heading('Kutch Kala')
     const app = screen.getByRole('region', { name: 'Application' })
     const value = (term: string) => within(app).getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
@@ -154,7 +155,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('flags a GST number in the wrong format', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000014' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.quick}` })
     await heading('QuickFashion Hub')
     const checks = screen.getByRole('region', { name: 'Automatic checks' })
     const gst = within(checks).getByText('GST number format').closest('li')!
@@ -163,7 +164,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('flags a brand that gave no Instagram or website', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000011' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
     const app = screen.getByRole('region', { name: 'Application' })
     expect(within(app).getByText('Instagram or website', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Not given')
@@ -174,7 +175,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('approves an application with a commission of 12% once the agreement is ticked', async () => {
-    const { user, db, shell } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000012' })
+    const { user, db, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '12')
@@ -184,7 +185,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await user.click(approve)
 
     expect(await screen.findByText('Approved Rann Weaves. Aarti Chauhan has been sent an invite to set a password.')).toBeInTheDocument()
-    const rann = db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000012')!
+    const rann = db.vendors.find((v) => v.id === VENDOR_IDS.rann)!
     expect(rann.status).toBe('approved')
     expect(rann.commission.agreed_bps).toBe(1200)
     expect(rann.history[0]).toMatchObject({ event: 'invited', by: 'Priya Mehta', note: 'Commission 12% · invite sent to aarti@rannweaves.in' })
@@ -196,7 +197,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('keeps Approve disabled until the settings are valid, and explains why', async () => {
-    const { user, db } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000011' })
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
     const approve = screen.getByRole('button', { name: 'Approve and invite' })
     expect(approve).toBeDisabled()
@@ -216,7 +217,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await waitFor(() => expect(approve).toBeEnabled())
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
     await waitFor(() => expect(approve).toBeDisabled())
-    expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000011')!.status).toBe('applied')
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.saanjh)!.status).toBe('applied')
   })
 
   it('puts field errors from the API on the matching fields', async () => {
@@ -225,7 +226,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
         HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: 'r', details: [{ loc: ['body', 'commission_bps'], msg: 'Commission for this category is capped at 20%.', type: 'value_error' }] } }, { status: 422 }),
       ),
     )
-    const { user } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000012' })
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '30')
@@ -237,7 +238,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
 
   it('shows a 409 from the API in an error banner', async () => {
     server.use(http.post('*/api/v1/admin/vendors/:id/approve', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only applications can be approved.', request_id: 'r' } }, { status: 409 })))
-    const { user } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000011' })
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
     await user.click(screen.getByRole('button', { name: 'Approve and invite' }))
@@ -246,7 +247,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('asks the applicant for more information', async () => {
-    const { user, db, shell } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000012' })
+    const { user, db, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
     await user.click(screen.getByRole('button', { name: 'Ask for more info' }))
     const dialog = await screen.findByRole('dialog', { name: 'Ask Rann Weaves for more information' })
@@ -257,7 +258,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await user.click(within(dialog).getByRole('button', { name: 'Send question' }))
 
     expect(await screen.findByText('Asked Rann Weaves for more information. Aarti Chauhan gets your question by email.')).toBeInTheDocument()
-    const rann = db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000012')!
+    const rann = db.vendors.find((v) => v.id === VENDOR_IDS.rann)!
     expect(rann.status).toBe('under_review')
     expect(rann.history[0]).toMatchObject({ event: 'info_requested', note: 'Do you weave the wool shawls yourselves?' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Asked Rann Weaves for more information' })
@@ -266,7 +267,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('rejects an application with a reason', async () => {
-    const { user, db, shell } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000012' })
+    const { user, db, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
     await user.click(screen.getByRole('button', { name: 'Reject' }))
     const dialog = await screen.findByRole('dialog', { name: 'Reject Rann Weaves?' })
@@ -275,7 +276,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await user.click(within(dialog).getByRole('button', { name: 'Reject application' }))
 
     expect(await screen.findByText('Rejected Rann Weaves. Aarti Chauhan has been emailed your reason.')).toBeInTheDocument()
-    expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000012')!.status).toBe('rejected')
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.status).toBe('rejected')
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Rejected Rann Weaves' })
     await waitFor(() => expect(within(header()).getByText('Rejected')).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: 'Approve and invite' })).not.toBeInTheDocument()
@@ -283,7 +284,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('highlights a failing automatic check', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000013' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.kaaya}` })
     await heading('Kaaya Ethnic')
     const checks = screen.getByRole('region', { name: 'Automatic checks' })
     expect(within(checks).getByText('1 needs a look')).toBeInTheDocument()
@@ -296,7 +297,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('lists an approved vendor’s products and suspends them', async () => {
-    const { user, db, shell, router } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000001' })
+    const { user, db, shell, router } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     // One of the four is live, so it has nothing to review.
     db.products.find((p) => p.id === 'p_handloom')!.status = 'approved'
     await heading('Kalki Studio')
@@ -325,23 +326,23 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Reason for suspending' }), 'Counterfeit labels reported by two buyers.')
     await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
     expect(await screen.findByText('Suspended Kalki Studio. Their products are hidden from the app and new orders are paused.')).toBeInTheDocument()
-    expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!.status).toBe('suspended')
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status).toBe('suspended')
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Suspended Kalki Studio' })
     expect(await screen.findByRole('button', { name: 'Reactivate' })).toBeInTheDocument()
   })
 
   it('reactivates a suspended vendor', async () => {
-    const { user, db } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000015' })
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.trendz}` })
     await heading('Trendz Outlet')
     expect(screen.getByText('“Three orders shipped with different products than listed.”')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reactivate' }))
     await user.click(within(await screen.findByRole('dialog', { name: 'Reactivate Trendz Outlet?' })).getByRole('button', { name: 'Reactivate vendor' }))
     expect(await screen.findByText(/^Reactivated Trendz Outlet\./)).toBeInTheDocument()
-    expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000015')!.status).toBe('approved')
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.trendz)!.status).toBe('approved')
   })
 
   it('shows a rejected vendor’s recorded reason and offers no actions', async () => {
-    renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000014' })
+    renderModule({ route: `/vendors/${VENDOR_IDS.quick}` })
     await heading('QuickFashion Hub')
     const banner = screen.getByRole('status', { name: 'Why this application was rejected' })
     expect(within(banner).getByText(/^Rejected on .* by Priya Mehta$/)).toBeInTheDocument()
@@ -350,7 +351,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('shows the activity timeline in words', async () => {
-    const { user } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000013?tab=activity' })
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.kaaya}?tab=activity` })
     await heading('Kaaya Ethnic')
     expect(screen.getByRole('tab', { name: 'Activity 2' })).toHaveAttribute('aria-selected', 'true')
     const timeline = screen.getByRole('list', { name: 'Activity, newest first' })
@@ -368,15 +369,15 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   })
 
   it('links to a brand page waiting for review', async () => {
-    const { user } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000002' })
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.nila}` })
     await heading('Nila Handloom')
     await openTab(user, /^Brand page/)
-    expect(await screen.findByRole('link', { name: 'Review the submitted brand page' })).toHaveAttribute('href', '/review/brand/rev_brand_5a2e0000-0000-4000-8000-000000000002')
+    expect(await screen.findByRole('link', { name: 'Review the submitted brand page' })).toHaveAttribute('href', `/review/brand/rev_brand_${VENDOR_IDS.nila}`)
     expect(screen.getByText('Their brand page is live in the app.')).toBeInTheDocument()
   })
 
   it('says when no brand page is waiting', async () => {
-    const { user } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-000000000012?tab=brand' })
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}?tab=brand` })
     await heading('Rann Weaves')
     expect(await screen.findByText('No brand page changes are waiting for review.')).toBeInTheDocument()
     expect(screen.getByText('No brand page is live in the app yet.')).toBeInTheDocument()

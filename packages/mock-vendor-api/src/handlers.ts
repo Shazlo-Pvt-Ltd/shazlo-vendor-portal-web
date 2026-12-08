@@ -30,13 +30,14 @@ function reviewerFrom(header: string | null, now: Date): { id: string; name: str
 // The deciding admins of the seed, as identity-api knows them. vendor-api stores an admin's id, never
 // their name: the shell asks identity-api for the names (GET /v1/admins/names).
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SEED_REVIEWERS: Record<string, string> = { 'Naman Sinha': uuid(1), 'Priya Mehta': uuid(2), 'Rahul Desai': uuid(3), 'Sneha Iyer': uuid(4), 'Kabir Shah': uuid(5) }
 
 // vendor-api's envelope: {error: {code, message, request_id, details?}}; a 422 lists pydantic-style problems.
 // The codes are vendor-api's own (vendor_not_found, review_not_found, outbox_event_not_found, the 409s);
 // `not_found` is what it answers for a route it does not have.
-function fail(status: number, code: string, message: string, fields?: Record<string, string>) {
-  const details = fields ? Object.entries(fields).map(([field, msg]) => ({ loc: ['body', field], msg, type: 'value_error' })) : undefined
+function fail(status: number, code: string, message: string, fields?: Record<string, string>, where: 'body' | 'query' = 'body') {
+  const details = fields ? Object.entries(fields).map(([field, msg]) => ({ loc: [where, field], msg, type: 'value_error' })) : undefined
   const request_id = crypto.randomUUID()
   return HttpResponse.json({ error: { code, message, request_id, ...(details ? { details } : {}) } }, { status, headers: { 'X-Request-Id': request_id } })
 }
@@ -372,13 +373,16 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const q = new URL(request.url).searchParams
       const limit = q.has('limit') ? Number(q.get('limit')) : 50
       const offset = q.has('offset') ? Number(q.get('offset')) : 0
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(422, 'validation_error', 'Check the filters.', { limit: 'Use a page size from 1 to 100.' })
-      if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return fail(422, 'validation_error', 'Check the filters.', { offset: 'Use an offset from 0 to 100000.' })
-      if ((q.get('q') ?? '').length > 200) return fail(422, 'validation_error', 'Check the filters.', { q: 'Use at most 200 characters.' })
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(422, 'validation_error', 'Check the filters.', { limit: 'Use a page size from 1 to 100.' }, 'query')
+      if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return fail(422, 'validation_error', 'Check the filters.', { offset: 'Use an offset from 0 to 100000.' }, 'query')
+      if ((q.get('q') ?? '').length > 200) return fail(422, 'validation_error', 'Check the filters.', { q: 'Use at most 200 characters.' }, 'query')
+      // vendor-api reads the filter as a UUID (any case) and answers 422 for anything else (#336).
+      const vendor = q.get('vendor')?.toLowerCase()
+      if (vendor && !UUID.test(vendor)) return fail(422, 'validation_error', 'Check the filters.', { vendor: 'Use a vendor id.' }, 'query')
       const all = queueItems(db)
       let items = all
       if (q.get('kind')) items = items.filter((i) => i.kind === q.get('kind'))
-      if (q.get('vendor')) items = items.filter((i) => i.vendor.id === q.get('vendor'))
+      if (vendor) items = items.filter((i) => i.vendor.id === vendor)
       const text = q.get('q')?.trim().toLowerCase()
       if (text) items = items.filter((i) => `${i.title} ${i.detail} ${i.vendor.name}`.toLowerCase().includes(text))
       const age = (i: S['QueueItem']) => db.now().getTime() - Date.parse(i.submitted_at)

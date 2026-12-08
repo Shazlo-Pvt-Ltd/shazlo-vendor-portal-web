@@ -196,93 +196,102 @@ interface VendorSeed {
   gst: string | null
 }
 
+// The seed's vendor ids are UUIDs, as vendor-api's are: it answers 422 for a `vendor` filter that is not
+// one (#336). Named here so the seed and the tests can say which brand they mean.
+const vendorId = (n: number) => `5a2e0000-0000-4000-8000-${String(n).padStart(12, '0')}`
+export const VENDOR_IDS = {
+  kalki: vendorId(1), nila: vendorId(2), morpankh: vendorId(3), kesariya: vendorId(4), indigo: vendorId(5),
+  bandhej: vendorId(6), sutra: vendorId(7), kutch: vendorId(8), ambar: vendorId(9), rangrez: vendorId(10),
+  saanjh: vendorId(11), rann: vendorId(12), kaaya: vendorId(13), quick: vendorId(14), trendz: vendorId(15),
+} as const
+
 const VENDORS: VendorSeed[] = [
   {
-    id: '5a2e0000-0000-4000-8000-000000000001', name: 'Kalki Studio', owner: 'Kiran Shah', city: 'Ahmedabad, Gujarat', sells: 'women', status: 'approved', live: 18, ageDays: 26,
+    id: VENDOR_IDS.kalki, name: 'Kalki Studio', owner: 'Kiran Shah', city: 'Ahmedabad, Gujarat', sells: 'women', status: 'approved', live: 18, ageDays: 26,
     commission: ['agreed', 12, null, 25], signupProposal: null, link: 'instagram.com/kalkistudio',
     delivery: shazlo('14 Pol Road, near Manek Chowk', 'Khadia', 'Ahmedabad', '380001'), returns: [7, 'unworn_with_tags', 5], cod: [true, true],
     payout: bank('Kalki Studio LLP', '4821', 'HDFC0000146', 'HDFC Bank'), legal: 'Kalki Studio LLP', gst: '24AAQFK3912M1Z6',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000002', name: 'Nila Handloom', owner: 'Ananya Rao', city: 'Bengaluru, Karnataka', sells: 'women', status: 'approved', live: 24, ageDays: 60,
+    id: VENDOR_IDS.nila, name: 'Nila Handloom', owner: 'Ananya Rao', city: 'Bengaluru, Karnataka', sells: 'women', status: 'approved', live: 24, ageDays: 60,
     commission: ['agreed', 10, null, 59], signupProposal: 10, link: 'instagram.com/nilahandloom',
     delivery: own(['Bengaluru', 'Mysuru', 'Hubballi', '560001'], '2_3'), returns: [14, 'any_reason', 7], cod: [false, true],
     payout: upi('nila••••@okaxis'), legal: 'Nila Handloom Pvt Ltd', gst: '29AAFCN4821K1Z3',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000003', name: 'Mor Pankh Clothing', owner: 'Devansh Patel', city: 'Jaipur, Rajasthan', sells: 'both', status: 'approved', live: 0, ageDays: 3,
+    id: VENDOR_IDS.morpankh, name: 'Mor Pankh Clothing', owner: 'Devansh Patel', city: 'Jaipur, Rajasthan', sells: 'both', status: 'approved', live: 0, ageDays: 3,
     commission: ['agreed', 18, null, 2], signupProposal: 15, link: 'morpankh.in',
     delivery: shazlo('B-42, Sanganer Industrial Area', 'Sanganer', 'Jaipur', '302029'), returns: [7, 'damaged_or_wrong', 5], cod: [true, false],
     payout: bank('Devansh Patel', '0917', 'SBIN0031025', 'State Bank of India'), legal: null, gst: null,
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000004', name: 'Kesariya Prints', owner: 'Meera Joshi', city: 'Jaipur, Rajasthan', sells: 'women', status: 'approved', live: 31, ageDays: 90,
+    id: VENDOR_IDS.kesariya, name: 'Kesariya Prints', owner: 'Meera Joshi', city: 'Jaipur, Rajasthan', sells: 'women', status: 'approved', live: 31, ageDays: 90,
     commission: ['not_set', null, null, 0], signupProposal: null, link: 'instagram.com/kesariyaprints',
     delivery: shazlo('7 Johari Bazaar, first floor', 'Pink City', 'Jaipur', '302003'), returns: [7, 'unworn_with_tags', 5], cod: [true, true],
     payout: upi('meera••••@okicici'), legal: null, gst: null,
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000005', name: 'Indigo Loom', owner: 'Arjun Mehta', city: 'Bagru, Rajasthan', sells: 'both', status: 'approved', live: 12, ageDays: 45,
+    id: VENDOR_IDS.indigo, name: 'Indigo Loom', owner: 'Arjun Mehta', city: 'Bagru, Rajasthan', sells: 'both', status: 'approved', live: 12, ageDays: 45,
     commission: ['proposed', 12, 10, 1], signupProposal: null, link: 'instagram.com/indigoloom',
     delivery: own('all', '3_5'), returns: [14, 'unworn_with_tags', 5], cod: [true, true],
     payout: bank('Indigo Loom', '3306', 'PUNB0244200', 'Punjab National Bank'), legal: 'Indigo Loom Crafts', gst: '08AAGFI7713R1Z9',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000006', name: 'Bandhej House', owner: 'Farah Khan', city: 'Bhuj, Gujarat', sells: 'women', status: 'approved', live: 9, ageDays: 38,
+    id: VENDOR_IDS.bandhej, name: 'Bandhej House', owner: 'Farah Khan', city: 'Bhuj, Gujarat', sells: 'women', status: 'approved', live: 9, ageDays: 38,
     commission: ['agreed', 12, null, 37], signupProposal: 12, link: 'instagram.com/bandhejhouse',
     delivery: shazlo('Plot 11, Bhid Gate Road', 'Bhid Bazaar', 'Bhuj', '370001'), returns: [7, 'unworn_with_tags', 7], cod: [true, false],
     payout: bank('Farah Khan', '5560', 'BARB0BHUJXX', 'Bank of Baroda'), legal: null, gst: '24ABCPK5531D1Z2',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000007', name: 'Sutra Collective', owner: 'Ishita Bose', city: 'Kolkata, West Bengal', sells: 'women', status: 'approved', live: 15, ageDays: 70,
+    id: VENDOR_IDS.sutra, name: 'Sutra Collective', owner: 'Ishita Bose', city: 'Kolkata, West Bengal', sells: 'women', status: 'approved', live: 15, ageDays: 70,
     commission: ['sent_back', 15, 8, 3, 'We cannot go to 8% for handloom sarees yet. We can agree 12% if you switch to Shazlo delivery. Let us talk on Friday.'], signupProposal: null, link: 'instagram.com/sutracollective',
     delivery: own(['Kolkata', 'Howrah', 'Siliguri'], '3_5'), returns: [7, 'damaged_or_wrong', 5], cod: [true, true],
     payout: upi('sutra••••@ybl'), legal: 'Sutra Collective Foundation', gst: '19AAKTS2208J1ZQ',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000008', name: 'Kutch Kala', owner: 'Ravi Ahir', city: 'Bhuj, Gujarat', sells: 'both', status: 'approved', live: 7, ageDays: 33,
+    id: VENDOR_IDS.kutch, name: 'Kutch Kala', owner: 'Ravi Ahir', city: 'Bhuj, Gujarat', sells: 'both', status: 'approved', live: 7, ageDays: 33,
     commission: ['agreed', 18, null, 32], signupProposal: null, link: 'instagram.com/kutchkala',
     delivery: own('all', '5_7'), returns: [0, null, null], cod: [true, false],
     payout: bank('Ravi Ahir', '7742', 'ICIC0001867', 'ICICI Bank'), legal: null, gst: null,
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000009', name: 'Ambar Textiles', owner: 'Nikhil Shah', city: 'Surat, Gujarat', sells: 'women', status: 'approved', live: 11, ageDays: 52,
+    id: VENDOR_IDS.ambar, name: 'Ambar Textiles', owner: 'Nikhil Shah', city: 'Surat, Gujarat', sells: 'women', status: 'approved', live: 11, ageDays: 52,
     commission: ['agreed', 8, null, 51], signupProposal: 8, link: 'ambartextiles.com',
     delivery: shazlo('Unit 304, Millennium Textile Market', 'Ring Road', 'Surat', '395002'), returns: [7, 'unworn_with_tags', 2], cod: [true, true],
     payout: bank('Ambar Textiles Pvt Ltd', '1209', 'KKBK0002861', 'Kotak Mahindra Bank'), legal: 'Ambar Textiles Pvt Ltd', gst: '24AAHCA4410B1Z8',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000010', name: 'Rangrez Studio', owner: 'Zoya Ali', city: 'Lucknow, Uttar Pradesh', sells: 'both', status: 'approved', live: 20, ageDays: 80,
+    id: VENDOR_IDS.rangrez, name: 'Rangrez Studio', owner: 'Zoya Ali', city: 'Lucknow, Uttar Pradesh', sells: 'both', status: 'approved', live: 20, ageDays: 80,
     commission: ['proposed', 15, 12, 2], signupProposal: null, link: 'instagram.com/rangrezstudio',
     delivery: shazlo('22 Aminabad Road', 'Aminabad', 'Lucknow', '226018'), returns: [14, 'unworn_with_tags', 5], cod: [true, true],
     payout: upi('zoya••••@oksbi'), legal: null, gst: '09ABDPA6617Q1Z4',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000011', name: 'Saanjh Label', owner: 'Mehak Gill', city: 'Amritsar, Punjab', sells: 'women', status: 'applied', live: 0, ageDays: 1,
+    id: VENDOR_IDS.saanjh, name: 'Saanjh Label', owner: 'Mehak Gill', city: 'Amritsar, Punjab', sells: 'women', status: 'applied', live: 0, ageDays: 1,
     commission: ['proposed', null, 10, 1], signupProposal: 10, link: null,
     delivery: shazlo('House 118, Gali Kucha Bagh', 'Hall Bazaar', 'Amritsar', '143006'), returns: [7, 'unworn_with_tags', 5], cod: [true, true],
     payout: bank('Mehak Gill', '6083', 'PSIB0000123', 'Punjab & Sind Bank'), legal: null, gst: null,
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000012', name: 'Rann Weaves', owner: 'Aarti Chauhan', city: 'Bhuj, Gujarat', sells: 'both', status: 'applied', live: 0, ageDays: 2,
+    id: VENDOR_IDS.rann, name: 'Rann Weaves', owner: 'Aarti Chauhan', city: 'Bhuj, Gujarat', sells: 'both', status: 'applied', live: 0, ageDays: 2,
     commission: ['not_set', null, null, 2], signupProposal: null, link: 'instagram.com/rannweaves',
     delivery: own(['Bhuj', 'Ahmedabad', 'Mumbai', '370001'], '3_5'), returns: [14, 'unworn_with_tags', 7], cod: [false, true],
     payout: upi('aarti••••@okhdfcbank'), legal: 'Rann Weaves Producer Company', gst: '24AAJCR8812P1Z7',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000013', name: 'Kaaya Ethnic', owner: 'Sana Mirza', city: 'Hyderabad, Telangana', sells: 'women', status: 'under_review', live: 0, ageDays: 4,
+    id: VENDOR_IDS.kaaya, name: 'Kaaya Ethnic', owner: 'Sana Mirza', city: 'Hyderabad, Telangana', sells: 'women', status: 'under_review', live: 0, ageDays: 4,
     commission: ['not_set', null, null, 4], signupProposal: null, link: 'instagram.com/kaayaethnic',
     delivery: shazlo('5-9-22, Pathergatti', 'Charminar', 'Hyderabad', '500002'), returns: [7, 'unworn_with_tags', 5], cod: [true, true],
     payout: bank('Kaaya Ethnic', '2448', 'UTIB0000008', 'Axis Bank'), legal: null, gst: null,
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000014', name: 'QuickFashion Hub', owner: 'Rohit Verma', city: 'Delhi', sells: 'both', status: 'rejected', live: 0, ageDays: 20,
+    id: VENDOR_IDS.quick, name: 'QuickFashion Hub', owner: 'Rohit Verma', city: 'Delhi', sells: 'both', status: 'rejected', live: 0, ageDays: 20,
     commission: ['not_set', null, null, 18], signupProposal: 20, link: 'instagram.com/quickfashionhub',
     delivery: own('all', '1_2'), returns: [30, 'any_reason', 2], cod: [true, true],
     payout: upi('rohit••••@paytm'), legal: 'QuickFashion Hub', gst: '07AAACQ123',
   },
   {
-    id: '5a2e0000-0000-4000-8000-000000000015', name: 'Trendz Outlet', owner: 'Karan Malhotra', city: 'Mumbai, Maharashtra', sells: 'women', status: 'suspended', live: 0, ageDays: 120,
+    id: VENDOR_IDS.trendz, name: 'Trendz Outlet', owner: 'Karan Malhotra', city: 'Mumbai, Maharashtra', sells: 'women', status: 'suspended', live: 0, ageDays: 120,
     commission: ['agreed', 15, null, 119], signupProposal: null, link: 'instagram.com/trendzoutlet',
     delivery: shazlo('Shop 9, Natraj Market', 'Malad West', 'Mumbai', '400064'), returns: [7, 'unworn_with_tags', 5], cod: [true, true],
     payout: bank('Trendz Outlet', '8135', 'HDFC0000212', 'HDFC Bank'), legal: 'Trendz Retail LLP', gst: '27AAIFT9921H1Z5',
@@ -292,7 +301,7 @@ const VENDORS: VendorSeed[] = [
 // The automatic checks for an application: duplicates, their own work online, the blocked list and,
 // when they gave one, the GST number's format.
 export function checksFor(v: Pick<VendorRecord, 'id' | 'application'>): S['VendorDetail']['checks'] {
-  const resells = v.id === '5a2e0000-0000-4000-8000-000000000013' || v.id === '5a2e0000-0000-4000-8000-000000000014'
+  const resells = v.id === VENDOR_IDS.kaaya || v.id === VENDOR_IDS.quick
   const link = v.application.instagram_or_website
   const checks: S['VendorDetail']['checks'] = [
     { label: 'No other vendor uses this email or phone', ok: true, note: 'Checked against 36 vendors' },
@@ -358,15 +367,15 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   type ProductSeed = [id: string, sku: string, vendor: string, title: string, rupees: number, mrp: number | null, type: string, ageHours: number, kind: 'new' | 'edit' | 'resubmission', opts: VersionOptions]
   const ONE_SIZE = { stock: [8] }
   const SEEDS: ProductSeed[] = [
-    ['p_ajrakh', 'KS-AJR-014', '5a2e0000-0000-4000-8000-000000000001', 'Ajrakh Block-Print Kurta', 2499, 2999, 'Kurtas', 2, 'resubmission', { colour: C.indigo, others: [C.madder], slots: ['front', 'back', 'detail', 'worn', 'extra'], stock: [4, 8, 10, 6, 3], chart: KALKI_KURTAS }],
-    ['p_dabu_skirt', 'KS-DAB-040', '5a2e0000-0000-4000-8000-000000000001', 'Dabu Print Wrap Skirt', 1450, 1650, 'Skirts', 19, 'new', { colour: C.indigo, material: 'Cotton cambric' }],
-    ['p_handloom', 'KS-HCS-003', '5a2e0000-0000-4000-8000-000000000001', 'Handloom Cotton Shirt — Rust', 1199, 1499, 'Shirts', 20, 'edit', { gender: 'men', colour: C.rust, material: '100% handloom cotton', stock: [0, 4, 6, 5, 2], chart: KALKI_SHIRTS }],
-    ['p_pochampally', 'KS-PIK-027', '5a2e0000-0000-4000-8000-000000000001', 'Pochampally Ikat Kurta', 2299, null, 'Kurtas', 6, 'new', { colour: C.maroon, others: [C.ivory, C.mustard], material: 'Cotton ikat, handwoven', chart: KALKI_KURTAS }],
-    ['p_phulkari', 'NH-PHK-008', '5a2e0000-0000-4000-8000-000000000002', 'Phulkari Dupatta — Mustard', 2799, 3199, 'Dupattas', 27, 'new', { colour: C.mustard, others: [C.rani], material: 'Cotton with silk-thread phulkari', ...ONE_SIZE }],
-    ['p_bandhej_saree', 'BH-SAR-112', '5a2e0000-0000-4000-8000-000000000006', 'Bandhej Cotton Saree — Rani', 3499, 3999, 'Sarees', 30, 'new', { colour: C.rani, others: [C.mustard], material: 'Mul cotton', ...ONE_SIZE }],
-    ['p_potli', 'KK-POT-021', '5a2e0000-0000-4000-8000-000000000008', 'Mirror-Work Potli Bag', 899, 999, 'Bags', 9, 'new', { gender: 'unisex', colour: C.multi, material: 'Cotton with mirror work', ...ONE_SIZE }],
-    ['p_dabu_set', 'IL-DAB-045', '5a2e0000-0000-4000-8000-000000000005', 'Indigo Dabu Kurta Set', 2899, 3299, 'Co-ord sets', 3, 'new', { colour: C.indigo, others: [C.ivory], material: 'Cotton (mul), natural indigo', tryOn: 2 }],
-    ['p_patola', 'AT-PAT-007', '5a2e0000-0000-4000-8000-000000000009', 'Patola Silk Stole', 4999, 5499, 'Stoles', 34, 'resubmission', { gender: 'unisex', colour: C.madder, others: [C.black, C.ivory], material: 'Pure silk, double ikat', ...ONE_SIZE }],
+    ['p_ajrakh', 'KS-AJR-014', VENDOR_IDS.kalki, 'Ajrakh Block-Print Kurta', 2499, 2999, 'Kurtas', 2, 'resubmission', { colour: C.indigo, others: [C.madder], slots: ['front', 'back', 'detail', 'worn', 'extra'], stock: [4, 8, 10, 6, 3], chart: KALKI_KURTAS }],
+    ['p_dabu_skirt', 'KS-DAB-040', VENDOR_IDS.kalki, 'Dabu Print Wrap Skirt', 1450, 1650, 'Skirts', 19, 'new', { colour: C.indigo, material: 'Cotton cambric' }],
+    ['p_handloom', 'KS-HCS-003', VENDOR_IDS.kalki, 'Handloom Cotton Shirt — Rust', 1199, 1499, 'Shirts', 20, 'edit', { gender: 'men', colour: C.rust, material: '100% handloom cotton', stock: [0, 4, 6, 5, 2], chart: KALKI_SHIRTS }],
+    ['p_pochampally', 'KS-PIK-027', VENDOR_IDS.kalki, 'Pochampally Ikat Kurta', 2299, null, 'Kurtas', 6, 'new', { colour: C.maroon, others: [C.ivory, C.mustard], material: 'Cotton ikat, handwoven', chart: KALKI_KURTAS }],
+    ['p_phulkari', 'NH-PHK-008', VENDOR_IDS.nila, 'Phulkari Dupatta — Mustard', 2799, 3199, 'Dupattas', 27, 'new', { colour: C.mustard, others: [C.rani], material: 'Cotton with silk-thread phulkari', ...ONE_SIZE }],
+    ['p_bandhej_saree', 'BH-SAR-112', VENDOR_IDS.bandhej, 'Bandhej Cotton Saree — Rani', 3499, 3999, 'Sarees', 30, 'new', { colour: C.rani, others: [C.mustard], material: 'Mul cotton', ...ONE_SIZE }],
+    ['p_potli', 'KK-POT-021', VENDOR_IDS.kutch, 'Mirror-Work Potli Bag', 899, 999, 'Bags', 9, 'new', { gender: 'unisex', colour: C.multi, material: 'Cotton with mirror work', ...ONE_SIZE }],
+    ['p_dabu_set', 'IL-DAB-045', VENDOR_IDS.indigo, 'Indigo Dabu Kurta Set', 2899, 3299, 'Co-ord sets', 3, 'new', { colour: C.indigo, others: [C.ivory], material: 'Cotton (mul), natural indigo', tryOn: 2 }],
+    ['p_patola', 'AT-PAT-007', VENDOR_IDS.ambar, 'Patola Silk Stole', 4999, 5499, 'Stoles', 34, 'resubmission', { gender: 'unisex', colour: C.madder, others: [C.black, C.ivory], material: 'Pure silk, double ikat', ...ONE_SIZE }],
   ]
   const products: ProductRecord[] = SEEDS.map(([id, sku, vendorId, title, rupees, mrp, type, ageHours, kind, opts]) => {
     const submitted = version(sku, title, rupees, mrp, type, opts)
@@ -393,7 +402,7 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
 
   const brands: BrandRecord[] = [
     {
-      vendorId: '5a2e0000-0000-4000-8000-000000000002',
+      vendorId: VENDOR_IDS.nila,
       status: 'pending_review',
       submittedAt: at(5 * H),
       live: brand('Handloom from Karnataka.', 'We work with weavers in Ilkal and Molakalmuru.', 'Bengaluru, Karnataka', 'nilahandloom'),
@@ -401,7 +410,7 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
       history: [{ at: at(5 * H), event: 'submitted', by: 'Ananya Rao' }, { at: at(40 * D), event: 'approved', by: 'Priya Mehta' }],
     },
     {
-      vendorId: '5a2e0000-0000-4000-8000-000000000003',
+      vendorId: VENDOR_IDS.morpankh,
       status: 'pending_review',
       submittedAt: at(26 * H),
       live: null,
@@ -411,22 +420,22 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   ]
 
   const EVENTS: [S['OutboxEvent']['event'], string, string, S['OutboxStatus'], number, string | null][] = [
-    ['product.published', 'Phulkari Dupatta — Mustard', '5a2e0000-0000-4000-8000-000000000002', 'failed', 6, 'HTTP 500 from central app: embedding service timed out'],
-    ['product.published', 'Linen Co-ord Set — Indigo', '5a2e0000-0000-4000-8000-000000000001', 'retrying', 2, 'HTTP 503 from central app: try again shortly'],
-    ['product.updated', 'Handloom Cotton Shirt — Rust', '5a2e0000-0000-4000-8000-000000000001', 'waiting', 0, null],
-    ['brand_profile.published', 'Nila Handloom', '5a2e0000-0000-4000-8000-000000000002', 'waiting', 0, null],
-    ['product.published', 'Bandhani Silk Dupatta', '5a2e0000-0000-4000-8000-000000000001', 'delivered', 1, null],
-    ['brand_profile.published', 'Kalki Studio', '5a2e0000-0000-4000-8000-000000000001', 'delivered', 1, null],
-    ['product.published', 'Chikankari Kurti — Ivory', '5a2e0000-0000-4000-8000-000000000007', 'delivered', 1, null],
-    ['product.unpublished', 'Kala Cotton Jacket', '5a2e0000-0000-4000-8000-000000000004', 'delivered', 1, null],
-    ['vendor.status_changed', 'Trendz Outlet', '5a2e0000-0000-4000-8000-000000000015', 'delivered', 1, null],
-    ['product.published', 'Leheriya Cotton Dupatta', '5a2e0000-0000-4000-8000-000000000006', 'delivered', 1, null],
-    ['product.updated', 'Bagru Print Palazzo', '5a2e0000-0000-4000-8000-000000000004', 'delivered', 2, null],
-    ['product.published', 'Ikat Cotton Wrap Dress', '5a2e0000-0000-4000-8000-000000000010', 'delivered', 1, null],
-    ['product.published', 'Kantha Stitch Jacket', '5a2e0000-0000-4000-8000-000000000008', 'delivered', 1, null],
-    ['brand_profile.published', 'Sutra Collective', '5a2e0000-0000-4000-8000-000000000007', 'delivered', 1, null],
-    ['product.published', 'Shibori Indigo Scarf', '5a2e0000-0000-4000-8000-000000000005', 'delivered', 1, null],
-    ['product.published', 'Jamdani Cotton Saree', '5a2e0000-0000-4000-8000-000000000007', 'delivered', 1, null],
+    ['product.published', 'Phulkari Dupatta — Mustard', VENDOR_IDS.nila, 'failed', 6, 'HTTP 500 from central app: embedding service timed out'],
+    ['product.published', 'Linen Co-ord Set — Indigo', VENDOR_IDS.kalki, 'retrying', 2, 'HTTP 503 from central app: try again shortly'],
+    ['product.updated', 'Handloom Cotton Shirt — Rust', VENDOR_IDS.kalki, 'waiting', 0, null],
+    ['brand_profile.published', 'Nila Handloom', VENDOR_IDS.nila, 'waiting', 0, null],
+    ['product.published', 'Bandhani Silk Dupatta', VENDOR_IDS.kalki, 'delivered', 1, null],
+    ['brand_profile.published', 'Kalki Studio', VENDOR_IDS.kalki, 'delivered', 1, null],
+    ['product.published', 'Chikankari Kurti — Ivory', VENDOR_IDS.sutra, 'delivered', 1, null],
+    ['product.unpublished', 'Kala Cotton Jacket', VENDOR_IDS.kesariya, 'delivered', 1, null],
+    ['vendor.status_changed', 'Trendz Outlet', VENDOR_IDS.trendz, 'delivered', 1, null],
+    ['product.published', 'Leheriya Cotton Dupatta', VENDOR_IDS.bandhej, 'delivered', 1, null],
+    ['product.updated', 'Bagru Print Palazzo', VENDOR_IDS.kesariya, 'delivered', 2, null],
+    ['product.published', 'Ikat Cotton Wrap Dress', VENDOR_IDS.rangrez, 'delivered', 1, null],
+    ['product.published', 'Kantha Stitch Jacket', VENDOR_IDS.kutch, 'delivered', 1, null],
+    ['brand_profile.published', 'Sutra Collective', VENDOR_IDS.sutra, 'delivered', 1, null],
+    ['product.published', 'Shibori Indigo Scarf', VENDOR_IDS.indigo, 'delivered', 1, null],
+    ['product.published', 'Jamdani Cotton Saree', VENDOR_IDS.sutra, 'delivered', 1, null],
   ]
   const outbox: S['OutboxEvent'][] = EVENTS.map(([event, subject, vendorId, status, tries, error], i) => {
     const created = at((i * 3 + 1) * H)
@@ -447,10 +456,10 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   })
 
   const decisions: Decision[] = [
-    { id: 'd1', subjectId: 'p_bandhani', kind: 'product', title: 'Bandhani Silk Dupatta', vendorId: '5a2e0000-0000-4000-8000-000000000001', decision: 'approved', at: at(3 * H), reviewer: 'Priya Mehta' },
-    { id: 'd2', subjectId: 'p_ajrakh', kind: 'product', title: 'Ajrakh Block-Print Kurta', vendorId: '5a2e0000-0000-4000-8000-000000000001', decision: 'rejected', at: at(10 * H), reviewer: 'Priya Mehta' },
-    { id: 'd3', subjectId: '5a2e0000-0000-4000-8000-000000000001', kind: 'brand_page', title: 'Kalki Studio brand page', vendorId: '5a2e0000-0000-4000-8000-000000000001', decision: 'approved', at: at(26 * H), reviewer: 'Naman Sinha' },
-    { id: 'd4', subjectId: '5a2e0000-0000-4000-8000-000000000003', kind: 'application', title: 'Mor Pankh Clothing', vendorId: '5a2e0000-0000-4000-8000-000000000003', decision: 'approved', at: at(3 * D), reviewer: 'Rahul Desai' },
+    { id: 'd1', subjectId: 'p_bandhani', kind: 'product', title: 'Bandhani Silk Dupatta', vendorId: VENDOR_IDS.kalki, decision: 'approved', at: at(3 * H), reviewer: 'Priya Mehta' },
+    { id: 'd2', subjectId: 'p_ajrakh', kind: 'product', title: 'Ajrakh Block-Print Kurta', vendorId: VENDOR_IDS.kalki, decision: 'rejected', at: at(10 * H), reviewer: 'Priya Mehta' },
+    { id: 'd3', subjectId: VENDOR_IDS.kalki, kind: 'brand_page', title: 'Kalki Studio brand page', vendorId: VENDOR_IDS.kalki, decision: 'approved', at: at(26 * H), reviewer: 'Naman Sinha' },
+    { id: 'd4', subjectId: VENDOR_IDS.morpankh, kind: 'application', title: 'Mor Pankh Clothing', vendorId: VENDOR_IDS.morpankh, decision: 'approved', at: at(3 * D), reviewer: 'Rahul Desai' },
   ]
 
   return { now, vendors, products, brands, outbox, decisions, seq: 100 }

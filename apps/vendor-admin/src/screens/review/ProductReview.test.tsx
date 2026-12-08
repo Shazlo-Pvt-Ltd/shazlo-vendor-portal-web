@@ -1,3 +1,4 @@
+import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -393,7 +394,7 @@ describe('A-05 Product review: other kinds of submission', () => {
     server.use(
       http.get(`${VENDOR_API_URL}/v1/admin/reviews/:id`, () =>
         HttpResponse.json({
-          id: 'rev_w', subject: 'product', status: 'withdrawn', vendor: { id: '5a2e0000-0000-4000-8000-000000000001', name: 'Kalki Studio', slug: 'kalki-studio', status: 'approved' }, submitted_by: 'u1', submitted_by_email: 'kiran@kalkistudio.in', submitted_at: '2026-11-09T05:00:00Z', version: 1, title: 'Withdrawn Kurta', product_id: 'p_w', sku: 'KS-W-1', reviewer_id: null, decided_at: '2026-11-09T07:00:00Z', reason: null, reason_code: null,
+          id: 'rev_w', subject: 'product', status: 'withdrawn', vendor: { id: VENDOR_IDS.kalki, name: 'Kalki Studio', slug: 'kalki-studio', status: 'approved' }, submitted_by: 'u1', submitted_by_email: 'kiran@kalkistudio.in', submitted_at: '2026-11-09T05:00:00Z', version: 1, title: 'Withdrawn Kurta', product_id: 'p_w', sku: 'KS-W-1', reviewer_id: null, decided_at: '2026-11-09T07:00:00Z', reason: null, reason_code: null,
           events: [wire('submitted', '2026-11-09T05:00:00Z'), wire('withdrawn', '2026-11-09T07:00:00Z')], content: { version: 1, published_at: null, content: { title: 'Withdrawn Kurta', description: 'x', category: 'Clothing', gender: 'women', variants: [], images: [] } }, base: null, changes: [], resubmission: 0,
         }),
       ),
@@ -431,7 +432,7 @@ describe('A-05 Product review: other kinds of submission', () => {
 
   it('opens for a vendor that was suspended after it submitted', async () => {
     const view = renderModule({ route: `/review/product/${rev('p_ajrakh')}` })
-    view.db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!.status = 'suspended'
+    view.db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = 'suspended'
     await screen.findByRole('heading', { level: 1, name: AJRAKH }, { timeout: 10_000 })
     expect(screen.getByText('Kalki Studio · KS-AJR-014 · submitted today, 11:40 · waiting 2 h')).toBeInTheDocument()
   })
@@ -440,7 +441,7 @@ describe('A-05 Product review: other kinds of submission', () => {
 describe('A-05 Product review: moving through the queue', () => {
   it('links to the previous and next items, which can be brand pages', async () => {
     const { user, router } = await open('p_handloom', 'Handloom Cotton Shirt — Rust')
-    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', '/review/brand/rev_brand_5a2e0000-0000-4000-8000-000000000003')
+    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', `/review/brand/rev_brand_${VENDOR_IDS.morpankh}`)
     await user.click(screen.getByRole('link', { name: 'Next item in the queue' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Dabu Print Wrap Skirt' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe(`/review/product/${rev('p_dabu_skirt')}`)
@@ -470,7 +471,7 @@ describe('A-05 Product review: moving through the queue', () => {
   })
 
   it('says the same for a brand page review opened as a product', async () => {
-    renderModule({ route: '/review/product/rev_brand_5a2e0000-0000-4000-8000-000000000003' })
+    renderModule({ route: `/review/product/rev_brand_${VENDOR_IDS.morpankh}` })
     expect(await screen.findByRole('heading', { name: 'We could not find this product' })).toBeInTheDocument()
   })
 

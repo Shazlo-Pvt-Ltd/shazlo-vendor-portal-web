@@ -62,6 +62,33 @@ describe('mock vendor-api: GET /v1/admin/queue', () => {
     }
   })
 
+  it('rejects a vendor filter that is not a UUID, as vendor-api does, naming the query parameter (#336)', async () => {
+    for (const bad of ['v_kalki', 'kalki', '5a2e0000-0000-4000-8000-00000000000', '5a2e0000-0000-4000-8000-0000000000001', "' OR 1=1 --"]) {
+      const res = await get(`?vendor=${encodeURIComponent(bad)}`)
+      expect(res.status, bad).toBe(422)
+      const { error } = res.body as unknown as { error: { code: string; details: { loc: string[] }[] } }
+      expect(error.code).toBe('validation_error')
+      expect(error.details.map((d) => d.loc)).toEqual([['query', 'vendor']])
+    }
+    // A well-formed id of no vendor is not an error: just nothing of theirs waits.
+    const none = await get('?vendor=5a2e0000-0000-4000-8000-00000000ffff')
+    expect(none.status).toBe(200)
+    expect(none.body.items).toEqual([])
+    // Upper case is a UUID too (vendor-api reads it with uuid.UUID).
+    const kalki = (await get()).body.vendors.find((v) => v.name === 'Kalki Studio')!
+    const upper = await get(`?vendor=${kalki.id.toUpperCase()}`)
+    expect(upper.status).toBe(200)
+    expect(upper.body.items.length).toBeGreaterThan(0)
+    expect(upper.body.items.every((i) => i.vendor.id === kalki.id)).toBe(true)
+  })
+
+  it('names the query parameter in loc for every filter it refuses, as vendor-api does', async () => {
+    for (const [bad, field] of [['?limit=0', 'limit'], ['?offset=-1', 'offset'], [`?q=${'x'.repeat(201)}`, 'q']] as const) {
+      const { error } = (await get(bad)).body as unknown as { error: { details: { loc: string[] }[] } }
+      expect(error.details.map((d) => d.loc), bad).toEqual([['query', field]])
+    }
+  })
+
   it('needs a token', async () => {
     const res = await fetch('http://mock.test/v1/admin/queue')
     expect(res.status).toBe(401)

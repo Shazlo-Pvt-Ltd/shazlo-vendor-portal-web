@@ -1,3 +1,4 @@
+import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -229,18 +230,18 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     const t = await waitForBrands(ALL)
     await user.click(within(row(t, 'Kalki Studio')).getByText('Kiran Shah'))
     await onPage('Kalki Studio')
-    expect(router.state.location.pathname).toBe('/vendors/5a2e0000-0000-4000-8000-000000000001')
+    expect(router.state.location.pathname).toBe(`/vendors/${VENDOR_IDS.kalki}`)
 
     const again = await backToList(router)
     await user.click(within(row(again, 'Rann Weaves')).getByRole('link', { name: 'Rann Weaves' }))
     await onPage('Rann Weaves')
-    expect(router.state.location.pathname).toBe('/vendors/5a2e0000-0000-4000-8000-000000000012')
+    expect(router.state.location.pathname).toBe(`/vendors/${VENDOR_IDS.rann}`)
 
     const third = await backToList(router)
     within(third).getByRole('link', { name: 'Saanjh Label' }).focus()
     await user.keyboard('{Enter}')
     await onPage('Saanjh Label')
-    expect(router.state.location.pathname).toBe('/vendors/5a2e0000-0000-4000-8000-000000000011')
+    expect(router.state.location.pathname).toBe(`/vendors/${VENDOR_IDS.saanjh}`)
   })
 
   it('opens the row menu without opening the vendor', async () => {
@@ -250,7 +251,7 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     expect(await screen.findByRole('menuitem', { name: 'Suspend' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/vendors')
     await user.click(screen.getByRole('menuitem', { name: 'Open' }))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/vendors/5a2e0000-0000-4000-8000-000000000001'))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/vendors/${VENDOR_IDS.kalki}`))
   })
 
   it('suspends an approved vendor with a reason', async () => {
@@ -268,12 +269,12 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
     expect(await within(dialog).findByText('Write at least 10 characters.')).toBeInTheDocument()
     expect(reason).toHaveFocus()
-    expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!.status).toBe('approved')
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status).toBe('approved')
 
     await user.type(reason, ' — orders shipped late three times')
     await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    const kalki = db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000001')!
+    const kalki = db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!
     expect(kalki.status).toBe('suspended')
     expect(kalki.history[0]).toMatchObject({ event: 'suspended', note: 'Too short — orders shipped late three times' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Suspended Kalki Studio' })
@@ -288,7 +289,7 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     await user.click(screen.getByRole('menuitem', { name: 'Reactivate' }))
     const dialog = await screen.findByRole('dialog', { name: 'Reactivate Trendz Outlet?' })
     await user.click(within(dialog).getByRole('button', { name: 'Reactivate vendor' }))
-    await waitFor(() => expect(db.vendors.find((v) => v.id === '5a2e0000-0000-4000-8000-000000000015')!.status).toBe('approved'))
+    await waitFor(() => expect(db.vendors.find((v) => v.id === VENDOR_IDS.trendz)!.status).toBe('approved'))
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Reactivated Trendz Outlet' })
     expect(await screen.findByText('No suspended vendors')).toBeInTheDocument()
   })
