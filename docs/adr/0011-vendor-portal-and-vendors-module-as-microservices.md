@@ -72,7 +72,7 @@ The shell no longer has a vendor client, vendor types, vendor Home cards or the 
 - A deployment runs one more process (`vendor-admin-api`) from the same image, and must route `/v1/admin` only to it, never through the seller app's hostname.
 - Tests build both apps over one session and one Redis (`tests/support.py`), so a whole flow (a vendor submits, an admin approves) still runs in one test.
 - Two committed OpenAPI documents instead of one; `python -m vendor_api.cli export-openapi` writes both and `--check` checks both.
-- Two settings must match across the apps (`REDIS_URL`, `OUTBOX_EVENTS_ENABLED`). Each app writes a fingerprint of both (never the URL) into `app_deployment_markers` at startup (migration 0014); in production `/ready` fails in either app if the other's differs, and logs it at startup. The startup never refuses to run, because a rolling change of Redis restarts the apps one at a time.
+- Two settings must match across the apps (`REDIS_URL`, `OUTBOX_EVENTS_ENABLED`). Each app writes a fingerprint of both (never the URL) into `app_deployment_markers` at startup (migration 0014); in production `/ready` fails in either app if the other's differs, and logs it at startup. The startup never refuses to run, because a rolling change of Redis restarts the apps one at a time. For the same reason a deploy is gated on `/health`, never on `/ready`: during such a change both apps report not ready until both have restarted.
 - In production `/ready` also checks that each app logs in as its own group (`app_group`), and the migration and `db-logins` need an owner with `CREATEROLE` (migration 0012 creates the group roles). `db-logins` refuses to run before the migrations and refuses a password that is not URL-safe.
 
 **Follow-ups:**
