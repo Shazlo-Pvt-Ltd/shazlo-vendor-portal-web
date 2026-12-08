@@ -27,12 +27,61 @@ export function legacyAdminEnabled(env = process.env) {
 
 // CORS_ORIGIN is a comma-separated list of allowed origins. Unset (undefined) keeps every origin
 // allowed. Not null: CodeQL treats a null origin as permissive, even behind the check below.
-export function corsOrigins(env = process.env) {
-  const origins = String(env.CORS_ORIGIN ?? "")
+// Entries are lower-cased (browsers send the origin in lower case; an origin has no path) and lose
+// trailing slashes.
+function parseCorsOrigins(env) {
+  return String(env.CORS_ORIGIN ?? "")
     .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .map((origin) => origin.trim().replace(/\/+$/, "").toLowerCase())
     .filter(Boolean);
+}
+
+const EXAMPLE = "for example https://shazlo.store,https://www.shazlo.store";
+
+// The cors package compares each entry with the request's Origin header as an exact string, so an
+// entry that is not written the way a browser sends an origin never matches anything. Each entry is
+// written as the browser would send it (default port dropped, a non-ASCII host in punycode), and an
+// entry no browser origin can match stops the server with a message instead of blocking silently:
+// "*" (no wildcards), "null" (would let sandboxed frames and file:// pages read every answer), and
+// anything other than http(s)://host[:port] with no path, query, fragment or credentials.
+function browserOrigin(entry) {
+  if (entry === "*" || entry.includes("*")) {
+    throw new Error(
+      `CORS_ORIGIN contains "${entry}", but wildcards are not supported and would block every origin. List each allowed origin (${EXAMPLE}), or leave CORS_ORIGIN unset to allow every origin.`
+    );
+  }
+  if (entry === "null") {
+    throw new Error(
+      'CORS_ORIGIN contains "null", which would let sandboxed frames and file:// pages read every answer. List the allowed origins instead.'
+    );
+  }
+  let url;
+  try {
+    url = new URL(entry);
+  } catch {
+    url = null;
+  }
+  if (url && (url.username || url.password)) {
+    // Never repeat the entry: it holds a password.
+    throw new Error("CORS_ORIGIN has an entry with a user name or password: an origin is only scheme://host[:port].");
+  }
+  const isOrigin = url && (url.protocol === "https:" || url.protocol === "http:") && url.pathname === "/" && !url.search && !url.hash && !entry.endsWith("?") && !entry.endsWith("#");
+  if (!isOrigin) {
+    throw new Error(
+      `CORS_ORIGIN contains "${entry}", which is not an origin (http(s)://host[:port], with no path, query or fragment), so no browser would ever match it (${EXAMPLE}).`
+    );
+  }
+  return url.origin;
+}
+
+export function corsOrigins(env = process.env) {
+  const origins = [...new Set(parseCorsOrigins(env).map(browserOrigin))];
   return origins.length ? origins : undefined;
+}
+
+// True when CORS_ORIGIN has text but no origin in it (for example "," or " , "), as opposed to unset.
+export function corsOriginsEmpty(env = process.env) {
+  return String(env.CORS_ORIGIN ?? "").trim() !== "" && parseCorsOrigins(env).length === 0;
 }
 
 /**
