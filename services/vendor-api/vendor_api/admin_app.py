@@ -60,7 +60,7 @@ def create_admin_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     jwks_url, issuer = check_admin_settings(settings)
-    app = new_app(settings, "vendor-api (admin)")
+    app = new_app(settings, "vendor-api (admin)", "admin")
     add_common_state(app, settings, redis=redis, readiness_checks=readiness_checks)
     # One client per process, created here and never per request. It fetches nothing now: the
     # first admin token triggers the first fetch, so a down identity-api cannot stop this app

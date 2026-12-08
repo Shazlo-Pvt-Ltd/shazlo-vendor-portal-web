@@ -14,7 +14,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server-core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { v2 as cloudinary } from 'cloudinary'
 import express from 'express'
-import { corsOrigins, createApp, legacyAdminEnabled } from '../app.js'
+import { corsOrigins, corsOriginsEmpty, createApp, legacyAdminEnabled } from '../app.js'
 import { createPreRegisterRouter } from '../routes/preRegister.js'
 import Brand from '../models/Brand.js'
 import Product from '../models/Product.js'
@@ -197,12 +197,15 @@ describe('production HTTP application', () => {
     const { code, stderr } = await startServer({ dotenv: `TRUST_PROXY=true\nMONGODB_URI=${mongo.getUri('dotenv_tests')}\n` })
     expect(code).not.toBe(0)
     expect(stderr).toMatch(/TRUST_PROXY=true would trust a client-supplied X-Forwarded-For/)
+    // dotenv 17+ logs each file it loads unless told to be quiet; keep the service's stderr to errors.
+    expect(stderr).not.toMatch(/injected env|\.env/)
   })
 
   it('refuses to start on Render without TRUST_PROXY, rather than give every visitor one budget', async () => {
     const { code, stderr } = await startServer({ dotenv: `MONGODB_URI=${mongo.getUri('dotenv_tests')}\n`, env: { RENDER: 'true' } })
     expect(code).not.toBe(0)
     expect(stderr).toMatch(/TRUST_PROXY is not set/)
+    expect(stderr).not.toMatch(/injected env|\.env/)
   })
 
   it('serves health through the actual middleware stack', async () => {
@@ -509,12 +512,16 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
   })
 
   it('persists approval status, reviewer and decision time, then rejection', async () => {
+    // Mongoose 9 deprecates the `new` option of findOneAndUpdate; the routes ask for the updated
+    // document with returnDocument instead, so moderation does not log a warning per request.
+    const warn = vi.spyOn(process, 'emitWarning')
     const seller = await Brand.create(brandInput())
     const reviewer = new mongoose.Types.ObjectId()
     const product = await Product.create(productInput({ sellerId: seller.id }))
     const earliest = Date.now()
     const response = await legacyRequest(`/api/admin/products/${product.id}/approve`, { method: 'PUT', body: { adminId: reviewer.toString() } })
     expect(response.status).toBe(200)
+    expect(json(response).product.status).toBe('approved')
     const approved = await Product.findById(product.id).lean()
     expect(approved.status).toBe('approved')
     expect(String(approved.approvedBy)).toBe(reviewer.toString())
@@ -522,7 +529,9 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
     expect(approved.approvedAt.getTime()).toBeLessThanOrEqual(Date.now())
     const rejection = await legacyRequest(`/api/admin/products/${product.id}/reject`, { method: 'PUT' })
     expect(rejection.status).toBe(200)
+    expect(json(rejection).product.status).toBe('rejected')
     expect((await Product.findById(product.id).lean()).status).toBe('rejected')
+    expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('deprecated'))).toEqual([])
   })
 
   it.each(['approve', 'reject'])('returns 404 for %s of a missing product without creating one', async (action) => {
@@ -979,6 +988,67 @@ describe('CORS allow-list (#264)', () => {
     expect(corsOrigins({ CORS_ORIGIN: ' ' })).toBeUndefined()
     expect(corsOrigins({ CORS_ORIGIN: ',' })).toBeUndefined()
     expect(corsOrigins({})).toBeUndefined()
+  })
+
+  it('matches an entry typed with capital letters against the browser\'s lower-case origin (#289)', async () => {
+    const env = { CORS_ORIGIN: 'https://Shazlo.store' }
+    expect(corsOrigins(env)).toEqual(['https://shazlo.store'])
+    expect(await origin(env, 'https://shazlo.store')).toBe('https://shazlo.store')
+  })
+
+  it('refuses CORS_ORIGIN=* with a clear message instead of blocking every origin (#289)', () => {
+    expect(() => corsOrigins({ CORS_ORIGIN: '*' })).toThrow(/CORS_ORIGIN.*\*/)
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://a.test, *' })).toThrow(/CORS_ORIGIN/)
+    expect(() => createApp({ env: { CORS_ORIGIN: ' * ' } })).toThrow(/CORS_ORIGIN/)
+  })
+
+  it('refuses CORS_ORIGIN=null: it would let sandboxed frames and file:// pages read every answer', async () => {
+    expect(() => corsOrigins({ CORS_ORIGIN: 'null' })).toThrow(/CORS_ORIGIN.*"null"/)
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://a.test, NULL' })).toThrow(/CORS_ORIGIN/)
+    expect(() => createApp({ env: { CORS_ORIGIN: 'null' } })).toThrow(/CORS_ORIGIN/)
+  })
+
+  it.each([
+    ['shazlo.store', 'no scheme'],
+    ['https://shazlo.store/waitlist', 'a path'],
+    ['https://shazlo.store?x=1', 'a query'],
+    ['https://shazlo.store#top', 'a fragment'],
+    ['https://*.shazlo.store', 'a wildcard'],
+    ['ftp://shazlo.store', 'not http or https'],
+  ])('refuses an entry that no browser origin can ever match, and names it: %s (%s)', (entry) => {
+    const error = (() => {
+      try {
+        corsOrigins({ CORS_ORIGIN: `https://ok.test, ${entry}` })
+      } catch (e) {
+        return e
+      }
+    })()
+    expect(error).toBeInstanceOf(Error)
+    expect(error.message).toContain('CORS_ORIGIN')
+    expect(error.message).toContain(`"${entry.toLowerCase()}"`)
+  })
+
+  it('refuses an entry with a user name or password without repeating it', () => {
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://admin:hunter2@shazlo.store' })).toThrow(/CORS_ORIGIN/)
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://admin:hunter2@shazlo.store' })).not.toThrow(/hunter2/)
+  })
+
+  it('writes each entry the way a browser sends the origin: default port dropped, punycode host', async () => {
+    expect(corsOrigins({ CORS_ORIGIN: 'https://shazlo.store:443, http://localhost:80, http://localhost:5173, https://Bücher.example' })).toEqual([
+      'https://shazlo.store',
+      'http://localhost',
+      'http://localhost:5173',
+      'https://xn--bcher-kva.example',
+    ])
+    expect(await origin({ CORS_ORIGIN: 'https://shazlo.store:443' }, 'https://shazlo.store')).toBe('https://shazlo.store')
+  })
+
+  it('tells a set-but-empty value from an unset one (#289)', () => {
+    expect(corsOriginsEmpty({ CORS_ORIGIN: ',' })).toBe(true)
+    expect(corsOriginsEmpty({ CORS_ORIGIN: ' , ' })).toBe(true)
+    expect(corsOriginsEmpty({ CORS_ORIGIN: '' })).toBe(false)
+    expect(corsOriginsEmpty({})).toBe(false)
+    expect(corsOriginsEmpty({ CORS_ORIGIN: 'https://a.test' })).toBe(false)
   })
 
   it.each([{}, { CORS_ORIGIN: '' }, { CORS_ORIGIN: ' , ' }])('allows every origin while CORS_ORIGIN is unset (%j)', async (env) => {

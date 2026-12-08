@@ -1008,6 +1008,22 @@ class OutboxEventLog(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class AppDeploymentMarker(Base):
+    """What each app was started with that the other must share (ADR 0011, #338): a fingerprint of
+    `REDIS_URL` (never the URL, which holds a password) and `OUTBOX_EVENTS_ENABLED`. One row per
+    app, written at its startup; `/ready` compares it with the other app's row."""
+
+    __tablename__ = "app_deployment_markers"
+    __table_args__ = (CheckConstraint("app IN ('seller', 'admin')", name="app_values"),)
+
+    app: Mapped[str] = mapped_column(String(16), primary_key=True)
+    redis_fingerprint: Mapped[str] = mapped_column(String(64))
+    outbox_events_enabled: Mapped[bool] = mapped_column(Boolean)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 # --- Store details, commission and size charts (#265) -------------------------------------------
 
 
