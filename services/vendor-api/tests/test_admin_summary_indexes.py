@@ -66,10 +66,16 @@ async def _summary_scans(
     return found
 
 
-# On empty tables Postgres has no statistics and may pick an older index that also fits a filter
-# (on `status`), which on real history reads every decided review. Hiding it shows the new index is
-# one the query can use; with rows, its selectivity (today's decisions, the latest five) wins.
-HIDE = {"reviews": ("ix_reviews_status_submitted_at", "ix_reviews_vendor_id_status")}
+# On empty tables Postgres has no statistics and may pick an older index that also fits: one on
+# `status`, or `(vendor_id, id)` reached through a join from `vendors` (seen on CI for
+# vendor_status_events). On real history either reads every decided review or every event. Hiding
+# them shows the new index is one the query can use; with rows, its selectivity (today's decisions,
+# the latest five) wins. The other summary queries keep the indexes they need.
+HIDE = {
+    "reviews": ("ix_reviews_status_submitted_at", "ix_reviews_vendor_id_status"),
+    "vendor_status_events": ("ix_vendor_status_events_vendor_id_id",),
+    "vendor_change_events": ("ix_vendor_change_events_vendor_id_id",),
+}
 
 
 @pytest.mark.parametrize(("table", "index"), sorted(INDEXED.items()))
