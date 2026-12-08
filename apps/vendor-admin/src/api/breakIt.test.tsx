@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fakeShell, renderModule, VENDOR_API_URL } from '../test/render'
 import { server } from '../test/server'
 import { ApiError, createApi } from './http'
@@ -111,11 +111,16 @@ describe('break-it: vendor-api is down or slow', () => {
         return HttpResponse.json(envelope('internal_error', 'late'), { status: 500 })
       }),
     )
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { unmount } = renderModule({ route: '/queue' })
     await screen.findByRole('heading', { level: 1, name: 'Review queue' }, { timeout: 10_000 })
     unmount()
     release()
     await new Promise((r) => setTimeout(r, 50))
+    // Nothing is rendered or logged once the page is gone.
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(errors).not.toHaveBeenCalled()
   })
 })
 
@@ -150,8 +155,9 @@ describe('break-it: createApi on the wire', () => {
       (data) => ({ data }),
       (error: unknown) => ({ error }),
     )
-    // Either an ApiError, or no data for the adapter to read: never a thrown SyntaxError.
-    if ('error' in result) expect(result.error).toBeInstanceOf(ApiError)
+    // Never data for an adapter to read, and never a raw SyntaxError: an ApiError.
+    expect(result).not.toHaveProperty('data')
+    expect((result as { error: unknown }).error).toBeInstanceOf(ApiError)
   })
 
   it('a 401 with no way to renew, or with no token held, is an ApiError at once', async () => {
