@@ -309,7 +309,7 @@ def test_the_summary_indexes_migration_alone_can_be_undone_and_redone(
     try:
         assert _existing_indexes(engine, SUMMARY_INDEXES) == SUMMARY_INDEXES
         try:
-            command.downgrade(alembic_config, "0013")
+            command.downgrade(alembic_config, "0014")
             assert _existing_indexes(engine, SUMMARY_INDEXES) == set()
         finally:
             command.upgrade(alembic_config, "head")
