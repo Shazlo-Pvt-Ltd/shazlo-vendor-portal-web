@@ -290,8 +290,9 @@ export interface paths {
         /**
          * Get Summary
          * @description What waits for a reviewer, what was decided today (midnight IST), the outbox in four
-         *     numbers, and the latest decisions. Every figure is a count, so the cost does not grow with
-         *     the queue.
+         *     numbers, and the latest decisions. Each query reads through an index, so the cost follows the
+         *     rows it counts (the open reviews and outbox events, the day's decisions, the latest five),
+         *     not the history of the tables.
          */
         get: operations["get_summary_v1_admin_summary_get"];
         put?: never;

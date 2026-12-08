@@ -25,6 +25,7 @@ GROUP_ROLES: dict[App, str] = {
 
 MIN_PASSWORD_LENGTH = 16
 LOGIN_NAME = re.compile(r"^[a-z][a-z0-9_]{2,62}$")
+URL_SAFE_PASSWORD = re.compile(r"^[A-Za-z0-9._~-]+$")
 
 
 @dataclass(frozen=True)
@@ -87,3 +88,39 @@ class Row(Protocol):
 def power_problems(row: Row) -> list[str]:
     """What a POWER_SQL row says the login may do and an app's login must not. Empty is right."""
     return [problem for column, problem in _PROBLEMS.items() if row[column]]
+
+
+# The app group roles the current login is a member of (`pg_auth_members`, direct membership as
+# `db-logins` makes it). A deployment must give each app its own group and no other.
+GROUPS_SQL = """
+SELECT g.rolname AS name
+FROM pg_auth_members m
+JOIN pg_roles g ON g.oid = m.roleid
+JOIN pg_roles u ON u.oid = m.member
+WHERE u.rolname = current_user AND g.rolname = ANY($1::text[])
+"""
+
+
+def group_problems(app: App, groups: set[str]) -> list[str]:
+    """What is wrong with the app group roles a login belongs to. `app` is the app that logged
+    in with it (the admin app on the seller login is the mistake this catches)."""
+    own = GROUP_ROLES[app]
+    problems = [] if own in groups else [f"is not a member of {own}"]
+    problems += [
+        f"is a member of {other}, the group of another app" for other in sorted(groups - {own})
+    ]
+    return problems
+
+
+def password_problems(env_name: str, password: str) -> list[str]:
+    """A login password goes into a `DATABASE_URL`, so it must survive being part of a URL:
+    letters, digits and `-._~` only (`openssl rand -hex 24` or `secrets.token_urlsafe(24)`)."""
+    problems = []
+    if len(password) < MIN_PASSWORD_LENGTH:
+        problems.append(f"set {env_name} to at least {MIN_PASSWORD_LENGTH} characters")
+    elif not URL_SAFE_PASSWORD.match(password):
+        problems.append(
+            f"{env_name} may only hold letters, digits and - . _ ~ (it goes into a DATABASE_URL, "
+            "where characters like @ / : ? # % break the URL)"
+        )
+    return problems

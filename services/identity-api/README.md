@@ -170,7 +170,7 @@ The live reference is the OpenAPI document at `/docs` (dev). Every error is `{"e
 
 ### The committed OpenAPI document
 
-`openapi.json` (next to this README) is generated from the app and committed. The Shazlo-One shell (#249, not built yet) is to build its typed client from it with `openapi-typescript`, with a CI check that fails when that client is stale. Committing the file means a change that breaks the shell shows up in the pull request that makes it, and the file is the reference in production too, where `/openapi.json` is not served.
+`openapi.json` (next to this README) is generated from the app and committed. The Shazlo-One shell (`apps/shazlo-one`) builds its typed client from it with `openapi-typescript` (`npm run api:types -w @shazlo/shazlo-one` → `src/api/identity.d.ts`), and CI's `api:check` fails when that client is stale; the shell's browser mock is checked against it too (`src/mocks/contract.test.ts`). Committing the file means a change that breaks the shell shows up in the pull request that makes it, and the file is the reference in production too, where `/openapi.json` is not served.
 
 ```sh
 python -m identity_api.cli export-openapi            # rewrite openapi.json

@@ -1,2 +1,2 @@
-export { createMockVendorApi, type MockVendorApi } from './db'
+export { createMockVendorApi, type MockVendorApi, VENDOR_IDS } from './db'
 export { createVendorApiHandlers, mockModuleToken } from './handlers'
