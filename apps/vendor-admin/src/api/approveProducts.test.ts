@@ -1,4 +1,4 @@
-import { mockModuleToken } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, VENDOR_IDS } from '@shazlo/mock-vendor-api'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { VENDOR_API_URL } from '../test/render'
 import { resetMockDb } from '../test/server'
@@ -30,7 +30,7 @@ describe('mock vendor-api: approve several products', () => {
   it('approves each listed product as approving it alone would', async () => {
     const decisions = db.decisions.length
     const events = db.outbox.length
-    const { status, body } = await approve('v_kalki', { products: [seen('p_ajrakh'), seen('p_handloom')] })
+    const { status, body } = await approve(VENDOR_IDS.kalki, { products: [seen('p_ajrakh'), seen('p_handloom')] })
     expect(status).toBe(200)
     expect(body.failed).toEqual([])
     expect(body.approved).toEqual([
@@ -48,7 +48,7 @@ describe('mock vendor-api: approve several products', () => {
   })
 
   it('gives the version the reviewer saw in the vendor detail', async () => {
-    const response = await fetch(`${VENDOR_API_URL}/api/v1/admin/vendors/v_kalki`, { headers: { Authorization: `Bearer ${token()}` } })
+    const response = await fetch(`${VENDOR_API_URL}/api/v1/admin/vendors/${VENDOR_IDS.kalki}`, { headers: { Authorization: `Bearer ${token()}` } })
     const vendor = (await response.json()) as { products: { id: string; submitted_at: string }[] }
     expect(vendor.products.find((p) => p.id === 'p_ajrakh')!.submitted_at).toBe(product('p_ajrakh').submittedAt)
   })
@@ -60,26 +60,26 @@ describe('mock vendor-api: approve several products', () => {
       const vendor = (await response.json()) as { products: { id: string; photos_missing: number }[] }
       return vendor.products.find((p) => p.id === id)!.photos_missing
     }
-    expect(await photosMissing('v_kalki', 'p_ajrakh')).toBe(0)
+    expect(await photosMissing(VENDOR_IDS.kalki, 'p_ajrakh')).toBe(0)
     // 2 of 5 try-on photos.
-    expect(await photosMissing('v_indigo', 'p_dabu_set')).toBe(3)
+    expect(await photosMissing(VENDOR_IDS.indigo, 'p_dabu_set')).toBe(3)
     // No back photo as well.
     product('p_dabu_set').submitted.photos = product('p_dabu_set').submitted.photos.filter((p) => p.slot !== 'back')
-    expect(await photosMissing('v_indigo', 'p_dabu_set')).toBe(4)
+    expect(await photosMissing(VENDOR_IDS.indigo, 'p_dabu_set')).toBe(4)
   })
 
   // Missing photos are the reviewer's call, as on the single-product route: they do not stop it.
   it('approves a product that lacks photos', async () => {
-    const { status, body } = await approve('v_indigo', { products: [seen('p_dabu_set')] })
+    const { status, body } = await approve(VENDOR_IDS.indigo, { products: [seen('p_dabu_set')] })
     expect(status).toBe(200)
     expect(body).toEqual({ approved: [{ id: 'p_dabu_set', at: expect.any(String) }], failed: [] })
   })
 
   // Approving here publishes; a suspended or rejected brand's products are hidden from the app.
   it.each(['suspended', 'rejected'] as const)('answers 409 for a %s brand and approves nothing', async (state) => {
-    db.vendors.find((v) => v.id === 'v_kalki')!.status = state
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = state
     const decisions = db.decisions.length
-    const { status, body } = await approve('v_kalki', { products: [seen('p_ajrakh')] })
+    const { status, body } = await approve(VENDOR_IDS.kalki, { products: [seen('p_ajrakh')] })
     expect(status).toBe(409)
     expect(body.error?.code).toBe('invalid_status_transition')
     expect(product('p_ajrakh').status).toBe('pending_review')
@@ -88,7 +88,7 @@ describe('mock vendor-api: approve several products', () => {
 
   it('reports already decided, changed and unknown products, and approves the rest', async () => {
     product('p_dabu_skirt').status = 'rejected'
-    const { status, body } = await approve('v_kalki', {
+    const { status, body } = await approve(VENDOR_IDS.kalki, {
       products: [seen('p_ajrakh'), seen('p_dabu_skirt'), { id: 'p_handloom', submitted_at: new Date(0).toISOString() }, { id: 'p_nope', submitted_at: new Date().toISOString() }],
     })
     expect(status).toBe(200)
@@ -102,14 +102,14 @@ describe('mock vendor-api: approve several products', () => {
   })
 
   it('never approves another vendor’s product through this vendor’s URL', async () => {
-    const { status, body } = await approve('v_kalki', { products: [seen('p_phulkari')] })
+    const { status, body } = await approve(VENDOR_IDS.kalki, { products: [seen('p_phulkari')] })
     expect(status).toBe(200)
     expect(body).toEqual({ approved: [], failed: [{ id: 'p_phulkari', code: 'not_found', message: expect.any(String) }] })
     expect(product('p_phulkari').status).toBe('pending_review')
   })
 
   it('answers 404 for an unknown vendor', async () => {
-    const { status, body } = await approve('v_nope', { products: [seen('p_ajrakh')] })
+    const { status, body } = await approve('5a2e0000-0000-4000-8000-0000000000ff', { products: [seen('p_ajrakh')] })
     expect(status).toBe(404)
     expect(body.error?.code).toBe('vendor_not_found')
     expect(product('p_ajrakh').status).toBe('pending_review')
@@ -130,7 +130,7 @@ describe('mock vendor-api: approve several products', () => {
   ])('answers 422 for %s and approves nothing', async (_, body) => {
     const before = waiting()
     const decisions = db.decisions.length
-    const { status, body: answer } = await approve('v_kalki', body())
+    const { status, body: answer } = await approve(VENDOR_IDS.kalki, body())
     expect(status).toBe(422)
     expect(answer.error).toMatchObject({ code: 'validation_error', details: [{ loc: ['body', 'products'], msg: expect.any(String) }] })
     expect(waiting()).toEqual(before)
@@ -138,7 +138,7 @@ describe('mock vendor-api: approve several products', () => {
   })
 
   it('answers 401 without the module token', async () => {
-    const { status } = await approve('v_kalki', { products: [seen('p_ajrakh')] }, { auth: false })
+    const { status } = await approve(VENDOR_IDS.kalki, { products: [seen('p_ajrakh')] }, { auth: false })
     expect(status).toBe(401)
     expect(product('p_ajrakh').status).toBe('pending_review')
   })

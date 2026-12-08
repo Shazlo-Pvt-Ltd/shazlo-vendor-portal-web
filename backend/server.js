@@ -2,7 +2,7 @@
 // TRUST_PROXY, LEGACY_ADMIN_ENABLED and CORS_ORIGIN.
 import "dotenv/config";
 import mongoose from "mongoose";
-import app, { legacyAdminEnabled, corsOrigins } from "./app.js";
+import app, { legacyAdminEnabled, corsOrigins, corsOriginsEmpty } from "./app.js";
 
 const PORT = process.env.PORT || 5000;
 
@@ -23,7 +23,13 @@ mongoose
   .then(() => {
     console.log("Connected to MongoDB");
     if (legacyAdminEnabled()) console.warn("LEGACY_ADMIN_ENABLED is on: unauthenticated /api/admin and /api/upload are mounted.");
-    if (!corsOrigins()) console.warn("CORS_ORIGIN is not set: every origin is allowed.");
+    if (!corsOrigins()) {
+      console.warn(
+        corsOriginsEmpty()
+          ? "CORS_ORIGIN is set but lists no origins: every origin is allowed."
+          : "CORS_ORIGIN is not set: every origin is allowed."
+      );
+    }
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });

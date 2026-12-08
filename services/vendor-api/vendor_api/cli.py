@@ -9,7 +9,9 @@ import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+from alembic.script import ScriptDirectory
 from psycopg import sql
 from shazlo_security.keys import KeyConfigError, new_kid, write_new_key
 from shazlo_security.passwords import PasswordService
@@ -20,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vendor_api.core.security import password_config
 from vendor_api.core.settings import get_settings
 from vendor_api.db.models import Product, Vendor, VendorStatus
-from vendor_api.db.roles import APPS, LOGIN_NAME, LOGINS, MIN_PASSWORD_LENGTH, App
+from vendor_api.db.roles import APPS, LOGIN_NAME, LOGINS, App, password_problems
 from vendor_api.db.session import create_engine, create_sessionmaker, sync_url
 from vendor_api.openapi import OPENAPI_PATHS, SURFACES, Surface, build_openapi
 from vendor_api.services.email import EmailTemplate, build_sender
@@ -275,6 +277,25 @@ def _owner_database_url() -> str:
     return url if url else get_settings().database_url
 
 
+def _check_migrated(cursor: Any) -> None:
+    """The group roles and the grants come from the migrations, so db-logins before `alembic
+    upgrade head` would fail on a raw database error (or, worse, make logins with no rights)."""
+    head = ScriptDirectory(str(Path(__file__).parent / "migrations")).get_current_head()
+    cursor.execute("SELECT to_regclass('alembic_version') IS NOT NULL")
+    if cursor.fetchone()[0]:
+        cursor.execute("SELECT version_num FROM alembic_version")
+        row = cursor.fetchone()
+        current = row[0] if row else None
+    else:
+        current = None
+    if current != head:
+        where = f"at migration {current}" if current else "not migrated at all"
+        raise CommandError(
+            f"the database is {where}, the code expects {head}: run `alembic upgrade head` "
+            "as the owner first (it creates the group roles the logins join)"
+        )
+
+
 def _db_logins(only: list[App]) -> list[str]:
     """Creates (or updates the password of) each app's login, a member of its app's group role
     only. Run as the owner of the tables, after `alembic upgrade head`. Passwords come from the
@@ -287,10 +308,7 @@ def _db_logins(only: list[App]) -> list[str]:
         password = os.environ.get(login.password_env, "")
         if not LOGIN_NAME.match(user):
             problems.append(f"{login.user_env} must be lowercase letters, digits and _ ({user!r})")
-        if len(password) < MIN_PASSWORD_LENGTH:
-            problems.append(
-                f"set {login.password_env} to at least {MIN_PASSWORD_LENGTH} characters"
-            )
+        problems += password_problems(login.password_env, password)
         users[login.app] = user
     if len(set(users.values())) < len(users):
         problems.append("each app needs its own login name")
@@ -305,6 +323,7 @@ def _db_logins(only: list[App]) -> list[str]:
             cursor = raw.cursor()
             cursor.execute("SELECT current_user")
             owner = cursor.fetchone()[0]  # type: ignore[index]
+            _check_migrated(cursor)
             if owner in users.values():
                 raise CommandError(f"run db-logins as the owner of the tables, not as {owner}")
             for login in wanted:
