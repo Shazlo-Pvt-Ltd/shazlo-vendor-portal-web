@@ -465,7 +465,7 @@ A pending vendor is an application: approved or rejected. An approved vendor tha
 
 ## Store details, commission and size charts (#265)
 
-What the Build 2 seller portal (`naman/penpot-ui-2`, spec `docs/ui-plan/vendor-requirements-and-phone-ux.md` on that branch) needs beyond the catalog. Its mock contract used `/api/v1/...` paths; here everything follows this service's conventions (`/v1`, the error envelope, 422 `details` with `loc`).
+What the Build 2 seller portal (`apps/vendor-portal`, spec [docs/ui-plan/vendor-requirements-and-phone-ux.md](../../docs/ui-plan/vendor-requirements-and-phone-ux.md)) needs beyond the catalog. Its first mock contract used `/api/v1/...` paths; here everything follows this service's conventions (`/v1`, the error envelope, 422 `details` with `loc`).
 
 **Store details** (`/v1/vendor/store-details`): the sign-up topics a brand keeps up to date, one row per vendor (`store_details`), saved one section at a time with `PUT .../{section}`. Every response is the whole picture: each topic (null until saved), `missing` (required topics not saved, in page order: brand, contact, delivery, returns, pay_on_delivery, payout) and `complete`. Pending vendors fill them in too.
 - Each request model fixes the shape and refuses unknown fields; the rules a seller can break come back as `422 validation_error` with one `details` entry per field and a message for the seller (`loc: ["body", "pickup_address", "pin"]`). Messages never repeat what was sent.
@@ -488,7 +488,7 @@ What the Build 2 seller portal (`naman/penpot-ui-2`, spec `docs/ui-plan/vendor-r
 
 **Size charts** (`/v1/vendor/size-charts/{group}`; groups `bottoms`, `tops`, `dresses`, `jackets`, anything else is 404). Centimetres above 0 and up to 300 with one decimal, by size (letter sizes and One size; bottoms also 26 to 40) and the group's own measurements. A saved size comes back with every measurement of its group (null when blank); blank sizes are dropped; an empty chart without a photo deletes it. The photo is one of the brand's own ready `size_chart` images (sign the upload with kind `size_chart`), held by a composite foreign key, never a URL from the request. Unknown sizes are reported at `measurements`, never echoed.
 
-**Not built yet** (from #265, waiting for decisions): product type, main and other colours and material on products; named photo slots (4 product and 5 try-on photos are more than the 10 images the schema and ADR 0003 allow); stock per size (this service and ADR 0003 keep stock out on purpose); refusing to submit a product until store details are complete (main's portal has no store-details screen, so every submit would fail); the bulk-import columns from the requirements PDF.
+**Not built yet** (from #265, waiting for decisions; the portal writes each one in `apps/vendor-portal/openapi/proposed.yaml`, and #288 tracks building them here): main and other colours on products (the portal stores product type in `category` and material in `fabric`); named photo slots (4 product and 5 try-on photos are more than the 10 images the schema and ADR 0003 allow); stock per size (this service and ADR 0003 keep stock out on purpose); refusing to submit a product until store details are complete, with a `422` that lists everything missing (the portal now has the store-details screens this needs); the bulk-import columns from the requirements PDF.
 
 ## Team, invites and password reset
 

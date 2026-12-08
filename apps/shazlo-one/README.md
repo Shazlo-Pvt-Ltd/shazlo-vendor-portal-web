@@ -199,6 +199,7 @@ network access rules then block it from framing localhost at all, which would hi
 refused. A control frame from a second attacker origin shows that framing works there.
 
 Two limits. The clock test moves the browser's clock only, so it proves the shell's refresh schedule and
-the module's use of the new token, not server-side expiry. Most Vendors module screens still call the
-mock-only `/api/v1/admin/*` routes (until #294 to #298), so the tests use its review queue and
-dashboard, which read vendor-admin-api's real `/v1/admin/queue`.
+the module's use of the new token, not server-side expiry. Some Vendors module screens still call the
+mock-only `/api/v1/admin/*` routes (the vendor list and vendor page, publishing and the dashboard's
+summary, until #296 and #298), so the tests use its review queue and dashboard, which read
+vendor-admin-api's real `/v1/admin/queue`.
