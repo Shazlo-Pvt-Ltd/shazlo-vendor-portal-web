@@ -31,6 +31,18 @@ describe('mock vendor-api: GET /v1/admin/queue', () => {
     expect(body.total).toBe(body.counts.all)
   })
 
+  it('uses UUID vendor ids, which is all vendor-api accepts in the vendor filter (it answers 422 otherwise)', async () => {
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    const { body } = await get('?limit=100')
+    const ids = [...body.items.map((i) => i.vendor.id), ...body.vendors.map((v) => v.id)]
+    expect(ids.length).toBeGreaterThan(0)
+    for (const id of ids) expect(id).toMatch(UUID)
+    // and the mock accepts such an id as the filter
+    const filtered = await get(`?vendor=${ids[0]}`)
+    expect(filtered.status).toBe(200)
+    expect(filtered.body.items.every((i) => i.vendor.id === ids[0])).toBe(true)
+  })
+
   it('pages: no item repeats or is skipped, and counts do not follow the page', async () => {
     const first = await get('?limit=5&offset=0')
     const second = await get('?limit=5&offset=5')
@@ -47,6 +59,33 @@ describe('mock vendor-api: GET /v1/admin/queue', () => {
       const res = await get(bad)
       expect(res.status, bad).toBe(422)
       expect(Object.keys((res.body as unknown as { error: object }).error)).toEqual(expect.arrayContaining(['code', 'message', 'request_id']))
+    }
+  })
+
+  it('rejects a vendor filter that is not a UUID, as vendor-api does, naming the query parameter (#336)', async () => {
+    for (const bad of ['v_kalki', 'kalki', '5a2e0000-0000-4000-8000-00000000000', '5a2e0000-0000-4000-8000-0000000000001', "' OR 1=1 --"]) {
+      const res = await get(`?vendor=${encodeURIComponent(bad)}`)
+      expect(res.status, bad).toBe(422)
+      const { error } = res.body as unknown as { error: { code: string; details: { loc: string[] }[] } }
+      expect(error.code).toBe('validation_error')
+      expect(error.details.map((d) => d.loc)).toEqual([['query', 'vendor']])
+    }
+    // A well-formed id of no vendor is not an error: just nothing of theirs waits.
+    const none = await get('?vendor=5a2e0000-0000-4000-8000-00000000ffff')
+    expect(none.status).toBe(200)
+    expect(none.body.items).toEqual([])
+    // Upper case is a UUID too (vendor-api reads it with uuid.UUID).
+    const kalki = (await get()).body.vendors.find((v) => v.name === 'Kalki Studio')!
+    const upper = await get(`?vendor=${kalki.id.toUpperCase()}`)
+    expect(upper.status).toBe(200)
+    expect(upper.body.items.length).toBeGreaterThan(0)
+    expect(upper.body.items.every((i) => i.vendor.id === kalki.id)).toBe(true)
+  })
+
+  it('names the query parameter in loc for every filter it refuses, as vendor-api does', async () => {
+    for (const [bad, field] of [['?limit=0', 'limit'], ['?offset=-1', 'offset'], [`?q=${'x'.repeat(201)}`, 'q']] as const) {
+      const { error } = (await get(bad)).body as unknown as { error: { details: { loc: string[] }[] } }
+      expect(error.details.map((d) => d.loc), bad).toEqual([['query', field]])
     }
   })
 
