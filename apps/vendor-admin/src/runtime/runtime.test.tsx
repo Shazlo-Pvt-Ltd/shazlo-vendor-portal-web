@@ -126,8 +126,17 @@ describe('module runtime (ADR 0001, module side)', () => {
   describe('auth only through postMessage', () => {
     it('takes no token from the URL: one in the query string or hash is not auth', async () => {
       const shell = fakeShell({ autoAuth: false })
-      renderModule({ shell, route: '/queue?token=from-the-url&access_token=x#access_token=y' })
-      await new Promise((r) => setTimeout(r, 20))
+      const calls: string[] = []
+      const record = ({ request }: { request: Request }) => void calls.push(request.url)
+      server.events.on('request:start', record)
+      try {
+        renderModule({ shell, route: '/queue?token=from-the-url&access_token=x#access_token=y' })
+        await new Promise((r) => setTimeout(r, 300))
+      } finally {
+        server.events.removeListener('request:start', record)
+      }
+      // Nothing was sent to vendor-api with a token from the address, and the module still waits.
+      expect(calls.filter((url) => url.startsWith(VENDOR_API_URL))).toEqual([])
       expect(screen.getByRole('status', { name: 'Connecting to Shazlo One' })).toBeInTheDocument()
       expect(screen.queryByRole('heading', { level: 1, name: 'Review queue' })).not.toBeInTheDocument()
     })
