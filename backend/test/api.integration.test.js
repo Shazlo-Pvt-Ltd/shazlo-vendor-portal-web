@@ -1002,6 +1002,47 @@ describe('CORS allow-list (#264)', () => {
     expect(() => createApp({ env: { CORS_ORIGIN: ' * ' } })).toThrow(/CORS_ORIGIN/)
   })
 
+  it('refuses CORS_ORIGIN=null: it would let sandboxed frames and file:// pages read every answer', async () => {
+    expect(() => corsOrigins({ CORS_ORIGIN: 'null' })).toThrow(/CORS_ORIGIN.*"null"/)
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://a.test, NULL' })).toThrow(/CORS_ORIGIN/)
+    expect(() => createApp({ env: { CORS_ORIGIN: 'null' } })).toThrow(/CORS_ORIGIN/)
+  })
+
+  it.each([
+    ['shazlo.store', 'no scheme'],
+    ['https://shazlo.store/waitlist', 'a path'],
+    ['https://shazlo.store?x=1', 'a query'],
+    ['https://shazlo.store#top', 'a fragment'],
+    ['https://*.shazlo.store', 'a wildcard'],
+    ['ftp://shazlo.store', 'not http or https'],
+  ])('refuses an entry that no browser origin can ever match, and names it: %s (%s)', (entry) => {
+    const error = (() => {
+      try {
+        corsOrigins({ CORS_ORIGIN: `https://ok.test, ${entry}` })
+      } catch (e) {
+        return e
+      }
+    })()
+    expect(error).toBeInstanceOf(Error)
+    expect(error.message).toContain('CORS_ORIGIN')
+    expect(error.message).toContain(`"${entry.toLowerCase()}"`)
+  })
+
+  it('refuses an entry with a user name or password without repeating it', () => {
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://admin:hunter2@shazlo.store' })).toThrow(/CORS_ORIGIN/)
+    expect(() => corsOrigins({ CORS_ORIGIN: 'https://admin:hunter2@shazlo.store' })).not.toThrow(/hunter2/)
+  })
+
+  it('writes each entry the way a browser sends the origin: default port dropped, punycode host', async () => {
+    expect(corsOrigins({ CORS_ORIGIN: 'https://shazlo.store:443, http://localhost:80, http://localhost:5173, https://Bücher.example' })).toEqual([
+      'https://shazlo.store',
+      'http://localhost',
+      'http://localhost:5173',
+      'https://xn--bcher-kva.example',
+    ])
+    expect(await origin({ CORS_ORIGIN: 'https://shazlo.store:443' }, 'https://shazlo.store')).toBe('https://shazlo.store')
+  })
+
   it('tells a set-but-empty value from an unset one (#289)', () => {
     expect(corsOriginsEmpty({ CORS_ORIGIN: ',' })).toBe(true)
     expect(corsOriginsEmpty({ CORS_ORIGIN: ' , ' })).toBe(true)
