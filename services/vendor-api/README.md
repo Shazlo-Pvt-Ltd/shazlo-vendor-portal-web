@@ -183,7 +183,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `JWT_KEYS_DIR` / `JWT_KEYS` | none (one is required) | RS256 keys: a directory of `<kid>.pem` files and/or JSON `{"<kid>": "<PEM>"}` |
 | `JWT_SIGNING_KID` | unset | the key that signs; needed with several keys, the others are only published |
 | `ACCESS_TOKEN_TTL_SECONDS` | `900` | 1 to 3600 |
-| `ARGON2_MEMORY_COST_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | password hashing cost (OWASP baseline); raising it rehashes on the next login |
+| `ARGON2_MEMORY_COST_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | password hashing cost (OWASP baseline); changing it rehashes each password at its next login, so `prod` refuses values under this baseline |
 | `PASSWORD_MIN_LENGTH` | `12` | the longest accepted is 128 |
 | `IDENTITY_JWKS_URL` / `IDENTITY_ISSUER` | unset | where admin tokens come from (identity-api). Both or neither; https outside dev. **The admin app refuses to start without them**; the seller app and the worker never read them |
 | `RATE_LIMIT_*` | see Rate limits | `"<limit>/<window seconds>"` per endpoint, e.g. `RATE_LIMIT_SIGNUP_IP=10/3600` |
@@ -207,7 +207,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `CLOUDINARY_UPLOAD_PRESET` | unset | an upload preset (made in Cloudinary) that is signed into every upload, so the provider enforces its own size and format limits as a second layer |
 | `OUTBOX_EVENTS_ENABLED` | `true` | write the central-app event when an admin approves something. Turn it off only for local work: approvals then write no event and the log says so. It cannot be off while `CENTRAL_PUBLISHING_ENABLED` is on |
 | `CENTRAL_PUBLISHING_ENABLED` | `false` | publish outbox events to the central app (ADR 0003); needs the next three |
-| `CENTRAL_API_URL` / `CENTRAL_SIGNING_KEY_ID` / `CENTRAL_SIGNING_SECRET` | unset | the central app's base URL (https outside dev), the id it knows our secret by, and the secret (at least 32 characters, never logged; see the key-rotation runbook). Every request is signed `HMAC_SHA256(secret, timestamp + "." + body)` by `shazlo_security.signing` |
+| `CENTRAL_API_URL` / `CENTRAL_SIGNING_KEY_ID` / `CENTRAL_SIGNING_SECRET` | unset | the central app's base URL (https outside dev), the id it knows our secret by, and the secret (at least 32 characters, never logged; `prod` refuses the development and test secrets written in the repository; see the key-rotation runbook). Every request is signed `HMAC_SHA256(secret, timestamp + "." + body)` by `shazlo_security.signing` |
 | `UPLOAD_MAX_BYTES` | `10485760` | largest image accepted (10 MiB; at most 100 MiB) |
 | `IMPORT_MAX_BYTES` / `IMPORT_MAX_ROWS` | `2097152` / `1000` | the largest bulk-import file (2 MiB; at most 20 MiB) and the most data rows (at most 5000) |
 | `RECONCILE_ENABLED` / `RECONCILE_AT` | `true` / `03:00` | the worker's nightly reconciliation with the central app, and its time of day (UTC, `HH:MM`) |

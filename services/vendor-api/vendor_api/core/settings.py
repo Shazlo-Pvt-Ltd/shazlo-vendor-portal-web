@@ -40,6 +40,18 @@ MIN_HMAC_KEY_LENGTH = 32
 FOLDER_PATH = re.compile(r"^[a-z0-9_-]+(/[a-z0-9_-]+)*$")
 # Hosts a production JWT_ISSUER must not name.
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noqa: S104
+# Signing secrets written in the repository, which anyone can sign as us with: the stub
+# receiver's development default (docker-compose.yml, .env.example, central-stub's settings) and
+# the contract's test vector (docs/adr/0003-contract). Production refuses them.
+PUBLISHED_SIGNING_SECRETS = frozenset(
+    {
+        "central-stub-dev-secret-change-me-0123456789",
+        "shazlo-contract-test-secret-not-for-production",
+    }
+)
+# The Argon2id baseline OWASP recommends (19 MiB, 2 passes, 1 lane): production never hashes below
+# it. Tests go lower to stay fast.
+ARGON2_FLOOR = {"argon2_memory_cost_kib": 19_456, "argon2_time_cost": 2, "argon2_parallelism": 1}
 
 
 def _parse_rule(value: object) -> object:
@@ -101,8 +113,9 @@ class Settings(BaseSettings):
     jwt_signing_kid: str | None = None
     access_token_ttl_seconds: int = Field(default=15 * 60, gt=0, le=3600)
 
-    # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Raising any of these makes
-    # existing hashes rehash on the next successful login.
+    # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Changing any of these makes
+    # existing hashes rehash on the next successful login, so prod refuses values under the
+    # baseline (ARGON2_FLOOR): a typo would weaken every password that signs in.
     argon2_memory_cost_kib: int = 19_456
     argon2_time_cost: int = 2
     argon2_parallelism: int = 1
@@ -441,6 +454,15 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"CENTRAL_SIGNING_SECRET must be at least {MIN_HMAC_KEY_LENGTH} characters"
             )
+        if (
+            self.env == "prod"
+            and secret is not None
+            and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS
+        ):
+            raise ValueError(
+                "CENTRAL_SIGNING_SECRET is a development or test secret from the repository: "
+                "generate one for prod (docs/runbooks/central-api-key-rotation.md)"
+            )
         if self.central_publishing_enabled and not self.outbox_events_enabled:
             raise ValueError("CENTRAL_PUBLISHING_ENABLED needs OUTBOX_EVENTS_ENABLED")
         if self.central_publishing_enabled and (url is None or key_id is None or secret is None):
@@ -502,6 +524,14 @@ class Settings(BaseSettings):
                 raise ValueError("SMTP_SECURITY=none is not allowed in prod")
             if not self.portal_base_url.startswith("https://"):
                 raise ValueError("PORTAL_BASE_URL must be https in prod")
+        return self
+
+    @model_validator(mode="after")
+    def _check_argon2(self) -> Self:
+        if self.env == "prod":
+            for name, floor in ARGON2_FLOOR.items():
+                if getattr(self, name) < floor:
+                    raise ValueError(f"{name.upper()} must be at least {floor} in prod")
         return self
 
     @model_validator(mode="after")
