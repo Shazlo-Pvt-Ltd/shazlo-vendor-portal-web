@@ -43,7 +43,28 @@ describe('docker-compose.yml', () => {
   })
 })
 
+// The comment lines just above `NAME=` in .env.example (a comment may cover several assignments).
+function commentAbove(name) {
+  const lines = envExample.split(/\r?\n/)
+  let index = lines.findIndex((line) => line.startsWith(`${name}=`))
+  if (index === -1) return ''
+  while (index > 0 && /^\w+=/.test(lines[index - 1])) index -= 1
+  const comment = []
+  while (index > 0 && lines[index - 1].startsWith('#')) comment.unshift(lines[(index -= 1)])
+  return comment.join('\n')
+}
+
 describe('.env.example', () => {
+  // Compose pastes these into postgresql:// URLs as they are, where @ : / # % and the like would
+  // break the URL (or move the password into the host).
+  it('gives every password that goes into a database URL the URL-safe character rule', () => {
+    const urlPasswords = [...new Set([...compose.matchAll(/:\/\/\S*?\$\{(\w*PASSWORD)\b/g)].map(([, name]) => name))]
+    expect(urlPasswords).toEqual(expect.arrayContaining(['POSTGRES_PASSWORD', 'VENDOR_SELLER_DB_PASSWORD']))
+    for (const name of urlPasswords) {
+      expect({ name, comment: commentAbove(name) }).toEqual({ name, comment: expect.stringMatching(/letters, digits, - and _/) })
+    }
+  })
+
   it('has no Postgres superuser password, so a copied .env does not start with a known one', () => {
     expect(envExample.split(/\r?\n/).filter((line) => line.startsWith('POSTGRES_PASSWORD='))).toEqual(['POSTGRES_PASSWORD='])
   })
