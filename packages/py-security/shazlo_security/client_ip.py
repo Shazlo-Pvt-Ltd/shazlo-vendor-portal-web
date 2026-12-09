@@ -1,8 +1,13 @@
 import ipaddress
+import re
 from collections.abc import Sequence
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+# How some proxies write an X-Forwarded-For entry: with the client's port, and IPv6 in brackets.
+_IPV4_WITH_PORT = re.compile(r"(?P<host>[0-9.]+):[0-9]{1,5}")
+_BRACKETED_IPV6 = re.compile(r"\[(?P<host>[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*)\](?::[0-9]{1,5})?")
 
 
 def parse_networks(cidrs: Sequence[str]) -> list[Network]:
@@ -21,6 +26,21 @@ def _parse(value: str) -> IPAddress | None:
     return address
 
 
+def _parse_hop(value: str) -> IPAddress | None:
+    """One `X-Forwarded-For` entry: a bare address, or one written with a port
+    (`203.0.113.5:54321`, `[2001:db8::1]:443`) or in brackets (`[2001:db8::1]`), as some proxies
+    do. The port says nothing about who the client is, so it is dropped; read as garbled, it made
+    every client behind such a proxy the proxy itself (one rate limit and lockout for all).
+
+    Only for the header: the server hands over the TCP peer as a bare address.
+    """
+    address = _parse(value)
+    if address is not None:
+        return address
+    match = _IPV4_WITH_PORT.fullmatch(value.strip()) or _BRACKETED_IPV6.fullmatch(value.strip())
+    return _parse(match["host"]) if match else None
+
+
 def client_ip(peer: str | None, forwarded_for: Sequence[str], trusted: Sequence[Network]) -> str:
     """The client's IP. `X-Forwarded-For` counts only when the TCP peer is a trusted proxy.
 
@@ -36,7 +56,7 @@ def client_ip(peer: str | None, forwarded_for: Sequence[str], trusted: Sequence[
         return str(address)
     hops = [hop for header in forwarded_for for hop in header.split(",")]
     for hop in reversed(hops):
-        candidate = _parse(hop)
+        candidate = _parse_hop(hop)
         if candidate is None:
             # A garbled entry: stop here and use the proxy that vouched for it.
             return str(address)
