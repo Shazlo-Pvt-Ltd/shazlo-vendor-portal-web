@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-shazlo}
@@ -20,7 +20,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7
+    image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     restart: unless-stopped
     # AOF so refresh tokens (sessions) survive a restart; `everysec` risks at most ~1s of writes.
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
@@ -254,7 +254,7 @@ services:
   # Catches every email the services send, so signup and invite links can be read locally.
   # Nothing leaves the machine. Services in compose send to mailpit:1025.
   mailpit:
-    image: axllent/mailpit:v1.34.0
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
