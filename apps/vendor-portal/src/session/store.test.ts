@@ -660,6 +660,32 @@ describe('a sign-in here while a renewal is under way', () => {
   })
 })
 
+describe('starting again after close (a hot reload runs the provider’s effect again)', () => {
+  it('renews a session that no longer holds a token, instead of staying signed in without one', async () => {
+    let n = 0
+    const { store } = makeStore({ refresh: async () => sessionBody({ token: `t${(n += 1)}` }) })
+    await store.start()
+    store.close()
+    expect(store.getAccessToken()).toBeNull()
+    await store.start()
+    expect(n).toBe(2)
+    expect(store.getSnapshot().status).toBe('signedIn')
+    expect(store.getAccessToken()).toBe('t2')
+    store.close()
+  })
+
+  it('does not refresh twice when it is closed and started again while the first refresh is on its way (StrictMode)', async () => {
+    let n = 0
+    const { store } = makeStore({ refresh: async () => sessionBody({ token: `t${(n += 1)}` }) })
+    const first = store.start()
+    store.close()
+    await Promise.all([first, store.start()])
+    expect(n).toBe(1)
+    expect(store.getAccessToken()).toBe('t1')
+    store.close()
+  })
+})
+
 describe('messages from other tabs', () => {
   it('ignores anything but the two words, and a login while already signed in', async () => {
     const channel = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: () => {}, close: () => {} }

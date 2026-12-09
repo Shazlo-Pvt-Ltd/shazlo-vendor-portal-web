@@ -126,6 +126,9 @@ export class SessionStore {
   /** Restores the session after a page load. Calling it again returns the same attempt. */
   start(): Promise<void> {
     this.open()
+    // Started again after close() (a hot reload runs AuthProvider's effect again): the session is still
+    // shown but close() dropped its token, and a 401 renews only while one is held. Get a new one.
+    if (this.started && this.state.status === 'signedIn' && this.token === null) this.started = this.restore()
     this.started ??= this.restore()
     return this.started
   }
