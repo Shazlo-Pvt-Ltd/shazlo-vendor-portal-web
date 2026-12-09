@@ -518,6 +518,17 @@ describe('the tab title', () => {
     expect(document.title).toBe('Sign in · Shazlo One')
   })
 
+  it.each([
+    ['the module signs the admin out', () => fromModule(moduleMessage('logout', {}))],
+    ['the session runs out', (context: Awaited<ReturnType<typeof renderShell>>['context']) => act(() => context.session.expire())],
+  ])('is the sign-in page’s own when %s on a module page', async (_name, end) => {
+    const { router, context } = await onModulePage()
+    end(context)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
+    await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })
+    expect(document.title).toBe('Sign in · Shazlo One')
+  })
+
   it('names the module, not the page it last showed, while a new load of it starts', async () => {
     const { user } = await onModulePage()
     fromModule(moduleMessage('error', { code: 'boom', message: 'Broken', fatal: true }))
