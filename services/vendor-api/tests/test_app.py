@@ -115,6 +115,68 @@ def test_ready_503_when_a_dependency_hangs(
     assert response.status_code == 503
 
 
+class CountedChecks:
+    """Readiness checks (and outbox counts) that count how often they ran and take a moment."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, fail: bool = False) -> None:
+        self.runs: dict[str, int] = {"postgres": 0, "redis": 0, "outbox": 0}
+        self.fail = fail
+        monkeypatch.setattr(health, "_outbox", self.outbox)
+
+    def check(self, name: str) -> health.ReadinessCheck:
+        async def run() -> None:
+            self.runs[name] += 1
+            await asyncio.sleep(0.05)
+            if self.fail:
+                raise ConnectionError("down")
+
+        return run
+
+    async def outbox(self, request: object) -> None:
+        self.runs["outbox"] += 1
+
+    def app(self, settings: Settings) -> httpx.AsyncClient:
+        app = create_seller_app(
+            settings, readiness_checks={name: self.check(name) for name in ("postgres", "redis")}
+        )
+        transport = httpx.ASGITransport(app=app)
+        return httpx.AsyncClient(transport=transport, base_url="http://vendor-api.test")
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["ready", "not-ready"])
+async def test_concurrent_probes_share_one_round_of_checks(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    # /ready needs no token, and each round opens connections of its own: a burst of probes must
+    # not open a connection per request (nor hammer a database that is already failing).
+    checks = CountedChecks(monkeypatch, fail=fail)
+    async with checks.app(settings) as client:
+        answers = await asyncio.gather(*(client.get("/ready") for _ in range(20)))
+        assert {answer.status_code for answer in answers} == {503 if fail else 200}
+        assert checks.runs["postgres"] == checks.runs["redis"] == 1
+        assert checks.runs["outbox"] == (0 if fail else 1)
+        # The answer is kept for a moment: a probe right after gets it too.
+        again = await client.get("/ready")
+        assert again.json() == answers[0].json()
+        assert checks.runs["postgres"] == 1
+
+
+async def test_after_a_moment_ready_checks_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(health, "monotonic", lambda: now[0])
+    checks = CountedChecks(monkeypatch)
+    async with checks.app(settings) as client:
+        await client.get("/ready")
+        now[0] += health.READY_CACHE_SECONDS - 0.1
+        await client.get("/ready")
+        assert checks.runs["postgres"] == 1
+        now[0] += 0.2
+        await client.get("/ready")
+        assert checks.runs["postgres"] == 2
+
+
 def test_ready_503_with_real_checks_when_nothing_is_listening(settings: Settings) -> None:
     unreachable = settings.model_copy(
         update={

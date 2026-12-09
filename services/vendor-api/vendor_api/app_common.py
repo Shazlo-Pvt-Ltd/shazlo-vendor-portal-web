@@ -103,6 +103,7 @@ def add_common_state(
         if readiness_checks is not None
         else health.default_readiness_checks(settings, app.state.web_app)
     )
+    app.state.readiness = health.Readiness()
 
 
 def add_middleware(
