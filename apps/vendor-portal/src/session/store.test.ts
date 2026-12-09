@@ -371,6 +371,22 @@ describe('a sign-out while a renewal is under way', () => {
     store.close()
   })
 
+  it('schedules no retry when the refresh then fails on the network', async () => {
+    vi.useFakeTimers()
+    const { refresh, pending } = pendingSecondRefresh()
+    const spy = vi.fn(refresh)
+    const { store } = makeStore({ refresh: spy })
+    await store.start()
+    const renewing = store.renew()
+    await store.logout()
+    pending.fail(new NetworkError('network'))
+    await renewing
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    store.close()
+  })
+
   it('a vendor blocked meanwhile stays blocked', async () => {
     const { refresh, pending } = pendingSecondRefresh()
     const { store } = makeStore({ refresh })
@@ -410,6 +426,70 @@ describe('a sign-out while a renewal is under way', () => {
     expect(await renewing).toBe(false)
     await vi.waitFor(() => expect(b.getSnapshot().status).toBe('signedIn'))
     expect(b.getAccessToken()).toBe('t3')
+    a.close()
+    b.close()
+  })
+
+  it('stays signed out when the other tab signs in and out again while the old renewal is still on its way', async () => {
+    const channel = fakeChannels()
+    let answer: (value: Body) => void = () => {}
+    let calls = 0
+    // The other tab's last sign-out could not reach the server, so the cookie still works.
+    const refresh = vi.fn(() => {
+      calls += 1
+      if (calls === 2) {
+        return new Promise<Body>((resolve) => {
+          answer = resolve
+        })
+      }
+      return Promise.resolve(sessionBody({ token: `t${calls}` }))
+    })
+    const a = makeStore({ channel: channel(), logout: async () => { throw new NetworkError('network') } }).store
+    const b = makeStore({ channel: channel(), refresh }).store
+    await Promise.all([a.start(), b.start()])
+    const renewing = b.renew()
+    await a.logout()
+    a.signIn(sessionBody({ token: 'a-again' }))
+    await a.logout()
+    answer(sessionBody({ token: 'stale' }))
+    expect(await renewing).toBe(false)
+    // Whatever was queued for the sign-in in between belongs to a session that has ended too.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(b.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    expect(b.getAccessToken()).toBeNull()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    a.close()
+    b.close()
+  })
+
+  it('ends in whatever the seller did last, however sign-ins, sign-outs and renewals interleave', async () => {
+    const channel = fakeChannels()
+    const answers: Array<() => void> = []
+    let n = 0
+    // Every refresh waits until the test answers it, so the answers can come in any order.
+    const refresh = () =>
+      new Promise<Body>((resolve) => {
+        const token = `r${(n += 1)}`
+        answers.push(() => resolve(sessionBody({ token })))
+      })
+    const a = makeStore({ channel: channel(), logout: async () => { throw new NetworkError('network') } }).store
+    const b = makeStore({ channel: channel(), refresh }).store
+    a.signIn(sessionBody({ token: 'a1' }))
+    b.signIn(sessionBody({ token: 'b1' }))
+    for (let round = 0; round < 5; round += 1) {
+      void b.renew()
+      await a.logout()
+      a.signIn(sessionBody({ token: `a${round + 2}` }))
+      void b.renew()
+    }
+    await a.logout()
+    // Answer everything, newest first, then oldest first for whatever that queued.
+    while (answers.length > 0) {
+      answers.splice(0).reverse().forEach((go) => go())
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(b.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    expect(b.getAccessToken()).toBeNull()
     a.close()
     b.close()
   })

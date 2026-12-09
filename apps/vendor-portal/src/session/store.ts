@@ -186,21 +186,23 @@ export class SessionStore {
    * requests that find the token expired cause one refresh). Resolves true when there is a session.
    */
   renew = (): Promise<boolean> => {
-    if (this.inFlight && this.inFlight.endings === this.endings) return this.inFlight.promise
+    const endings = this.endings
+    if (this.inFlight && this.inFlight.endings === endings) return this.inFlight.promise
     // One that started before the session ended will throw its answer away (another tab may sign in
     // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
+    // It belongs to the session as it is now: if that ends too while it waits, it is not sent at all.
     const before = this.inFlight?.promise
-    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew()) : this.doRenew()).finally(() => {
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings)) : this.doRenew(endings)).finally(() => {
       if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
-    this.inFlight = { promise, endings: this.endings }
+    this.inFlight = { promise, endings }
     return promise
   }
 
-  private async doRenew(): Promise<boolean> {
+  private async doRenew(endings: number): Promise<boolean> {
     const hadSession = this.state.status === 'signedIn'
-    const endings = this.endings
     const stale = () => this.closed || endings !== this.endings
+    if (stale()) return false
     try {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) or blocked while the refresh ran: its answer belongs to nobody.
@@ -289,6 +291,10 @@ export class SessionStore {
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined
     if (type === 'logout' && this.state.status !== 'signedOut') {
       this.end({ expired: false, byUser: true })
+    } else if (type === 'logout') {
+      // Already signed out here, but a renewal that a sign-in elsewhere started is for a session that
+      // has now ended too: it must not sign this tab in when it answers.
+      this.endings += 1
     } else if (type === 'login' && this.state.status !== 'signedIn') {
       void this.renew()
     }
