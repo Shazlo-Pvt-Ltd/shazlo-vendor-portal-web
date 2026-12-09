@@ -2,10 +2,14 @@
 
 import csv
 import io
+import random
 import zipfile
+from functools import cache
 from typing import Any
+from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
 
 from vendor_api.services.product_import import COLUMNS
 
@@ -100,3 +104,80 @@ def with_parts(xlsx: bytes, parts: dict[str, bytes]) -> bytes:
         for name, content in parts.items():
             target.writestr(name, content)
     return out.getvalue()
+
+
+SHARED_STRINGS_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+)
+SHARED_STRINGS_REL = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings"
+)
+MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def with_shared_strings(xlsx: bytes, table: bytes, name: str = "xl/sharedStrings.xml") -> bytes:
+    """The workbook with `table` as its shared-string table, registered where openpyxl looks for
+    it (openpyxl itself writes every string inline, so its workbooks have none)."""
+    source = zipfile.ZipFile(io.BytesIO(xlsx))
+    types = source.read("[Content_Types].xml").replace(
+        b"</Types>",
+        f'<Override PartName="/{name}" ContentType="{SHARED_STRINGS_TYPE}"/></Types>'.encode(),
+    )
+    relationships = source.read("xl/_rels/workbook.xml.rels").replace(
+        b"</Relationships>",
+        f'<Relationship Id="rIdStrings" Type="{SHARED_STRINGS_REL}" '
+        f'Target="/{name}"/></Relationships>'.encode(),
+    )
+    parts = {
+        "[Content_Types].xml": types,
+        "xl/_rels/workbook.xml.rels": relationships,
+        name: table,
+    }
+    return with_parts(xlsx, parts)
+
+
+def shared_string_book(rows: list[list[str]]) -> bytes:
+    """An .xlsx written the way Excel writes one: every cell refers to a string in the shared
+    table (`t="s"`), and the first row is the header."""
+    strings: dict[str, int] = {}
+    xml_rows = []
+    for number, values in enumerate(rows, start=1):
+        cells = "".join(
+            f'<c r="{get_column_letter(column)}{number}" t="s">'
+            f"<v>{strings.setdefault(value, len(strings))}</v></c>"
+            for column, value in enumerate(values, start=1)
+        )
+        xml_rows.append(f'<row r="{number}">{cells}</row>')
+    sheet = f'<worksheet xmlns="{MAIN_NS}"><sheetData>{"".join(xml_rows)}</sheetData></worksheet>'
+    table = "".join(f"<si><t>{escape(value)}</t></si>" for value in strings)
+    sst = (
+        f'<sst xmlns="{MAIN_NS}" count="{len(strings)}" uniqueCount="{len(strings)}">{table}</sst>'
+    )
+    book = with_parts(xlsx_bytes([]), {"xl/worksheets/sheet1.xml": sheet.encode()})
+    return with_shared_strings(book, sst.encode())
+
+
+@cache
+def bloated_strings(count: int, name: str = "xl/sharedStrings.xml") -> bytes:
+    """A one-row workbook whose shared-string table holds `count` one-character strings. With 3
+    million it is under 700 KB on the wire and unpacks to 51 MB at a ratio of about 75, within the
+    old size and ratio checks; openpyxl reads the whole table before the first row, which took
+    minutes. Cached: building and packing it takes a few seconds."""
+    rng = random.Random(7)  # noqa: S311 (test data)
+    letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    # A repeating block of random letters packs about as well as the file from the report.
+    block = [f"<si><t>{rng.choice(letters)}</t></si>" for _ in range(1000)]
+    body = "".join(block) * (count // len(block)) + "".join(block[: count % len(block)])
+    table = f'<sst xmlns="{MAIN_NS}" count="{count}" uniqueCount="{count}">{body}</sst>'
+    return with_shared_strings(xlsx_bytes([good_row()]), table.encode(), name)
+
+
+def wide_row_sheet(cells: int) -> bytes:
+    """A worksheet whose only row holds `cells` numbers: openpyxl parses every cell of a row,
+    however few columns are asked for. Random numbers keep the part from packing well enough to
+    trip the ratio check."""
+    rng = random.Random(3)  # noqa: S311 (test data)
+    row = "".join(f"<c><v>{rng.randrange(10**6)}</v></c>" for _ in range(cells))
+    return (
+        f'<worksheet xmlns="{MAIN_NS}"><sheetData><row r="1">{row}</row></sheetData></worksheet>'
+    ).encode()

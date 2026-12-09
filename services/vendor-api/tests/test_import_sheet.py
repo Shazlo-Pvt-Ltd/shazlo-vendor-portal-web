@@ -5,6 +5,8 @@ good ones: binary junk, zip bombs, macros, XML entity tricks, formulas, huge fil
 """
 
 import io
+import random
+import time
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -12,8 +14,18 @@ from decimal import Decimal
 from typing import Any
 
 import openpyxl
+import openpyxl.xml
 import pytest
-from import_files import csv_bytes, good_row, more_variant, with_parts, xlsx_bytes
+from import_files import (
+    bloated_strings,
+    csv_bytes,
+    good_row,
+    more_variant,
+    shared_string_book,
+    wide_row_sheet,
+    with_parts,
+    xlsx_bytes,
+)
 
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
@@ -242,6 +254,63 @@ def test_a_zip_bomb_is_refused_by_ratio() -> None:
 def test_a_workbook_that_unpacks_to_too_much_is_refused() -> None:
     parts = {f"xl/media/p{i}.bin": bytes(1024 * 1024) for i in range(51)}
     refused(with_parts(xlsx_bytes([good_row()]), parts), "invalid_file")
+
+
+def quickly_refused(data: bytes, max_rows: int = 1000) -> ApiError:
+    """Refused as `invalid_file` well within a second (max_rows: the import's default)."""
+    started = time.perf_counter()
+    error = refused(data, "invalid_file", max_rows)
+    assert time.perf_counter() - started < 1.0
+    return error
+
+
+def test_a_small_workbook_of_millions_of_tiny_strings_is_refused_at_once() -> None:
+    # The file from the report: under 700 KB, 51 MB unpacked at a ratio of 75, so the total and
+    # the ratio pass. openpyxl spent minutes reading its shared strings before any row.
+    book = bloated_strings(3_000_000)
+    assert len(book) < 1024 * 1024
+    quickly_refused(book)
+
+
+@pytest.mark.parametrize(
+    "name", ["xl/sharedStrings.xml", "xl/media/strings.bin"], ids=["usual-name", "any-name"]
+)
+def test_a_string_table_within_every_size_limit_is_refused_by_its_count(name: str) -> None:
+    # Within the size of one part too: what costs openpyxl is the number of strings. openpyxl
+    # finds the table by its content type, so the part's name decides nothing.
+    error = quickly_refused(bloated_strings(400_000, name))
+    assert "product sheet" in error.message
+
+
+def test_a_row_of_half_a_million_cells_is_refused_at_once() -> None:
+    # openpyxl parses every cell of a row, however few columns are read: about 15 s for this one,
+    # which is within the upload limit (10 MB unpacked, at a ratio of 5).
+    book = with_parts(
+        xlsx_bytes([good_row()]), {"xl/worksheets/sheet1.xml": wide_row_sheet(500_000)}
+    )
+    assert len(book) < 2 * 1024 * 1024
+    quickly_refused(book)
+
+
+def test_one_part_that_unpacks_to_too_much_is_refused() -> None:
+    # Random bytes do not compress, so the ratio passes, and the total is under its limit.
+    big = random.Random(1).randbytes(import_sheet.MAX_PART_BYTES + 1)  # noqa: S311
+    refused(with_parts(xlsx_bytes([good_row()]), {"xl/media/photo.bin": big}), "invalid_file")
+
+
+def test_a_full_sheet_with_a_shared_string_table_is_still_read() -> None:
+    # The most a sheet within the limits holds, written as Excel writes it: every cell of
+    # max_rows rows by MAX_COLUMNS columns a different string from the shared table.
+    columns = [*COLUMNS, *[f"extra{i}" for i in range(import_sheet.MAX_COLUMNS - len(COLUMNS))]]
+    rows = [[f"{column}-{number}" for column in columns] for number in range(100)]
+    sheet = read(shared_string_book([columns, *rows]), max_rows=100)
+    assert len(sheet.rows) == 100
+    assert sheet.rows[-1].cells["sku"].value == "sku-99"
+
+
+def test_openpyxl_parses_with_expat_like_the_size_checks() -> None:
+    # The checks count elements with expat. lxml (libxml2) would read encodings expat refuses.
+    assert openpyxl.xml.LXML is False
 
 
 def test_a_workbook_with_too_many_parts_is_refused() -> None:

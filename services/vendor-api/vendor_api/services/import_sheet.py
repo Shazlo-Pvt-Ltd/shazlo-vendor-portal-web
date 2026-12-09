@@ -2,10 +2,11 @@
 
 The file is hostile until proven otherwise. Everything here is bounded before any row is looked
 at: the size (checked by the caller while the body streams in), the unpacked size and shape of an
-`.xlsx` (a zip: a small file can unpack to gigabytes), the number of columns, the length of a
-cell, and the number of data rows. An `.xlsx` is read with `openpyxl` in streaming mode, with
-`defusedxml` installed so XML entity tricks are refused; macros and external links are refused;
-formula cells are flagged so the importer can reject them (a value is wanted, never a formula).
+`.xlsx` (a zip: a small file can unpack to gigabytes) and how many cells and strings its XML holds
+(each costs openpyxl time), the number of columns, the length of a cell, and the number of data
+rows. An `.xlsx` is read with `openpyxl` in streaming mode, with `defusedxml` installed so XML
+entity tricks are refused; macros and external links are refused; formula cells are flagged so the
+importer can reject them (a value is wanted, never a formula).
 
 Nothing here knows about products: it returns the rows of the first sheet, keyed by column name.
 """
@@ -16,6 +17,7 @@ import logging
 import zipfile
 from collections.abc import Collection
 from dataclasses import dataclass
+from xml.parsers import expat
 
 from openpyxl import load_workbook
 
@@ -30,8 +32,27 @@ MAX_CELL_CHARS = 5000
 # The unpacked size of an `.xlsx`, over every file in the zip, and the most files it may hold.
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ZIP_ENTRIES = 200
+# The most one file in the zip may unpack to. A sheet of the most rows an import may have (5000)
+# by MAX_COLUMNS columns is about 8 MiB of XML when every cell holds a short value; twice that
+# leaves room for long descriptions, and bounds what openpyxl holds in memory for one part (it
+# keeps every shared string).
+MAX_PART_BYTES = 16 * 1024 * 1024
 # One entry that unpacks to this many times its packed size (and is not tiny) is a zip bomb.
 MAX_COMPRESSION_RATIO = 100
+# openpyxl spends tens of microseconds on each shared string and each cell, and reads every shared
+# string of the workbook, and every cell of a row, before this module sees the first row: a 700 KB
+# file of three million one-letter strings kept a worker busy for minutes. So the elements of the
+# file's XML are counted first (with expat, the parser openpyxl uses) and the file is refused once
+# it holds more than a full sheet would: a string and a cell for each of the MAX_COLUMNS + 1 cells
+# of each row read, twice as many cells (styled empty rows below the products have cells too), and
+# four elements per cell over everything (a cell and its value, or a string and its text, are two
+# each). Strings of other sheets (the template's instructions) and the fixed parts (styles, theme,
+# relationships) get a little room of their own. The slowest file within these limits costs about
+# what a full sheet of real products does.
+ELEMENTS_PER_CELL = 4
+STRINGS_SLACK = 1_000
+ELEMENTS_SLACK = 10_000
+SCAN_CHUNK_BYTES = 64 * 1024
 # Parts of a workbook that have no place in a product list: macros, links to other files and
 # embedded objects can run code or fetch things. A workbook that has one is refused.
 FORBIDDEN_PARTS = ("xl/vbaProject.bin", "xl/externalLinks/", "xl/embeddings/", "xl/activeX/")
@@ -181,7 +202,7 @@ def _read_csv(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
 # --- XLSX --------------------------------------------------------------------------------
 
 
-def _check_zip(data: bytes) -> None:
+def _check_zip(data: bytes, max_rows: int) -> None:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as error:
@@ -198,16 +219,75 @@ def _check_zip(data: bytes) -> None:
                 "This workbook has macros, links to other files or embedded objects. "
                 "Save a plain .xlsx (or a CSV) with the values only"
             )
-        if sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES:
+        # zipfile never unpacks more than an entry's stated size (the CRC check fails instead),
+        # so the stated sizes can be trusted here.
+        if sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES or any(
+            entry.file_size > MAX_PART_BYTES for entry in entries
+        ):
             raise invalid_file("This .xlsx file is far too large once unpacked")
         for entry in entries:
             packed = max(entry.compress_size, 1)
             if entry.file_size > 1024 * 1024 and entry.file_size / packed > MAX_COMPRESSION_RATIO:
                 raise invalid_file("This .xlsx file is not a normal spreadsheet")
+        try:
+            _count_elements(archive, entries, max_rows)
+        except ApiError:
+            raise
+        except Exception as error:  # zipfile and zlib raise many types for a damaged entry
+            raise invalid_file("This is not a valid .xlsx file") from error
+
+
+class _ElementCount:
+    """Counts the elements of a workbook's XML and refuses it past what a full sheet holds (see
+    ELEMENTS_PER_CELL)."""
+
+    def __init__(self, max_rows: int) -> None:
+        cells = (max_rows + 1) * (MAX_COLUMNS + 1)
+        self.strings_left = cells + STRINGS_SLACK
+        self.cells_left = 2 * cells + STRINGS_SLACK
+        self.elements_left = ELEMENTS_PER_CELL * cells + ELEMENTS_SLACK
+
+    def start(self, name: str, _attributes: object) -> None:
+        # With a namespace separator, expat names an element "<namespace> <local name>".
+        self.elements_left -= 1
+        if name.endswith(" c"):
+            self.cells_left -= 1
+        elif name.endswith(" si"):
+            self.strings_left -= 1
+        if self.elements_left < 0 or self.cells_left < 0 or self.strings_left < 0:
+            raise invalid_file(
+                "This workbook holds far more cells or text than a product list. Keep only the "
+                "product sheet in the file (or save it as CSV)"
+            )
+
+    def doctype(self, *_: object) -> None:
+        # A spreadsheet never declares a DTD; entity tricks start with one (defusedxml refuses
+        # them in openpyxl too, but only in the parts it reads).
+        raise invalid_file("This .xlsx file is not a normal spreadsheet")
+
+
+def _count_elements(
+    archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo], max_rows: int
+) -> None:
+    """Every entry is counted, whatever its name: openpyxl finds the parts it reads through the
+    content types and relationships, which the file itself sets."""
+    count = _ElementCount(max_rows)
+    for entry in entries:
+        parser = expat.ParserCreate(namespace_separator=" ")
+        parser.StartElementHandler = count.start
+        parser.StartDoctypeDeclHandler = count.doctype
+        with archive.open(entry) as part:
+            try:
+                while chunk := part.read(SCAN_CHUNK_BYTES):
+                    parser.Parse(chunk, False)
+                parser.Parse(b"", True)
+            except expat.ExpatError:
+                # Not XML (an image), or broken XML, which openpyxl stops reading at the same place.
+                continue
 
 
 def _read_xlsx(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
-    _check_zip(data)
+    _check_zip(data, max_rows)
     scan_limit = max_rows * 5 + 1000
     records: list[tuple[int, list[Cell]]] = []
     data_rows = 0
