@@ -53,7 +53,8 @@ class ErrorResponse(BaseModel):
 ERROR_CODES: dict[str, str] = {
     "invalid_credentials": (
         "The email or the password is wrong, or the admin is deactivated. From change-password: "
-        "another password change or a deactivation finished first, so sign in again."
+        "another password change, a password reset or a deactivation finished first, so sign "
+        "in again."
     ),
     "invalid_refresh_token": "The refresh cookie is missing, expired or already revoked.",
     "refresh_conflict": (

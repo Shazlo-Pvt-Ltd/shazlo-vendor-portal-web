@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 from http.cookies import Morsel, SimpleCookie
 from typing import Annotated, Any
@@ -11,14 +13,16 @@ from fakeredis import FakeAsyncRedis
 from fastapi import Depends
 from shazlo_security.passwords import PasswordService
 from shazlo_security.refresh_tokens import hash_token
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from identity_api.api.deps import current_admin
 from identity_api.app import create_app
+from identity_api.core.errors import ApiError
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin, Role
-from identity_api.db.session import get_session
+from identity_api.db.session import create_engine, create_sessionmaker, get_session
 
 ORIGIN = "https://shell.test"
 PASSWORD = "correct horse battery"
@@ -502,6 +506,121 @@ async def test_change_password_enforces_the_policy(
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "weak_password"
     assert new_password not in response.text
+
+
+RESET_PASSWORD = "a temporary password from the boss"
+
+
+async def test_a_reset_during_a_password_change_is_not_undone(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The admin changes their password just as a super admin resets it: the change has checked
+    the current password against the row it loaded, and the reset commits while the new
+    password is hashed. The reset's temporary password must survive, still to be changed."""
+    admin = await make_admin()
+    await make_admin("boss@shazlo.test", role="super_admin")
+    admin_headers = bearer(await login(client))
+    boss_headers = bearer(await login(client, "boss@shazlo.test"))
+    hashing, release = asyncio.Event(), asyncio.Event()
+    hash_password = PasswordService.hash
+
+    async def paused(self: PasswordService, password: str) -> str:
+        if password == NEW_PASSWORD:
+            hashing.set()
+            await release.wait()
+        return await hash_password(self, password)
+
+    monkeypatch.setattr(PasswordService, "hash", paused)
+    change = asyncio.create_task(
+        client.post(
+            "/v1/auth/change-password",
+            headers=admin_headers,
+            json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+        )
+    )
+    await asyncio.wait_for(hashing.wait(), 10)
+    reset = await client.post(
+        f"/v1/admins/{admin.id}/reset-password",
+        headers=boss_headers,
+        json={"new_password": RESET_PASSWORD},
+    )
+    assert reset.status_code == 204
+    release.set()
+    changed = await change
+
+    assert changed.status_code == 401
+    assert changed.json()["error"]["code"] == "invalid_credentials"
+    assert refresh_cookie(changed) is None
+    client.cookies.clear()
+    email = "reviewer@shazlo.test"
+    lost = await client.post("/v1/auth/login", json={"email": email, "password": NEW_PASSWORD})
+    assert lost.status_code == 401
+    kept = await client.post("/v1/auth/login", json={"email": email, "password": RESET_PASSWORD})
+    assert kept.status_code == 200
+    assert kept.json()["must_change_password"] is True
+
+
+async def test_a_reset_holding_the_row_lock_wins_over_a_password_change(
+    api_settings: Settings, migrated_db: str, redis: FakeAsyncRedis
+) -> None:
+    """Real Postgres, one connection each, as two requests would have. The reset has updated
+    the row and not committed yet when the change re-reads it, so the change waits for the row
+    lock and then sees the reset. (A re-read without the lock would see the old hash, and the
+    change would overwrite the reset as soon as the reset committed.)"""
+    app = create_app(api_settings, readiness_checks={}, redis=redis)
+    engine = create_engine(migrated_db)
+    sessions = create_sessionmaker(engine)
+    passwords = PasswordService(password_config(api_settings))
+    email = f"race-{uuid.uuid4().hex[:12]}@shazlo.test"
+    try:
+        async with sessions() as setup:
+            admin = Admin(
+                email=email,
+                password_hash=await passwords.hash(PASSWORD),
+                display_name="Race",
+                must_change_password=False,
+                roles=[await setup.get_one(Role, "vendor_reviewer")],
+            )
+            setup.add(admin)
+            await setup.commit()
+        reset_hash = await passwords.hash(RESET_PASSWORD)
+        async with sessions() as changer, sessions() as resetter:
+            loaded = await changer.get_one(Admin, admin.id)  # what current_admin loaded
+            reset = await resetter.get_one(Admin, admin.id)
+            reset.password_hash, reset.must_change_password = reset_hash, True
+            await resetter.flush()  # the row is updated and locked, not committed
+            change = asyncio.create_task(
+                app.state.auth.change_password(changer, loaded, PASSWORD, NEW_PASSWORD)
+            )
+            await wait_for_a_lock_wait(engine, change)
+            await resetter.commit()
+            with pytest.raises(ApiError) as error:
+                await asyncio.wait_for(change, 10)
+        assert error.value.code == "invalid_credentials"
+        async with sessions() as check:
+            row = await check.get_one(Admin, admin.id)
+            assert (row.password_hash, row.must_change_password) == (reset_hash, True)
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(text("DELETE FROM admins WHERE email = :e"), {"e": email})
+        await engine.dispose()
+
+
+async def wait_for_a_lock_wait(engine: AsyncEngine, task: asyncio.Task[Any]) -> None:
+    """Returns once some connection waits for a row lock (the change, behind the reset)."""
+    async with engine.connect() as watcher:
+        for _ in range(200):
+            assert not task.done(), "the change finished without waiting for the reset's lock"
+            waiting = await watcher.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            if waiting:
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError("nothing waited for the reset's row lock")
 
 
 async def test_change_password_needs_an_access_token(client: httpx.AsyncClient) -> None:

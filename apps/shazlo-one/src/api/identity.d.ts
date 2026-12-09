@@ -941,7 +941,7 @@ export interface operations {
             /**
              * @description `unauthorized`: The access token is missing, invalid, expired, or its admin is deactivated.
              *
-             *     `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change or a deactivation finished first, so sign in again.
+             *     `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change, a password reset or a deactivation finished first, so sign in again.
              */
             401: {
                 headers: {
@@ -1006,7 +1006,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionResponse"];
                 };
             };
-            /** @description `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change or a deactivation finished first, so sign in again. */
+            /** @description `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change, a password reset or a deactivation finished first, so sign in again. */
             401: {
                 headers: {
                     [name: string]: unknown;

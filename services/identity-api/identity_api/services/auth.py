@@ -107,7 +107,8 @@ class AuthService:
 
         The access tokens already issued stay valid until they expire (at most 15 minutes).
         """
-        check = await self._passwords.verify_login(admin.password_hash, current_password)
+        verified_hash = admin.password_hash
+        check = await self._passwords.verify_login(verified_hash, current_password)
         if not check.ok:
             raise INVALID_CURRENT_PASSWORD
         try:
@@ -120,7 +121,16 @@ class AuthService:
             raise ApiError(
                 422, "weak_password", "The new password must differ from the current one"
             )
-        admin.password_hash = await self._passwords.hash(new_password)
+        new_hash = await self._passwords.hash(new_password)
+        # Re-read the row (locked until the commit below), as login does. A super admin's reset
+        # or a deactivation that committed since the row was loaded wins: without this, the
+        # password checked against the old hash would overwrite the reset's temporary password
+        # and clear its must_change_password.
+        await db.refresh(admin, ["password_hash", "is_active"], with_for_update=True)
+        if admin.password_hash != verified_hash or not admin.is_active:
+            await db.rollback()
+            raise INVALID_CREDENTIALS
+        admin.password_hash = new_hash
         admin.must_change_password = False
         await db.commit()
         # The commit comes first: a login that reads the new generation also sees the new hash.

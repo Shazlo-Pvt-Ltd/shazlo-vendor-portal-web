@@ -41,7 +41,11 @@ class FakeDatabase:
     """One `admins` row. Each FakeSession reads it on load and refresh and writes it on commit."""
 
     def __init__(self, password_hash: str) -> None:
-        self.row: dict[str, Any] = {"password_hash": password_hash, "is_active": True}
+        self.row: dict[str, Any] = {
+            "password_hash": password_hash,
+            "is_active": True,
+            "must_change_password": False,
+        }
 
     def session(self) -> AsyncSession:
         return cast(AsyncSession, FakeSession(self))
@@ -51,6 +55,7 @@ class FakeSession:
     def __init__(self, database: FakeDatabase) -> None:
         self._database = database
         self._admin: Admin | None = None
+        self.locked_reads: list[bool] = []
 
     async def scalar(self, _statement: object) -> Admin:
         return self.load()
@@ -61,6 +66,7 @@ class FakeSession:
     async def refresh(
         self, admin: Admin, attribute_names: list[str], with_for_update: bool = False
     ) -> None:
+        self.locked_reads.append(with_for_update)
         for name in attribute_names:
             setattr(admin, name, self._database.row[name])
 
@@ -77,7 +83,6 @@ class FakeSession:
             id=ADMIN_ID,
             email=EMAIL,
             display_name="Test Admin",
-            must_change_password=False,
             roles=[],
             **self._database.row,
         )
@@ -210,6 +215,52 @@ async def test_concurrent_login_and_password_change_never_leave_an_old_session(
         assert isinstance(login, ApiError)
         assert login.code == "invalid_credentials"
     assert (await auth.refresh(database.session(), changed.refresh.token)).admin.id == ADMIN_ID
+
+
+RESET_PASSWORD = "a temporary password from a super admin"
+
+
+@pytest.mark.parametrize("interleaved", ["reset", "deactivation"])
+async def test_a_reset_or_deactivation_during_a_password_change_wins(
+    auth: AuthService,
+    database: FakeDatabase,
+    passwords: PasswordService,
+    monkeypatch: pytest.MonkeyPatch,
+    interleaved: str,
+) -> None:
+    """The change loaded the row and verified the current password; while it hashes the new
+    one, a super admin's reset (or a deactivation) commits. The change must not overwrite it."""
+    hash_password = passwords.hash
+    reset_hash = await passwords.hash(RESET_PASSWORD)
+
+    async def commit_meanwhile(password: str) -> str:
+        if password == NEW_PASSWORD:
+            if interleaved == "reset":
+                database.row.update(password_hash=reset_hash, must_change_password=True)
+            else:
+                database.row.update(is_active=False)
+        return await hash_password(password)
+
+    monkeypatch.setattr(passwords, "hash", commit_meanwhile)
+    before = dict(database.row)
+    db = FakeSession(database)
+    with pytest.raises(ApiError) as error:
+        await auth.change_password(cast(AsyncSession, db), db.load(), PASSWORD, NEW_PASSWORD)
+    assert error.value.code == "invalid_credentials"
+    if interleaved == "reset":
+        assert database.row == {**before, "password_hash": reset_hash, "must_change_password": True}
+    else:
+        assert database.row == {**before, "is_active": False}
+    # The re-read locks the row, so a reset cannot commit between it and this commit either.
+    assert db.locked_reads == [True]
+
+
+async def test_a_password_change_with_nothing_in_between_still_works(
+    auth: AuthService, database: FakeDatabase, passwords: PasswordService
+) -> None:
+    await change_password(auth, database)
+    assert (await passwords.verify_login(database.row["password_hash"], NEW_PASSWORD)).ok
+    assert database.row["must_change_password"] is False
 
 
 async def test_concurrent_refreshes_return_a_conflict_not_a_revocation(
