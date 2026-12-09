@@ -133,6 +133,27 @@ def test_validation_error_uses_error_shape(settings: Settings) -> None:
     assert error["details"][0]["loc"] == ["body", "name"]
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Too long: the error's `input` is the password itself.
+        {"email": "admin@shazlo.test", "password": "a secret passphrase " + "x" * 109},
+        # No email: the error's `input` is the whole body, password included.
+        {"password": "a secret passphrase"},
+    ],
+    ids=["too-long-password", "missing-email"],
+)
+def test_validation_errors_never_echo_what_was_sent(
+    settings: Settings, body: dict[str, str]
+) -> None:
+    response = make_client(settings).post("/v1/auth/login", json=body)
+    assert response.status_code == 422
+    assert "a secret passphrase" not in response.text
+    details = response.json()["error"]["details"]
+    # Where and why are still there, only the value is not.
+    assert details and all({"loc", "msg", "type"} <= set(d) and "input" not in d for d in details)
+
+
 def test_unhandled_error_is_hidden_but_traceable(settings: Settings) -> None:
     response = make_client(settings).get("/boom")
     assert response.status_code == 500
