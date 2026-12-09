@@ -415,6 +415,65 @@ describe('a sign-out while a renewal is under way', () => {
   })
 })
 
+// The refresh cookie is shared by every tab: another person may have signed in with it since.
+describe('a renewal that brings someone else', () => {
+  function renewingTo(next: Parameters<typeof sessionBody>[0] & { userId?: string; vendorId?: string }) {
+    const onCleared = vi.fn()
+    let n = 0
+    const refresh = async () => {
+      n += 1
+      if (n === 1) return sessionBody({ token: 't1' })
+      const body = sessionBody({ token: 't2', ...next })
+      return { ...body, user: { ...body.user, id: next.userId ?? body.user.id }, vendor: { ...body.vendor, id: next.vendorId ?? body.vendor.id } }
+    }
+    return { onCleared, ...makeStore({ refresh, onCleared }) }
+  }
+
+  it.each([
+    ['another user', { userId: 'u2', email: 'staff@other.test' }],
+    ['another vendor', { vendorId: 'v2', vendorName: 'Other Brand' }],
+    ['another role', { role: 'staff' }],
+  ])('drops the caches, drafts and sensitive forms when it brings %s', async (_name, next) => {
+    const reset = vi.fn()
+    const undo = registerSensitiveReset(reset)
+    const { store, onCleared } = renewingTo(next)
+    await store.start()
+    saveDraft('apply', { brand: 'Kalki' })
+    expect(await store.renew()).toBe(true)
+    expect(store.getSnapshot().status).toBe('signedIn')
+    expect(store.getAccessToken()).toBe('t2')
+    expect(onCleared).toHaveBeenCalledOnce()
+    expect(reset).toHaveBeenCalledOnce()
+    expect(takeDraft('apply')).toBeUndefined()
+    undo()
+    store.close()
+  })
+
+  it('keeps them when it brings the same user of the same vendor with the same role', async () => {
+    const reset = vi.fn()
+    const undo = registerSensitiveReset(reset)
+    const { store, onCleared } = renewingTo({ vendorName: 'Brand, renamed' })
+    await store.start()
+    saveDraft('apply', { brand: 'Kalki' })
+    expect(await store.renew()).toBe(true)
+    expect(onCleared).not.toHaveBeenCalled()
+    expect(reset).not.toHaveBeenCalled()
+    expect(takeDraft('apply')).toEqual({ brand: 'Kalki' })
+    undo()
+    store.close()
+  })
+
+  it('clears nothing more when a signed-out tab signs in', async () => {
+    const onCleared = vi.fn()
+    const { store } = makeStore({ refresh: async () => { throw apiError(401, 'unauthorized') }, onCleared })
+    await store.start()
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.signIn(sessionBody({ role: 'staff' }))
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+})
+
 describe('messages from other tabs', () => {
   it('ignores anything but the two words, and a login while already signed in', async () => {
     const channel = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: () => {}, close: () => {} }

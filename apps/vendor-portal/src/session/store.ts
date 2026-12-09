@@ -238,6 +238,17 @@ export class SessionStore {
   }
 
   private adopt(session: SessionResponse): void {
+    const { user, vendor } = this.state
+    if (
+      user !== null &&
+      (user.id !== session.user.id || vendor?.id !== session.vendor.id || this.state.role !== roleOf(session.user.role))
+    ) {
+      // The refresh cookie now belongs to someone else, or to another role (another tab signed out
+      // and in, and this one missed it): nothing read or typed for the previous one may carry over.
+      clearDrafts()
+      clearSensitiveState()
+      this.deps.onCleared()
+    }
     this.token = session.access_token
     this.set({
       status: 'signedIn',
