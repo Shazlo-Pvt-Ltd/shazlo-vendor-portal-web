@@ -16,6 +16,17 @@ export function isValidEmail(value) {
   return typeof value === "string" && value.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(value);
 }
 
+/**
+ * The first field of `values` whose text, trimmed as the schemas store it, is longer than its
+ * limit in `limits`, as `[field, limit]`; undefined when every one fits. Values that are not
+ * strings are skipped: the handlers refuse those first.
+ */
+export function overLongField(values, limits) {
+  return Object.entries(limits).find(
+    ([field, limit]) => typeof values[field] === "string" && values[field].trim().length > limit
+  );
+}
+
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 
 /**

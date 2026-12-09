@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
-import Brand from "../models/Brand.js";
-import { isValidEmail } from "../lib/validation.js";
+import Brand, { BRAND_FIELD_LIMITS } from "../models/Brand.js";
+import { isValidEmail, overLongField } from "../lib/validation.js";
 
 // The text fields of a registration. website_or_instagram is optional.
 const REQUIRED_TEXT = ["brand_name", "founder_contact", "product_type", "phone", "email"];
@@ -11,6 +11,26 @@ function isPriceRange(range) {
   if (typeof range !== "object" || range === null || Array.isArray(range)) return false;
   const { min, max } = range;
   return Number.isFinite(min) && Number.isFinite(max) && min >= 0 && min <= max;
+}
+
+// Registrations in progress, by normalized email. Brand.email has no unique index (brands
+// registered before repeats were refused may share an address, so building one could fail), so
+// the check for an existing brand and the insert are not atomic in the database. Identical
+// submissions that arrive together (a double click, a retried request) are queued here instead,
+// each one checking only after the one before it has been stored. Like the rate limits, this
+// holds within one process.
+const inProgress = new Map();
+
+async function oneAtATime(key, task) {
+  const previous = inProgress.get(key) ?? Promise.resolve();
+  const current = previous.then(task);
+  const settled = current.catch(() => {});
+  inProgress.set(key, settled);
+  try {
+    return await current;
+  } finally {
+    if (inProgress.get(key) === settled) inProgress.delete(key);
+  }
 }
 
 export const registerBrand = async (req, res) => {
@@ -51,6 +71,16 @@ export const registerBrand = async (req, res) => {
       return res.status(400).json({ message: "All fields must be text" });
     }
 
+    // Refused here rather than by the schema, so the answer is a 400 and nothing is written.
+    const tooLong = overLongField(
+      { brand_name, founder_contact, website_or_instagram, product_type, phone },
+      BRAND_FIELD_LIMITS
+    );
+    if (tooLong) {
+      const [field, limit] = tooLong;
+      return res.status(400).json({ message: `${field} must be at most ${limit} characters` });
+    }
+
     // The schema lowercases and trims on save; check the same normalized form.
     const normalizedEmail = email.trim().toLowerCase();
     if (!isValidEmail(normalizedEmail)) {
@@ -61,15 +91,27 @@ export const registerBrand = async (req, res) => {
       return res.status(400).json({ message: "Invalid price range" });
     }
 
-    const brand = await Brand.create({
-      brand_name,
-      founder_contact,
-      website_or_instagram,
-      product_type,
-      phone,
-      email: normalizedEmail,
-      price_range: { min: price_range.min, max: price_range.max },
+    const brand = await oneAtATime(normalizedEmail, async () => {
+      if (await Brand.exists({ email: normalizedEmail })) return null;
+      return Brand.create({
+        brand_name,
+        founder_contact,
+        website_or_instagram,
+        product_type,
+        phone,
+        email: normalizedEmail,
+        price_range: { min: price_range.min, max: price_range.max },
+      });
     });
+
+    // Answered like a repeat on the waitlist (200, so the form shows its success message), and
+    // with nothing about the brand already registered under the address.
+    if (!brand) {
+      return res.status(200).json({
+        message: "Brand already registered",
+        alreadyRegistered: true,
+      });
+    }
 
     return res.status(201).json({
       message: "Brand registered successfully",

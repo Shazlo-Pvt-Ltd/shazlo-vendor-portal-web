@@ -36,7 +36,7 @@ Mounted in `app.js`:
 | --- | --- |
 | `GET /api/health` | Health check |
 | `POST /api/waitlist/add` | Add `{ name, email, gender, city }` to the waitlist; a repeated email answers `200` with `alreadyAdded: true` |
-| `POST /api/register-brand` | Register a brand |
+| `POST /api/register-brand` | Register a brand; a repeated email (in any case, with any padding) answers `200` with `alreadyRegistered: true` and stores nothing |
 | `POST /api/upload/images` (only with `LEGACY_ADMIN_ENABLED=true`) | Upload images (multipart field `images`) to Cloudinary and return their URLs |
 | `POST /api/upload/products` (only with `LEGACY_ADMIN_ENABLED=true`) | Save `{ products, sellerId }`; every product is stored as `pending` |
 | `GET /api/admin/sellers` (all `/api/admin` routes: only with `LEGACY_ADMIN_ENABLED=true`) | List sellers |
@@ -81,7 +81,8 @@ If network B is also limited, `TRUST_PROXY` is too low (every visitor shares one
 ## Other limits
 
 - JSON and form bodies: 100 KB, except `POST /api/upload/products` (5 MB, read only after its rate limit). Larger bodies answer `413`; compressed bodies are measured after decompression.
-- `POST /api/register-brand`: the text fields must be strings, `email` a valid address, and `price_range` two numbers with `0 <= min <= max` (text such as `"500"` is refused). Anything else answers `400`.
+- Text in the public forms is capped, measured after trimming: on the waitlist `name` and `city` at 100 characters and `gender` at 50; on a brand `brand_name` and `product_type` at 100, `founder_contact` at 254 (it may hold an email address), `website_or_instagram` at 300 and `phone` at 40; every email at 254. A longer value answers `400` and nothing is stored. The schemas (`models/`) carry the same limits.
+- `POST /api/register-brand`: the text fields must be strings, `email` a valid address, and `price_range` two numbers with `0 <= min <= max` (text such as `"500"` is refused). Anything else answers `400`. `Brand.email` has no unique index (older brands may share an address, and building one would fail), so identical registrations that arrive at the same time are queued in the process and only the first is stored; like the rate limits, that holds within one instance.
 - `POST /api/upload/products`: `sellerId` must be a 24-character ObjectId and `products` a list of 1 to 1000 objects.
 - `POST /api/upload/images`: at most 20 images of 5 MB each, declared as JPEG, PNG, WebP, GIF, AVIF or HEIC/HEIF (not SVG, which can carry script; a `.heic`/`.heif` file the browser could not name is accepted too), and at most 10 small text fields beside them.
 - Only strings reach a database query: an object such as `{"$gt": ""}` in an email or id answers `400`. Mongoose's `sanitizeFilter` is on as a second line of defence.

@@ -420,6 +420,21 @@ describe('waitlist persistence and duplicates', () => {
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
+  const waitlistLimits = [['name', 100], ['gender', 50], ['city', 100]]
+
+  it.each(waitlistLimits)('refuses a 10,000-character %s and stores nothing', async (field, limit) => {
+    const response = await post('/api/waitlist/add', { ...waitlistInput(), [field]: 'a'.repeat(10_000) })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: `${field} must be at most ${limit} characters` })
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it.each(waitlistLimits)('accepts a %s of exactly %i characters and refuses one more', async (field, limit) => {
+    expect((await post('/api/waitlist/add', { ...waitlistInput(), [field]: 'a'.repeat(limit + 1) })).status).toBe(400)
+    expect((await post('/api/waitlist/add', { ...waitlistInput(), [field]: ` ${'a'.repeat(limit)} ` })).status).toBe(201)
+    expect((await WaitlistUser.findOne().lean())[field]).toHaveLength(limit)
+  })
+
   it('returns a generic failure when persistence is unavailable', async () => {
     vi.spyOn(WaitlistUser, 'findOne').mockRejectedValue(new Error('private connection details'))
     const response = await post('/api/waitlist/add', waitlistInput())
@@ -514,6 +529,40 @@ describe('brand registration', () => {
     const response = await post('/api/register-brand', brandInput())
     expect(response.status).toBe(500)
     expect(json(response)).toEqual({ message: 'Failed to register brand' })
+  })
+
+  // The longest value each field accepts: room for any real brand, but not for pages of text.
+  const brandLimits = [['brand_name', 100], ['founder_contact', 254], ['website_or_instagram', 300], ['product_type', 100], ['phone', 40]]
+
+  it.each(brandLimits)('refuses a 10,000-character %s and stores nothing', async (field, limit) => {
+    const response = await post('/api/register-brand', { ...brandInput(), [field]: 'a'.repeat(10_000) })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: `${field} must be at most ${limit} characters` })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it.each(brandLimits)('accepts a %s of exactly %i characters and refuses one more', async (field, limit) => {
+    expect((await post('/api/register-brand', { ...brandInput(), [field]: 'a'.repeat(limit + 1) })).status).toBe(400)
+    // Measured after trimming, as stored.
+    expect((await post('/api/register-brand', { ...brandInput(), [field]: ` ${'a'.repeat(limit)} ` })).status).toBe(201)
+    expect((await Brand.findOne().lean())[field]).toHaveLength(limit)
+  })
+
+  it('answers a repeat registration with the same email as already registered, and keeps the first', async () => {
+    expect((await post('/api/register-brand', brandInput())).status).toBe(201)
+    const response = await post('/api/register-brand', { ...brandInput(), brand_name: 'Other', email: '  KIRAN@Example.test ' })
+    expect(response.status).toBe(200)
+    // Nothing about the brand already registered under that address.
+    expect(json(response)).toEqual({ message: 'Brand already registered', alreadyRegistered: true })
+    expect(await Brand.countDocuments()).toBe(1)
+    expect((await Brand.findOne().lean()).brand_name).toBe('Kalki Studio')
+  })
+
+  it('keeps one brand when the same registration arrives several times at once', async () => {
+    const statuses = await Promise.all(Array.from({ length: 5 }, () =>
+      post('/api/register-brand', brandInput()).then((response) => response.status)))
+    expect(statuses.sort()).toEqual([200, 200, 200, 200, 201])
+    expect(await Brand.countDocuments()).toBe(1)
   })
 })
 
@@ -798,8 +847,10 @@ describe('rate limiting (CodeQL js/missing-rate-limiting)', () => {
 
   it('stops the third brand registration', async () => {
     await withServer(limited(), async (base) => {
-      for (let i = 0; i < 2; i += 1) expect((await post('/api/register-brand', brandInput(), { base })).status).toBe(201)
-      expectLimited(await post('/api/register-brand', brandInput(), { base }))
+      for (let i = 0; i < 2; i += 1) {
+        expect((await post('/api/register-brand', { ...brandInput(), email: `brand${i}@example.test` }, { base })).status).toBe(201)
+      }
+      expectLimited(await post('/api/register-brand', { ...brandInput(), email: 'brand2@example.test' }, { base }))
       expect(await Brand.countDocuments()).toBe(2)
     })
   })

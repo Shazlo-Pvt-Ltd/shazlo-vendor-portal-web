@@ -1,5 +1,5 @@
-import WaitlistUser from "../models/WaitlistUser.js";
-import { isValidEmail } from "../lib/validation.js";
+import WaitlistUser, { WAITLIST_FIELD_LIMITS } from "../models/WaitlistUser.js";
+import { isValidEmail, overLongField } from "../lib/validation.js";
 
 export const addToWaitlist = async (req, res) => {
   try {
@@ -19,6 +19,13 @@ export const addToWaitlist = async (req, res) => {
       typeof city !== "string"
     ) {
       return res.status(400).json({ error: "All fields must be text" });
+    }
+
+    // Refused here rather than by the schema, so the answer is a 400 and nothing is written.
+    const tooLong = overLongField({ name, gender, city }, WAITLIST_FIELD_LIMITS);
+    if (tooLong) {
+      const [field, limit] = tooLong;
+      return res.status(400).json({ error: `${field} must be at most ${limit} characters` });
     }
 
     // The schema lowercases and trims on save; look up the same normalized form.
