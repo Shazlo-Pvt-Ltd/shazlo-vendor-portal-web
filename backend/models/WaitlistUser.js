@@ -17,6 +17,7 @@ const waitlistUserSchema = new mongoose.Schema(
     email: {
       type: String,
       required: true,
+      // The one index on email (declared once: Mongoose warns about a second declaration).
       unique: true,
       lowercase: true,
       trim: true,
@@ -38,9 +39,6 @@ const waitlistUserSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
-
-// Ensure unique email index exists
-waitlistUserSchema.index({ email: 1 }, { unique: true });
 
 const WaitlistUser = mongoose.model("WaitlistUser", waitlistUserSchema);
 

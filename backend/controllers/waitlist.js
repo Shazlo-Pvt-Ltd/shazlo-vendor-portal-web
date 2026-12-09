@@ -34,7 +34,8 @@ export const addToWaitlist = async (req, res) => {
       return res.status(400).json({ error: "Please provide a valid email address" });
     }
 
-    // Check duplicate email
+    // Check duplicate email. Two sign-ups with the same address can both pass this check; the
+    // unique index then refuses the second insert, handled below.
     const existing = await WaitlistUser.findOne({ email: normalizedEmail });
     if (existing) {
       return res.status(200).json({
@@ -44,7 +45,17 @@ export const addToWaitlist = async (req, res) => {
     }
 
     // Create user
-    await WaitlistUser.create({ name, email: normalizedEmail, gender, city });
+    try {
+      await WaitlistUser.create({ name, email: normalizedEmail, gender, city });
+    } catch (err) {
+      // E11000: the same address was stored while this request was between the check and the
+      // insert. The user is on the waitlist, so answer as for any repeat.
+      if (err?.code !== 11000) throw err;
+      return res.status(200).json({
+        message: "Email already added",
+        alreadyAdded: true,
+      });
+    }
 
     return res.status(201).json({
       message: "Successfully added to waitlist",

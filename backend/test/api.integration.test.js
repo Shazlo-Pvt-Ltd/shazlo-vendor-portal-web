@@ -420,6 +420,31 @@ describe('waitlist persistence and duplicates', () => {
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
+  it('answers the loser of a sign-up race as already added, not as a server error', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // Both requests pass the duplicate check before either is stored: the unique index decides.
+    vi.spyOn(WaitlistUser, 'findOne').mockResolvedValue(null)
+    const responses = await Promise.all([post('/api/waitlist/add', waitlistInput()), post('/api/waitlist/add', waitlistInput())])
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 201])
+    expect(json(responses.find((response) => response.status === 200))).toEqual({ message: 'Email already added', alreadyAdded: true })
+    expect(logged).not.toHaveBeenCalled()
+    expect(await WaitlistUser.countDocuments()).toBe(1)
+  })
+
+  it('never answers 500 to the same sign-up sent several times at once', async () => {
+    const statuses = await Promise.all(Array.from({ length: 8 }, () =>
+      post('/api/waitlist/add', waitlistInput()).then((response) => response.status)))
+    expect(statuses.filter((status) => status === 201)).toHaveLength(1)
+    expect(statuses.filter((status) => status === 200)).toHaveLength(7)
+    expect(await WaitlistUser.countDocuments()).toBe(1)
+  })
+
+  it('declares the unique email index once', () => {
+    // Declared twice, Mongoose warns about a duplicate index on every start.
+    const emailIndexes = WaitlistUser.schema.indexes().filter(([fields]) => Object.keys(fields).includes('email'))
+    expect(emailIndexes).toEqual([[{ email: 1 }, expect.objectContaining({ unique: true })]])
+  })
+
   const waitlistLimits = [['name', 100], ['gender', 50], ['city', 100]]
 
   it.each(waitlistLimits)('refuses a 10,000-character %s and stores nothing', async (field, limit) => {

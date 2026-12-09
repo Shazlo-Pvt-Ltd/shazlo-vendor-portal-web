@@ -35,7 +35,7 @@ Mounted in `app.js`:
 | Endpoint | What it does |
 | --- | --- |
 | `GET /api/health` | Health check |
-| `POST /api/waitlist/add` | Add `{ name, email, gender, city }` to the waitlist; a repeated email answers `200` with `alreadyAdded: true` |
+| `POST /api/waitlist/add` | Add `{ name, email, gender, city }` to the waitlist; a repeated email answers `200` with `alreadyAdded: true`, also when two sign-ups with it arrive at once |
 | `POST /api/register-brand` | Register a brand; a repeated email (in any case, with any padding) answers `200` with `alreadyRegistered: true` and stores nothing |
 | `POST /api/upload/images` (only with `LEGACY_ADMIN_ENABLED=true`) | Upload images (multipart field `images`) to Cloudinary and return their URLs |
 | `POST /api/upload/products` (only with `LEGACY_ADMIN_ENABLED=true`) | Save `{ products, sellerId }`; every product is stored as `pending` |
