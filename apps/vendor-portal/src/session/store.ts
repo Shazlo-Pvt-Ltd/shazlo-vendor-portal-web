@@ -84,7 +84,8 @@ export class SessionStore {
   private closed = true
   /**
    * Bumped whenever the session ends (sign-out here or in another tab, a refused refresh, a blocked
-   * vendor): a renewal under way must not sign the tab back in when it answers.
+   * vendor) or a sign-in here starts a new one: a renewal under way must not sign the tab back in, or
+   * replace the new session, when it answers.
    */
   private endings = 0
   /**
@@ -148,6 +149,8 @@ export class SessionStore {
   signIn(session: SessionResponse): void {
     this.open()
     this.started ??= Promise.resolve()
+    // A renewal from before (another tab's sign-in started one) belongs to no session now.
+    this.endings += 1
     this.adopt(session)
     this.channel?.postMessage({ type: 'login' })
   }

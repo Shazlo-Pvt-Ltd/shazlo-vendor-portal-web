@@ -610,6 +610,56 @@ describe('a sign-in after the session ran out', () => {
   })
 })
 
+// A sign-in in this tab starts a session of its own: a renewal from before it belongs to nobody.
+describe('a sign-in here while a renewal is under way', () => {
+  type Body = ReturnType<typeof sessionBody>
+
+  async function renewalFromAnotherTab() {
+    const channel = fakeChannels()
+    const pending = { answer: (_value: Body) => {}, fail: (_error: unknown) => {} }
+    let n = 0
+    const a = makeStore({
+      channel: channel(),
+      refresh: () => {
+        n += 1
+        if (n === 1) return Promise.reject(apiError(401, 'unauthorized'))
+        return new Promise<Body>((resolve, reject) => {
+          pending.answer = resolve
+          pending.fail = reject
+        })
+      },
+    }).store
+    const b = makeStore({ channel: channel() }).store
+    await a.start()
+    // Another tab signs in: this one starts a renewal with the cookie...
+    b.signIn(sessionBody({ token: 'tB' }))
+    // ...and before it answers, the seller signs in here with another account.
+    const mine = sessionBody({ token: 'tA' })
+    a.signIn({ ...mine, user: { ...mine.user, id: 'uA' }, vendor: { ...mine.vendor, id: 'vA' } })
+    return { a, b, pending }
+  }
+
+  it('is not signed out when that renewal is refused', async () => {
+    const { a, b, pending } = await renewalFromAnotherTab()
+    pending.fail(apiError(401, 'unauthorized'))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(a.getSnapshot()).toMatchObject({ status: 'signedIn', user: { id: 'uA' } })
+    expect(a.getAccessToken()).toBe('tA')
+    a.close()
+    b.close()
+  })
+
+  it('keeps its own session when that renewal brings another', async () => {
+    const { a, b, pending } = await renewalFromAnotherTab()
+    pending.answer(sessionBody({ token: 'tB-cookie' }))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(a.getSnapshot()).toMatchObject({ status: 'signedIn', user: { id: 'uA' } })
+    expect(a.getAccessToken()).toBe('tA')
+    a.close()
+    b.close()
+  })
+})
+
 describe('messages from other tabs', () => {
   it('ignores anything but the two words, and a login while already signed in', async () => {
     const channel = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: () => {}, close: () => {} }
