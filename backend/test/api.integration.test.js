@@ -86,6 +86,12 @@ const post = (path, body, options = {}) => request(path, { method: 'POST', body,
 // The admin and upload routes, on the application that mounts them.
 const legacyRequest = (path, options) => request(path, { ...options, base: legacyUrl })
 const legacyPost = (path, body) => legacyRequest(path, { method: 'POST', body })
+// The first bytes of each accepted image format, followed by `rest`: the upload checks them.
+const png = (rest = '') => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(rest)])
+const jpeg = (rest = '') => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(rest)])
+const isoImage = (brand, compatible = []) => Buffer.concat([
+  Buffer.from([0, 0, 0, 16 + 4 * compatible.length]), Buffer.from(`ftyp${brand}`), Buffer.from([0, 0, 0, 0]), Buffer.from(compatible.join('')),
+])
 // Multipart image upload: each file is [contents, name, declared type].
 const imageForm = (files) => {
   const form = new FormData()
@@ -299,13 +305,14 @@ describe('request size limits', () => {
 
   it.each(['image/jpeg', 'image/heic'])('accepts a %s photo', async (type) => {
     cloudinaryAnswers({ url: 'https://images.example.test/photo' })
-    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([['photo', 'photo', type]]) })
+    const contents = type === 'image/heic' ? isoImage('heic', ['mif1', 'heic']) : jpeg('photo')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[contents, 'photo', type]]) })
     expect(response.status).toBe(200)
   })
 
   it.each(['application/octet-stream', ''])('accepts an iPhone photo named .heic that the browser sends as %j', async (type) => {
     cloudinaryAnswers({ url: 'https://images.example.test/photo' })
-    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([['photo', 'IMG_0001.HEIC', type]]) })
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[isoImage('heic'), 'IMG_0001.HEIC', type]]) })
     expect(response.status).toBe(200)
   })
 
@@ -321,6 +328,42 @@ describe('request size limits', () => {
       method: 'POST', body: imageForm([['<svg onload="alert(1)"/>', 'logo.svg', 'image/svg+xml']]),
     })
     expect(response.status).toBe(415)
+  })
+
+  // The declared type is the client's word: an SVG (which can carry script) or a PDF sent as
+  // image/png or image/jpeg passed it, and Cloudinary stores both.
+  it.each([
+    ['an SVG declared as PNG', '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', 'logo.png', 'image/png'],
+    ['a PDF declared as JPEG', '%PDF-1.7\n%', 'invoice.jpg', 'image/jpeg'],
+    ['an HTML page declared as WebP', '<!doctype html><script>alert(1)</script>', 'page.webp', 'image/webp'],
+    ['a text file named .heic', 'not a photo', 'IMG_0002.HEIC', 'application/octet-stream'],
+    ['an MP4 video declared as HEIC', isoImage('isom', ['mp41']), 'clip.heic', 'image/heic'],
+    ['an empty file', '', 'empty.png', 'image/png'],
+  ])('refuses %s before contacting Cloudinary', async (_label, contents, name, type) => {
+    const upload = vi.spyOn(cloudinary.uploader, 'upload_stream')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[contents, name, type]]) })
+    expect(response.status).toBe(415)
+    expect((await response.json()).message).toMatch(/image\/jpeg/)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['PNG', png(), 'image/png'], ['JPEG', jpeg(), 'image/jpeg'], ['GIF', Buffer.from('GIF89a....'), 'image/gif'],
+    ['WebP', Buffer.concat([Buffer.from('RIFF'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBPVP8 ')]), 'image/webp'],
+    ['AVIF', isoImage('avif'), 'image/avif'], ['HEIF', isoImage('mif1', ['heic']), 'image/heif'],
+  ])('accepts a %s by its first bytes', async (_label, contents, type) => {
+    cloudinaryAnswers({ url: 'https://images.example.test/photo' })
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[contents, 'photo', type]]) })
+    expect(response.status).toBe(200)
+  })
+
+  it('uploads nothing when one file of a batch is not an image', async () => {
+    const upload = vi.spyOn(cloudinary.uploader, 'upload_stream')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, {
+      method: 'POST', body: imageForm([[png('first'), 'first.png'], ['<svg/>', 'second.png']]),
+    })
+    expect(response.status).toBe(415)
+    expect(upload).not.toHaveBeenCalled()
   })
 
   it('rejects a file that does not declare an allowed image type', async () => {
@@ -647,14 +690,53 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
     expect(saved.approvedAt).toBeUndefined()
   })
 
-  it('keeps a validation failure from inserting any products in the batch', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('answers a validation failure with 400 and inserts no product of the batch', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const seller = await Brand.create(brandInput())
     const response = await legacyPost('/api/upload/products', {
       sellerId: seller.id, products: [productInput(), productInput({ name: undefined })],
     })
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid product data' })
+    expect(logged).not.toHaveBeenCalled()
     expect(await Product.countDocuments()).toBe(0)
+  })
+
+  it('keeps only the catalog columns of each row: the id and upload time are the server\'s', async () => {
+    const seller = await Brand.create(brandInput())
+    const _id = new mongoose.Types.ObjectId().toString()
+    const earliest = Date.now()
+    const response = await legacyPost('/api/upload/products', {
+      sellerId: seller.id, products: [productInput({ _id, uploadedAt: '2000-01-01T00:00:00Z', __v: 7, extra: 'x'.repeat(1000) })],
+    })
+    expect(response.status).toBe(200)
+    const saved = await Product.findOne().lean()
+    expect(String(saved._id)).not.toBe(_id)
+    expect(saved.uploadedAt.getTime()).toBeGreaterThanOrEqual(earliest)
+    expect(saved.__v).toBe(0)
+    expect(saved.extra).toBeUndefined()
+  })
+
+  it('cannot overwrite or collide with an existing product by sending its id', async () => {
+    const seller = await Brand.create(brandInput())
+    const existing = await Product.create(productInput({ sellerId: seller.id, status: 'approved' }))
+    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput({ _id: existing.id, name: 'Replaced' })] })
+    expect(response.status).toBe(200)
+    expect(await Product.findById(existing.id).lean()).toMatchObject({ name: 'Cotton shirt', status: 'approved' })
+    expect(await Product.countDocuments()).toBe(2)
+  })
+
+  // What app/src/components/CatalogUpload.jsx sends for its own template's sample row.
+  it('saves every column the seller screen sends', async () => {
+    const seller = await Brand.create(brandInput())
+    const row = {
+      productId: 'SHZ001', name: 'Sample Shirts', category: 'Shirts', subcategory: 'Shirts Subcategory', brand: 'Sample Brand',
+      description: 'Description for Shirts', price: 1299, discount: 10, stock: 25, color: 'Red', size: 'M', material: 'Cotton',
+      gender: 'Men', imageUrl1: 'https://images.example.test/1.png', imageUrl2: 'link', imageUrl3: 'link', weight: 350, returnable: 'Yes',
+    }
+    const response = await legacyPost('/api/upload/products', { products: [row], sellerId: seller.id })
+    expect(response.status).toBe(200)
+    expect(await Product.findOne().lean()).toMatchObject({ ...row, sellerId: new mongoose.Types.ObjectId(seller.id), status: 'pending' })
   })
 
   it('filters products by seller and populates the seller email', async () => {
@@ -714,14 +796,16 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
   it('parses real multipart bytes and returns provider URLs in file order', async () => {
     const bytes = []
     vi.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation((options, callback) => {
-      expect(options).toEqual({ folder: 'shazlo_catalog' })
-      return new Writable({ write(chunk, _encoding, done) { bytes.push(chunk.toString()); done() }, final(done) {
+      // Cloudinary checks the format it detects as well, and refuses SVG, PDF and the rest.
+      expect(options).toEqual({ folder: 'shazlo_catalog', allowed_formats: ['jpg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif'] })
+      // Each file's text after the 8-byte PNG signature.
+      return new Writable({ write(chunk, _encoding, done) { bytes.push(chunk.subarray(8).toString()); done() }, final(done) {
         callback(null, { secure_url: `https://images.example.test/${bytes.at(-1)}` }); done()
       } })
     })
     const form = new FormData()
-    form.append('images', new Blob(['first'], { type: 'image/png' }), 'first.png')
-    form.append('images', new Blob(['second'], { type: 'image/png' }), 'second.png')
+    form.append('images', new Blob([png('first')], { type: 'image/png' }), 'first.png')
+    form.append('images', new Blob([png('second')], { type: 'image/png' }), 'second.png')
     const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: form })
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ urls: ['https://images.example.test/first', 'https://images.example.test/second'] })
@@ -734,7 +818,7 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
       write(_chunk, _encoding, done) { done() }, final(done) { callback(new Error('provider unavailable')); done() },
     }))
     const form = new FormData()
-    form.append('images', new Blob(['image'], { type: 'image/png' }), 'image.png')
+    form.append('images', new Blob([png()], { type: 'image/png' }), 'image.png')
     const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: form })
     expect(response.status).toBe(500)
     expect(await response.json()).toMatchObject({ message: 'Upload failed' })
@@ -1063,10 +1147,22 @@ describe('responses do not leak internals', () => {
     expect(json(response)).toEqual({ message })
   })
 
-  it('answers a failed catalog save without the validation details', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it.each([
+    ['a price that is not a number', { price: 'free' }],
+    ['a name sent as an object', { name: { $gt: '' } }],
+  ])('answers a catalog row with %s with 400 and without the validation details', async (_label, change) => {
     const seller = await Brand.create(brandInput())
-    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput({ price: 'free' })] })
+    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput(change)] })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid product data' })
+    expect(await Product.countDocuments()).toBe(0)
+  })
+
+  it('still answers a database failure during a catalog save with a fixed 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Product, 'insertMany').mockRejectedValue(new Error('private connection details'))
+    const seller = await Brand.create(brandInput())
+    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput()] })
     expect(response.status).toBe(500)
     expect(json(response)).toEqual({ message: 'Failed to save products' })
   })
@@ -1074,7 +1170,7 @@ describe('responses do not leak internals', () => {
   it('answers a provider failure without the provider message', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     cloudinaryAnswers({ error: new Error('api_secret mismatch for key 1234') })
-    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([['image', 'image.png']]) })
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[png(), 'image.png']]) })
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ message: 'Upload failed' })
   })

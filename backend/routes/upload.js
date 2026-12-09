@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import multer from "multer";
 import rateLimit from "express-rate-limit";
 import { v2 as cloudinary } from "cloudinary";
@@ -26,9 +27,9 @@ const CATALOG_BODY_LIMIT = "5mb";
 // Text fields beside the images: the admin screen sends none, so a few small ones are plenty.
 const MAX_TEXT_FIELDS = 10;
 const MAX_TEXT_FIELD_BYTES = 100 * 1024;
-// The type the browser declares, which a client can forge; Cloudinary's image upload still
-// rejects anything that does not decode as an image. HEIC/HEIF is what iPhones take photos in.
-// SVG is left out on purpose: it can carry script.
+// The type the browser declares, which a client can forge, so each file's first bytes are checked
+// too (looksLikeAllowedImage) and Cloudinary is told the formats it may store. HEIC/HEIF is what
+// iPhones take photos in. SVG is left out on purpose: it can carry script.
 const ALLOWED_IMAGE_TYPES = Object.freeze([
   "image/jpeg",
   "image/png",
@@ -38,6 +39,54 @@ const ALLOWED_IMAGE_TYPES = Object.freeze([
   "image/heic",
   "image/heif",
 ]);
+
+// Cloudinary's names for the same formats. It detects the format from the content and refuses
+// any other (an SVG or a PDF, which its image upload would otherwise store).
+const CLOUDINARY_FORMATS = Object.freeze(["jpg", "png", "webp", "gif", "avif", "heic", "heif"]);
+const UNSUPPORTED_TYPE_MESSAGE = `Only these image types are accepted: ${ALLOWED_IMAGE_TYPES.join(", ")}`;
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// AVIF and HEIC/HEIF files are ISO base media files whose "ftyp" box names one of these brands,
+// as the major brand or a compatible one (a video names others, such as isom or mp41).
+const ISO_IMAGE_BRANDS = new Set(["avif", "avis", "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"]);
+// The brands of a real ftyp box fit in a few dozen bytes; never scan further than this.
+const MAX_FTYP_BYTES = 256;
+
+function hasIsoImageBrand(buffer) {
+  if (buffer.length < 16 || buffer.toString("latin1", 4, 8) !== "ftyp") return false;
+  const end = Math.min(buffer.readUInt32BE(0), buffer.length, MAX_FTYP_BYTES);
+  // Bytes 8-11 are the major brand, 12-15 its version, and the compatible brands follow.
+  const brands = [buffer.toString("latin1", 8, 12)];
+  for (let offset = 16; offset + 4 <= end; offset += 4) brands.push(buffer.toString("latin1", offset, offset + 4));
+  return brands.some((brand) => ISO_IMAGE_BRANDS.has(brand));
+}
+
+// True when the file starts the way a JPEG, PNG, GIF, WebP, AVIF or HEIC/HEIF file does. Only the
+// first bytes: Cloudinary still refuses anything that does not decode as an image.
+function looksLikeAllowedImage(buffer) {
+  const text = (start, end) => buffer.toString("latin1", start, end);
+  return (
+    (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) ||
+    buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+    text(0, 6) === "GIF87a" ||
+    text(0, 6) === "GIF89a" ||
+    (text(0, 4) === "RIFF" && text(8, 12) === "WEBP") ||
+    hasIsoImageBrand(buffer)
+  );
+}
+
+// The catalog columns a seller fills in (models/Product.js). Anything else on a row is dropped:
+// the _id, the upload time, the seller and the review fields are the server's to set.
+const CATALOG_FIELDS = Object.freeze([
+  "productId", "name", "category", "subcategory", "brand", "description", "price", "discount", "stock",
+  "color", "size", "material", "gender", "imageUrl1", "imageUrl2", "imageUrl3", "weight", "returnable",
+]);
+
+function catalogRow(product) {
+  return Object.fromEntries(
+    CATALOG_FIELDS.filter((field) => Object.hasOwn(product, field)).map((field) => [field, product[field]])
+  );
+}
 
 class UnsupportedImageTypeError extends Error {}
 
@@ -67,9 +116,7 @@ function receiveImages(req, res, next) {
   parseImageParts(req, res, (error) => {
     if (!error) return next();
     if (error instanceof UnsupportedImageTypeError) {
-      return res.status(415).json({
-        message: `Only these image types are accepted: ${ALLOWED_IMAGE_TYPES.join(", ")}`,
-      });
+      return res.status(415).json({ message: UNSUPPORTED_TYPE_MESSAGE });
     }
     if (error instanceof multer.MulterError) {
       if (error.code === "LIMIT_FILE_SIZE") {
@@ -101,11 +148,15 @@ export function createUploadRouter({ rateLimits } = {}) {
       if (!req.files || req.files.length === 0) {
         return res.status(400).json({ message: "No images provided" });
       }
+      // Every file is checked before any is sent, so a batch is stored whole or not at all.
+      if (!req.files.every((file) => looksLikeAllowedImage(file.buffer))) {
+        return res.status(415).json({ message: UNSUPPORTED_TYPE_MESSAGE });
+      }
 
       const uploadPromises = req.files.map((file) => {
         return new Promise((resolve, reject) => {
           const stream = cloudinary.uploader.upload_stream(
-            { folder: "shazlo_catalog" },
+            { folder: "shazlo_catalog", allowed_formats: [...CLOUDINARY_FORMATS] },
             (error, result) => {
               if (error) reject(error);
               else resolve(result.secure_url);
@@ -150,13 +201,12 @@ export function createUploadRouter({ rateLimits } = {}) {
       }
 
       const savedProducts = await Product.insertMany(
-        // Review fields belong to the moderation endpoint, never the uploader.
+        // Review fields belong to the moderation endpoint, never the uploader. insertMany
+        // validates every row before inserting any, so one bad row stores nothing.
         products.map((p) => ({
-          ...p,
+          ...catalogRow(p),
           sellerId,
           status: "pending",
-          approvedAt: undefined,
-          approvedBy: undefined,
         }))
       );
       res
@@ -166,6 +216,11 @@ export function createUploadRouter({ rateLimits } = {}) {
           products: savedProducts,
         });
     } catch (error) {
+      // A missing column or a value of the wrong type in a row: the client's fault. The details
+      // (which row, which value) stay out of the answer, as before.
+      if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError) {
+        return res.status(400).json({ message: "Invalid product data" });
+      }
       console.error("Save products error:", error);
       res.status(500).json({ message: "Failed to save products" });
     }
