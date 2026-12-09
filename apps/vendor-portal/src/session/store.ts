@@ -87,6 +87,11 @@ export class SessionStore {
    * vendor): a renewal under way must not sign the tab back in when it answers.
    */
   private endings = 0
+  /**
+   * Whose session this tab last had. It outlives a session that ran out (whose drafts are kept for the
+   * next sign-in), so a sign-in by someone else can drop them; a sign-out forgets it.
+   */
+  private lastIdentity: { userId: string; vendorId: string; role: Role } | null = null
 
   private channel: SessionDeps['channel'] | undefined
 
@@ -150,6 +155,7 @@ export class SessionStore {
   /** The vendor is rejected or suspended: no session, and a page that says why instead of a loop. */
   markBlocked(): void {
     this.endings += 1
+    this.lastIdentity = null
     this.clearToken()
     clearDrafts()
     clearSensitiveState()
@@ -242,19 +248,20 @@ export class SessionStore {
     }
   }
 
-  /** Takes a session. True when it is someone else's than the one held: another user, vendor or role. */
+  /** Takes a session. True when it is someone else's than the last one: another user, vendor or role. */
   private adopt(session: SessionResponse): boolean {
-    const { user, vendor } = this.state
-    const changed =
-      user !== null &&
-      (user.id !== session.user.id || vendor?.id !== session.vendor.id || this.state.role !== roleOf(session.user.role))
+    const next = { userId: session.user.id, vendorId: session.vendor.id, role: roleOf(session.user.role) }
+    const last = this.lastIdentity
+    const changed = last !== null && (last.userId !== next.userId || last.vendorId !== next.vendorId || last.role !== next.role)
     if (changed) {
       // The refresh cookie now belongs to someone else, or to another role (another tab signed out
-      // and in, and this one missed it): nothing read or typed for the previous one may carry over.
+      // and in, and this one missed it), or another seller signed in after a session ran out: nothing
+      // read or typed for the previous one may carry over.
       clearDrafts()
       clearSensitiveState()
       this.deps.onCleared()
     }
+    this.lastIdentity = next
     this.token = session.access_token
     this.set({
       status: 'signedIn',
@@ -277,8 +284,12 @@ export class SessionStore {
   private end(options: { expired: boolean; byUser?: boolean }): void {
     this.endings += 1
     this.clearToken()
-    // A session that ran out keeps the unsaved forms for the next sign-in; a sign-out does not.
-    if (!options.expired) clearDrafts()
+    // A session that ran out keeps the unsaved forms for the next sign-in (if that is the same seller);
+    // a sign-out does not, and has nothing left to compare the next one with.
+    if (!options.expired) {
+      clearDrafts()
+      this.lastIdentity = null
+    }
     // Typed passwords and half-filled sensitive forms never survive the session, expired or not.
     clearSensitiveState()
     this.set({ ...SIGNED_OUT, expired: options.expired, signedOutByUser: options.byUser === true })

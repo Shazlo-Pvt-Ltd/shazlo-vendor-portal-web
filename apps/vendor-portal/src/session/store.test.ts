@@ -556,6 +556,60 @@ describe('a renewal that brings someone else', () => {
   })
 })
 
+// A session that runs out keeps the unsaved forms for the next sign-in: only if that is the same seller.
+describe('a sign-in after the session ran out', () => {
+  function expiredStore() {
+    const onCleared = vi.fn()
+    let n = 0
+    const { store } = makeStore({
+      refresh: async () => {
+        n += 1
+        if (n === 1) return sessionBody({ token: 't1' })
+        throw apiError(401, 'unauthorized')
+      },
+      onCleared,
+    })
+    return { store, onCleared }
+  }
+
+  it('by another seller drops the drafts the first one left', async () => {
+    const { store, onCleared } = expiredStore()
+    await store.start()
+    saveDraft('product:new', { name: 'X kurta' })
+    expect(await store.renew()).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', expired: true })
+    expect(onCleared).toHaveBeenCalledOnce()
+    const other = sessionBody({ token: 'tY', email: 'y@other.test' })
+    store.signIn({ ...other, user: { ...other.user, id: 'uY' }, vendor: { ...other.vendor, id: 'vY' } })
+    expect(takeDraft('product:new')).toBeUndefined()
+    expect(onCleared).toHaveBeenCalledTimes(2)
+    store.close()
+  })
+
+  it('by the same seller keeps them', async () => {
+    const { store, onCleared } = expiredStore()
+    await store.start()
+    saveDraft('product:new', { name: 'X kurta' })
+    await store.renew()
+    store.signIn(sessionBody({ token: 't-again' }))
+    expect(takeDraft('product:new')).toEqual({ name: 'X kurta' })
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+
+  it('after a sign-out clears nothing more: the sign-out already did', async () => {
+    const onCleared = vi.fn()
+    const { store } = makeStore({ onCleared })
+    await store.start()
+    await store.logout()
+    expect(onCleared).toHaveBeenCalledOnce()
+    const other = sessionBody({ token: 'tY' })
+    store.signIn({ ...other, user: { ...other.user, id: 'uY' } })
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+})
+
 describe('messages from other tabs', () => {
   it('ignores anything but the two words, and a login while already signed in', async () => {
     const channel = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: () => {}, close: () => {} }
