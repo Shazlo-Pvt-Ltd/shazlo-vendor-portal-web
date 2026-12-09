@@ -66,8 +66,10 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const { db } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.application.instagram_or_website = 'javascript:alert(1)'
     await heading('Rann Weaves')
-    const subtitle = screen.getByText(/Applied 2 days ago · Bhuj, Gujarat · javascript:alert\(1\)/)
+    const subtitle = screen.getByText(/Applied 2 days ago · Bhuj, Gujarat ·/)
     expect(within(subtitle).queryByRole('link')).toBeNull()
+    // It still wraps anywhere, as the link did, so a long one cannot push a phone's page sideways.
+    expect(getComputedStyle(within(subtitle).getByText('javascript:alert(1)')).overflowWrap).toBe('anywhere')
     const app = screen.getByRole('region', { name: 'Application' })
     expect(within(app).getByText('javascript:alert(1)')).toBeInTheDocument()
     expect(document.querySelector('a[href^="javascript"], a[href*="alert"]')).toBeNull()

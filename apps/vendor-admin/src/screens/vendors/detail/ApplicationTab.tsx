@@ -51,7 +51,8 @@ export function siteHref(site: string): string | undefined {
 /** The address as a link that opens in a new tab; an answer that is no plain https address stays text. */
 export function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
   const url = siteHref(href)
-  if (url === undefined) return <>{children}</>
+  // Wrapped like the link, so a long one cannot push a phone's page sideways.
+  if (url === undefined) return <Box component="span" sx={{ overflowWrap: 'anywhere' }}>{children}</Box>
   return (
     <Link href={url} target="_blank" rel="noopener noreferrer" sx={{ overflowWrap: 'anywhere' }}>
       {children}
