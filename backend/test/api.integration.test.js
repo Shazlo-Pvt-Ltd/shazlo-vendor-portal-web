@@ -1354,6 +1354,65 @@ describe('unauthenticated legacy routes are off by default (#264)', () => {
   })
 })
 
+// A multipart upload or a bodiless PUT is sent cross-origin without a CORS preflight, so the
+// allow-list alone only hides the answer: the request still runs. The legacy routes therefore
+// refuse a browser request from an origin that is not listed.
+describe('legacy admin and upload routes refuse requests from other sites', () => {
+  const evil = { Origin: 'https://evil.example' }
+
+  it.each(['https://evil.example', 'null', 'http://localhost:5174'])('refuses an image upload from %s before Cloudinary', async (origin) => {
+    const upload = vi.spyOn(cloudinary.uploader, 'upload_stream')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, {
+      method: 'POST', headers: { Origin: origin }, body: imageForm([[png('photo'), 'photo.png']]),
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ message: 'This origin may not use the legacy admin routes' })
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('refuses a catalog upload, an approval and a list from another site', async () => {
+    const seller = await Brand.create(brandInput())
+    const product = await Product.create(productInput({ sellerId: seller.id }))
+    const upload = await legacyRequest('/api/upload/products', { method: 'POST', body: { sellerId: seller.id, products: [productInput()] }, headers: evil })
+    const approve = await legacyRequest(`/api/admin/products/${product.id}/approve`, { method: 'PUT', headers: evil })
+    const list = await legacyRequest('/api/admin/sellers', { headers: evil })
+    expect([upload.status, approve.status, list.status]).toEqual([403, 403, 403])
+    expect(list.text).not.toContain('kiran@example.test')
+    expect(await Product.countDocuments()).toBe(1)
+    expect((await Product.findById(product.id).lean()).status).toBe('pending')
+  })
+
+  it('serves the listed origin, and a request with no Origin (curl, a server)', async () => {
+    cloudinaryAnswers({ url: 'https://images.example.test/photo' })
+    const listed = await fetch(`${legacyUrl}/api/upload/images`, {
+      method: 'POST', headers: { Origin: 'http://localhost:5173' }, body: imageForm([[png('photo'), 'photo.png']]),
+    })
+    expect(listed.status).toBe(200)
+    expect(listed.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+    const seller = await Brand.create(brandInput())
+    const product = await Product.create(productInput({ sellerId: seller.id }))
+    expect((await legacyRequest(`/api/admin/products/${product.id}/approve`, { method: 'PUT', headers: { Origin: 'http://localhost:5173' } })).status).toBe(200)
+    expect((await legacyRequest('/api/admin/sellers')).status).toBe(200)
+  })
+
+  // The legacy app picks the admin portal and the seller screens by subdomain (app/src/App.jsx).
+  it.each(['http://crm.localhost:5173', 'http://seller.localhost:5173'])(
+    'serves the screens at %s with a .env copied from .env.example and LEGACY_ADMIN_ENABLED=true', async (origin) => {
+      const example = dotenv.parse(readFileSync(fileURLToPath(new URL('../.env.example', import.meta.url))))
+      await withServer(createApp({ env: { ...example, LEGACY_ADMIN_ENABLED: 'true' } }), async (base) => {
+        const response = await request('/api/admin/sellers', { base, headers: { Origin: origin } })
+        expect(response.status).toBe(200)
+        expect(response.headers.get('access-control-allow-origin')).toBe(origin)
+      })
+    })
+
+  it('leaves the public forms to CORS: another site\'s JSON needs a preflight, which it does not pass', async () => {
+    const response = await post('/api/waitlist/add', waitlistInput(), { base: legacyUrl, headers: evil })
+    expect(response.status).toBe(201)
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+  })
+})
+
 describe('CORS allow-list (#264)', () => {
   const origin = async (env, requestOrigin) => {
     const instance = createApp({ env }).listen(0, '127.0.0.1')

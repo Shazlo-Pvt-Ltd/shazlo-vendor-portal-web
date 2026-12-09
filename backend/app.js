@@ -80,6 +80,20 @@ export function corsOrigins(env = process.env) {
   return origins.length ? origins : undefined;
 }
 
+// CORS decides only whether a page may read an answer. A multipart upload or a bodiless PUT is a
+// "simple" request that a browser sends cross-origin without asking first, so on the legacy admin
+// and upload routes (no authentication) any site the developer visits could still make it upload
+// images or approve products. Refuse a browser request whose Origin is not listed, as the cors
+// package compares it (exactly). A request without an Origin (curl, a server) is not sent on a
+// page's behalf and passes.
+function listedOriginsOnly(origins) {
+  return (req, res, next) => {
+    const origin = req.get("origin");
+    if (origin === undefined || origins.includes(origin)) return next();
+    res.status(403).json({ message: "This origin may not use the legacy admin routes" });
+  };
+}
+
 // True when CORS_ORIGIN has text but no origin in it (for example "," or " , "), as opposed to unset.
 export function corsOriginsEmpty(env = process.env) {
   return String(env.CORS_ORIGIN ?? "").trim() !== "" && parseCorsOrigins(env).length === 0;
@@ -127,8 +141,9 @@ export function createApp({
   app.use("/api/waitlist", createWaitlistRouter({ rateLimits }));
   app.use("/api", createBrandRouter({ rateLimits }));
   if (legacyAdminEnabled(env)) {
-    app.use("/api/upload", createUploadRouter({ rateLimits }));
-    app.use("/api/admin", createAdminRouter({ rateLimits }));
+    const fromListedOrigin = listedOriginsOnly(origins);
+    app.use("/api/upload", fromListedOrigin, createUploadRouter({ rateLimits }));
+    app.use("/api/admin", fromListedOrigin, createAdminRouter({ rateLimits }));
   }
 
   app.get("/api/health", (req, res) => {
