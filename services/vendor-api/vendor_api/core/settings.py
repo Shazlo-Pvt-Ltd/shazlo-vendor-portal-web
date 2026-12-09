@@ -50,9 +50,9 @@ PUBLISHED_SIGNING_SECRETS = frozenset(
         "shazlo-contract-test-secret-not-for-production",
     }
 )
-# The Argon2id baseline OWASP recommends (19 MiB, 2 passes, 1 lane): production never hashes below
-# it. Tests go lower to stay fast.
-ARGON2_FLOOR = {"argon2_memory_cost_kib": 19_456, "argon2_time_cost": 2, "argon2_parallelism": 1}
+# OWASP's Argon2id settings, each as strong as the others (memory in KiB, passes; one lane):
+# production hashes at or above one of them, never below all. Tests go lower to stay fast.
+ARGON2_FLOORS = ((47_104, 1), (19_456, 2), (12_288, 3), (9_216, 4), (7_168, 5))
 
 
 def _parse_rule(value: object) -> object:
@@ -115,8 +115,8 @@ class Settings(BaseSettings):
     access_token_ttl_seconds: int = Field(default=15 * 60, gt=0, le=3600)
 
     # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Changing any of these makes
-    # existing hashes rehash on the next successful login, so prod refuses values under the
-    # baseline (ARGON2_FLOOR): a typo would weaken every password that signs in.
+    # existing hashes rehash on the next successful login, so prod refuses values under every
+    # OWASP setting (ARGON2_FLOORS): a typo would weaken every password that signs in.
     argon2_memory_cost_kib: int = 19_456
     argon2_time_cost: int = 2
     argon2_parallelism: int = 1
@@ -536,10 +536,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_argon2(self) -> Self:
-        if self.env == "prod":
-            for name, floor in ARGON2_FLOOR.items():
-                if getattr(self, name) < floor:
-                    raise ValueError(f"{name.upper()} must be at least {floor} in prod")
+        if self.env != "prod":
+            return self
+        memory, passes = self.argon2_memory_cost_kib, self.argon2_time_cost
+        if not any(memory >= m and passes >= t for m, t in ARGON2_FLOORS):
+            settings = ", ".join(f"{m} and {t}" for m, t in ARGON2_FLOORS)
+            raise ValueError(
+                "ARGON2_MEMORY_COST_KIB and ARGON2_TIME_COST must be at least one of OWASP's "
+                f"settings in prod: {settings}"
+            )
+        if self.argon2_parallelism < 1:
+            raise ValueError("ARGON2_PARALLELISM must be at least 1 in prod")
         return self
 
     @model_validator(mode="after")

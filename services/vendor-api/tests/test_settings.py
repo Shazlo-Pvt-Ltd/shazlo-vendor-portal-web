@@ -647,15 +647,51 @@ def test_prod_takes_a_signing_secret_of_its_own() -> None:
 # --- Argon2 cost ---------------------------------------------------------------------------------
 
 
+# OWASP's Argon2id settings, each as strong as the others: memory in KiB and passes, one lane.
+OWASP_ARGON2 = [(47_104, 1), (19_456, 2), (12_288, 3), (9_216, 4), (7_168, 5)]
+
+
+def argon2(memory: int, passes: int, lanes: int = 1) -> Settings:
+    return make(
+        env="prod",
+        **PROD_EMAIL,
+        **PROD_IDENTITY,
+        argon2_memory_cost_kib=memory,
+        argon2_time_cost=passes,
+        argon2_parallelism=lanes,
+    )
+
+
+@pytest.mark.parametrize(("memory", "passes"), OWASP_ARGON2)
+def test_prod_takes_any_of_owasps_settings_and_stronger_ones(memory: int, passes: int) -> None:
+    for stronger in ((memory, passes), (memory * 2, passes), (memory, passes + 1)):
+        settings = argon2(*stronger)
+        assert (settings.argon2_memory_cost_kib, settings.argon2_time_cost) == stronger
+
+
 @pytest.mark.parametrize(
-    ("name", "weak"),
-    [("argon2_memory_cost_kib", 19), ("argon2_time_cost", 1), ("argon2_parallelism", 0)],
+    ("memory", "passes"),
+    [
+        (19, 2),
+        (47_103, 1),
+        (19_455, 2),
+        (12_287, 3),
+        (9_215, 4),
+        (7_167, 5),
+        (7_167, 10),
+        (65_536, 0),
+    ],
 )
-def test_prod_refuses_an_argon2_cost_under_the_owasp_baseline(name: str, weak: int) -> None:
+def test_prod_refuses_a_cost_under_every_owasp_setting(memory: int, passes: int) -> None:
     # A typo here (19 for 19456) would weaken every password at its next login: a hash is redone
     # whenever the settings differ from the ones it was made with.
-    with pytest.raises(ValidationError, match=name.upper()):
-        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, **{name: weak})
+    with pytest.raises(ValidationError, match="ARGON2_MEMORY_COST_KIB and ARGON2_TIME_COST"):
+        argon2(memory, passes)
+
+
+def test_prod_needs_at_least_one_lane() -> None:
+    with pytest.raises(ValidationError, match="ARGON2_PARALLELISM"):
+        argon2(19_456, 2, lanes=0)
 
 
 def test_prod_takes_the_baseline_and_more_and_tests_may_go_lower() -> None:

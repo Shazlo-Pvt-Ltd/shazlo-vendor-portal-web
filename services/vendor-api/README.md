@@ -183,7 +183,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `JWT_KEYS_DIR` / `JWT_KEYS` | none (one is required) | RS256 keys: a directory of `<kid>.pem` files and/or JSON `{"<kid>": "<PEM>"}` |
 | `JWT_SIGNING_KID` | unset | the key that signs; needed with several keys, the others are only published |
 | `ACCESS_TOKEN_TTL_SECONDS` | `900` | 1 to 3600 |
-| `ARGON2_MEMORY_COST_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | password hashing cost (OWASP baseline); changing it rehashes each password at its next login, so `prod` refuses values under this baseline |
+| `ARGON2_MEMORY_COST_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | password hashing cost (OWASP baseline); changing it rehashes each password at its next login, so `prod` refuses a memory and time cost under every one of OWASP's equivalent settings (47104 KiB with 1 pass, 19456 with 2, 12288 with 3, 9216 with 4, 7168 with 5; at least 1 lane) |
 | `PASSWORD_MIN_LENGTH` | `12` | the longest accepted is 128 |
 | `IDENTITY_JWKS_URL` / `IDENTITY_ISSUER` | unset | where admin tokens come from (identity-api). Both or neither; https outside dev. **The admin app refuses to start without them**; the seller app and the worker never read them |
 | `RATE_LIMIT_*` | see Rate limits | `"<limit>/<window seconds>"` per endpoint, e.g. `RATE_LIMIT_SIGNUP_IP=10/3600` |
