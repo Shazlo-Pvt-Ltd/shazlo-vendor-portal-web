@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import mongoose from "mongoose";
 import { createWaitlistRouter } from "./routes/waitlist.js";
 import { createBrandRouter } from "./routes/brand.js";
@@ -102,6 +103,11 @@ export function createApp({
   // req.ip, which every rate limiter keys on, depends on this (see lib/trustProxy.js).
   app.set("trust proxy", trustProxy);
   app.disable("x-powered-by");
+  // Helmet's defaults suit a JSON API: nosniff, a CSP that lets a response run or load nothing if
+  // it is ever opened as a page, no framing, no referrer, HSTS. Its Cross-Origin-Resource-Policy
+  // (same-origin) applies only to no-cors loads such as <img> or <script>, never to the CORS
+  // fetches the site makes, so it keeps other pages from embedding answers without blocking any.
+  app.use(helmet());
   const origins = corsOrigins(env);
   // With CORS_ORIGIN unset every origin may read every answer, and the admin and upload routes
   // have no authentication: any site the developer visits could list the sellers and approve or

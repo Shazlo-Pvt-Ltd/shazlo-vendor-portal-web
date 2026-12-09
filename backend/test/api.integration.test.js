@@ -1023,6 +1023,33 @@ describe('responses do not leak internals', () => {
   })
 
   it.each([
+    ['GET', '/api/health', undefined, 200],
+    ['GET', '/api/does-not-exist', undefined, 404],
+    ['POST', '/api/waitlist/add', '{}', 400],
+    ['POST', '/api/waitlist/add', '{bad json', 400],
+  ])('sends the security headers on %s %s (%s) without breaking CORS', async (method, path, raw, status) => {
+    const response = await request(path, { method, raw, headers: { Origin: 'https://shazlo.store' } })
+    expect(response.status).toBe(status)
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+    expect(response.headers.get('content-security-policy')).toMatch(/default-src 'self'/)
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it('still answers a cross-origin preflight from an allowed origin', async () => {
+    await withServer(createApp({ env: { CORS_ORIGIN: 'https://shazlo.store' } }), async (base) => {
+      const response = await fetch(`${base}/api/waitlist/add`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://shazlo.store', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get('access-control-allow-origin')).toBe('https://shazlo.store')
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    })
+  })
+
+  it.each([
     ['GET', '/api/admin/sellers', Brand, 'find', 'Failed to fetch sellers'],
     ['GET', '/api/admin/products', Product, 'find', 'Failed to fetch products'],
     ['GET', '/api/admin/products/507f1f77bcf86cd799439011', Product, 'find', 'Failed to fetch products'],
