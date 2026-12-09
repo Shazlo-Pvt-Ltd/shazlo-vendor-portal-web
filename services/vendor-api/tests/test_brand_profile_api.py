@@ -172,6 +172,12 @@ async def test_text_is_trimmed_and_a_pasted_handle_loses_its_at_sign(tenants: Te
         ({"about": "x" * 4001}, "about"),
         ({"website_url": "http://atelier.example"}, "website_url"),
         ({"website_url": "https://atelier example"}, "website_url"),
+        # The contract checks `format: uri` (RFC 3986): what it forbids is refused here, not
+        # when the page is published.
+        ({"website_url": "https://atelier.example/<shop>"}, "website_url"),
+        ({"website_url": 'https://atelier.example/"shop"'}, "website_url"),
+        ({"website_url": "https://atelier.example/a%zz"}, "website_url"),
+        ({"website_url": "https://ateliér.example"}, "website_url"),
         ({"instagram_handle": "has space"}, "instagram_handle"),
         ({"instagram_handle": "x" * 31}, "instagram_handle"),
         ({"categories": ["kurtas", "kurtas"]}, "categories"),
@@ -192,6 +198,13 @@ async def test_content_the_published_contract_would_refuse_is_a_422(
     assert response.json()["error"]["code"] == "validation_error"
     if field:
         assert field in {part for e in response.json()["error"]["details"] for part in e["loc"]}
+
+
+async def test_a_website_with_a_query_and_encoded_characters_is_kept(tenants: Tenants) -> None:
+    url = "https://atelier.example/shop?ref=insta&q=a%20b#kurtas"
+    response = await put(tenants, tenants.a, {**CONTENT, "website_url": url})
+    assert response.status_code == 200, response.text
+    assert response.json()["website_url"] == url
 
 
 async def test_unknown_fields_are_refused_not_ignored(tenants: Tenants) -> None:

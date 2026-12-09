@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Annotated, Self, cast
 
 from fastapi import APIRouter, Depends, Request, Response
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +24,8 @@ MAX_PAISE = 1_000_000_000_000
 MAX_CATEGORIES = 20
 HTTPS_URL = re.compile(r"^https://[^\s]+$")
 INSTAGRAM_HANDLE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+# The format checks of the central contract (services/central_contract.py), `uri` among them.
+FORMATS = Draft202012Validator.FORMAT_CHECKER
 
 
 def get_brand_profiles(request: Request) -> BrandProfileService:
@@ -97,8 +100,13 @@ class BrandProfileBody(BaseModel):
     @field_validator("website_url")
     @classmethod
     def _https_only(cls, value: str | None) -> str | None:
-        if value is not None and not HTTPS_URL.match(value):
-            raise ValueError("must be an https:// address without spaces")
+        # The contract checks `format: uri` (RFC 3986) when the page is published, with the same
+        # checker: what it would refuse (a space, `<`, `"`, a letter outside ASCII, a broken
+        # %-escape) is refused here, while the vendor can still fix it.
+        if value is not None and not (HTTPS_URL.match(value) and FORMATS.conforms(value, "uri")):
+            raise ValueError(
+                "must be an https:// address; spaces and other special characters must be %-encoded"
+            )
         return value
 
     @field_validator("instagram_handle")

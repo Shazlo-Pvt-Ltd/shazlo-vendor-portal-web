@@ -29,6 +29,20 @@ class InvalidEvent(Exception):
         super().__init__("; ".join(f"{path}: {message}" for path, message in problems.items()))
 
 
+def formats_in(schema: object) -> set[str]:
+    """Every `format` a schema (or anything that holds schemas) uses."""
+    found: set[str] = set()
+    if isinstance(schema, dict):
+        if isinstance(schema.get("format"), str):
+            found.add(schema["format"])
+        children = list(schema.values())
+    else:
+        children = schema if isinstance(schema, list) else []
+    for child in children:
+        found |= formats_in(child)
+    return found
+
+
 def contract_dir() -> Path:
     configured = os.environ.get("CONTRACT_DIR")
     return Path(configured) if configured else _CHECKOUT_CONTRACT
@@ -46,6 +60,15 @@ class Contract:
             registry = registry.with_resources([(path.name, resource), (schema["$id"], resource)])
         if ENVELOPE not in loaded:
             raise FileNotFoundError(f"no event schemas in {schemas}")
+        # jsonschema checks a format only when a checker is registered for it and passes anything
+        # otherwise (`uri` needs rfc3986-validator, `date-time` rfc3339-validator): without one, a
+        # malformed URL would be sent as valid. So a format nobody checks stops the app here.
+        unchecked = formats_in(loaded) - set(Draft202012Validator.FORMAT_CHECKER.checkers)
+        if unchecked:
+            raise RuntimeError(
+                f"the contract's formats {sorted(unchecked)} would not be checked: install the "
+                "locked dependencies (requirements.txt)"
+            )
         self.event_types = sorted(name for name in loaded if name != ENVELOPE)
         self._validators = {
             name: Draft202012Validator(

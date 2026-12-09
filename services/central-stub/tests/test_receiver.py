@@ -2,21 +2,26 @@
 
 import asyncio
 import copy
+import json
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from shazlo_security.signing import SigningKey
 from starlette.types import Message, Scope
 from support import NOW, OTHER_SECRET, Sender
 
 from central_stub.app import create_app
+from central_stub.contract import Contract, formats_in
 from central_stub.settings import DEFAULT_CONTRACT_DIR, Settings
 
 Example = Callable[[str], dict[str, Any]]
 NAMES = sorted(p.stem for p in (DEFAULT_CONTRACT_DIR / "examples").glob("*.json"))
+SCHEMAS = sorted((DEFAULT_CONTRACT_DIR / "schemas").glob("*.schema.json"))
 
 
 def changed(event: dict[str, Any], **changes: Any) -> dict[str, Any]:
@@ -220,6 +225,42 @@ def test_an_unknown_payload_field_is_a_422(field: str, sender: Sender, example: 
     assert response.status_code == 422
     assert response.json()["extra"]["code"] == "schema_invalid"
     assert response.json()["extra"]["fields"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://a.example/<x>",
+        "https://a.example/a b",
+        'https://a.example/"x"',
+        "https://a.example/%zz",
+    ],
+)
+def test_a_url_that_is_not_a_uri_is_a_422(url: str, sender: Sender, example: Example) -> None:
+    # `format: uri` is checked (it needs rfc3986-validator), not only the https:// pattern.
+    event = example("brand_profile.published")
+    event["payload"]["website_url"] = url
+    response = sender.post(event)
+    assert response.status_code == 422
+    assert response.json()["extra"]["code"] == "schema_invalid"
+    assert "payload.website_url" in response.json()["extra"]["fields"]
+
+
+def test_every_format_the_schemas_use_is_checked() -> None:
+    used = set().union(
+        *(formats_in(json.loads(path.read_text(encoding="utf-8"))) for path in SCHEMAS)
+    )
+    assert used == {"uuid", "date-time", "uri"}
+    assert used <= set(Draft202012Validator.FORMAT_CHECKER.checkers)
+
+
+def test_the_stub_refuses_to_start_with_a_format_it_cannot_check(tmp_path: Path) -> None:
+    (tmp_path / "schemas").mkdir()
+    for path in SCHEMAS:
+        text = path.read_text(encoding="utf-8").replace('"uri"', '"x-unchecked"')
+        (tmp_path / "schemas" / path.name).write_text(text, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="x-unchecked"):
+        Contract(tmp_path)
 
 
 def test_an_unknown_envelope_field_is_a_422(sender: Sender, example: Example) -> None:
