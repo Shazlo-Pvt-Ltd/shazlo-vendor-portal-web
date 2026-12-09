@@ -6,12 +6,20 @@ missing fails there. These tests pin the rights themselves, check what each role
 cover the `db-logins` command and the production checks that refuse an all-powerful login.
 """
 
+import json
 import secrets
 import uuid
 from collections.abc import AsyncIterator
 
 import asyncpg
 import pytest
+from factories import (
+    saved_product,
+    saved_profile,
+    saved_revision,
+    saved_user,
+    saved_vendor,
+)
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
@@ -23,6 +31,7 @@ from vendor_api import cli, worker
 from vendor_api.api.health import default_readiness_checks
 from vendor_api.core.settings import Settings
 from vendor_api.db.base import Base
+from vendor_api.db.models import VendorUser
 from vendor_api.db.roles import GROUP_ROLES, POWER_SQL, power_problems
 from vendor_api.db.session import async_url, libpq_url
 
@@ -34,7 +43,8 @@ R, C, U, D = "SELECT", "INSERT", "UPDATE", "DELETE"
 EXPECTED: dict[str, dict[str, set[str]]] = {
     "vendors": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "vendor_status_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}, WORKER_ROLE: {R}},
-    "vendor_users": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}},
+    # The admin app reads single columns of vendor_users (below), never password_hash.
+    "vendor_users": {SELLER_ROLE: {R, C, U}},
     "auth_tokens": {SELLER_ROLE: {R, C, U}},
     "assets": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "brand_profiles": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
@@ -43,7 +53,8 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "product_variants": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "product_revision_variants": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "product_images": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
-    "reviews": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
+    # The seller app opens reviews; only the admin app decides them (migration 0016).
+    "reviews": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "review_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "outbox_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C, U}, WORKER_ROLE: {R, C, U, D}},
     "outbox_event_log": {ADMIN_ROLE: {R, C}, WORKER_ROLE: {R, C}},
@@ -57,10 +68,62 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
 # Rights on single columns (the rest of the table stays out of reach).
 EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
     ("products", WORKER_ROLE): {("version", U), ("updated_at", U)},
+    # Who a vendor's users are, for the vendor detail and the review queue; not their password.
+    # A new column of vendor_users stays hidden from admins until a migration grants it.
+    ("vendor_users", ADMIN_ROLE): {
+        (column.name, R)
+        for column in VendorUser.__table__.columns
+        if column.name != "password_hash"
+    },
 }
 
 # The event logs only ever grow: on top of their triggers, nobody may change or delete a row.
 APPEND_ONLY = ("vendor_status_events", "review_events", "vendor_change_events", "outbox_event_log")
+
+
+def event(
+    aggregate_type: str,
+    event_type: str,
+    *,
+    vendor: str | None = None,
+    aggregate: str | None = None,
+    columns: dict[str, str] | None = None,
+    **payload: str,
+) -> str:
+    """An outbox INSERT. `vendor` and `aggregate` are ids (new random ones by default), `columns`
+    more columns as SQL, `payload` the event's payload."""
+    values = {
+        "vendor_id": f"'{vendor}'" if vendor else "gen_random_uuid()",
+        "aggregate_type": f"'{aggregate_type}'",
+        "aggregate_id": f"'{aggregate}'" if aggregate else "gen_random_uuid()",
+        "event_type": f"'{event_type}'",
+        "version": "2",
+        "payload": f"'{json.dumps(payload)}'",
+        **(columns or {}),
+    }
+    names, given = ", ".join(values), ", ".join(values.values())
+    return f"INSERT INTO outbox_events ({names}) VALUES ({given})"  # noqa: S608 (test values)
+
+
+def archived(
+    vendor: str, product: str, *, columns: dict[str, str] | None = None, **changes: str
+) -> str:
+    """The event the seller app writes when it archives a live product."""
+    payload = {
+        "product_id": product,
+        "vendor_id": vendor,
+        "reason": "archived",
+        "unpublished_at": "2026-12-01T00:00:00Z",
+        **changes,
+    }
+    return event(
+        "product",
+        "product.unpublished",
+        vendor=vendor,
+        aggregate=product,
+        columns=columns,
+        **payload,
+    )
 
 
 async def granted(session: AsyncSession) -> dict[str, dict[str, set[str]]]:
@@ -158,6 +221,8 @@ async def test_the_roles_are_the_ones_the_cli_and_checks_use() -> None:
     [
         # The admin app never sees a seller's password or sign-in tokens, nor sets them.
         (ADMIN_ROLE, "SELECT token_hash FROM auth_tokens"),
+        (ADMIN_ROLE, "SELECT password_hash FROM vendor_users"),
+        (ADMIN_ROLE, "SELECT * FROM vendor_users"),
         (ADMIN_ROLE, "UPDATE vendor_users SET password_hash = 'x'"),
         (ADMIN_ROLE, "INSERT INTO vendors (name) VALUES ('x')"),
         (ADMIN_ROLE, "DELETE FROM products"),
@@ -165,6 +230,22 @@ async def test_the_roles_are_the_ones_the_cli_and_checks_use() -> None:
         (SELLER_ROLE, "UPDATE outbox_events SET status = 'sent'"),
         (SELLER_ROLE, "DELETE FROM outbox_events"),
         (SELLER_ROLE, "SELECT * FROM outbox_event_log"),
+        # It opens a review but never decides one, and writes no event but an archive's.
+        (SELLER_ROLE, "UPDATE reviews SET status = 'approved'"),
+        (SELLER_ROLE, event("vendor", "vendor.status_changed", status="approved")),
+        (SELLER_ROLE, event("product", "product.published", title="Anything")),
+        # It makes drafts only: approving and publishing are the admin app's.
+        (
+            SELLER_ROLE,
+            "INSERT INTO products (vendor_id, sku, status) "
+            "VALUES (gen_random_uuid(), 'X', 'approved')",
+        ),
+        (
+            SELLER_ROLE,
+            "INSERT INTO brand_profiles (vendor_id, version, brand_name, price_min_paise, "
+            "price_max_paise, state, categories, submitted_at, published_at) VALUES "
+            "(gen_random_uuid(), 1, 'Acme', 0, 0, 'published', '{kurtas}', now(), now())",
+        ),
         # The worker only reads the catalog; it writes nothing but the outbox.
         # The worker may raise a product's version (reconciliation), and change nothing else.
         (WORKER_ROLE, "UPDATE products SET status = 'approved'"),
@@ -194,6 +275,123 @@ async def test_the_refusals_are_real_and_not_a_broken_test(session: AsyncSession
     assert not await refused(session, WORKER_ROLE, "SELECT count(*) FROM outbox_events")
     current = await session.execute(text("SELECT current_user"))
     assert current.scalar_one() not in ROLES  # back to the test's owner
+
+
+async def test_the_admin_app_reads_who_a_vendors_users_are(session: AsyncSession) -> None:
+    columns = ", ".join(sorted(name for name, _ in EXPECTED_COLUMNS[("vendor_users", ADMIN_ROLE)]))
+    every_column_but_the_hash = f"SELECT {columns} FROM vendor_users"  # noqa: S608 (model names)
+    assert not await refused(session, ADMIN_ROLE, every_column_but_the_hash)
+    assert not await refused(session, ADMIN_ROLE, "SELECT count(*) FROM vendor_users")
+
+
+# --- What the seller app may write, row by row (migration 0016) -------------------------------
+
+
+@pytest.fixture
+async def rows(session: AsyncSession) -> dict[str, str]:
+    """Made by the owner: a vendor with a draft product (and its draft revision), an archived
+    product and a draft brand page, and another vendor's archived product."""
+    vendor = await saved_vendor(session)
+    user = await saved_user(session, vendor)
+    other = await saved_vendor(session, slug="other", email="owner@other.test")
+    draft = await saved_product(session, vendor, "DRAFT-1")
+    revision = await saved_revision(session, draft, user)
+    gone = await saved_product(session, vendor, "GONE-1", status="archived")
+    theirs = await saved_product(session, other, "THEIRS-1", status="archived")
+    profile = await saved_profile(session, vendor)
+    await session.commit()
+    ids = {
+        "vendor": vendor.id,
+        "other": other.id,
+        "draft": draft.id,
+        "revision": revision.id,
+        "gone": gone.id,
+        "theirs": theirs.id,
+        "profile": profile.id,
+    }
+    return {name: str(value) for name, value in ids.items()}
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # Approving is the admin app's: no live revision, no approved or rejected status.
+        "UPDATE products SET status = 'approved', live_revision_id = '{revision}' "
+        "WHERE id = '{draft}'",
+        "UPDATE products SET live_revision_id = '{revision}' WHERE id = '{draft}'",
+        "UPDATE products SET status = 'rejected' WHERE id = '{draft}'",
+        # An archived product stays archived.
+        "UPDATE products SET status = 'draft' WHERE id = '{gone}'",
+        # A brand page goes from draft to review, never further.
+        "UPDATE brand_profiles SET state = 'published', published_at = now(), "
+        "submitted_at = now(), categories = '{{kurtas}}' WHERE id = '{profile}'",
+        "UPDATE brand_profiles SET state = 'rejected', submitted_at = now(), "
+        "categories = '{{kurtas}}' WHERE id = '{profile}'",
+        "UPDATE brand_profiles SET published_at = now() WHERE id = '{profile}'",
+    ],
+)
+async def test_the_seller_app_cannot_approve_or_publish(
+    session: AsyncSession, rows: dict[str, str], statement: str
+) -> None:
+    assert await refused(session, SELLER_ROLE, statement.format(**rows))
+
+
+async def test_the_seller_app_writes_the_event_of_an_archived_product_only(
+    session: AsyncSession, rows: dict[str, str]
+) -> None:
+    vendor, gone = rows["vendor"], rows["gone"]
+    refusals = [
+        archived(vendor, rows["draft"]),  # not archived
+        archived(vendor, rows["theirs"]),  # another vendor's product
+        archived(vendor, gone, reason="vendor_suspended"),  # the admin app's reason
+        archived(vendor, gone, product_id=rows["draft"]),  # a payload about another product
+        archived(vendor, gone, vendor_id=rows["other"]),
+        # Written as sent or retried, it would never be sent.
+        archived(vendor, gone, columns={"status": "'sent'", "sent_at": "now()"}),
+        archived(vendor, gone, columns={"attempts": "3"}),
+    ]
+    for statement in refusals:
+        assert await refused(session, SELLER_ROLE, statement), statement
+    # What ProductService.delete writes for a live product it archived.
+    assert not await refused(session, SELLER_ROLE, archived(vendor, gone))
+    # The owner (the CLI, the tests) and the other apps are not held to the seller's rules.
+    assert not await refused(session, ADMIN_ROLE, archived(vendor, rows["draft"]))
+
+
+async def test_a_temporary_table_cannot_stand_in_for_the_one_the_check_reads(
+    session: AsyncSession, rows: dict[str, str]
+) -> None:
+    # Any login may create temporary tables, and pg_temp is searched before public unless a
+    # search_path says otherwise: a `products` of the seller's own, full of archived rows, would
+    # pass the outbox check if the check read whatever `products` came first.
+    savepoint = await session.begin_nested()
+    try:
+        await session.execute(text(f"SET ROLE {SELLER_ROLE}"))
+        await session.execute(
+            text("CREATE TEMP TABLE products (id uuid, vendor_id uuid, status text)")
+        )
+        await session.execute(
+            text("INSERT INTO products VALUES (:id, :vendor, 'archived')"),
+            {"id": rows["draft"], "vendor": rows["vendor"]},
+        )
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await session.execute(text(archived(rows["vendor"], rows["draft"])))
+    finally:
+        await savepoint.rollback()
+
+
+async def test_the_seller_app_still_edits_submits_and_archives(
+    session: AsyncSession, rows: dict[str, str]
+) -> None:
+    allowed = [
+        "UPDATE brand_profiles SET brand_name = 'Acme Studio' WHERE id = '{profile}'",
+        "UPDATE brand_profiles SET state = 'pending_review', submitted_at = now(), "
+        "categories = '{{kurtas}}' WHERE id = '{profile}'",
+        "UPDATE products SET pending_revision_id = '{revision}' WHERE id = '{draft}'",
+        "UPDATE products SET status = 'archived', version = version + 1 WHERE id = '{draft}'",
+    ]
+    for statement in allowed:
+        assert not await refused(session, SELLER_ROLE, statement.format(**rows)), statement
 
 
 # --- Refusing an all-powerful login ----------------------------------------------------------

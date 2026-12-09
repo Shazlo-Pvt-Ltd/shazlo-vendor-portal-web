@@ -318,6 +318,54 @@ def test_the_summary_indexes_migration_alone_can_be_undone_and_redone(
         engine.dispose()
 
 
+# 0016's triggers and the functions behind them.
+SELLER_RIGHTS = {
+    "outbox_events_seller_rights",
+    "products_seller_rights",
+    "brand_profiles_seller_rights",
+    "acting_as_seller",
+    "seller_outbox_rights",
+    "seller_product_rights",
+    "seller_brand_profile_rights",
+}
+
+
+def _rights_0016(engine: Engine) -> tuple[set[str], bool, bool]:
+    """0016's triggers and functions, and whether the whole-table rights it took away are there."""
+    with engine.connect() as connection:
+        objects = connection.scalars(
+            text(
+                "SELECT tgname FROM pg_trigger WHERE tgname = ANY(:names) "
+                "UNION ALL SELECT proname FROM pg_proc WHERE proname = ANY(:names)"
+            ),
+            {"names": list(SELLER_RIGHTS)},
+        )
+        found = {str(name) for name in objects}
+        admin_reads_users = connection.scalar(
+            text("SELECT has_table_privilege('vendor_admin', 'vendor_users', 'SELECT')")
+        )
+        seller_updates_reviews = connection.scalar(
+            text("SELECT has_table_privilege('vendor_seller', 'reviews', 'UPDATE')")
+        )
+    return found, bool(admin_reads_users), bool(seller_updates_reviews)
+
+
+def test_the_narrower_rights_migration_alone_can_be_undone_and_redone(
+    alembic_config: Config, migrated_db: str
+) -> None:
+    engine = create_engine(sync_url(migrated_db))
+    try:
+        assert _rights_0016(engine) == (SELLER_RIGHTS, False, False)
+        try:
+            command.downgrade(alembic_config, "0015")
+            assert _rights_0016(engine) == (set(), True, True)
+        finally:
+            command.upgrade(alembic_config, "head")
+        assert _rights_0016(engine) == (SELLER_RIGHTS, False, False)
+    finally:
+        engine.dispose()
+
+
 def test_models_match_migrations(alembic_config: Config, migrated_db: str) -> None:
     # Fails if a model changes without a migration.
     command.check(alembic_config)
