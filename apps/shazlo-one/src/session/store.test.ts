@@ -758,7 +758,9 @@ describe('module tokens', () => {
     })
     await store.start()
     expect((await store.getModuleToken('m')).accessToken).toBe('m-for-t1')
-    await store.renew()
+    // The new admin's session is taken, but the renewal says no: a call made for the previous admin
+    // must not be sent again with this token.
+    expect(await store.renew()).toBe(false)
     expect(store.get().admin?.id).toBe('b2')
     expect(onCleared).toHaveBeenCalledOnce()
     expect(reset).toHaveBeenCalledOnce()
@@ -773,7 +775,7 @@ describe('module tokens', () => {
     const { store } = makeStore({ onCleared, exchange })
     await store.start()
     await store.getModuleToken('m')
-    await store.renew()
+    expect(await store.renew()).toBe(true)
     await store.getModuleToken('m')
     expect(onCleared).not.toHaveBeenCalled()
     expect(exchange).toHaveBeenCalledOnce()
@@ -791,7 +793,8 @@ describe('module tokens', () => {
     })
     await store.start()
     await store.getModuleToken('m')
-    await store.renew()
+    // Other roles count as someone else: a call made under the old ones is not sent again.
+    expect(await store.renew()).toBe(false)
     expect(store.get().admin?.roles).toEqual(['vendor_reviewer'])
     expect(onCleared).toHaveBeenCalledOnce()
     await store.getModuleToken('m')

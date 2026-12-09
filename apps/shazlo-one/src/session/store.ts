@@ -233,7 +233,9 @@ export class SessionStore {
 
   /**
    * Gets a new identity token. Every caller while one is under way shares its answer (ten requests that
-   * find the token expired cause one refresh). Resolves true when there is a session.
+   * find the token expired cause one refresh). Resolves true when there is a session of the same admin
+   * with the same roles: false when there is none, and also when the renewal brought someone else's (the
+   * new session is taken, but a call made for the previous one must not be sent again).
    */
   renew = (): Promise<boolean> => {
     const endings = this.endings
@@ -256,8 +258,9 @@ export class SessionStore {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) while the refresh ran: its answer belongs to nobody.
       if (stale()) return false
-      this.adopt(session)
-      return true
+      // Another admin's session, or other roles: the caller's call was made for the previous one, and
+      // sending it again with this token would act as someone it was not meant for.
+      return !this.adopt(session)
     } catch (error) {
       if (stale()) return false
       if (isOutage(error)) {
@@ -288,9 +291,11 @@ export class SessionStore {
     }
   }
 
-  private adopt(session: SessionResponse): void {
+  /** Takes a session. True when it is someone else's than the one held: another admin, or other roles. */
+  private adopt(session: SessionResponse): boolean {
     const profile = session.admin
     const previous = this.state.admin
+    const changed = previous !== null && (previous.id !== profile.id || !sameRoles(previous.roles, profile.roles))
     if (previous !== null && previous.id !== profile.id) {
       // The cookie now belongs to another admin (another tab signed out and in, and this one missed it):
       // nothing of the previous admin may carry over.
@@ -310,6 +315,7 @@ export class SessionStore {
     this.identityLifetimeMs = session.expires_in * 1000
     this.set({ status: 'signed_in', admin: { ...profile, must_change_password: session.must_change_password } })
     this.scheduleRenewal(session.expires_in * (this.deps.renewAt ?? 0.8))
+    return changed
   }
 
   private scheduleRenewal(seconds: number): void {
