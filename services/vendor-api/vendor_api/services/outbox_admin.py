@@ -27,7 +27,7 @@ from vendor_api.db.models import (
 
 MAX_PAGE_SIZE = 100
 
-EVENT_NOT_FOUND = ApiError(404, "outbox_event_not_found", "Outbox event not found")
+EVENT_NOT_FOUND = ApiError.kind(404, "outbox_event_not_found", "Outbox event not found")
 
 
 @dataclass(frozen=True)

@@ -35,7 +35,7 @@ async def get_owned_or_404[T](
     model: type[T],
     object_id: uuid.UUID,
     vendor_id: uuid.UUID,
-    not_found: ApiError,
+    not_found: type[ApiError],
 ) -> T:
     """The vendor's object with this id, read fresh, or `not_found`.
 

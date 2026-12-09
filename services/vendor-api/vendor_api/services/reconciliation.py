@@ -303,8 +303,11 @@ class Reconciler:
             try:
                 await self._writer.write_many(db, events, {"aggregate_type": kind})
                 await db.commit()
-            except ApiError:
+            except ApiError as error:
                 # An approval took the version first: this chunk is repaired by the next run.
+                # The job drops the error itself, for months on end: an error object raised again
+                # would otherwise keep the frames of every run in its traceback.
+                error.__traceback__ = None
                 await db.rollback()
                 report.conflicts += len(events)
                 logger.warning("a chunk lost a race with a change", extra={"aggregate_type": kind})

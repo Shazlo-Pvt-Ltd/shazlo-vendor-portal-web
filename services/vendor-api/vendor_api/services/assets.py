@@ -33,14 +33,14 @@ FOLDERS = {
     AssetKind.SIZE_CHART: "size-charts",
 }
 
-UPLOADS_NOT_CONFIGURED = ApiError(
+UPLOADS_NOT_CONFIGURED = ApiError.kind(
     503, "uploads_not_configured", "Image uploads are not set up on this server"
 )
-IMAGE_HOST_UNAVAILABLE = ApiError(
+IMAGE_HOST_UNAVAILABLE = ApiError.kind(
     502, "image_host_unavailable", "The image service did not answer. Try again in a moment"
 )
-ASSET_NOT_FOUND = ApiError(404, "asset_not_found", "Asset not found")
-UPLOAD_NOT_FOUND = ApiError(
+ASSET_NOT_FOUND = ApiError.kind(404, "asset_not_found", "Asset not found")
+UPLOAD_NOT_FOUND = ApiError.kind(
     409, "upload_not_found", "Nothing has been uploaded for this asset yet. Upload the file first"
 )
 

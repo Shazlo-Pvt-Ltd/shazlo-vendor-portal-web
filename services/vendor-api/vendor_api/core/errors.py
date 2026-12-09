@@ -1,6 +1,6 @@
 import logging
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -35,7 +35,19 @@ def error_response(
 
 
 class ApiError(Exception):
-    """An expected failure with its own error code, e.g. `invalid_credentials`."""
+    """An expected failure with its own error code, e.g. `invalid_credentials`.
+
+    An error raised from many places is a kind (`ApiError.kind`), never one shared instance.
+    CPython adds the frames of every `raise` to the instance's `__traceback__` and keeps the last
+    `__cause__`, and only Starlette's handler clears the traceback: a module-level instance that is
+    caught anywhere else (the refresh endpoint answers its own errors) kept the frames, and every
+    local in them, of each request that raised it. A kind makes a new error on each `raise`.
+    """
+
+    status_code: int
+    code: str
+    message: str
+    headers: dict[str, str] | None
 
     def __init__(
         self,
@@ -49,6 +61,34 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.headers = headers
+
+    @staticmethod
+    def kind(
+        status_code: int,
+        code: str,
+        message: str,
+        headers: dict[str, str] | None = None,
+    ) -> type["ErrorKind"]:
+        """An error to raise from many places: `raise PRODUCT_NOT_FOUND` makes a new one each
+        time, and the status, code and message can be read from the kind itself."""
+        name = "".join(part.title() for part in code.split("_"))
+        namespace = {
+            "__module__": __name__,
+            "status_code": status_code,
+            "code": code,
+            "message": message,
+            "headers": headers,
+        }
+        return cast(type[ErrorKind], type(name, (ErrorKind,), namespace))
+
+
+class ErrorKind(ApiError):
+    """An error made by `ApiError.kind`: its status, code and message are its class's."""
+
+    def __init__(self) -> None:
+        kind = type(self)
+        headers = dict(kind.headers) if kind.headers else None
+        super().__init__(kind.status_code, kind.code, kind.message, headers)
 
 
 class FieldProblems(Exception):

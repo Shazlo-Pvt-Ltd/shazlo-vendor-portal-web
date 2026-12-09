@@ -19,6 +19,7 @@ from support import (
     Api,
     cookie_of,
     is_cleared,
+    live_frames,
     make_account,
     make_api,
     redis_keys,
@@ -28,6 +29,7 @@ from support import (
     without_request_id,
 )
 
+from vendor_api.api import auth as auth_api
 from vendor_api.api.auth import COOKIE_NAME
 from vendor_api.core.security import REFRESH_KEY_PREFIX, password_config, token_issuer
 from vendor_api.core.settings import Settings
@@ -292,6 +294,16 @@ async def test_a_missing_or_unknown_token_is_refused_and_the_cookie_cleared(
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_refresh_token"
     assert is_cleared(response)
+
+
+async def test_failed_refreshes_leave_no_frames_on_the_error_they_answer_with(api: Api) -> None:
+    # The endpoint answers these itself, so Starlette's handler never clears a traceback: an
+    # error object raised again and again kept every request's frames (an unauthenticated loop
+    # of refreshes grew it without end).
+    for token in [None, "not-a-refresh-token"] * 10:
+        response = await api.refresh(token)
+        assert response.json()["error"]["code"] == "invalid_refresh_token"
+    assert live_frames(auth_api.refresh) == 0
 
 
 async def test_refresh_needs_an_allowed_origin(api: Api, account: Account) -> None:

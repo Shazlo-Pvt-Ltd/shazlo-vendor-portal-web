@@ -33,15 +33,15 @@ from vendor_api.services.outbox import OutboxWriter
 
 Clock = Callable[[], datetime]
 
-PRODUCT_NOT_FOUND = ApiError(404, "product_not_found", "Product not found")
-SKU_TAKEN = ApiError(409, "sku_taken", "You already use this SKU (SKUs ignore letter case)")
-PRODUCT_IN_REVIEW = ApiError(
+PRODUCT_NOT_FOUND = ApiError.kind(404, "product_not_found", "Product not found")
+SKU_TAKEN = ApiError.kind(409, "sku_taken", "You already use this SKU (SKUs ignore letter case)")
+PRODUCT_IN_REVIEW = ApiError.kind(
     409,
     "product_in_review",
     "This product has a version in review. Wait for the decision before changing it",
 )
-PRODUCT_ARCHIVED = ApiError(409, "product_archived", "This product is archived")
-NOTHING_TO_SUBMIT = ApiError(
+PRODUCT_ARCHIVED = ApiError.kind(409, "product_archived", "This product is archived")
+NOTHING_TO_SUBMIT = ApiError.kind(
     409, "nothing_to_submit", "There are no unsubmitted changes to send for review"
 )
 
@@ -703,5 +703,5 @@ def _conflict(error: IntegrityError) -> ApiError:
             409, "variant_conflict", "Two variants of this product have the same size and colour"
         )
     if "sku_key" in message:
-        return SKU_TAKEN
+        return SKU_TAKEN()
     raise error

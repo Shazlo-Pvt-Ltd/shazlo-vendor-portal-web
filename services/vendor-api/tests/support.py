@@ -4,6 +4,7 @@ vendor-api runs as two apps (ADR 0011). `make_api` builds both over one session 
 puts them behind one test client: `/v1/admin*` goes to the admin app, everything else to the
 seller app, so a test can walk a whole flow (a vendor submits, an admin approves) in one place."""
 
+import gc
 import json
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
@@ -11,6 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.cookies import SimpleCookie
+from types import FrameType
 from typing import Annotated, Any
 
 import httpx
@@ -257,6 +259,17 @@ async def set_user(session: AsyncSession, user: VendorUser, **values: Any) -> No
 
 async def redis_keys(redis: Redis) -> list[str]:
     return [key.decode() async for key in redis.scan_iter("*")]
+
+
+def live_frames(function: Callable[..., object]) -> int:
+    """How many frames of `function` are still alive once garbage is collected: a finished call
+    leaves one only if something keeps it, such as the traceback of an error object that is
+    raised again and again."""
+    gc.collect()
+    code = getattr(function, "__code__", None)
+    return sum(
+        1 for found in gc.get_objects() if isinstance(found, FrameType) and found.f_code is code
+    )
 
 
 @dataclass
