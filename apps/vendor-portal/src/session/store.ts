@@ -79,9 +79,14 @@ export class SessionStore {
   private token: string | null = null
   private listeners = new Set<() => void>()
   private renewTimer: ReturnType<typeof setTimeout> | undefined
-  private inFlight: Promise<boolean> | undefined
+  private inFlight: { promise: Promise<boolean>; endings: number } | undefined
   private started: Promise<void> | undefined
   private closed = true
+  /**
+   * Bumped whenever the session ends (sign-out here or in another tab, a refused refresh, a blocked
+   * vendor): a renewal under way must not sign the tab back in when it answers.
+   */
+  private endings = 0
 
   private channel: SessionDeps['channel'] | undefined
 
@@ -144,6 +149,7 @@ export class SessionStore {
 
   /** The vendor is rejected or suspended: no session, and a page that says why instead of a loop. */
   markBlocked(): void {
+    this.endings += 1
     this.clearToken()
     clearDrafts()
     clearSensitiveState()
@@ -180,21 +186,29 @@ export class SessionStore {
    * requests that find the token expired cause one refresh). Resolves true when there is a session.
    */
   renew = (): Promise<boolean> => {
-    this.inFlight ??= this.doRenew().finally(() => {
-      this.inFlight = undefined
+    if (this.inFlight && this.inFlight.endings === this.endings) return this.inFlight.promise
+    // One that started before the session ended will throw its answer away (another tab may sign in
+    // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
+    const before = this.inFlight?.promise
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew()) : this.doRenew()).finally(() => {
+      if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
-    return this.inFlight
+    this.inFlight = { promise, endings: this.endings }
+    return promise
   }
 
   private async doRenew(): Promise<boolean> {
     const hadSession = this.state.status === 'signedIn'
+    const endings = this.endings
+    const stale = () => this.closed || endings !== this.endings
     try {
       const session = await this.refreshWithConflictRetry()
-      if (this.closed) return false
+      // Signed out (here or in another tab) or blocked while the refresh ran: its answer belongs to nobody.
+      if (stale()) return false
       this.adopt(session)
       return true
     } catch (error) {
-      if (this.closed) return false
+      if (stale()) return false
       if (error instanceof ApiError && error.code === 'vendor_not_allowed') {
         this.markBlocked()
       } else if (error instanceof ApiError && error.status === 401) {
@@ -243,6 +257,7 @@ export class SessionStore {
   }
 
   private end(options: { expired: boolean; byUser?: boolean }): void {
+    this.endings += 1
     this.clearToken()
     // A session that ran out keeps the unsaved forms for the next sign-in; a sign-out does not.
     if (!options.expired) clearDrafts()
