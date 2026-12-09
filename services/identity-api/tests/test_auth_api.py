@@ -230,6 +230,22 @@ async def test_refresh_token_is_never_in_the_body(
 
 
 @pytest.mark.parametrize(
+    "email", ["a\x00b@shazlo.test", "\x00\x00\x00", "reviewer@shazlo.test\x00"]
+)
+async def test_a_nul_in_the_login_email_is_a_422(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, email: str
+) -> None:
+    """Postgres cannot compare text with a NUL in it: the lookup failed, a 500 (and an
+    unhandled-error log line) that anyone could cause without signing in."""
+    await make_admin()
+    response = await client.post("/v1/auth/login", json={"email": email, "password": PASSWORD})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert refresh_cookie(response) is None
+    assert (await login(client)).status_code == 200
+
+
+@pytest.mark.parametrize(
     ("email", "password", "active"),
     [
         ("reviewer@shazlo.test", "wrong password!!", True),

@@ -285,6 +285,35 @@ async def test_create_rejects_bad_input(
     assert response.json()["error"]["code"] == code
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"email": "a\x00b@shazlo.test"},
+        {"roles": ["vendor_reviewer\x00"]},
+        {"roles": ["vendor_reviewer", "\x00"]},
+    ],
+    ids=["email", "role", "second-role"],
+)
+async def test_create_refuses_a_nul_that_would_reach_postgres(
+    client: httpx.AsyncClient, boss: dict[str, str], changes: dict[str, Any]
+) -> None:
+    """Postgres cannot compare text with a NUL in it: the lookup failed, a 500."""
+    response = await client.post("/v1/admins", headers=boss, json=new_admin_body(**changes))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_patch_refuses_a_nul_in_the_roles(
+    client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any]
+) -> None:
+    admin = await make_admin()
+    response = await client.patch(
+        f"/v1/admins/{admin.id}", headers=boss, json={"roles": ["super_admin\x00"]}
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 async def test_password_equal_to_email_is_rejected(
     client: httpx.AsyncClient, boss: dict[str, str]
 ) -> None:

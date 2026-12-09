@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from identity_api.api.auth import no_store
 from identity_api.api.deps import require_role
 from identity_api.core.errors import error_responses
+from identity_api.core.validation import DatabaseText, without_nul
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
 from identity_api.db.session import get_session
 from identity_api.services.admins import AdminService
@@ -28,12 +29,14 @@ Db = Annotated[AsyncSession, Depends(get_session)]
 
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 # Trimmed and lower-cased before the length and pattern checks, so " New@Shazlo.Test " is the
-# same address as "new@shazlo.test" (and a duplicate of it is 409, not 422).
+# same address as "new@shazlo.test" (and a duplicate of it is 409, not 422). The pattern lets a
+# NUL through, which Postgres cannot compare.
 Email = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=EMAIL_PATTERN
     ),
+    AfterValidator(without_nul),
 ]
 
 # A display name is read by every signed-in admin (`/v1/admins/names`), so it must show what it
@@ -71,17 +74,11 @@ def _readable(value: str) -> str:
     return value
 
 
-def _without_nul(value: str | None) -> str | None:
-    # Postgres cannot take a NUL in text: the query failed, and the request with it (a 500).
-    if value is not None and "\x00" in value:
-        raise ValueError("must not contain NUL characters")
-    return value
-
-
 # Trimmed before the length check, so a name of spaces is refused rather than stored as "".
 DisplayName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(without_nul),
     AfterValidator(_readable),
 ]
 # Past any real list; also keeps the OFFSET within what Postgres and the driver accept.
@@ -123,14 +120,14 @@ class CreateAdminRequest(BaseModel):
     email: Email
     display_name: DisplayName
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
-    roles: list[str] = Field(min_length=1, max_length=20)
+    roles: list[DatabaseText] = Field(min_length=1, max_length=20)
 
 
 class UpdateAdminRequest(BaseModel):
     """Only the fields that are sent change."""
 
     display_name: DisplayName | None = None
-    roles: list[str] | None = Field(default=None, min_length=1, max_length=20)
+    roles: list[DatabaseText] | None = Field(default=None, min_length=1, max_length=20)
     is_active: bool | None = None
 
 
@@ -169,11 +166,9 @@ async def list_admins(
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
     q: Annotated[
-        str | None,
-        Query(max_length=200, description="Email or name contains"),
-        AfterValidator(_without_nul),
+        DatabaseText | None, Query(max_length=200, description="Email or name contains")
     ] = None,
-    role: Annotated[str | None, Query(max_length=64), AfterValidator(_without_nul)] = None,
+    role: Annotated[DatabaseText | None, Query(max_length=64)] = None,
     is_active: bool | None = None,
 ) -> AdminList:
     no_store(response)

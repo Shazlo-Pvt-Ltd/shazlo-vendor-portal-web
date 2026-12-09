@@ -22,6 +22,7 @@ from identity_api.api.deps import (
 )
 from identity_api.core.errors import ApiError, error_response, error_responses, fixed_error
 from identity_api.core.settings import Settings
+from identity_api.core.validation import DatabaseText
 from identity_api.db.models import Admin
 from identity_api.db.session import get_session
 from identity_api.services.auth import (
@@ -52,7 +53,7 @@ ClientIp = Annotated[str, Depends(get_rate_limit_ip)]
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
+    email: DatabaseText = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 

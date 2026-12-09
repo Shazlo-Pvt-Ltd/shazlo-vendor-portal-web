@@ -354,6 +354,22 @@ async def test_login_fails_closed_when_redis_is_down(
     assert refresh_cookie(response) is None
 
 
+async def test_a_nul_in_the_email_is_refused_before_the_login_limits_count(
+    api_settings: Settings,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    admin: Admin,
+    override: Callable[..., Settings],
+) -> None:
+    """Like any malformed body, a 422 before the endpoint runs: no password is tried, so the
+    counters are left as they are (and nothing reaches Postgres, which failed on the NUL)."""
+    strict = override(api_settings, rate_limit_login_ip="2/60", rate_limit_login_email="2/60")
+    async with serve(strict, session, redis) as http:
+        for _ in range(3):
+            assert (await sign_in(http, email=f"{EMAIL}\x00")).status_code == 422
+        assert (await sign_in(http)).status_code == 200
+
+
 async def test_refresh_and_logout_answer_503_when_redis_is_down(
     api_settings: Settings, session: AsyncSession, admin: Admin
 ) -> None:
