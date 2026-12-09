@@ -1,0 +1,15 @@
+# Who reviews what. GitHub requests these reviewers on a PR that touches their paths, and once
+# main's ruleset turns on "Require review from Code Owners" (an org admin's setting), one of them
+# must approve it. The last matching pattern wins. Paths with no owner here need no code-owner review.
+
+# The UI: the Shazlo One shell, the seller portal, the vendor admin module and the design system.
+/apps/                    @notnamansinha
+/packages/ui/             @notnamansinha
+
+# The Python services and the shared Python packages.
+/services/                @pratika719 @suryaraj09
+/packages/py-auth/        @pratika719 @suryaraj09
+/packages/py-security/    @pratika719 @suryaraj09
+
+# CI, the supply-chain checks and this file.
+/.github/                 @notnamansinha
