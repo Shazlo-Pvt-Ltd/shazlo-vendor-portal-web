@@ -53,6 +53,24 @@ describe('readEnv', () => {
     expect(problems('https://api.example.com/#x')).toHaveLength(1)
   })
 
+  // The origin is written into the Content-Security-Policy, where `;` starts a new directive, and the
+  // URL parser lets `;`, `,` and quotes into a host name (the shell's check, apps/shazlo-one/src/config/env.ts).
+  it.each([
+    ['a semicolon', 'https://api.shazlo.store;script-src'],
+    ['a comma', 'https://a,b.shazlo.store'],
+    ['a quote', "https://a'b.shazlo.store"],
+    ['a star', 'https://*.shazlo.store'],
+    ['an IPv6 address', 'https://[::1]'],
+  ])('refuses a host with %s, in production and in development', (_name, value) => {
+    for (const options of [prod, dev]) {
+      expect(problems(value, options)).toContain('VITE_VENDOR_API_URL must have a host of letters, digits, dots and hyphens only.')
+    }
+  })
+
+  it('takes a host in capitals, as the lower-case origin', () => {
+    expect(readEnv({ VITE_VENDOR_API_URL: 'https://API.Shazlo.Store' }, prod)).toMatchObject({ ok: true, env: { apiUrl: 'https://api.shazlo.store' } })
+  })
+
   it('runs against the real API unless the demo mock API is switched on', () => {
     expect(readEnv({ VITE_VENDOR_API_URL: 'https://api.shazlo.store' }, prod)).toEqual({
       ok: true,
