@@ -43,6 +43,13 @@ def formats_in(schema: object) -> set[str]:
     return found
 
 
+def is_contract_url(value: str) -> bool:
+    """What the contract takes in a URL field: `^https://` and `format: uri` (RFC 3986)."""
+    return value.startswith("https://") and Draft202012Validator.FORMAT_CHECKER.conforms(
+        value, "uri"
+    )
+
+
 def contract_dir() -> Path:
     configured = os.environ.get("CONTRACT_DIR")
     return Path(configured) if configured else _CHECKOUT_CONTRACT

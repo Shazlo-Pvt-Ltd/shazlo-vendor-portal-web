@@ -200,6 +200,16 @@ async def test_content_the_published_contract_would_refuse_is_a_422(
         assert field in {part for e in response.json()["error"]["details"] for part in e["loc"]}
 
 
+async def test_a_domain_outside_ascii_is_refused_with_how_to_write_it(tenants: Tenants) -> None:
+    url = "https://ateliér-rao.example/"
+    response = await put(tenants, tenants.a, {**CONTENT, "website_url": url})
+    assert response.status_code == 422
+    [problem] = response.json()["error"]["details"]
+    assert problem["loc"][-1] == "website_url"
+    assert "punycode" in problem["msg"] and "https://xn--" in problem["msg"]
+    assert "ateliér" not in response.text  # an example, never what was sent
+
+
 async def test_a_website_with_a_query_and_encoded_characters_is_kept(tenants: Tenants) -> None:
     url = "https://atelier.example/shop?ref=insta&q=a%20b#kurtas"
     response = await put(tenants, tenants.a, {**CONTENT, "website_url": url})

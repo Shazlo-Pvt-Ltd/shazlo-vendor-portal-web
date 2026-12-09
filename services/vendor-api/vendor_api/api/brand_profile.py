@@ -2,9 +2,9 @@ import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Self, cast
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request, Response
-from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from vendor_api.api.deps import CurrentVendorUser, current_vendor_user
 from vendor_api.core.validation import DatabaseText
 from vendor_api.db.session import get_session
 from vendor_api.services.brand_profiles import BrandContent, BrandProfileService, ProfileView
+from vendor_api.services.central_contract import is_contract_url
 
 router = APIRouter(prefix="/vendor/brand-profile", tags=["brand-profile"])
 
@@ -24,8 +25,6 @@ MAX_PAISE = 1_000_000_000_000
 MAX_CATEGORIES = 20
 HTTPS_URL = re.compile(r"^https://[^\s]+$")
 INSTAGRAM_HANDLE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
-# The format checks of the central contract (services/central_contract.py), `uri` among them.
-FORMATS = Draft202012Validator.FORMAT_CHECKER
 
 
 def get_brand_profiles(request: Request) -> BrandProfileService:
@@ -103,11 +102,17 @@ class BrandProfileBody(BaseModel):
         # The contract checks `format: uri` (RFC 3986) when the page is published, with the same
         # checker: what it would refuse (a space, `<`, `"`, a letter outside ASCII, a broken
         # %-escape) is refused here, while the vendor can still fix it.
-        if value is not None and not (HTTPS_URL.match(value) and FORMATS.conforms(value, "uri")):
+        if value is None or (HTTPS_URL.match(value) and is_contract_url(value)):
+            return value
+        if not (urlsplit(value).hostname or "").isascii():
+            # An internationalised domain: browsers show it in Unicode, the URL needs punycode.
             raise ValueError(
-                "must be an https:// address; spaces and other special characters must be %-encoded"
+                "write a domain with letters outside a-z in its ASCII (punycode) form, such as "
+                "https://xn--bcher-kva.de/ for bücher.de"
             )
-        return value
+        raise ValueError(
+            "must be an https:// address; spaces and other special characters must be %-encoded"
+        )
 
     @field_validator("instagram_handle")
     @classmethod

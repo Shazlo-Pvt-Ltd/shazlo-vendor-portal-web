@@ -12,11 +12,11 @@ from datetime import UTC, datetime
 import pytest
 from conftest import Tenants
 from review_builders import submitted_product
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_outbox_writer import decide, envelope, outbox, pending_first_product, pending_profile
 
-from vendor_api.db.models import OutboxEvent, Product, Vendor
+from vendor_api.db.models import BrandProfile, OutboxEvent, Product, Vendor
 from vendor_api.services import outbox as outbox_module
 from vendor_api.services.central_contract import contract
 from vendor_api.services.outbox import OutboxWriter
@@ -177,6 +177,43 @@ async def test_reinstating_shows_again_what_the_suspension_hid_and_nothing_else(
     ]
     for event in events:
         contract().validate(envelope(event))
+
+
+# Saved before the API checked `format: uri`: the old check took any https:// without spaces.
+OLD_WEBSITE = "https://shop.example.in/?filter[color]=red"
+
+
+async def test_a_page_in_review_with_an_old_website_is_still_approved(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    _, review_id = await pending_profile(session, tenants.a, 1, website_url=OLD_WEBSITE)
+    response = await decide(tenants, review_id, "approve", {"version": 1})
+    assert response.status_code == 200, response.text
+    [event] = of_type(await outbox(session), "brand_profile.published")
+    assert "website_url" not in event.payload
+    contract().validate(envelope(event))
+
+
+async def test_reinstating_a_vendor_whose_page_has_an_old_website_shows_it_again(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    vendor_id = tenants.a.vendor.id
+    await publish_brand(tenants, session)
+    # The published row as it was saved before the change (its content is frozen otherwise).
+    await session.execute(text("ALTER TABLE brand_profiles DISABLE TRIGGER USER"))
+    await session.execute(
+        update(BrandProfile)
+        .where(BrandProfile.vendor_id == vendor_id)
+        .values(website_url=OLD_WEBSITE)
+    )
+    await session.execute(text("ALTER TABLE brand_profiles ENABLE TRIGGER USER"))
+    await session.commit()
+
+    assert await act(tenants, vendor_id, "suspend") == 200
+    assert await act(tenants, vendor_id, "approve") == 200  # was 409 cannot_publish
+    brand = of_type(await outbox(session), "brand_profile.published")
+    assert [e.version for e in brand] == [1, 3]
+    assert "website_url" not in brand[-1].payload
 
 
 async def test_a_refused_change_writes_nothing(tenants: Tenants, session: AsyncSession) -> None:
