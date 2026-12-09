@@ -38,7 +38,7 @@ The Vendor Portal and Shazlo One's Vendors module are two microservices over one
 | `packages/py-security/` | Shared Python package: password hashing, rate limiter, client IP, refresh-token store, signing keys and token issuer, request signing (ADR 0010, ADR 0003) |
 | `docs/` | [Roadmap](docs/ROADMAP.md), design documents, [ADRs](docs/adr), [runbooks](docs/runbooks), [test strategy](docs/testing.md) |
 | `docker-compose.yml`, `docker/` | Local Postgres, Redis, Mailpit and the services (see below); `docker/postgres/init` creates the databases |
-| `test/contracts/` | JavaScript contract tests for the ADR 0003 schemas, the shared-package install files and the secret-file ignore rules |
+| `test/contracts/` | JavaScript contract tests for the ADR 0003 schemas, the shared-package install files, the secret-file ignore rules and the compose file's published ports |
 | `app/`, `backend/` | **Legacy** consumer landing/waitlist, Express + MongoDB. Untouched until Phase 8, apart from security fixes |
 
 The three Python services and the two Python packages are built. Of the web apps, `apps/shazlo-one/` is the admin shell (sign-in, Home, admins and roles, the module registry and the iframe host; Phase 6), `apps/vendor-admin/` is its Vendors module (Phase 7; some screens still run on proposed routes that only the mock serves), and `apps/vendor-portal/` is being built (Phase 5: sign-in, the dashboard, the brand page editor, the products list, the product form, the bulk import, the team and account pages and submission status are merged); see the roadmap and the app's README.
@@ -48,18 +48,18 @@ The three Python services and the two Python packages are built. Of the web apps
 Postgres 16, Redis 7 and Mailpit (a local email catcher) run in docker-compose:
 
 ```bash
-cp .env.example .env        # then set POSTGRES_PASSWORD
+cp .env.example .env        # then set POSTGRES_PASSWORD (compose refuses to start without it)
 docker compose up -d
 docker compose ps           # postgres, redis and mailpit should report "healthy"
 ```
 
 | Service | Port | Check |
 | --- | --- | --- |
-| Postgres | 5432 | `docker compose ps` shows "healthy" |
+| Postgres | 5432 (127.0.0.1 only) | `docker compose ps` shows "healthy" |
 | Redis | 6379 (127.0.0.1 only) | `docker compose exec redis redis-cli ping` prints `PONG` |
-| identity-api (profile `identity`) | 8001 | `curl localhost:8001/ready` |
-| vendor-api, the seller app (profile `vendor`) | 8002 | `curl localhost:8002/ready` |
-| vendor-admin-api, the admin app (profile `vendor`) | 8004 | `curl localhost:8004/ready` |
+| identity-api (profile `identity`) | 8001 (127.0.0.1 only) | `curl localhost:8001/ready` |
+| vendor-api, the seller app (profile `vendor`) | 8002 (127.0.0.1 only) | `curl localhost:8002/ready` |
+| vendor-admin-api, the admin app (profile `vendor`) | 8004 (127.0.0.1 only) | `curl localhost:8004/ready` |
 | vendor-worker (profile `vendor`) | none | `docker compose --profile vendor logs vendor-worker` |
 | central-stub (profile `central`) | 8003 (127.0.0.1 only) | `curl localhost:8003/health`, or open <http://localhost:8003> |
 | Mailpit SMTP / web UI | 1025 / 8025 (127.0.0.1 only) | open <http://localhost:8025> |
