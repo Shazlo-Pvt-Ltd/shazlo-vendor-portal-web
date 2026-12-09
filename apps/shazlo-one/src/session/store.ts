@@ -144,7 +144,10 @@ export class SessionStore {
   private closed = false
   /** Bumped whenever a session ends or passes to another admin, so a module-token exchange that answers later knows it is stale. */
   private generation = 0
-  /** Bumped only when a session ends (sign-out here or in another tab, a refused refresh): a renewal under way must not sign the tab back in. */
+  /**
+   * Bumped when a session ends (sign-out here or in another tab, a refused refresh) or a sign-in here
+   * starts a new one: a renewal under way must not sign the tab back in, or replace the new session.
+   */
   private endings = 0
   private moduleTokens = new Map<string, ModuleToken>()
   private moduleRequests = new Map<string, Promise<ModuleToken>>()
@@ -194,6 +197,8 @@ export class SessionStore {
   /** Takes the session a sign-in or change-password call returned, and tells the other tabs. */
   signIn(session: unknown): void {
     if (!isSessionResponse(session)) throw badAnswer()
+    // A renewal from before (another tab's sign-in started one) belongs to no session now.
+    this.endings += 1
     this.adopt(session)
     this.channel?.postMessage({ type: 'login' })
   }

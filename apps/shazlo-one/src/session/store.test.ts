@@ -515,6 +515,50 @@ describe('a sign-out while a renewal is under way', () => {
     b.close()
   })
 
+  describe('a sign-in here while a renewal another tab’s sign-in started is under way', () => {
+    async function renewalFromAnotherTab() {
+      const channels = fakeChannels()
+      const pending = { answer: (_value: Body) => {}, fail: (_error: unknown) => {} }
+      let n = 0
+      const a = makeStore({
+        channel: channels(),
+        refresh: () => {
+          n += 1
+          if (n === 1) return Promise.reject(apiError(401, 'invalid_refresh_token'))
+          return new Promise<Body>((resolve, reject) => {
+            pending.answer = resolve
+            pending.fail = reject
+          })
+        },
+      }).store
+      const b = makeStore({ channel: channels() }).store
+      await a.start()
+      b.signIn(sessionBody({ token: 'tB' }))
+      a.signIn(sessionBody({ token: 'tA', admin: { id: 'aA', email: 'a@shazlo.test' } }))
+      return { a, b, pending }
+    }
+
+    it('is not signed out when that renewal is refused', async () => {
+      const { a, b, pending } = await renewalFromAnotherTab()
+      pending.fail(apiError(401, 'invalid_refresh_token'))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(a.get()).toMatchObject({ status: 'signed_in', admin: { id: 'aA' } })
+      expect(a.accessToken()).toBe('tA')
+      a.close()
+      b.close()
+    })
+
+    it('keeps its own session when that renewal brings another', async () => {
+      const { a, b, pending } = await renewalFromAnotherTab()
+      pending.answer(sessionBody({ token: 'tB-cookie' }))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(a.get()).toMatchObject({ status: 'signed_in', admin: { id: 'aA' } })
+      expect(a.accessToken()).toBe('tA')
+      a.close()
+      b.close()
+    })
+  })
+
   it('a stray 401 after the admin signed out does not turn it into an expiry', async () => {
     let signedOut = false
     const refresh = async () => {
