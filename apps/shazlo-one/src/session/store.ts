@@ -236,20 +236,22 @@ export class SessionStore {
    * find the token expired cause one refresh). Resolves true when there is a session.
    */
   renew = (): Promise<boolean> => {
-    if (this.inFlight && this.inFlight.endings === this.endings) return this.inFlight.promise
+    const endings = this.endings
+    if (this.inFlight && this.inFlight.endings === endings) return this.inFlight.promise
     // One that started before the session ended will throw its answer away (another tab may sign in
     // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
+    // It belongs to the session as it is now: if that ends too while it waits, it is not sent at all.
     const before = this.inFlight?.promise
-    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew()) : this.doRenew()).finally(() => {
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings)) : this.doRenew(endings)).finally(() => {
       if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
-    this.inFlight = { promise, endings: this.endings }
+    this.inFlight = { promise, endings }
     return promise
   }
 
-  private async doRenew(): Promise<boolean> {
-    const endings = this.endings
+  private async doRenew(endings: number): Promise<boolean> {
     const stale = () => this.closed || endings !== this.endings
+    if (stale()) return false
     try {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) while the refresh ran: its answer belongs to nobody.
@@ -429,6 +431,9 @@ export class SessionStore {
   private onTabMessage(message: unknown): void {
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined
     if (type === 'logout' && this.state.status !== 'signed_out') this.end('signed_out')
+    // Already signed out here, but a renewal that a sign-in elsewhere started is for a session that has
+    // now ended too: it must not sign this tab in when it answers.
+    else if (type === 'logout') this.endings += 1
     // A sign-in elsewhere: restore a signed-out tab, or move one held at the password change along.
     else if (type === 'login' && (this.state.status !== 'signed_in' || this.state.admin?.must_change_password)) void this.renew()
   }
