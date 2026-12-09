@@ -89,11 +89,10 @@ export default function AdminPortal() {
 
   const handleApprove = async (productId) => {
     try {
+      // No approver id: the backend records one only when it is a real user's ObjectId, and
+      // answers anything else (such as a placeholder) with 400. Nothing here signs admins in.
       await axios.put(
-        `http://localhost:5000/api/admin/products/${productId}/approve`,
-        {
-          adminId: "admin123",
-        }
+        `http://localhost:5000/api/admin/products/${productId}/approve`
       );
       await fetchProducts();
       showSnackbar("Product approved successfully!", "success");

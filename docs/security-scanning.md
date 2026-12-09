@@ -33,7 +33,9 @@ repository and open the pull request from there.
 Python code is also linted by ruff's `S` rules (flake8-bandit) in `services-ci`, configured in
 `services/ruff.toml`, so Bandit is not run separately. Dependabot (`.github/dependabot.yml`) proposes
 updates for npm, pip, GitHub Actions, the services' Dockerfiles and `docker-compose.yml`, each after
-a 7-day cooldown.
+a 7-day cooldown. The images in `docker-compose.yml` are pinned by digest beside their tag
+(`postgres:16@sha256:...`), so a tag that moves upstream changes nothing locally or in the compose
+CI jobs until Dependabot's update, which changes both, is reviewed.
 
 What each one covers:
 

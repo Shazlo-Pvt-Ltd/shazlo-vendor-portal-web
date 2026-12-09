@@ -33,7 +33,8 @@ let legacyUrl
 const budgets = (limit) => ({ publicSubmit: { limit }, preRegistration: { limit }, lookup: { limit }, upload: { limit }, admin: { limit } })
 // The admin and upload routes have no authentication and are mounted only with
 // LEGACY_ADMIN_ENABLED=true (#264): `app` is the default composition, `legacyApp` mounts them.
-const LEGACY = { LEGACY_ADMIN_ENABLED: 'true' }
+// They also need a CORS allow-list, or createApp refuses to build the application.
+const LEGACY = { LEGACY_ADMIN_ENABLED: 'true', CORS_ORIGIN: 'http://localhost:5173' }
 const app = createApp({ rateLimits: budgets(100_000) })
 const legacyApp = createApp({ env: LEGACY, rateLimits: budgets(100_000) })
 
@@ -85,6 +86,12 @@ const post = (path, body, options = {}) => request(path, { method: 'POST', body,
 // The admin and upload routes, on the application that mounts them.
 const legacyRequest = (path, options) => request(path, { ...options, base: legacyUrl })
 const legacyPost = (path, body) => legacyRequest(path, { method: 'POST', body })
+// The first bytes of each accepted image format, followed by `rest`: the upload checks them.
+const png = (rest = '') => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(rest)])
+const jpeg = (rest = '') => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(rest)])
+const isoImage = (brand, compatible = []) => Buffer.concat([
+  Buffer.from([0, 0, 0, 16 + 4 * compatible.length]), Buffer.from(`ftyp${brand}`), Buffer.from([0, 0, 0, 0]), Buffer.from(compatible.join('')),
+])
 // Multipart image upload: each file is [contents, name, declared type].
 const imageForm = (files) => {
   const form = new FormData()
@@ -174,7 +181,7 @@ describe('production HTTP application', () => {
     await writeFile(path.join(directory, '.env'), dotenv)
     const serverModule = new URL('../server.js', import.meta.url).href
     // dotenv never overrides a variable that is already set, even to "", so leave these out.
-    const { TRUST_PROXY, RENDER, MONGODB_URI, ...inherited } = process.env
+    const { TRUST_PROXY, RENDER, MONGODB_URI, CORS_ORIGIN, LEGACY_ADMIN_ENABLED, ...inherited } = process.env
     const child = spawn(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(serverModule)})`], {
       cwd: directory, env: { ...inherited, ...env }, stdio: ['ignore', 'ignore', 'pipe'],
     })
@@ -199,6 +206,12 @@ describe('production HTTP application', () => {
     expect(stderr).toMatch(/TRUST_PROXY=true would trust a client-supplied X-Forwarded-For/)
     // dotenv 17+ logs each file it loads unless told to be quiet; keep the service's stderr to errors.
     expect(stderr).not.toMatch(/injected env|\.env/)
+  })
+
+  it('refuses to start with the unauthenticated admin routes on and no CORS allow-list', async () => {
+    const { code, stderr } = await startServer({ dotenv: `LEGACY_ADMIN_ENABLED=true\nMONGODB_URI=${mongo.getUri('dotenv_tests')}\n` })
+    expect(code).not.toBe(0)
+    expect(stderr).toMatch(/LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN/)
   })
 
   it('refuses to start on Render without TRUST_PROXY, rather than give every visitor one budget', async () => {
@@ -255,11 +268,29 @@ describe('request size limits', () => {
     const response = await post('/api/waitlist/add', { ...waitlistInput(), name: 'a'.repeat(101 * 1024) })
     expect(response.status).toBe(413)
     expect(json(response)).toEqual({ message: 'request entity too large' })
-    const form = await request('/api/waitlist/add', {
-      method: 'POST', raw: `name=${'a'.repeat(101 * 1024)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    })
-    expect(form.status).toBe(413)
     expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  // Any website can make a visitor's browser post these content types without asking first (no
+  // CORS preflight), so CORS_ORIGIN cannot stop a page elsewhere from filling the forms. The app
+  // sends only JSON, which needs a preflight, so none of them is read.
+  it.each([
+    ['application/x-www-form-urlencoded', 'name=Eve&email=eve%40example.test&gender=Female&city=Delhi'],
+    ['text/plain', JSON.stringify({ name: 'Eve', email: 'eve@example.test', gender: 'Female', city: 'Delhi' })],
+    ['multipart/form-data; boundary=edge', '--edge\r\nContent-Disposition: form-data; name="name"\r\n\r\nEve\r\n--edge--\r\n'],
+  ])('does not read a waitlist sign-up sent as %s', async (type, raw) => {
+    const response = await request('/api/waitlist/add', { method: 'POST', raw, headers: { 'Content-Type': type } })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: 'All fields are required' })
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it('does not read a brand registration sent as a urlencoded form', async () => {
+    const raw = 'brand_name=Kalki&founder_contact=Kiran&product_type=clothing&phone=1&email=k%40example.test&price_range[min]=1&price_range[max]=2'
+    const response = await request('/api/register-brand', { method: 'POST', raw, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Missing required fields' })
+    expect(await Brand.countDocuments()).toBe(0)
   })
 
   it('allows a catalog upload larger than the form limit', async () => {
@@ -274,13 +305,14 @@ describe('request size limits', () => {
 
   it.each(['image/jpeg', 'image/heic'])('accepts a %s photo', async (type) => {
     cloudinaryAnswers({ url: 'https://images.example.test/photo' })
-    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([['photo', 'photo', type]]) })
+    const contents = type === 'image/heic' ? isoImage('heic', ['mif1', 'heic']) : jpeg('photo')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[contents, 'photo', type]]) })
     expect(response.status).toBe(200)
   })
 
   it.each(['application/octet-stream', ''])('accepts an iPhone photo named .heic that the browser sends as %j', async (type) => {
     cloudinaryAnswers({ url: 'https://images.example.test/photo' })
-    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([['photo', 'IMG_0001.HEIC', type]]) })
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[isoImage('heic'), 'IMG_0001.HEIC', type]]) })
     expect(response.status).toBe(200)
   })
 
@@ -296,6 +328,42 @@ describe('request size limits', () => {
       method: 'POST', body: imageForm([['<svg onload="alert(1)"/>', 'logo.svg', 'image/svg+xml']]),
     })
     expect(response.status).toBe(415)
+  })
+
+  // The declared type is the client's word: an SVG (which can carry script) or a PDF sent as
+  // image/png or image/jpeg passed it, and Cloudinary stores both.
+  it.each([
+    ['an SVG declared as PNG', '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', 'logo.png', 'image/png'],
+    ['a PDF declared as JPEG', '%PDF-1.7\n%', 'invoice.jpg', 'image/jpeg'],
+    ['an HTML page declared as WebP', '<!doctype html><script>alert(1)</script>', 'page.webp', 'image/webp'],
+    ['a text file named .heic', 'not a photo', 'IMG_0002.HEIC', 'application/octet-stream'],
+    ['an MP4 video declared as HEIC', isoImage('isom', ['mp41']), 'clip.heic', 'image/heic'],
+    ['an empty file', '', 'empty.png', 'image/png'],
+  ])('refuses %s before contacting Cloudinary', async (_label, contents, name, type) => {
+    const upload = vi.spyOn(cloudinary.uploader, 'upload_stream')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[contents, name, type]]) })
+    expect(response.status).toBe(415)
+    expect((await response.json()).message).toMatch(/image\/jpeg/)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['PNG', png(), 'image/png'], ['JPEG', jpeg(), 'image/jpeg'], ['GIF', Buffer.from('GIF89a....'), 'image/gif'],
+    ['WebP', Buffer.concat([Buffer.from('RIFF'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBPVP8 ')]), 'image/webp'],
+    ['AVIF', isoImage('avif'), 'image/avif'], ['HEIF', isoImage('mif1', ['heic']), 'image/heif'],
+  ])('accepts a %s by its first bytes', async (_label, contents, type) => {
+    cloudinaryAnswers({ url: 'https://images.example.test/photo' })
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[contents, 'photo', type]]) })
+    expect(response.status).toBe(200)
+  })
+
+  it('uploads nothing when one file of a batch is not an image', async () => {
+    const upload = vi.spyOn(cloudinary.uploader, 'upload_stream')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, {
+      method: 'POST', body: imageForm([[png('first'), 'first.png'], ['<svg/>', 'second.png']]),
+    })
+    expect(response.status).toBe(415)
+    expect(upload).not.toHaveBeenCalled()
   })
 
   it('rejects a file that does not declare an allowed image type', async () => {
@@ -420,6 +488,64 @@ describe('waitlist persistence and duplicates', () => {
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
+  it('answers the loser of a sign-up race as already added, not as a server error', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // Both requests pass the duplicate check before either is stored: the unique index decides.
+    vi.spyOn(WaitlistUser, 'findOne').mockResolvedValue(null)
+    const responses = await Promise.all([post('/api/waitlist/add', waitlistInput()), post('/api/waitlist/add', waitlistInput())])
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 201])
+    expect(json(responses.find((response) => response.status === 200))).toEqual({ message: 'Email already added', alreadyAdded: true })
+    expect(logged).not.toHaveBeenCalled()
+    expect(await WaitlistUser.countDocuments()).toBe(1)
+  })
+
+  it('never answers 500 to the same sign-up sent several times at once', async () => {
+    const statuses = await Promise.all(Array.from({ length: 8 }, () =>
+      post('/api/waitlist/add', waitlistInput()).then((response) => response.status)))
+    expect(statuses.filter((status) => status === 201)).toHaveLength(1)
+    expect(statuses.filter((status) => status === 200)).toHaveLength(7)
+    expect(await WaitlistUser.countDocuments()).toBe(1)
+  })
+
+  it('declares the unique email index once', () => {
+    // Declared twice, Mongoose warns about a duplicate index on every start.
+    const emailIndexes = WaitlistUser.schema.indexes().filter(([fields]) => Object.keys(fields).includes('email'))
+    expect(emailIndexes).toEqual([[{ email: 1 }, expect.objectContaining({ unique: true })]])
+  })
+
+  it.each(['name', 'gender', 'city'])('treats a %s of only spaces as missing, not as a server error', async (field) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await post('/api/waitlist/add', { ...waitlistInput(), [field]: ' \t ' })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: 'All fields are required' })
+    expect(logged).not.toHaveBeenCalled()
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it('answers a validation failure in the database layer with 400 and logs nothing', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(WaitlistUser, 'create').mockRejectedValue(new mongoose.Error.ValidationError())
+    const response = await post('/api/waitlist/add', waitlistInput())
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: 'Invalid sign-up' })
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  const waitlistLimits = [['name', 100], ['gender', 50], ['city', 100]]
+
+  it.each(waitlistLimits)('refuses a 10,000-character %s and stores nothing', async (field, limit) => {
+    const response = await post('/api/waitlist/add', { ...waitlistInput(), [field]: 'a'.repeat(10_000) })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: `${field} must be at most ${limit} characters` })
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it.each(waitlistLimits)('accepts a %s of exactly %i characters and refuses one more', async (field, limit) => {
+    expect((await post('/api/waitlist/add', { ...waitlistInput(), [field]: 'a'.repeat(limit + 1) })).status).toBe(400)
+    expect((await post('/api/waitlist/add', { ...waitlistInput(), [field]: ` ${'a'.repeat(limit)} ` })).status).toBe(201)
+    expect((await WaitlistUser.findOne().lean())[field]).toHaveLength(limit)
+  })
+
   it('returns a generic failure when persistence is unavailable', async () => {
     vi.spyOn(WaitlistUser, 'findOne').mockRejectedValue(new Error('private connection details'))
     const response = await post('/api/waitlist/add', waitlistInput())
@@ -450,6 +576,117 @@ describe('brand registration', () => {
     const response = await post('/api/register-brand', { ...brandInput(), status: 'approved' })
     expect(response.status).toBe(201)
     expect((await Brand.findOne().lean()).status).toBe('pending')
+  })
+
+  it.each(['brand_name', 'founder_contact', 'website_or_instagram', 'product_type', 'phone', 'email'])(
+    'answers a %s sent as an object or a list with 400, not a database error', async (field) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (const value of [{ name: 'Kalki' }, ['Kalki']]) {
+        const response = await post('/api/register-brand', { ...brandInput(), [field]: value })
+        expect(response.status).toBe(400)
+        expect(json(response)).toEqual({ message: 'All fields must be text' })
+      }
+      expect(logged).not.toHaveBeenCalled()
+      expect(await Brand.countDocuments()).toBe(0)
+    })
+
+  it.each(['brand_name', 'founder_contact', 'product_type', 'phone'])('treats a %s of only spaces as missing', async (field) => {
+    const response = await post('/api/register-brand', { ...brandInput(), [field]: '   ' })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Missing required fields' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it('accepts an empty website or Instagram link, which the form sends when it is left blank', async () => {
+    expect((await post('/api/register-brand', { ...brandInput(), website_or_instagram: '' })).status).toBe(201)
+  })
+
+  it('accepts a price range that starts at 0', async () => {
+    const response = await post('/api/register-brand', { ...brandInput(), price_range: { min: 0, max: 100 } })
+    expect(response.status).toBe(201)
+    expect((await Brand.findOne().lean()).price_range).toEqual({ min: 0, max: 100 })
+  })
+
+  it.each([
+    ['a minimum above the maximum', { min: 5000, max: 100 }],
+    ['a negative price', { min: -1, max: 100 }],
+    ['prices written as text', { min: '500', max: '5000' }],
+    ['a price that is not a number', { min: true, max: 100 }],
+    ['a list', [500, 5000]],
+  ])('rejects %s', async (_label, price_range) => {
+    const response = await post('/api/register-brand', { ...brandInput(), price_range })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid price range' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it('rejects an infinite price (1e400 in the JSON)', async () => {
+    const raw = JSON.stringify({ ...brandInput(), price_range: { min: 100, max: 1 } }).replace('"max":1}', '"max":1e400}')
+    expect(raw).toContain('"max":1e400')
+    const response = await request('/api/register-brand', { method: 'POST', raw })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid price range' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it.each(['x', 'kiran@', 'kiran example.test', `${'a'.repeat(250)}@example.test`])('rejects the email %j', async (email) => {
+    const response = await post('/api/register-brand', { ...brandInput(), email })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Please provide a valid email address' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it('answers a validation failure in the database layer with 400 and logs no stack', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Brand, 'create').mockRejectedValue(new mongoose.Error.ValidationError())
+    const response = await post('/api/register-brand', brandInput())
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid brand registration' })
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('still answers an unexpected failure with a generic 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Brand, 'create').mockRejectedValue(new Error('private connection details'))
+    const response = await post('/api/register-brand', brandInput())
+    expect(response.status).toBe(500)
+    expect(json(response)).toEqual({ message: 'Failed to register brand' })
+  })
+
+  // The longest value each field accepts: room for any real brand, but not for pages of text.
+  const brandLimits = [['brand_name', 100], ['founder_contact', 254], ['website_or_instagram', 300], ['product_type', 100], ['phone', 40]]
+
+  it.each(brandLimits)('refuses a 10,000-character %s and stores nothing', async (field, limit) => {
+    const response = await post('/api/register-brand', { ...brandInput(), [field]: 'a'.repeat(10_000) })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: `${field} must be at most ${limit} characters` })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it.each(brandLimits)('accepts a %s of exactly %i characters and refuses one more', async (field, limit) => {
+    expect((await post('/api/register-brand', { ...brandInput(), [field]: 'a'.repeat(limit + 1) })).status).toBe(400)
+    // Measured after trimming, as stored.
+    expect((await post('/api/register-brand', { ...brandInput(), [field]: ` ${'a'.repeat(limit)} ` })).status).toBe(201)
+    expect((await Brand.findOne().lean())[field]).toHaveLength(limit)
+  })
+
+  it('refuses a repeat registration with the same email with 409, and keeps the first unchanged', async () => {
+    expect((await post('/api/register-brand', brandInput())).status).toBe(201)
+    // A correction sent through the form again (a new phone number) is not stored: the form must
+    // say so rather than claim success.
+    const response = await post('/api/register-brand', { ...brandInput(), phone: '+911234567890', email: '  KIRAN@Example.test ' })
+    expect(response.status).toBe(409)
+    // It says the address is registered (as the waitlist does), and nothing about that brand.
+    expect(json(response)).toEqual({ message: 'This email is already registered', alreadyRegistered: true })
+    expect(await Brand.countDocuments()).toBe(1)
+    expect((await Brand.findOne().lean()).phone).toBe('+919876543210')
+  })
+
+  it('keeps one brand when the same registration arrives several times at once', async () => {
+    const statuses = await Promise.all(Array.from({ length: 5 }, () =>
+      post('/api/register-brand', brandInput()).then((response) => response.status)))
+    expect(statuses.sort()).toEqual([201, 409, 409, 409, 409])
+    expect(await Brand.countDocuments()).toBe(1)
   })
 })
 
@@ -484,14 +721,53 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
     expect(saved.approvedAt).toBeUndefined()
   })
 
-  it('keeps a validation failure from inserting any products in the batch', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('answers a validation failure with 400 and inserts no product of the batch', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const seller = await Brand.create(brandInput())
     const response = await legacyPost('/api/upload/products', {
       sellerId: seller.id, products: [productInput(), productInput({ name: undefined })],
     })
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid product data' })
+    expect(logged).not.toHaveBeenCalled()
     expect(await Product.countDocuments()).toBe(0)
+  })
+
+  it('keeps only the catalog columns of each row: the id and upload time are the server\'s', async () => {
+    const seller = await Brand.create(brandInput())
+    const _id = new mongoose.Types.ObjectId().toString()
+    const earliest = Date.now()
+    const response = await legacyPost('/api/upload/products', {
+      sellerId: seller.id, products: [productInput({ _id, uploadedAt: '2000-01-01T00:00:00Z', __v: 7, extra: 'x'.repeat(1000) })],
+    })
+    expect(response.status).toBe(200)
+    const saved = await Product.findOne().lean()
+    expect(String(saved._id)).not.toBe(_id)
+    expect(saved.uploadedAt.getTime()).toBeGreaterThanOrEqual(earliest)
+    expect(saved.__v).toBe(0)
+    expect(saved.extra).toBeUndefined()
+  })
+
+  it('cannot overwrite or collide with an existing product by sending its id', async () => {
+    const seller = await Brand.create(brandInput())
+    const existing = await Product.create(productInput({ sellerId: seller.id, status: 'approved' }))
+    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput({ _id: existing.id, name: 'Replaced' })] })
+    expect(response.status).toBe(200)
+    expect(await Product.findById(existing.id).lean()).toMatchObject({ name: 'Cotton shirt', status: 'approved' })
+    expect(await Product.countDocuments()).toBe(2)
+  })
+
+  // What app/src/components/CatalogUpload.jsx sends for its own template's sample row.
+  it('saves every column the seller screen sends', async () => {
+    const seller = await Brand.create(brandInput())
+    const row = {
+      productId: 'SHZ001', name: 'Sample Shirts', category: 'Shirts', subcategory: 'Shirts Subcategory', brand: 'Sample Brand',
+      description: 'Description for Shirts', price: 1299, discount: 10, stock: 25, color: 'Red', size: 'M', material: 'Cotton',
+      gender: 'Men', imageUrl1: 'https://images.example.test/1.png', imageUrl2: 'link', imageUrl3: 'link', weight: 350, returnable: 'Yes',
+    }
+    const response = await legacyPost('/api/upload/products', { products: [row], sellerId: seller.id })
+    expect(response.status).toBe(200)
+    expect(await Product.findOne().lean()).toMatchObject({ ...row, sellerId: new mongoose.Types.ObjectId(seller.id), status: 'pending' })
   })
 
   it('filters products by seller and populates the seller email', async () => {
@@ -551,14 +827,16 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
   it('parses real multipart bytes and returns provider URLs in file order', async () => {
     const bytes = []
     vi.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation((options, callback) => {
-      expect(options).toEqual({ folder: 'shazlo_catalog' })
-      return new Writable({ write(chunk, _encoding, done) { bytes.push(chunk.toString()); done() }, final(done) {
+      // Cloudinary checks the format it detects as well, and refuses SVG, PDF and the rest.
+      expect(options).toEqual({ folder: 'shazlo_catalog', allowed_formats: ['jpg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif'] })
+      // Each file's text after the 8-byte PNG signature.
+      return new Writable({ write(chunk, _encoding, done) { bytes.push(chunk.subarray(8).toString()); done() }, final(done) {
         callback(null, { secure_url: `https://images.example.test/${bytes.at(-1)}` }); done()
       } })
     })
     const form = new FormData()
-    form.append('images', new Blob(['first'], { type: 'image/png' }), 'first.png')
-    form.append('images', new Blob(['second'], { type: 'image/png' }), 'second.png')
+    form.append('images', new Blob([png('first')], { type: 'image/png' }), 'first.png')
+    form.append('images', new Blob([png('second')], { type: 'image/png' }), 'second.png')
     const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: form })
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ urls: ['https://images.example.test/first', 'https://images.example.test/second'] })
@@ -571,7 +849,7 @@ describe('catalog upload and moderation persistence (routes mounted with LEGACY_
       write(_chunk, _encoding, done) { done() }, final(done) { callback(new Error('provider unavailable')); done() },
     }))
     const form = new FormData()
-    form.append('images', new Blob(['image'], { type: 'image/png' }), 'image.png')
+    form.append('images', new Blob([png()], { type: 'image/png' }), 'image.png')
     const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: form })
     expect(response.status).toBe(500)
     expect(await response.json()).toMatchObject({ message: 'Upload failed' })
@@ -630,7 +908,7 @@ describe('NoSQL injection (CodeQL js/sql-injection)', () => {
     expect(await WaitlistUser.countDocuments()).toBe(0)
   })
 
-  it('rejects an array email and an operator sent as a urlencoded form', async () => {
+  it('rejects an array email, and does not read an operator sent as a urlencoded form', async () => {
     await WaitlistUser.create(waitlistInput())
     expect((await post('/api/waitlist/add', { ...waitlistInput(), email: ['asha@example.test'] })).status).toBe(400)
     const form = await request('/api/waitlist/add', {
@@ -638,7 +916,7 @@ describe('NoSQL injection (CodeQL js/sql-injection)', () => {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     })
     expect(form.status).toBe(400)
-    expect(json(form)).toEqual({ error: 'All fields must be text' })
+    expect(json(form)).toEqual({ error: 'All fields are required' })
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
@@ -734,8 +1012,10 @@ describe('rate limiting (CodeQL js/missing-rate-limiting)', () => {
 
   it('stops the third brand registration', async () => {
     await withServer(limited(), async (base) => {
-      for (let i = 0; i < 2; i += 1) expect((await post('/api/register-brand', brandInput(), { base })).status).toBe(201)
-      expectLimited(await post('/api/register-brand', brandInput(), { base }))
+      for (let i = 0; i < 2; i += 1) {
+        expect((await post('/api/register-brand', { ...brandInput(), email: `brand${i}@example.test` }, { base })).status).toBe(201)
+      }
+      expectLimited(await post('/api/register-brand', { ...brandInput(), email: 'brand2@example.test' }, { base }))
       expect(await Brand.countDocuments()).toBe(2)
     })
   })
@@ -858,6 +1138,33 @@ describe('responses do not leak internals', () => {
   })
 
   it.each([
+    ['GET', '/api/health', undefined, 200],
+    ['GET', '/api/does-not-exist', undefined, 404],
+    ['POST', '/api/waitlist/add', '{}', 400],
+    ['POST', '/api/waitlist/add', '{bad json', 400],
+  ])('sends the security headers on %s %s (%s) without breaking CORS', async (method, path, raw, status) => {
+    const response = await request(path, { method, raw, headers: { Origin: 'https://shazlo.store' } })
+    expect(response.status).toBe(status)
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+    expect(response.headers.get('content-security-policy')).toMatch(/default-src 'self'/)
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it('still answers a cross-origin preflight from an allowed origin', async () => {
+    await withServer(createApp({ env: { CORS_ORIGIN: 'https://shazlo.store' } }), async (base) => {
+      const response = await fetch(`${base}/api/waitlist/add`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://shazlo.store', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get('access-control-allow-origin')).toBe('https://shazlo.store')
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    })
+  })
+
+  it.each([
     ['GET', '/api/admin/sellers', Brand, 'find', 'Failed to fetch sellers'],
     ['GET', '/api/admin/products', Product, 'find', 'Failed to fetch products'],
     ['GET', '/api/admin/products/507f1f77bcf86cd799439011', Product, 'find', 'Failed to fetch products'],
@@ -871,10 +1178,22 @@ describe('responses do not leak internals', () => {
     expect(json(response)).toEqual({ message })
   })
 
-  it('answers a failed catalog save without the validation details', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it.each([
+    ['a price that is not a number', { price: 'free' }],
+    ['a name sent as an object', { name: { $gt: '' } }],
+  ])('answers a catalog row with %s with 400 and without the validation details', async (_label, change) => {
     const seller = await Brand.create(brandInput())
-    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput({ price: 'free' })] })
+    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput(change)] })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid product data' })
+    expect(await Product.countDocuments()).toBe(0)
+  })
+
+  it('still answers a database failure during a catalog save with a fixed 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Product, 'insertMany').mockRejectedValue(new Error('private connection details'))
+    const seller = await Brand.create(brandInput())
+    const response = await legacyPost('/api/upload/products', { sellerId: seller.id, products: [productInput()] })
     expect(response.status).toBe(500)
     expect(json(response)).toEqual({ message: 'Failed to save products' })
   })
@@ -882,9 +1201,61 @@ describe('responses do not leak internals', () => {
   it('answers a provider failure without the provider message', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     cloudinaryAnswers({ error: new Error('api_secret mismatch for key 1234') })
-    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([['image', 'image.png']]) })
+    const response = await fetch(`${legacyUrl}/api/upload/images`, { method: 'POST', body: imageForm([[png(), 'image.png']]) })
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ message: 'Upload failed' })
+  })
+})
+
+describe('odd bodies on the public forms', () => {
+  it.each(['[]', '["Asha"]', '"Asha"', '42', 'null', 'true', '{"name":{"__proto__":{"length":1}}}'])(
+    'answers the JSON body %s with 400 and stores nothing', async (raw) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (const path of ['/api/waitlist/add', '/api/register-brand']) {
+        const response = await request(path, { method: 'POST', raw })
+        expect(response.status).toBe(400)
+        expect(response.headers.get('content-type')).toMatch(/application\/json/)
+      }
+      expect(logged).not.toHaveBeenCalled()
+      expect(await WaitlistUser.countDocuments()).toBe(0)
+      expect(await Brand.countDocuments()).toBe(0)
+    })
+
+  it('answers a JSON body in a charset it does not read with 415', async () => {
+    const response = await request('/api/waitlist/add', {
+      method: 'POST', raw: JSON.stringify(waitlistInput()), headers: { 'Content-Type': 'application/json; charset=latin1' },
+    })
+    expect(response.status).toBe(415)
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it('stores only the two prices of a price range', async () => {
+    const response = await post('/api/register-brand', { ...brandInput(), price_range: { min: 1, max: 2, note: 'x'.repeat(50_000), $set: { status: 'approved' } } })
+    expect(response.status).toBe(201)
+    const saved = await Brand.findOne().lean()
+    expect(saved.price_range).toEqual({ min: 1, max: 2 })
+    expect(saved.status).toBe('pending')
+  })
+
+  it('keeps one brand when the same address arrives at once written differently', async () => {
+    const statuses = await Promise.all(['kiran@example.test', ' KIRAN@example.test', 'Kiran@Example.Test '].map((email) =>
+      post('/api/register-brand', { ...brandInput(), email }).then((response) => response.status)))
+    expect(statuses.sort()).toEqual([201, 409, 409])
+    expect(await Brand.countDocuments()).toBe(1)
+  })
+
+  it('keeps one waitlist entry when the same address arrives at once written differently', async () => {
+    const statuses = await Promise.all(['asha@example.test', ' ASHA@example.test', 'Asha@Example.Test '].map((email) =>
+      post('/api/waitlist/add', { ...waitlistInput(), email }).then((response) => response.status)))
+    expect(statuses.sort()).toEqual([200, 200, 201])
+    expect(await WaitlistUser.countDocuments()).toBe(1)
+  })
+
+  it('registers different brands at once without queueing them behind each other', async () => {
+    const statuses = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+      post('/api/register-brand', { ...brandInput(), email: `brand${i}@example.test` }).then((response) => response.status)))
+    expect(statuses).toEqual([201, 201, 201, 201, 201])
+    expect(await Brand.countDocuments()).toBe(5)
   })
 })
 
@@ -956,10 +1327,89 @@ describe('unauthenticated legacy routes are off by default (#264)', () => {
     expect(legacyAdminEnabled({ LEGACY_ADMIN_ENABLED: value })).toBe(true)
   })
 
+  // Unset, CORS_ORIGIN lets every origin read every answer, and the admin routes have no
+  // authentication: any site the developer visits could list sellers and approve products.
+  it.each([{}, { CORS_ORIGIN: '' }, { CORS_ORIGIN: ' , ' }])('refuses to mount them without a CORS allow-list (%j)', (cors) => {
+    expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'true', ...cors } })).toThrow(/LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN/)
+  })
+
+  it('mounts them with a CORS allow-list, and answers only the listed origins', async () => {
+    await withServer(createApp({ env: { LEGACY_ADMIN_ENABLED: 'true', CORS_ORIGIN: 'http://localhost:5173' } }), async (base) => {
+      const listed = await request('/api/admin/sellers', { base, headers: { Origin: 'http://localhost:5173' } })
+      expect(listed.status).toBe(200)
+      expect(listed.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+      const other = await request('/api/admin/sellers', { base, headers: { Origin: 'https://evil.example' } })
+      expect(other.headers.get('access-control-allow-origin')).toBeNull()
+    })
+  })
+
+  it('still allows every origin on the public routes alone while CORS_ORIGIN is unset', () => {
+    expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'false' } })).not.toThrow()
+  })
+
   it('stays off in a .env copied from .env.example, as the README setup says to do', () => {
     const example = dotenv.parse(readFileSync(fileURLToPath(new URL('../.env.example', import.meta.url))))
     expect(Object.keys(example)).toContain('LEGACY_ADMIN_ENABLED')
     expect(legacyAdminEnabled(example)).toBe(false)
+  })
+})
+
+// A multipart upload or a bodiless PUT is sent cross-origin without a CORS preflight, so the
+// allow-list alone only hides the answer: the request still runs. The legacy routes therefore
+// refuse a browser request from an origin that is not listed.
+describe('legacy admin and upload routes refuse requests from other sites', () => {
+  const evil = { Origin: 'https://evil.example' }
+
+  it.each(['https://evil.example', 'null', 'http://localhost:5174'])('refuses an image upload from %s before Cloudinary', async (origin) => {
+    const upload = vi.spyOn(cloudinary.uploader, 'upload_stream')
+    const response = await fetch(`${legacyUrl}/api/upload/images`, {
+      method: 'POST', headers: { Origin: origin }, body: imageForm([[png('photo'), 'photo.png']]),
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ message: 'This origin may not use the legacy admin routes' })
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('refuses a catalog upload, an approval and a list from another site', async () => {
+    const seller = await Brand.create(brandInput())
+    const product = await Product.create(productInput({ sellerId: seller.id }))
+    const upload = await legacyRequest('/api/upload/products', { method: 'POST', body: { sellerId: seller.id, products: [productInput()] }, headers: evil })
+    const approve = await legacyRequest(`/api/admin/products/${product.id}/approve`, { method: 'PUT', headers: evil })
+    const list = await legacyRequest('/api/admin/sellers', { headers: evil })
+    expect([upload.status, approve.status, list.status]).toEqual([403, 403, 403])
+    expect(list.text).not.toContain('kiran@example.test')
+    expect(await Product.countDocuments()).toBe(1)
+    expect((await Product.findById(product.id).lean()).status).toBe('pending')
+  })
+
+  it('serves the listed origin, and a request with no Origin (curl, a server)', async () => {
+    cloudinaryAnswers({ url: 'https://images.example.test/photo' })
+    const listed = await fetch(`${legacyUrl}/api/upload/images`, {
+      method: 'POST', headers: { Origin: 'http://localhost:5173' }, body: imageForm([[png('photo'), 'photo.png']]),
+    })
+    expect(listed.status).toBe(200)
+    expect(listed.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+    const seller = await Brand.create(brandInput())
+    const product = await Product.create(productInput({ sellerId: seller.id }))
+    expect((await legacyRequest(`/api/admin/products/${product.id}/approve`, { method: 'PUT', headers: { Origin: 'http://localhost:5173' } })).status).toBe(200)
+    expect((await legacyRequest('/api/admin/sellers')).status).toBe(200)
+  })
+
+  // The legacy app picks the admin portal and the seller screens by subdomain (app/src/App.jsx).
+  it.each(['http://crm.localhost:5173', 'http://seller.localhost:5173'])(
+    'serves the screens at %s with a .env copied from .env.example and LEGACY_ADMIN_ENABLED=true', async (origin) => {
+      const example = dotenv.parse(readFileSync(fileURLToPath(new URL('../.env.example', import.meta.url))))
+      await withServer(createApp({ env: { ...example, LEGACY_ADMIN_ENABLED: 'true' } }), async (base) => {
+        const response = await request('/api/admin/sellers', { base, headers: { Origin: origin } })
+        expect(response.status).toBe(200)
+        expect(response.headers.get('access-control-allow-origin')).toBe(origin)
+      })
+    })
+
+  it('leaves the public forms to CORS: another site\'s JSON needs a preflight, which it does not pass', async () => {
+    const response = await post('/api/waitlist/add', waitlistInput(), { base: legacyUrl, headers: evil })
+    expect(response.status).toBe(201)
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
   })
 })
 

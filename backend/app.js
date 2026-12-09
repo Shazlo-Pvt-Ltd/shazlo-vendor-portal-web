@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import mongoose from "mongoose";
 import { createWaitlistRouter } from "./routes/waitlist.js";
 import { createBrandRouter } from "./routes/brand.js";
@@ -79,6 +80,20 @@ export function corsOrigins(env = process.env) {
   return origins.length ? origins : undefined;
 }
 
+// CORS decides only whether a page may read an answer. A multipart upload or a bodiless PUT is a
+// "simple" request that a browser sends cross-origin without asking first, so on the legacy admin
+// and upload routes (no authentication) any site the developer visits could still make it upload
+// images or approve products. Refuse a browser request whose Origin is not listed, as the cors
+// package compares it (exactly). A request without an Origin (curl, a server) is not sent on a
+// page's behalf and passes.
+function listedOriginsOnly(origins) {
+  return (req, res, next) => {
+    const origin = req.get("origin");
+    if (origin === undefined || origins.includes(origin)) return next();
+    res.status(403).json({ message: "This origin may not use the legacy admin routes" });
+  };
+}
+
 // True when CORS_ORIGIN has text but no origin in it (for example "," or " , "), as opposed to unset.
 export function corsOriginsEmpty(env = process.env) {
   return String(env.CORS_ORIGIN ?? "").trim() !== "" && parseCorsOrigins(env).length === 0;
@@ -102,17 +117,33 @@ export function createApp({
   // req.ip, which every rate limiter keys on, depends on this (see lib/trustProxy.js).
   app.set("trust proxy", trustProxy);
   app.disable("x-powered-by");
+  // Helmet's defaults suit a JSON API: nosniff, a CSP that lets a response run or load nothing if
+  // it is ever opened as a page, no framing, no referrer, HSTS. Its Cross-Origin-Resource-Policy
+  // (same-origin) applies only to no-cors loads such as <img> or <script>, never to the CORS
+  // fetches the site makes, so it keeps other pages from embedding answers without blocking any.
+  app.use(helmet());
   const origins = corsOrigins(env);
+  // With CORS_ORIGIN unset every origin may read every answer, and the admin and upload routes
+  // have no authentication: any site the developer visits could list the sellers and approve or
+  // upload products. Refuse to build that application.
+  if (legacyAdminEnabled(env) && !origins) {
+    throw new Error(
+      "LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN: the unauthenticated admin and upload routes would answer every website. List the origins you open the admin screens at (for example http://crm.localhost:5173)."
+    );
+  }
   app.use(cors(origins ? { origin: origins } : undefined));
-  // Small bodies everywhere (forms and admin actions), except the catalog upload.
+  // Small bodies everywhere (forms and admin actions), except the catalog upload. JSON only:
+  // a urlencoded, multipart or text/plain body is one any website can make a visitor's browser
+  // post without a CORS preflight, so CORS_ORIGIN could not keep other sites from filling the
+  // public forms. No client sends one (the image upload parses its own multipart body).
   const formJson = express.json({ limit: BODY_LIMIT });
   app.use((req, res, next) => (CATALOG_PATH.test(req.path) ? next() : formJson(req, res, next)));
-  app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }));
   app.use("/api/waitlist", createWaitlistRouter({ rateLimits }));
   app.use("/api", createBrandRouter({ rateLimits }));
   if (legacyAdminEnabled(env)) {
-    app.use("/api/upload", createUploadRouter({ rateLimits }));
-    app.use("/api/admin", createAdminRouter({ rateLimits }));
+    const fromListedOrigin = listedOriginsOnly(origins);
+    app.use("/api/upload", fromListedOrigin, createUploadRouter({ rateLimits }));
+    app.use("/api/admin", fromListedOrigin, createAdminRouter({ rateLimits }));
   }
 
   app.get("/api/health", (req, res) => {

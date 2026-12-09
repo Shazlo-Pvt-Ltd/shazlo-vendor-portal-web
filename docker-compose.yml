@@ -1,13 +1,15 @@
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-shazlo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: postgres
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Local only, like every port below: the superuser and the vendor apps' logins have
+      # development passwords.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -18,7 +20,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7
+    image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     restart: unless-stopped
     # AOF so refresh tokens (sessions) survive a restart; `everysec` risks at most ~1s of writes.
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
@@ -61,7 +63,7 @@ services:
       JWT_KEYS: ${IDENTITY_JWT_KEYS:-}
       JWT_SIGNING_KID: ${IDENTITY_JWT_SIGNING_KID:-}
     ports:
-      - "${IDENTITY_API_PORT:-8001}:8001"
+      - "127.0.0.1:${IDENTITY_API_PORT:-8001}:8001"
 
   # Opt-in (`--profile vendor`, or `--profile full` with identity-api). Like identity-api it
   # needs its own signing key in VENDOR_JWT_KEYS (never identity-api's). See README.md.
@@ -108,7 +110,7 @@ services:
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       CLOUDINARY_ROOT_FOLDER: ${CLOUDINARY_ROOT_FOLDER:-shazlo-dev}
     ports:
-      - "${VENDOR_API_PORT:-8002}:8002"
+      - "127.0.0.1:${VENDOR_API_PORT:-8002}:8002"
 
   # The backend of Shazlo One's Vendors module (ADR 0011): the same image as vendor-api, serving
   # only /v1/admin/* on 8004. It shares vendor-api's database and Redis (suspending a vendor ends
@@ -160,7 +162,7 @@ services:
       SMTP_SECURITY: none
       PORTAL_BASE_URL: ${VENDOR_PORTAL_BASE_URL:-http://localhost:5174}
     ports:
-      - "${VENDOR_ADMIN_API_PORT:-8004}:8004"
+      - "127.0.0.1:${VENDOR_ADMIN_API_PORT:-8004}:8004"
 
   # Delivers vendor-api's outbox to the central app (ADR 0003, section 5): the same image, one more
   # process. Idle (and saying so in its log) until CENTRAL_PUBLISHING_ENABLED=true in .env; then
@@ -252,7 +254,7 @@ services:
   # Catches every email the services send, so signup and invite links can be read locally.
   # Nothing leaves the machine. Services in compose send to mailpit:1025.
   mailpit:
-    image: axllent/mailpit:v1.34.0
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"

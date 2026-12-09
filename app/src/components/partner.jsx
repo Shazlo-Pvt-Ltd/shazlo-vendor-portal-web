@@ -92,6 +92,14 @@ export default function RegisterBrand() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      // 409: a brand is already registered with this email. The backend keeps the first
+      // registration and does not store this one, so say so instead of "try again".
+      if (response.status === 409) {
+        setError(
+          "This email is already registered. To change your details, contact us at connect@shazlo.store."
+        );
+        return;
+      }
       if (!response.ok) throw new Error("Brand registration failed");
       setSubmitted(true);
     } catch {
