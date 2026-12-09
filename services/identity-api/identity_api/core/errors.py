@@ -77,7 +77,10 @@ ERROR_CODES: dict[str, str] = {
     "last_super_admin": "This would leave no active super_admin.",
     "validation_error": "The request does not match the schema; `details` lists the problems.",
     "rate_limited": "Too many requests; wait `Retry-After` seconds.",
-    "rate_limiter_unavailable": "The rate limiter (Redis) is down and this endpoint fails closed.",
+    "rate_limiter_unavailable": (
+        "The rate limiter (Redis) is down and this endpoint fails closed: login and "
+        "change-password always, refresh and token when RATE_LIMIT_FAIL_CLOSED lists them."
+    ),
     "service_unavailable": (
         "Redis, where sessions live, is down: the session was neither rotated nor ended. Retry "
         "shortly. A refresh keeps the cookie; a logout clears it all the same."

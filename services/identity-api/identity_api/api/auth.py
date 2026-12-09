@@ -238,7 +238,7 @@ async def login(
             (409, ("refresh_conflict",)),
             (422, ("validation_error",)),
             (429, ("rate_limited",)),
-            (503, ("service_unavailable",)),
+            (503, ("service_unavailable", "rate_limiter_unavailable")),
         ),
     },
 )
@@ -365,6 +365,7 @@ async def change_password(
         (403, ("password_change_required", "audience_not_allowed")),
         (422, ("validation_error",)),
         (429, ("rate_limited",)),
+        (503, ("rate_limiter_unavailable",)),
     ),
 )
 async def exchange_token(

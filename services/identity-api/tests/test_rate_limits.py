@@ -410,6 +410,37 @@ async def test_token_exchange_fails_open_when_redis_is_down(
     assert response.status_code == 200
 
 
+@pytest.mark.parametrize("endpoint", ["refresh", "token"])
+async def test_refresh_and_token_fail_closed_when_configured_to(
+    api_settings: Settings,
+    session: AsyncSession,
+    admin: Admin,
+    override: Callable[..., Settings],
+    endpoint: str,
+) -> None:
+    """Both fail open by default; listed in RATE_LIMIT_FAIL_CLOSED they answer the documented
+    503 rate_limiter_unavailable while Redis is down."""
+    closed = override(api_settings, rate_limit_fail_closed=["login", endpoint])
+    server = FakeServer()
+    redis = FakeAsyncRedis(server=server)
+    async with serve(closed, session, redis) as http:
+        signed_in = await sign_in(http)
+        token = refresh_cookie(signed_in)
+        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
+        server.connected = False
+        http.cookies.clear()
+        if endpoint == "refresh":
+            response = await http.post(
+                "/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"}
+            )
+        else:
+            response = await http.post(
+                "/v1/auth/token", headers=headers, json={"audience": "vendor-api"}
+            )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "rate_limiter_unavailable"
+
+
 async def test_change_password_fails_closed_when_redis_is_down(
     api_settings: Settings, session: AsyncSession, admin: Admin
 ) -> None:
