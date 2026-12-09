@@ -9,9 +9,12 @@ from typing import Any
 import httpx
 import pytest
 from conftest import Tenant, Tenants
+from fakeredis import FakeAsyncRedis, FakeServer
+from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vendor_api.core.security import RATE_LIMIT_KEY_PREFIX, rate_limit_config
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import Asset
 from vendor_api.services.assets import AssetService
@@ -267,6 +270,47 @@ async def test_signing_is_limited_per_user(
     assert "retry-after" in limited.headers
     # Another user is counted on their own.
     assert (await sign(uploads, uploads.a, token=uploads.a.staff_token)).status_code == 201
+
+
+async def test_registering_is_limited_per_vendor_before_the_image_host_is_asked(
+    uploads: Tenants, host: FakeHost, override: Callable[..., Settings]
+) -> None:
+    # Each registration of a pending asset is one call to Cloudinary's Admin API, whose quota is
+    # the whole account's: an upload that never happened answers 409 again and again.
+    uploads.api.app.state.settings = override(
+        uploads.api.app.state.settings, rate_limit_asset_register_vendor="3/60"
+    )
+    public_id = await signed_id(uploads, uploads.a)
+    for _ in range(3):
+        assert (await register(uploads, uploads.a, public_id)).status_code == 409
+    limited = await register(uploads, uploads.a, public_id)
+    assert limited.status_code == 429
+    assert "retry-after" in limited.headers
+    # The vendor's staff share its limit; another vendor has its own.
+    staff = await register(uploads, uploads.a, public_id, token=uploads.a.staff_token)
+    assert staff.status_code == 429
+    assert host.asked == [public_id] * 3
+    other = await signed_id(uploads, uploads.b)
+    assert (await register(uploads, uploads.b, other)).status_code == 409
+
+
+async def test_registering_fails_closed_while_the_rate_limiter_is_down(
+    uploads: Tenants, host: FakeHost, configured: Settings
+) -> None:
+    public_id = await signed_id(uploads, uploads.a)
+    server = FakeServer()
+    server.connected = False
+    dead = FakeAsyncRedis(server=server)
+    uploads.api.app.state.rate_limits = RateLimitGuard(
+        RedisRateLimiter(dead, RATE_LIMIT_KEY_PREFIX), rate_limit_config(configured)
+    )
+    try:
+        response = await register(uploads, uploads.a, public_id)
+    finally:
+        await dead.aclose()
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "rate_limiter_unavailable"
+    assert host.asked == []
 
 
 async def test_uploads_that_are_not_set_up_answer_503(tenants: Tenants) -> None:

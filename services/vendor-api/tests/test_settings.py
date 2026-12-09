@@ -220,7 +220,8 @@ def test_rate_limit_defaults() -> None:
     assert (s.rate_limit_signup_email.limit, s.rate_limit_signup_email.window_seconds) == (3, 3600)
     assert s.rate_limit_ipv6_prefix == 64
     assert s.trusted_proxies == []
-    # Endpoints that check a password or send email fail closed; the rest fail open.
+    # Endpoints that check a password, send email or spend the image host's account-wide quota
+    # fail closed; the rest fail open.
     assert set(s.rate_limit_fail_closed) == {
         "login",
         "signup",
@@ -228,6 +229,7 @@ def test_rate_limit_defaults() -> None:
         "forgot_password",
         "change_password",
         "staff_invite",
+        "asset_register",
     }
     assert "refresh" not in s.rate_limit_fail_closed
     assert "verify_email" not in s.rate_limit_fail_closed
@@ -493,6 +495,14 @@ def test_a_root_folder_that_could_escape_or_clash_is_refused(folder: str) -> Non
 def test_the_upload_size_limit_has_sane_bounds(size: int) -> None:
     with pytest.raises(ValidationError):
         make(upload_max_bytes=size)
+
+
+def test_asset_registration_is_limited_per_vendor_and_fails_closed() -> None:
+    # Each registration may cost a call to the image host's account-wide Admin API quota.
+    s = make()
+    rule = s.rate_limit_asset_register_vendor
+    assert (rule.limit, rule.window_seconds) == (120, 3600)
+    assert "asset_register" in s.rate_limit_fail_closed
 
 
 def test_asset_sign_is_a_known_rate_limited_endpoint() -> None:
