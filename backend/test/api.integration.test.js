@@ -255,11 +255,29 @@ describe('request size limits', () => {
     const response = await post('/api/waitlist/add', { ...waitlistInput(), name: 'a'.repeat(101 * 1024) })
     expect(response.status).toBe(413)
     expect(json(response)).toEqual({ message: 'request entity too large' })
-    const form = await request('/api/waitlist/add', {
-      method: 'POST', raw: `name=${'a'.repeat(101 * 1024)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    })
-    expect(form.status).toBe(413)
     expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  // Any website can make a visitor's browser post these content types without asking first (no
+  // CORS preflight), so CORS_ORIGIN cannot stop a page elsewhere from filling the forms. The app
+  // sends only JSON, which needs a preflight, so none of them is read.
+  it.each([
+    ['application/x-www-form-urlencoded', 'name=Eve&email=eve%40example.test&gender=Female&city=Delhi'],
+    ['text/plain', JSON.stringify({ name: 'Eve', email: 'eve@example.test', gender: 'Female', city: 'Delhi' })],
+    ['multipart/form-data; boundary=edge', '--edge\r\nContent-Disposition: form-data; name="name"\r\n\r\nEve\r\n--edge--\r\n'],
+  ])('does not read a waitlist sign-up sent as %s', async (type, raw) => {
+    const response = await request('/api/waitlist/add', { method: 'POST', raw, headers: { 'Content-Type': type } })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: 'All fields are required' })
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it('does not read a brand registration sent as a urlencoded form', async () => {
+    const raw = 'brand_name=Kalki&founder_contact=Kiran&product_type=clothing&phone=1&email=k%40example.test&price_range[min]=1&price_range[max]=2'
+    const response = await request('/api/register-brand', { method: 'POST', raw, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Missing required fields' })
+    expect(await Brand.countDocuments()).toBe(0)
   })
 
   it('allows a catalog upload larger than the form limit', async () => {
@@ -768,7 +786,7 @@ describe('NoSQL injection (CodeQL js/sql-injection)', () => {
     expect(await WaitlistUser.countDocuments()).toBe(0)
   })
 
-  it('rejects an array email and an operator sent as a urlencoded form', async () => {
+  it('rejects an array email, and does not read an operator sent as a urlencoded form', async () => {
     await WaitlistUser.create(waitlistInput())
     expect((await post('/api/waitlist/add', { ...waitlistInput(), email: ['asha@example.test'] })).status).toBe(400)
     const form = await request('/api/waitlist/add', {
@@ -776,7 +794,7 @@ describe('NoSQL injection (CodeQL js/sql-injection)', () => {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     })
     expect(form.status).toBe(400)
-    expect(json(form)).toEqual({ error: 'All fields must be text' })
+    expect(json(form)).toEqual({ error: 'All fields are required' })
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 

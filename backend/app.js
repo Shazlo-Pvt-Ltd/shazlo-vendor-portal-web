@@ -104,10 +104,12 @@ export function createApp({
   app.disable("x-powered-by");
   const origins = corsOrigins(env);
   app.use(cors(origins ? { origin: origins } : undefined));
-  // Small bodies everywhere (forms and admin actions), except the catalog upload.
+  // Small bodies everywhere (forms and admin actions), except the catalog upload. JSON only:
+  // a urlencoded, multipart or text/plain body is one any website can make a visitor's browser
+  // post without a CORS preflight, so CORS_ORIGIN could not keep other sites from filling the
+  // public forms. No client sends one (the image upload parses its own multipart body).
   const formJson = express.json({ limit: BODY_LIMIT });
   app.use((req, res, next) => (CATALOG_PATH.test(req.path) ? next() : formJson(req, res, next)));
-  app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }));
   app.use("/api/waitlist", createWaitlistRouter({ rateLimits }));
   app.use("/api", createBrandRouter({ rateLimits }));
   if (legacyAdminEnabled(env)) {

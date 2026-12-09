@@ -1,6 +1,6 @@
 // Input checks shared by the routes and models. Every value that reaches a MongoDB query must
-// first be proven to be a string here or in the handler: a JSON or urlencoded body can carry an
-// object such as {"$gt": ""}, which MongoDB would read as an operator and match every record.
+// first be proven to be a string here or in the handler: a JSON body can carry an object such as
+// {"$gt": ""}, which MongoDB would read as an operator and match every record.
 
 // RFC 5321 caps a forward path at 256 octets, which leaves 254 for the address itself.
 const MAX_EMAIL_LENGTH = 254;
