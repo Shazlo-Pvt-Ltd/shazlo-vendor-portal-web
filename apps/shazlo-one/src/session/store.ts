@@ -144,7 +144,10 @@ export class SessionStore {
   private closed = false
   /** Bumped whenever a session ends or passes to another admin, so a module-token exchange that answers later knows it is stale. */
   private generation = 0
-  /** Bumped only when a session ends (sign-out here or in another tab, a refused refresh): a renewal under way must not sign the tab back in. */
+  /**
+   * Bumped when a session ends (sign-out here or in another tab, a refused refresh) or a sign-in here
+   * starts a new one: a renewal under way must not sign the tab back in, or replace the new session.
+   */
   private endings = 0
   private moduleTokens = new Map<string, ModuleToken>()
   private moduleRequests = new Map<string, Promise<ModuleToken>>()
@@ -194,6 +197,8 @@ export class SessionStore {
   /** Takes the session a sign-in or change-password call returned, and tells the other tabs. */
   signIn(session: unknown): void {
     if (!isSessionResponse(session)) throw badAnswer()
+    // A renewal from before (another tab's sign-in started one) belongs to no session now.
+    this.endings += 1
     this.adopt(session)
     this.channel?.postMessage({ type: 'login' })
   }
@@ -233,29 +238,34 @@ export class SessionStore {
 
   /**
    * Gets a new identity token. Every caller while one is under way shares its answer (ten requests that
-   * find the token expired cause one refresh). Resolves true when there is a session.
+   * find the token expired cause one refresh). Resolves true when there is a session of the same admin
+   * with the same roles: false when there is none, and also when the renewal brought someone else's (the
+   * new session is taken, but a call made for the previous one must not be sent again).
    */
   renew = (): Promise<boolean> => {
-    if (this.inFlight && this.inFlight.endings === this.endings) return this.inFlight.promise
+    const endings = this.endings
+    if (this.inFlight && this.inFlight.endings === endings) return this.inFlight.promise
     // One that started before the session ended will throw its answer away (another tab may sign in
     // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
+    // It belongs to the session as it is now: if that ends too while it waits, it is not sent at all.
     const before = this.inFlight?.promise
-    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew()) : this.doRenew()).finally(() => {
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings)) : this.doRenew(endings)).finally(() => {
       if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
-    this.inFlight = { promise, endings: this.endings }
+    this.inFlight = { promise, endings }
     return promise
   }
 
-  private async doRenew(): Promise<boolean> {
-    const endings = this.endings
+  private async doRenew(endings: number): Promise<boolean> {
     const stale = () => this.closed || endings !== this.endings
+    if (stale()) return false
     try {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) while the refresh ran: its answer belongs to nobody.
       if (stale()) return false
-      this.adopt(session)
-      return true
+      // Another admin's session, or other roles: the caller's call was made for the previous one, and
+      // sending it again with this token would act as someone it was not meant for.
+      return !this.adopt(session)
     } catch (error) {
       if (stale()) return false
       if (isOutage(error)) {
@@ -286,9 +296,11 @@ export class SessionStore {
     }
   }
 
-  private adopt(session: SessionResponse): void {
+  /** Takes a session. True when it is someone else's than the one held: another admin, or other roles. */
+  private adopt(session: SessionResponse): boolean {
     const profile = session.admin
     const previous = this.state.admin
+    const changed = previous !== null && (previous.id !== profile.id || !sameRoles(previous.roles, profile.roles))
     if (previous !== null && previous.id !== profile.id) {
       // The cookie now belongs to another admin (another tab signed out and in, and this one missed it):
       // nothing of the previous admin may carry over.
@@ -308,6 +320,7 @@ export class SessionStore {
     this.identityLifetimeMs = session.expires_in * 1000
     this.set({ status: 'signed_in', admin: { ...profile, must_change_password: session.must_change_password } })
     this.scheduleRenewal(session.expires_in * (this.deps.renewAt ?? 0.8))
+    return changed
   }
 
   private scheduleRenewal(seconds: number): void {
@@ -429,6 +442,9 @@ export class SessionStore {
   private onTabMessage(message: unknown): void {
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined
     if (type === 'logout' && this.state.status !== 'signed_out') this.end('signed_out')
+    // Already signed out here, but a renewal that a sign-in elsewhere started is for a session that has
+    // now ended too: it must not sign this tab in when it answers.
+    else if (type === 'logout') this.endings += 1
     // A sign-in elsewhere: restore a signed-out tab, or move one held at the password change along.
     else if (type === 'login' && (this.state.status !== 'signed_in' || this.state.admin?.must_change_password)) void this.renew()
   }

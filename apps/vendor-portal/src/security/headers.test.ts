@@ -140,8 +140,10 @@ describe('the Vercel prebuild step', () => {
     try {
       mkdirSync(join(dir, 'scripts'))
       mkdirSync(join(dir, 'src/security'), { recursive: true })
+      mkdirSync(join(dir, 'src/config'), { recursive: true })
       cpSync(join(portal, 'scripts/write-vercel-headers.mjs'), join(dir, 'scripts/write-vercel-headers.mjs'))
       cpSync(join(portal, 'src/security/headers.ts'), join(dir, 'src/security/headers.ts'))
+      cpSync(join(portal, 'src/config/env.ts'), join(dir, 'src/config/env.ts'))
       cpSync(join(portal, 'vercel.json'), join(dir, 'vercel.json'))
       writeFileSync(join(dir, 'package.json'), '{"type":"module"}')
       run(dir)
@@ -179,6 +181,21 @@ describe('the Vercel prebuild step', () => {
         const result = run(dir, { VERCEL: '1', VITE_VENDOR_API_URL: value })
         expect(result.status).toBe(1)
         expect(result.stderr).not.toContain('pw')
+      })
+    },
+  )
+
+  // The URL parser takes `;` in a host, and the origin goes into connect-src, where it would start a
+  // directive of its own.
+  it.each(['https://api.real.test;script-src', "https://api.real.test;connect-src'self'", 'https://a,b.real.test', 'https://[::1]'])(
+    'on Vercel, fails the build, and leaves vercel.json alone, for a host that could inject a CSP directive: %j',
+    (value) => {
+      inTemporaryCopy((dir) => {
+        const before = readFileSync(join(dir, 'vercel.json'), 'utf8')
+        const result = run(dir, { VERCEL: '1', VITE_VENDOR_API_URL: value })
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('letters, digits, dots and hyphens')
+        expect(readFileSync(join(dir, 'vercel.json'), 'utf8')).toBe(before)
       })
     },
   )

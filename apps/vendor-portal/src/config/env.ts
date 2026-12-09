@@ -18,10 +18,18 @@ interface RawEnv {
 }
 
 /**
- * Reads `VITE_VENDOR_API_URL`. It is required, must be an http(s) origin without credentials, a
- * path, a query or a fragment, and must be https unless the app runs in development. The problems
- * say what is wrong and never repeat the value (it could hold a password somebody pasted).
- * `VITE_MOCK_API` is `on` or `off` (the default); anything else is a mistake, not a guess.
+ * A host name: lower-case letters, digits, dots and hyphens (the shell's check, in
+ * apps/shazlo-one/src/config/env.ts). The URL parser lets `;`, `,` and quotes into a host name, and
+ * the origin is written into the Content-Security-Policy, where `;` starts a new directive.
+ */
+export const PLAIN_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/
+
+/**
+ * Reads `VITE_VENDOR_API_URL`. It is required, must be an http(s) origin with a plain host and
+ * without credentials, a path, a query or a fragment, and must be https unless the app runs in
+ * development. The problems say what is wrong and never repeat the value (it could hold a password
+ * somebody pasted). `VITE_MOCK_API` is `on` or `off` (the default); anything else is a mistake, not a guess.
+ * This file has no imports, so the Vercel prebuild script (Node) can load it as it is.
  */
 export function readEnv(raw: RawEnv, options: { dev: boolean }): EnvResult {
   const mock = raw.VITE_MOCK_API ?? 'off'
@@ -43,6 +51,9 @@ export function readEnv(raw: RawEnv, options: { dev: boolean }): EnvResult {
     problems.push('VITE_VENDOR_API_URL must start with http:// or https://.')
   } else if (url.protocol === 'http:' && !options.dev) {
     problems.push('VITE_VENDOR_API_URL must use https outside development.')
+  }
+  if (!PLAIN_HOST.test(url.hostname)) {
+    problems.push('VITE_VENDOR_API_URL must have a host of letters, digits, dots and hyphens only.')
   }
   if (url.username !== '' || url.password !== '') {
     problems.push('VITE_VENDOR_API_URL must not contain a user name or password.')

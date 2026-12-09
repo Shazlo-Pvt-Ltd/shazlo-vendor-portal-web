@@ -1,7 +1,7 @@
 import { http, HttpResponse, delay, type RequestHandler } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getApiClient } from '../api/instance'
-import { registerSessionHooks } from '../api/session'
+import { handleUnauthorized, registerSessionHooks } from '../api/session'
 import { createVendorSessionStore } from './vendorSession'
 import { stubApi, TEST_API as BASE } from './testApi'
 import { sessionBody } from './testing'
@@ -110,6 +110,84 @@ describe('the session against the API', () => {
     const store = wire()
     await store.start()
     expect(store.getAccessToken()).toBe('after-409')
+    store.close()
+  })
+
+  it('a stray 401 after a sign-out whose server call failed does not sign the seller back in', async () => {
+    let refreshes = 0
+    server.use(
+      http.post(`${BASE}/v1/auth/refresh`, () => {
+        refreshes += 1
+        return HttpResponse.json(sessionBody({ token: `t${refreshes}` }))
+      }),
+      // The network drops the sign-out, so the refresh cookie is still good on the server.
+      http.post(`${BASE}/v1/auth/logout`, () => HttpResponse.error()),
+      // An editor's autosave as it unmounts, after the sign-out: no token, so a 401.
+      http.put(`${BASE}/v1/vendor/brand-profile`, ({ request }) =>
+        request.headers.has('Authorization')
+          ? HttpResponse.json({ ok: true })
+          : HttpResponse.json({ error: { code: 'unauthorized', message: 'no token' } }, { status: 401 }),
+      ),
+    )
+    const store = wire()
+    await store.start()
+    expect(refreshes).toBe(1)
+    await store.logout()
+    await expect(getApiClient().PUT('/v1/vendor/brand-profile', { body: { brand_name: 'Atelier' } as never })).rejects.toMatchObject({ status: 401 })
+    expect(refreshes).toBe(1)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    expect(store.getAccessToken()).toBeNull()
+    store.close()
+  })
+
+  it('the password change’s own 401 renewal (it skips the client’s) also needs a token: none after a sign-out', async () => {
+    let refreshes = 0
+    server.use(
+      http.post(`${BASE}/v1/auth/refresh`, () => {
+        refreshes += 1
+        return HttpResponse.json(sessionBody())
+      }),
+      http.post(`${BASE}/v1/auth/logout`, () => HttpResponse.error()),
+    )
+    const store = wire()
+    await store.start()
+    await store.logout()
+    // What useChangePassword (api/queries.ts) asks when its call is refused.
+    expect(await handleUnauthorized()).toBe(false)
+    expect(refreshes).toBe(1)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    store.close()
+  })
+
+  it('a 401 whose renewal brings another seller does not send the first seller’s request again', async () => {
+    let refreshes = 0
+    const saves: Array<{ auth: string | null; body: unknown }> = []
+    server.use(
+      // The cookie now belongs to seller Y: another tab signed out and in, and this one missed it.
+      http.post(`${BASE}/v1/auth/refresh`, () => {
+        refreshes += 1
+        const body = sessionBody({ token: refreshes === 1 ? 'tX' : 'tY' })
+        return HttpResponse.json(refreshes === 1 ? body : { ...body, user: { ...body.user, id: 'uY' }, vendor: { ...body.vendor, id: 'vY' } })
+      }),
+      http.put(`${BASE}/v1/vendor/brand-profile`, async ({ request }) => {
+        const auth = request.headers.get('Authorization')
+        saves.push({ auth, body: await request.json() })
+        return auth === 'Bearer tX'
+          ? HttpResponse.json({ error: { code: 'unauthorized', message: 'expired' } }, { status: 401 })
+          : HttpResponse.json({ ok: true })
+      }),
+    )
+    const onCleared = vi.fn()
+    const store = wire(onCleared)
+    await store.start()
+    await expect(getApiClient().PUT('/v1/vendor/brand-profile', { body: { brand_name: 'Seller X brand' } as never })).rejects.toMatchObject({ status: 401 })
+    // Seller X's change never reaches seller Y's account.
+    expect(saves).toEqual([{ auth: 'Bearer tX', body: { brand_name: 'Seller X brand' } }])
+    expect(refreshes).toBe(2)
+    // This tab now shows seller Y, with nothing of X's kept.
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedIn', user: { id: 'uY' }, vendor: { id: 'vY' } })
+    expect(store.getAccessToken()).toBe('tY')
+    expect(onCleared).toHaveBeenCalledOnce()
     store.close()
   })
 

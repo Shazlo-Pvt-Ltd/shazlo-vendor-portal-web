@@ -451,6 +451,114 @@ describe('a sign-out while a renewal is under way', () => {
     b.close()
   })
 
+  it('stays signed out when the other tab signs in and out again while the old renewal is still on its way', async () => {
+    const channels = fakeChannels()
+    let answer: (value: Body) => void = () => {}
+    let calls = 0
+    // The other tab's last sign-out could not reach identity-api, so the cookie still works.
+    const refresh = vi.fn(() => {
+      calls += 1
+      if (calls === 2) {
+        return new Promise<Body>((resolve) => {
+          answer = resolve
+        })
+      }
+      return Promise.resolve(sessionBody({ token: `t${calls}` }))
+    })
+    const a = makeStore({ channel: channels(), logout: async () => { throw networkError() } }).store
+    const b = makeStore({ channel: channels(), refresh }).store
+    await Promise.all([a.start(), b.start()])
+    const renewing = b.renew()
+    await a.logout()
+    a.signIn(sessionBody({ token: 'a-again' }))
+    await a.logout()
+    answer(sessionBody({ token: 'stale' }))
+    expect(await renewing).toBe(false)
+    // Whatever was queued for the sign-in in between belongs to a session that has ended too.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(b.get()).toMatchObject({ status: 'signed_out', reason: 'signed_out' })
+    expect(b.accessToken()).toBeNull()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    a.close()
+    b.close()
+  })
+
+  it('ends in whatever the admin did last, however sign-ins, sign-outs and renewals interleave', async () => {
+    const channels = fakeChannels()
+    const answers: Array<() => void> = []
+    let n = 0
+    // Every refresh waits until the test answers it, so the answers can come in any order.
+    const refresh = () =>
+      new Promise<Body>((resolve) => {
+        const token = `r${(n += 1)}`
+        answers.push(() => resolve(sessionBody({ token })))
+      })
+    const a = makeStore({ channel: channels(), logout: async () => { throw networkError() } }).store
+    const b = makeStore({ channel: channels(), refresh }).store
+    a.signIn(sessionBody({ token: 'a1' }))
+    b.signIn(sessionBody({ token: 'b1' }))
+    for (let round = 0; round < 5; round += 1) {
+      void b.renew()
+      await a.logout()
+      a.signIn(sessionBody({ token: `a${round + 2}` }))
+      void b.renew()
+    }
+    await a.logout()
+    // Answer everything, newest first, then oldest first for whatever that queued.
+    while (answers.length > 0) {
+      answers.splice(0).reverse().forEach((go) => go())
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(b.get()).toMatchObject({ status: 'signed_out', reason: 'signed_out' })
+    expect(b.accessToken()).toBeNull()
+    a.close()
+    b.close()
+  })
+
+  describe('a sign-in here while a renewal another tab’s sign-in started is under way', () => {
+    async function renewalFromAnotherTab() {
+      const channels = fakeChannels()
+      const pending = { answer: (_value: Body) => {}, fail: (_error: unknown) => {} }
+      let n = 0
+      const a = makeStore({
+        channel: channels(),
+        refresh: () => {
+          n += 1
+          if (n === 1) return Promise.reject(apiError(401, 'invalid_refresh_token'))
+          return new Promise<Body>((resolve, reject) => {
+            pending.answer = resolve
+            pending.fail = reject
+          })
+        },
+      }).store
+      const b = makeStore({ channel: channels() }).store
+      await a.start()
+      b.signIn(sessionBody({ token: 'tB' }))
+      a.signIn(sessionBody({ token: 'tA', admin: { id: 'aA', email: 'a@shazlo.test' } }))
+      return { a, b, pending }
+    }
+
+    it('is not signed out when that renewal is refused', async () => {
+      const { a, b, pending } = await renewalFromAnotherTab()
+      pending.fail(apiError(401, 'invalid_refresh_token'))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(a.get()).toMatchObject({ status: 'signed_in', admin: { id: 'aA' } })
+      expect(a.accessToken()).toBe('tA')
+      a.close()
+      b.close()
+    })
+
+    it('keeps its own session when that renewal brings another', async () => {
+      const { a, b, pending } = await renewalFromAnotherTab()
+      pending.answer(sessionBody({ token: 'tB-cookie' }))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(a.get()).toMatchObject({ status: 'signed_in', admin: { id: 'aA' } })
+      expect(a.accessToken()).toBe('tA')
+      a.close()
+      b.close()
+    })
+  })
+
   it('a stray 401 after the admin signed out does not turn it into an expiry', async () => {
     let signedOut = false
     const refresh = async () => {
@@ -694,7 +802,9 @@ describe('module tokens', () => {
     })
     await store.start()
     expect((await store.getModuleToken('m')).accessToken).toBe('m-for-t1')
-    await store.renew()
+    // The new admin's session is taken, but the renewal says no: a call made for the previous admin
+    // must not be sent again with this token.
+    expect(await store.renew()).toBe(false)
     expect(store.get().admin?.id).toBe('b2')
     expect(onCleared).toHaveBeenCalledOnce()
     expect(reset).toHaveBeenCalledOnce()
@@ -709,7 +819,7 @@ describe('module tokens', () => {
     const { store } = makeStore({ onCleared, exchange })
     await store.start()
     await store.getModuleToken('m')
-    await store.renew()
+    expect(await store.renew()).toBe(true)
     await store.getModuleToken('m')
     expect(onCleared).not.toHaveBeenCalled()
     expect(exchange).toHaveBeenCalledOnce()
@@ -727,7 +837,8 @@ describe('module tokens', () => {
     })
     await store.start()
     await store.getModuleToken('m')
-    await store.renew()
+    // Other roles count as someone else: a call made under the old ones is not sent again.
+    expect(await store.renew()).toBe(false)
     expect(store.get().admin?.roles).toEqual(['vendor_reviewer'])
     expect(onCleared).toHaveBeenCalledOnce()
     await store.getModuleToken('m')
