@@ -1205,6 +1205,58 @@ describe('responses do not leak internals', () => {
   })
 })
 
+describe('odd bodies on the public forms', () => {
+  it.each(['[]', '["Asha"]', '"Asha"', '42', 'null', 'true', '{"name":{"__proto__":{"length":1}}}'])(
+    'answers the JSON body %s with 400 and stores nothing', async (raw) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (const path of ['/api/waitlist/add', '/api/register-brand']) {
+        const response = await request(path, { method: 'POST', raw })
+        expect(response.status).toBe(400)
+        expect(response.headers.get('content-type')).toMatch(/application\/json/)
+      }
+      expect(logged).not.toHaveBeenCalled()
+      expect(await WaitlistUser.countDocuments()).toBe(0)
+      expect(await Brand.countDocuments()).toBe(0)
+    })
+
+  it('answers a JSON body in a charset it does not read with 415', async () => {
+    const response = await request('/api/waitlist/add', {
+      method: 'POST', raw: JSON.stringify(waitlistInput()), headers: { 'Content-Type': 'application/json; charset=latin1' },
+    })
+    expect(response.status).toBe(415)
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it('stores only the two prices of a price range', async () => {
+    const response = await post('/api/register-brand', { ...brandInput(), price_range: { min: 1, max: 2, note: 'x'.repeat(50_000), $set: { status: 'approved' } } })
+    expect(response.status).toBe(201)
+    const saved = await Brand.findOne().lean()
+    expect(saved.price_range).toEqual({ min: 1, max: 2 })
+    expect(saved.status).toBe('pending')
+  })
+
+  it('keeps one brand when the same address arrives at once written differently', async () => {
+    const statuses = await Promise.all(['kiran@example.test', ' KIRAN@example.test', 'Kiran@Example.Test '].map((email) =>
+      post('/api/register-brand', { ...brandInput(), email }).then((response) => response.status)))
+    expect(statuses.sort()).toEqual([200, 200, 201])
+    expect(await Brand.countDocuments()).toBe(1)
+  })
+
+  it('keeps one waitlist entry when the same address arrives at once written differently', async () => {
+    const statuses = await Promise.all(['asha@example.test', ' ASHA@example.test', 'Asha@Example.Test '].map((email) =>
+      post('/api/waitlist/add', { ...waitlistInput(), email }).then((response) => response.status)))
+    expect(statuses.sort()).toEqual([200, 200, 201])
+    expect(await WaitlistUser.countDocuments()).toBe(1)
+  })
+
+  it('registers different brands at once without queueing them behind each other', async () => {
+    const statuses = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+      post('/api/register-brand', { ...brandInput(), email: `brand${i}@example.test` }).then((response) => response.status)))
+    expect(statuses).toEqual([201, 201, 201, 201, 201])
+    expect(await Brand.countDocuments()).toBe(5)
+  })
+})
+
 describe('attempts to get around the limits', () => {
   it('lets exactly the budget through when requests arrive at once', async () => {
     await withServer(createApp({ rateLimits: budgets(2) }), async (base) => {
