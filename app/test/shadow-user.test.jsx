@@ -61,6 +61,18 @@ describe('shadow user loader', () => {
     expect(localStorage.getItem('shadow_user')).toBeNull()
   })
 
+  it('stores nothing when the answer is not JSON (a proxy error page), and asks again next time', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    fetch.mockResolvedValue({ ok: false, status: 502, json: vi.fn(async () => { throw new SyntaxError('Unexpected token <') }) })
+    const first = await mountLoader()
+    expect(localStorage.getItem('shadow_user')).toBeNull()
+    first.unmount()
+    fetch.mockResolvedValue(answer(200, { user }))
+    await mountLoader()
+    expect(JSON.parse(localStorage.getItem('shadow_user'))).toEqual(user)
+  })
+
   it('keeps a stored shadow user without asking for another', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     localStorage.setItem('shadow_user', JSON.stringify(user))
@@ -90,6 +102,24 @@ describe('swipe feed', () => {
     render(<SwipePage />)
     expect((await screen.findByRole('alert')).textContent).toMatch(/couldn.t load/i)
     expect(fetch.mock.calls[0][0]).toBe('https://api.shazlo.store/v1/items/getinitial')
+  })
+
+  it('shows an error when the recommendations answer is not a list of cards', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    localStorage.setItem('shadow_user', JSON.stringify(user))
+    fetch.mockResolvedValue(answer(200, { detail: 'Not Found' }))
+    render(<SwipePage />)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn.t load/i)
+  })
+
+  it('shows an error for a stored shadow user left unreadable by an older version', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    localStorage.setItem('shadow_user', 'undefined')
+    render(<SwipePage />)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn.t load/i)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('still shows the loading message while the first cards are on their way', async () => {
