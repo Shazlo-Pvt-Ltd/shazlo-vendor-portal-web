@@ -437,6 +437,26 @@ NAMES_NOBODY_CAN_READ = [
     "Nul\x00",
     "Two\nLines",
     "Line\u2028Separator",
+    "Word\u2060Joiner",  # a zero-width word joiner
+    "Bom\ufeff",  # a byte order mark
+    # Tag characters outside a flag are hidden text.
+    "Ann\U000e0041\U000e0042",
+    "Ann \U000e0067\U000e0062\U000e007f",  # no black flag before them
+    "Ann \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074",  # no cancel tag
+    "Ann \U0001f3f4\U000e007f",  # a cancel tag with nothing to end
+    # A tag after a whole flag.
+    "Ann \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f\U000e0041",
+    # Something is there, but nothing shows: default-ignorable marks, selectors and fillers on
+    # their own, and a soft hyphen or direction mark with no letters around it.
+    "\u034f",  # combining grapheme joiner
+    "\ufe0f",  # variation selector-16
+    "\u17b4\u17b5",  # Khmer inherent vowels
+    "\u180b",  # Mongolian free variation selector
+    "\U000e0100",  # variation selector-17
+    "\u3164\u034f",
+    "\u0301",  # an accent on nothing
+    "\u00ad",
+    "\u200e\u200f",
     # Something is there, but nothing shows: lone joiners, Hangul fillers, blank braille.
     "\u200d",
     "\u200c\u200d ",
@@ -479,6 +499,16 @@ async def test_patch_refuses_names_others_cannot_read(
         "क्\u200dष",  # a zero-width joiner shapes Devanagari
         "\U0001f469\u200d\U0001f4bb Ops",  # and joins emoji
         "O'Brien-Smith Jr.",
+        # The flags of England, Scotland and Wales are a black flag, tag characters and a
+        # cancel tag.
+        "Ann \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+        "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f Gareth",
+        "Jean\u00adPierre",  # a soft hyphen shows where the name may break
+        "Dana \u200e\u05d3\u05e0\u05d4",  # a left-to-right mark in a mixed-direction name
+        "\u200f\u05d3\u05e0\u05d4 Cohen",  # and a right-to-left one
+        "\u0639\u0644\u064a \u061c42",  # an Arabic letter mark
+        "❤\ufe0f Ops",  # a variation selector after its base
+        "葛\U000e0100城",  # an ideographic variation sequence
         "x" * 200,
     ],
 )

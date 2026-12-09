@@ -1,3 +1,4 @@
+import re
 import unicodedata
 import uuid
 from datetime import datetime
@@ -35,27 +36,37 @@ Email = Annotated[
     ),
 ]
 
-# Refused in a display name: controls, format characters (bidirectional overrides and isolates
-# that make "Eve\u202eresU" read as another name, zero-width spaces), lone surrogates (Postgres
-# cannot store them) and line or paragraph separators. Every signed-in admin reads these names.
+# A display name is read by every signed-in admin (`/v1/admins/names`), so it must show what it
+# holds. Refused: controls, lone surrogates (Postgres cannot store them), line and paragraph
+# separators, and format characters, among them the bidirectional overrides and isolates
+# (U+202A-202E, U+2066-2069) that make "Eve\u202eresU" show as another name, zero-width spaces and
+# word joiners (U+200B, U+2060), and byte order marks.
 _UNREADABLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
-# The zero-width (non-)joiners shape Indic scripts and emoji, so names written in them keep them.
-_JOINERS = frozenset({"\u200c", "\u200d"})
-
-
-# Letters and symbols that draw nothing (the Hangul fillers, the blank braille cell). Unicode does
-# not class them as spaces or format characters, so neither the trim nor the check above sees them.
-_BLANK_LOOKING = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"}) | _JOINERS
+# The format characters names are written with: the zero-width (non-)joiners that shape Indic
+# scripts and emoji, the soft hyphen, and the left-to-right, right-to-left and Arabic letter
+# marks of mixed-direction names. A mark acts as one invisible letter of its direction; unlike
+# an override or an isolate, it cannot reorder the letters around it.
+_NAME_FORMAT_CHARACTERS = frozenset({"\u00ad", "\u061c", "\u200c", "\u200d", "\u200e", "\u200f"})
+# The flags of England, Scotland and Wales: a black flag, tag characters, then a cancel tag. Tag
+# characters anywhere else are hidden text.
+_SUBDIVISION_FLAG = re.compile("\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f")
+# Letters and symbols that draw nothing: the Hangul fillers and the blank braille cell.
+_FILLERS = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"})
 
 
 def _readable(value: str) -> str:
+    flagless = _SUBDIVISION_FLAG.sub("\U0001f3f4", value)
     if any(
-        unicodedata.category(char) in _UNREADABLE_CATEGORIES and char not in _JOINERS
-        for char in value
+        unicodedata.category(char) in _UNREADABLE_CATEGORIES and char not in _NAME_FORMAT_CHARACTERS
+        for char in flagless
     ):
         raise ValueError("must not contain control or invisible formatting characters")
-    # Something is there, but a reader sees nothing: only spaces, fillers and lone joiners.
-    if all(char.isspace() or char in _BLANK_LOOKING for char in value):
+    # Something a reader can see: a letter, digit, punctuation mark or symbol that is not a
+    # filler. Spaces, marks, variation selectors, joiners and direction marks (every
+    # default-ignorable character) draw nothing on their own.
+    if not any(
+        unicodedata.category(char)[0] in "LNPS" and char not in _FILLERS for char in flagless
+    ):
         raise ValueError("must contain something a reader can see")
     return value
 
