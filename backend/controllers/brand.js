@@ -71,6 +71,11 @@ export const registerBrand = async (req, res) => {
       return res.status(400).json({ message: "All fields must be text" });
     }
 
+    // The schema trims before its required check: only spaces are missing too.
+    if (REQUIRED_TEXT.some((field) => !fields[field].trim())) {
+      return res.status(400).json({ message: "Missing required fields" });
+    }
+
     // Refused here rather than by the schema, so the answer is a 400 and nothing is written.
     const tooLong = overLongField(
       { brand_name, founder_contact, website_or_instagram, product_type, phone },

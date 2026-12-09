@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import WaitlistUser, { WAITLIST_FIELD_LIMITS } from "../models/WaitlistUser.js";
 import { isValidEmail, overLongField } from "../lib/validation.js";
 
@@ -19,6 +20,11 @@ export const addToWaitlist = async (req, res) => {
       typeof city !== "string"
     ) {
       return res.status(400).json({ error: "All fields must be text" });
+    }
+
+    // The schema trims before its required check, so only spaces would fail there, as a 500.
+    if (![name, gender, city].every((value) => value.trim())) {
+      return res.status(400).json({ error: "All fields are required" });
     }
 
     // Refused here rather than by the schema, so the answer is a 400 and nothing is written.
@@ -63,6 +69,11 @@ export const addToWaitlist = async (req, res) => {
     });
 
   } catch (err) {
+    // The checks above should leave nothing for the schema to refuse; if it does, the request
+    // was still the client's fault.
+    if (err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError) {
+      return res.status(400).json({ error: "Invalid sign-up" });
+    }
     console.error("Waitlist error:", err);
     return res.status(500).json({ error: "Server error" });
   }

@@ -513,6 +513,24 @@ describe('waitlist persistence and duplicates', () => {
     expect(emailIndexes).toEqual([[{ email: 1 }, expect.objectContaining({ unique: true })]])
   })
 
+  it.each(['name', 'gender', 'city'])('treats a %s of only spaces as missing, not as a server error', async (field) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await post('/api/waitlist/add', { ...waitlistInput(), [field]: ' \t ' })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: 'All fields are required' })
+    expect(logged).not.toHaveBeenCalled()
+    expect(await WaitlistUser.countDocuments()).toBe(0)
+  })
+
+  it('answers a validation failure in the database layer with 400 and logs nothing', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(WaitlistUser, 'create').mockRejectedValue(new mongoose.Error.ValidationError())
+    const response = await post('/api/waitlist/add', waitlistInput())
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ error: 'Invalid sign-up' })
+    expect(logged).not.toHaveBeenCalled()
+  })
+
   const waitlistLimits = [['name', 100], ['gender', 50], ['city', 100]]
 
   it.each(waitlistLimits)('refuses a 10,000-character %s and stores nothing', async (field, limit) => {
@@ -571,6 +589,17 @@ describe('brand registration', () => {
       expect(logged).not.toHaveBeenCalled()
       expect(await Brand.countDocuments()).toBe(0)
     })
+
+  it.each(['brand_name', 'founder_contact', 'product_type', 'phone'])('treats a %s of only spaces as missing', async (field) => {
+    const response = await post('/api/register-brand', { ...brandInput(), [field]: '   ' })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Missing required fields' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it('accepts an empty website or Instagram link, which the form sends when it is left blank', async () => {
+    expect((await post('/api/register-brand', { ...brandInput(), website_or_instagram: '' })).status).toBe(201)
+  })
 
   it('accepts a price range that starts at 0', async () => {
     const response = await post('/api/register-brand', { ...brandInput(), price_range: { min: 0, max: 100 } })
