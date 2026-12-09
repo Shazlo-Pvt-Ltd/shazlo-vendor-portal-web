@@ -13,9 +13,10 @@ from identity_api.db.session import POSTGRES_SCHEMES
 RATE_LIMITED_ENDPOINTS = frozenset({"login", "refresh", "token", "change_password"})
 # HMAC-SHA256 keys shorter than this are guessable enough to reverse the hashed emails in Redis.
 MIN_HMAC_KEY_LENGTH = 32
-# The OWASP Argon2id baseline (19 MiB, 2 passes); prod refuses a lower cost.
-MIN_PROD_ARGON2_MEMORY_KIB = 19_456
-MIN_PROD_ARGON2_TIME_COST = 2
+# OWASP's equally strong Argon2id settings (1 lane), as the least memory in KiB for a number of
+# passes: fewer passes need more memory. Prod refuses anything below all of them; more passes
+# than five do not lower the memory further.
+OWASP_ARGON2_MIN_MEMORY_KIB = {1: 47_104, 2: 19_456, 3: 12_288, 4: 9_216, 5: 7_168}
 # Hosts a production JWT_ISSUER must not name.
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noqa: S104
 
@@ -96,8 +97,8 @@ class Settings(BaseSettings):
 
     # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). A stored hash weaker than this
     # is rehashed at the next successful login; a stronger one is kept, so lowering the cost
-    # changes new passwords only. Prod refuses less than the baseline (a dropped digit would make
-    # every new hash weak); elsewhere the tests use tiny costs to stay fast.
+    # changes new passwords only. Prod refuses a cost weaker than every OWASP setting (a dropped
+    # digit would make every new hash weak); elsewhere the tests use tiny costs to stay fast.
     argon2_memory_cost_kib: int = Field(default=19_456, ge=8)
     argon2_time_cost: int = Field(default=2, ge=1)
     argon2_parallelism: int = Field(default=1, ge=1)
@@ -224,14 +225,12 @@ class Settings(BaseSettings):
     def _check_argon2_cost(self) -> "Settings":
         if self.argon2_memory_cost_kib < 8 * self.argon2_parallelism:
             raise ValueError("ARGON2_MEMORY_COST_KIB must be at least 8 per lane")
-        if self.env == "prod" and (
-            self.argon2_memory_cost_kib < MIN_PROD_ARGON2_MEMORY_KIB
-            or self.argon2_time_cost < MIN_PROD_ARGON2_TIME_COST
-        ):
+        passes = min(self.argon2_time_cost, max(OWASP_ARGON2_MIN_MEMORY_KIB))
+        least_memory = OWASP_ARGON2_MIN_MEMORY_KIB[passes]
+        if self.env == "prod" and self.argon2_memory_cost_kib < least_memory:
             raise ValueError(
-                f"Argon2 cost below the OWASP baseline in prod: ARGON2_MEMORY_COST_KIB must be at "
-                f"least {MIN_PROD_ARGON2_MEMORY_KIB} and ARGON2_TIME_COST at least "
-                f"{MIN_PROD_ARGON2_TIME_COST}"
+                f"Argon2 cost below OWASP's in prod: with ARGON2_TIME_COST="
+                f"{self.argon2_time_cost}, ARGON2_MEMORY_COST_KIB must be at least {least_memory}"
             )
         return self
 

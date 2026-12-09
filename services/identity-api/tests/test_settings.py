@@ -197,6 +197,59 @@ def test_the_argon2_baseline_and_more_are_accepted_in_prod() -> None:
 
 
 @pytest.mark.parametrize(
+    ("memory_kib", "time_cost"),
+    [
+        # OWASP's equally strong Argon2id settings: less memory, more passes.
+        (47_104, 1),
+        (19_456, 2),
+        (12_288, 3),
+        (9_216, 4),
+        (7_168, 5),
+        # More of either is stronger still.
+        (65_536, 1),
+        (12_288, 4),
+        (7_168, 10),
+    ],
+)
+def test_every_owasp_argon2_setting_is_accepted_in_prod(memory_kib: int, time_cost: int) -> None:
+    s = make(
+        **PROD,
+        rate_limit_hmac_key="x" * 32,
+        argon2_memory_cost_kib=memory_kib,
+        argon2_time_cost=time_cost,
+    )
+    assert (s.argon2_memory_cost_kib, s.argon2_time_cost) == (memory_kib, time_cost)
+
+
+@pytest.mark.parametrize(
+    ("memory_kib", "time_cost"),
+    [
+        # Just under each OWASP pair.
+        (47_103, 1),
+        (19_455, 2),
+        (12_287, 3),
+        (9_215, 4),
+        (7_167, 5),
+        (7_167, 9),  # passes past five do not stand in for memory
+        (19_456, 1),
+        (8_192, 2),
+        (19, 2),
+        (1_945, 2),  # a dropped digit
+    ],
+)
+def test_argon2_settings_weaker_than_owasp_are_refused_in_prod(
+    memory_kib: int, time_cost: int
+) -> None:
+    with pytest.raises(ValidationError, match="OWASP"):
+        make(
+            **PROD,
+            rate_limit_hmac_key="x" * 32,
+            argon2_memory_cost_kib=memory_kib,
+            argon2_time_cost=time_cost,
+        )
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         {"argon2_time_cost": 0},
