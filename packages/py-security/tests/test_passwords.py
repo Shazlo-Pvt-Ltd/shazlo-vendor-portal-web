@@ -1,3 +1,6 @@
+import pytest
+from argon2 import PasswordHasher, Type
+
 from shazlo_security.passwords import PasswordConfig, PasswordService
 
 PASSWORD = "correct horse battery"
@@ -69,6 +72,53 @@ async def test_rehash_when_parameters_change() -> None:
     again = await stronger.verify_login(result.new_hash, PASSWORD)
     assert again.ok
     assert again.new_hash is None
+
+
+@pytest.mark.parametrize(
+    "stronger",
+    [{"time_cost": 2}, {"memory_cost_kib": 16}, {"time_cost": 2, "memory_cost_kib": 16}],
+    ids=["time", "memory", "both"],
+)
+async def test_a_lowered_cost_never_rewrites_a_stronger_hash(stronger: dict[str, int]) -> None:
+    """argon2-cffi rehashes on any difference, so a cost lowered by mistake would rewrite every
+    strong hash as a weak one, one login at a time. New hashes use the lower cost; old ones stay."""
+    strong_hash = await make_service(**stronger).hash(PASSWORD)
+    result = await make_service().verify_login(strong_hash, PASSWORD)
+    assert result.ok
+    assert result.new_hash is None
+
+
+async def test_a_hash_weaker_in_one_cost_is_rehashed_even_if_stronger_in_another() -> None:
+    mixed = await make_service(time_cost=3, memory_cost_kib=8).hash(PASSWORD)
+    result = await make_service(time_cost=1, memory_cost_kib=16).verify_login(mixed, PASSWORD)
+    assert result.new_hash is not None
+
+
+async def test_a_lane_count_change_alone_does_not_rehash() -> None:
+    # Lanes spread the same memory and passes over threads; they are not a cost of their own.
+    two_lanes = await make_service(parallelism=2, memory_cost_kib=16).hash(PASSWORD)
+    result = await make_service(memory_cost_kib=16).verify_login(two_lanes, PASSWORD)
+    assert result.ok
+    assert result.new_hash is None
+
+
+@pytest.mark.parametrize(
+    "hasher",
+    [
+        PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, type=Type.I),
+        PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, hash_len=16),
+        PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, salt_len=8),
+    ],
+    ids=["argon2i", "short-hash", "short-salt"],
+)
+async def test_another_variant_or_a_shorter_hash_or_salt_is_rehashed(
+    hasher: PasswordHasher,
+) -> None:
+    service = make_service()
+    result = await service.verify_login(hasher.hash(PASSWORD), PASSWORD)
+    assert result.ok
+    assert result.new_hash is not None
+    assert (await service.verify_login(result.new_hash, PASSWORD)).new_hash is None
 
 
 async def test_no_rehash_on_wrong_password() -> None:

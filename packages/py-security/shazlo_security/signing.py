@@ -30,7 +30,10 @@ DEFAULT_TOLERANCE_SECONDS = 60
 # Secrets are generated with at least 32 random bytes and never committed (ADR 0003).
 MIN_SECRET_BYTES = 32
 
-_KEY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+# The contract's `^[A-Za-z0-9_-]{1,32}$` (docs/adr/0003-contract/openapi.yaml, `KeyId`): a
+# receiver that checks it refuses anything else, and every event would be dead-lettered. Also
+# starting with a letter or digit, which can only refuse an id at startup, never on the wire.
+_KEY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 # The timestamp as plain decimal digits with no leading zero, so there is one way to write it.
 _TIMESTAMP = re.compile(r"0|[1-9][0-9]{0,11}")
 _SIGNATURE = re.compile(r"v1=[0-9a-f]{64}")
@@ -64,8 +67,8 @@ def check_key_id(key_id: str) -> None:
     startup, so a bad id fails there rather than on the first publish)."""
     if not _KEY_ID.fullmatch(key_id):
         raise ValueError(
-            "a key id is 1 to 64 letters, digits, dots, dashes or underscores, starting with "
-            "a letter or digit"
+            "a key id is 1 to 32 letters, digits, dashes or underscores, starting with a letter "
+            "or digit"
         )
 
 

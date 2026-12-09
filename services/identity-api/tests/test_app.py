@@ -1,5 +1,7 @@
 import asyncio
+import importlib
 import json
+import pkgutil
 from typing import cast
 
 import httpx
@@ -9,9 +11,12 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from shazlo_security.rate_limit import RateLimited, RateLimiterUnavailable
 
+import identity_api
 from identity_api.api import health
 from identity_api.app import create_app
+from identity_api.core.errors import ApiError
 from identity_api.core.settings import Settings
+from identity_api.services.auth import INVALID_REFRESH_TOKEN
 
 
 async def _ok() -> None:
@@ -117,6 +122,77 @@ def test_ready_503_with_real_checks_when_nothing_is_listening(settings: Settings
     assert response.json()["checks"] == {"postgres": "unavailable", "redis": "unavailable"}
 
 
+class CountingCheck:
+    """A readiness check that counts its runs, and is slow enough that probes overlap it."""
+
+    def __init__(self, fails: bool = False) -> None:
+        self.runs = 0
+        self.fails = fails
+
+    async def __call__(self) -> None:
+        self.runs += 1
+        await asyncio.sleep(0.05)
+        if self.fails:
+            raise ConnectionError("down")
+
+
+async def probe(
+    settings: Settings, checks: dict[str, health.ReadinessCheck], times: int
+) -> list[int]:
+    app = create_app(settings, readiness_checks=checks)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://identity.test") as client:
+        responses = await asyncio.gather(*(client.get("/ready") for _ in range(times)))
+    return [response.status_code for response in responses]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["ready", "not-ready"])
+async def test_concurrent_probes_run_the_checks_once(settings: Settings, fails: bool) -> None:
+    """/ready needs no sign-in, and each run of the real checks opens a new Postgres connection
+    and a new Redis client: a burst of probes must not become a burst of connections (enough
+    of them used up Postgres's max_connections). They wait for one run and share its answer."""
+    postgres, redis = CountingCheck(fails=fails), CountingCheck()
+    statuses = await probe(settings, {"postgres": postgres, "redis": redis}, 50)
+    assert statuses == [503 if fails else 200] * 50
+    assert (postgres.runs, redis.runs) == (1, 1)
+
+
+async def test_the_checks_run_again_once_the_answer_is_stale(settings: Settings) -> None:
+    clock = [1000.0]
+    check = CountingCheck()
+    app = create_app(settings, readiness_checks={})
+    app.state.readiness = health.Readiness({"postgres": check}, clock=lambda: clock[0])
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://identity.test") as client:
+        assert (await client.get("/ready")).status_code == 200
+        clock[0] += health.CACHE_SECONDS - 0.01
+        assert (await client.get("/ready")).status_code == 200
+        assert check.runs == 1
+        clock[0] += 0.01
+        check.fails = True
+        response = await client.get("/ready")
+    # A dependency that went down shows within CACHE_SECONDS, not later.
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"postgres": "unavailable"}
+    assert check.runs == 2
+
+
+async def test_a_probe_cancelled_mid_check_does_not_block_the_next_one(
+    settings: Settings,
+) -> None:
+    check = CountingCheck()
+    app = create_app(settings, readiness_checks={"postgres": check})
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://identity.test") as client:
+        first = asyncio.create_task(client.get("/ready"))
+        await asyncio.sleep(0.01)  # the first probe is inside the check
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert (await asyncio.wait_for(client.get("/ready"), 5)).status_code == 200
+    assert check.runs == 2
+
+
 def test_not_found_uses_error_shape(settings: Settings) -> None:
     response = make_client(settings).get("/nope")
     assert response.status_code == 404
@@ -131,6 +207,63 @@ def test_validation_error_uses_error_shape(settings: Settings) -> None:
     error = response.json()["error"]
     assert error["code"] == "validation_error"
     assert error["details"][0]["loc"] == ["body", "name"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Too long: the error's `input` is the password itself.
+        {"email": "admin@shazlo.test", "password": "a secret passphrase " + "x" * 109},
+        # No email: the error's `input` is the whole body, password included.
+        {"password": "a secret passphrase"},
+    ],
+    ids=["too-long-password", "missing-email"],
+)
+def test_validation_errors_never_echo_what_was_sent(
+    settings: Settings, body: dict[str, str]
+) -> None:
+    response = make_client(settings).post("/v1/auth/login", json=body)
+    assert response.status_code == 422
+    assert "a secret passphrase" not in response.text
+    details = response.json()["error"]["details"]
+    # Where and why are still there, only the value is not.
+    assert details and all({"loc", "msg", "type"} <= set(d) and "input" not in d for d in details)
+
+
+def test_a_fixed_error_raised_again_carries_only_its_own_traceback() -> None:
+    raised: list[ApiError] = []
+    for _ in range(3):
+        try:
+            raise INVALID_REFRESH_TOKEN
+        except ApiError as error:
+            raised.append(error)
+    depths = []
+    for caught in raised:
+        depth, entry = 0, caught.__traceback__
+        while entry is not None:
+            depth, entry = depth + 1, entry.tb_next
+        depths.append(depth)
+    assert depths == [1, 1, 1]
+    assert {(e.status_code, e.code, e.message) for e in raised} == {
+        (401, "invalid_refresh_token", "Invalid or expired refresh token")
+    }
+    # Still readable without raising it, for comparisons.
+    assert INVALID_REFRESH_TOKEN.code == "invalid_refresh_token"
+
+
+def test_no_module_keeps_an_api_error_object_to_raise() -> None:
+    """A module-level ApiError instance is one object that every request raising it shares:
+    each raise adds its frames to that object's traceback. Errors that are always the same are
+    made with `fixed_error`, which raises a new exception each time."""
+    shared = []
+    for module in pkgutil.walk_packages(identity_api.__path__, "identity_api."):
+        # main builds the app from the environment; migrations run Alembic when imported.
+        if module.name == "identity_api.main" or module.name.startswith("identity_api.migrations"):
+            continue
+        for name, value in vars(importlib.import_module(module.name)).items():
+            if isinstance(value, ApiError):
+                shared.append(f"{module.name}.{name}")
+    assert shared == []
 
 
 def test_unhandled_error_is_hidden_but_traceable(settings: Settings) -> None:

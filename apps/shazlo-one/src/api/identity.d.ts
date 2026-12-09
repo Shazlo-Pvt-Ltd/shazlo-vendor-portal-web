@@ -186,7 +186,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Logout */
+        /**
+         * Logout
+         * @description Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+         *     ended (it expires on its own): the answer is 503, and the cookie is cleared all the same.
+         */
         post: operations["logout_v1_auth_logout_post"];
         delete?: never;
         options?: never;
@@ -941,7 +945,7 @@ export interface operations {
             /**
              * @description `unauthorized`: The access token is missing, invalid, expired, or its admin is deactivated.
              *
-             *     `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change or a deactivation finished first, so sign in again.
+             *     `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change, a password reset or a deactivation finished first, so sign in again.
              */
             401: {
                 headers: {
@@ -973,7 +977,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `rate_limiter_unavailable`: The rate limiter (Redis) is down and this endpoint fails closed. */
+            /** @description `rate_limiter_unavailable`: The rate limiter (Redis) is down and this endpoint fails closed: login and change-password always, refresh and token when RATE_LIMIT_FAIL_CLOSED lists them. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1006,7 +1010,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionResponse"];
                 };
             };
-            /** @description `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change or a deactivation finished first, so sign in again. */
+            /** @description `invalid_credentials`: The email or the password is wrong, or the admin is deactivated. From change-password: another password change, a password reset or a deactivation finished first, so sign in again. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1033,7 +1037,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `rate_limiter_unavailable`: The rate limiter (Redis) is down and this endpoint fails closed. */
+            /** @description `rate_limiter_unavailable`: The rate limiter (Redis) is down and this endpoint fails closed: login and change-password always, refresh and token when RATE_LIMIT_FAIL_CLOSED lists them. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1073,6 +1077,15 @@ export interface operations {
             };
             /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `service_unavailable`: Redis, where sessions live, is down: the session was neither rotated nor ended. Retry shortly. A refresh keeps the cookie; a logout clears it all the same. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1140,6 +1153,19 @@ export interface operations {
             };
             /** @description `rate_limited`: Too many requests; wait `Retry-After` seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `service_unavailable`: Redis, where sessions live, is down: the session was neither rotated nor ended. Retry shortly. A refresh keeps the cookie; a logout clears it all the same.
+             *
+             *     `rate_limiter_unavailable`: The rate limiter (Redis) is down and this endpoint fails closed: login and change-password always, refresh and token when RATE_LIMIT_FAIL_CLOSED lists them.
+             */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1217,6 +1243,15 @@ export interface operations {
             };
             /** @description `rate_limited`: Too many requests; wait `Retry-After` seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `rate_limiter_unavailable`: The rate limiter (Redis) is down and this endpoint fails closed: login and change-password always, refresh and token when RATE_LIMIT_FAIL_CLOSED lists them. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

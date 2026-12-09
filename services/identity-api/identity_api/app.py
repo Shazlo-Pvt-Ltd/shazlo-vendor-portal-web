@@ -78,7 +78,7 @@ def create_app(
         RedisRateLimiter(app.state.redis, RATE_LIMIT_KEY_PREFIX), rate_limit_config(settings)
     )
     app.state.trusted_proxies = parse_networks(settings.trusted_proxies)
-    app.state.readiness_checks = (
+    app.state.readiness = health.Readiness(
         readiness_checks
         if readiness_checks is not None
         else health.default_readiness_checks(settings)

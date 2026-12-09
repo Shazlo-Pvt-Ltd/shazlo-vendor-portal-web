@@ -1,9 +1,11 @@
+import re
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 from shazlo_auth.fastapi import AuthenticatedAdmin
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from identity_api.api.auth import no_store
 from identity_api.api.deps import require_role
 from identity_api.core.errors import error_responses
+from identity_api.core.validation import DatabaseText, without_nul
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
 from identity_api.db.session import get_session
 from identity_api.services.admins import AdminService
@@ -26,13 +29,60 @@ Db = Annotated[AsyncSession, Depends(get_session)]
 
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 # Trimmed and lower-cased before the length and pattern checks, so " New@Shazlo.Test " is the
-# same address as "new@shazlo.test" (and a duplicate of it is 409, not 422).
+# same address as "new@shazlo.test" (and a duplicate of it is 409, not 422). The pattern lets a
+# NUL through, which Postgres cannot compare.
 Email = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=EMAIL_PATTERN
     ),
+    AfterValidator(without_nul),
 ]
+
+# A display name is read by every signed-in admin (`/v1/admins/names`), so it must show what it
+# holds. Refused: controls, lone surrogates (Postgres cannot store them), line and paragraph
+# separators, and format characters, among them the bidirectional overrides and isolates
+# (U+202A-202E, U+2066-2069) that make "Eve\u202eresU" show as another name, zero-width spaces and
+# word joiners (U+200B, U+2060), and byte order marks.
+_UNREADABLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+# The format characters names are written with: the zero-width (non-)joiners that shape Indic
+# scripts and emoji, the soft hyphen, and the left-to-right, right-to-left and Arabic letter
+# marks of mixed-direction names. A mark acts as one invisible letter of its direction; unlike
+# an override or an isolate, it cannot reorder the letters around it.
+_NAME_FORMAT_CHARACTERS = frozenset({"\u00ad", "\u061c", "\u200c", "\u200d", "\u200e", "\u200f"})
+# The flags of England, Scotland and Wales: a black flag, tag characters, then a cancel tag. Tag
+# characters anywhere else are hidden text.
+_SUBDIVISION_FLAG = re.compile("\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f")
+# Letters and symbols that draw nothing: the Hangul fillers and the blank braille cell.
+_FILLERS = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"})
+
+
+def _readable(value: str) -> str:
+    flagless = _SUBDIVISION_FLAG.sub("\U0001f3f4", value)
+    if any(
+        unicodedata.category(char) in _UNREADABLE_CATEGORIES and char not in _NAME_FORMAT_CHARACTERS
+        for char in flagless
+    ):
+        raise ValueError("must not contain control or invisible formatting characters")
+    # Something a reader can see: a letter, digit, punctuation mark or symbol that is not a
+    # filler. Spaces, marks, variation selectors, joiners and direction marks (every
+    # default-ignorable character) draw nothing on their own.
+    if not any(
+        unicodedata.category(char)[0] in "LNPS" and char not in _FILLERS for char in flagless
+    ):
+        raise ValueError("must contain something a reader can see")
+    return value
+
+
+# Trimmed before the length check, so a name of spaces is refused rather than stored as "".
+DisplayName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(without_nul),
+    AfterValidator(_readable),
+]
+# Past any real list; also keeps the OFFSET within what Postgres and the driver accept.
+MAX_OFFSET = 100_000
 
 
 def get_admin_service(request: Request) -> AdminService:
@@ -68,16 +118,16 @@ class RoleOut(BaseModel):
 
 class CreateAdminRequest(BaseModel):
     email: Email
-    display_name: str = Field(min_length=1, max_length=200)
+    display_name: DisplayName
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
-    roles: list[str] = Field(min_length=1, max_length=20)
+    roles: list[DatabaseText] = Field(min_length=1, max_length=20)
 
 
 class UpdateAdminRequest(BaseModel):
     """Only the fields that are sent change."""
 
-    display_name: str | None = Field(default=None, min_length=1, max_length=200)
-    roles: list[str] | None = Field(default=None, min_length=1, max_length=20)
+    display_name: DisplayName | None = None
+    roles: list[DatabaseText] | None = Field(default=None, min_length=1, max_length=20)
     is_active: bool | None = None
 
 
@@ -114,9 +164,11 @@ async def list_admins(
     db: Db,
     service: Service,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    q: Annotated[str | None, Query(max_length=200, description="Email or name contains")] = None,
-    role: Annotated[str | None, Query(max_length=64)] = None,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+    q: Annotated[
+        DatabaseText | None, Query(max_length=200, description="Email or name contains")
+    ] = None,
+    role: Annotated[DatabaseText | None, Query(max_length=64)] = None,
     is_active: bool | None = None,
 ) -> AdminList:
     no_store(response)
