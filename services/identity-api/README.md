@@ -229,7 +229,7 @@ Fixed-window counters in Redis (`identity:rl:<endpoint>:<scope>:<hash>`), so the
 
 ## Behaviour worth knowing
 
-- `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails.
+- `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails. It needs no sign-in, so the checks run once at a time and their answer is reused for a second: a burst of probes opens one connection, not one each.
 - Every response has an `X-Request-ID` header. A sane incoming value is reused; it is also in every log line.
 - Logs are one JSON object per line on stdout.
 - Errors always look like `{"error": {"code", "message", "request_id", "details"?}}`. Unhandled errors return a generic message; details go to the log only.

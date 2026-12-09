@@ -122,6 +122,77 @@ def test_ready_503_with_real_checks_when_nothing_is_listening(settings: Settings
     assert response.json()["checks"] == {"postgres": "unavailable", "redis": "unavailable"}
 
 
+class CountingCheck:
+    """A readiness check that counts its runs, and is slow enough that probes overlap it."""
+
+    def __init__(self, fails: bool = False) -> None:
+        self.runs = 0
+        self.fails = fails
+
+    async def __call__(self) -> None:
+        self.runs += 1
+        await asyncio.sleep(0.05)
+        if self.fails:
+            raise ConnectionError("down")
+
+
+async def probe(
+    settings: Settings, checks: dict[str, health.ReadinessCheck], times: int
+) -> list[int]:
+    app = create_app(settings, readiness_checks=checks)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://identity.test") as client:
+        responses = await asyncio.gather(*(client.get("/ready") for _ in range(times)))
+    return [response.status_code for response in responses]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["ready", "not-ready"])
+async def test_concurrent_probes_run_the_checks_once(settings: Settings, fails: bool) -> None:
+    """/ready needs no sign-in, and each run of the real checks opens a new Postgres connection
+    and a new Redis client: a burst of probes must not become a burst of connections (enough
+    of them used up Postgres's max_connections). They wait for one run and share its answer."""
+    postgres, redis = CountingCheck(fails=fails), CountingCheck()
+    statuses = await probe(settings, {"postgres": postgres, "redis": redis}, 50)
+    assert statuses == [503 if fails else 200] * 50
+    assert (postgres.runs, redis.runs) == (1, 1)
+
+
+async def test_the_checks_run_again_once_the_answer_is_stale(settings: Settings) -> None:
+    clock = [1000.0]
+    check = CountingCheck()
+    app = create_app(settings, readiness_checks={})
+    app.state.readiness = health.Readiness({"postgres": check}, clock=lambda: clock[0])
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://identity.test") as client:
+        assert (await client.get("/ready")).status_code == 200
+        clock[0] += health.CACHE_SECONDS - 0.01
+        assert (await client.get("/ready")).status_code == 200
+        assert check.runs == 1
+        clock[0] += 0.01
+        check.fails = True
+        response = await client.get("/ready")
+    # A dependency that went down shows within CACHE_SECONDS, not later.
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"postgres": "unavailable"}
+    assert check.runs == 2
+
+
+async def test_a_probe_cancelled_mid_check_does_not_block_the_next_one(
+    settings: Settings,
+) -> None:
+    check = CountingCheck()
+    app = create_app(settings, readiness_checks={"postgres": check})
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://identity.test") as client:
+        first = asyncio.create_task(client.get("/ready"))
+        await asyncio.sleep(0.01)  # the first probe is inside the check
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert (await asyncio.wait_for(client.get("/ready"), 5)).status_code == 200
+    assert check.runs == 2
+
+
 def test_not_found_uses_error_shape(settings: Settings) -> None:
     response = make_client(settings).get("/nope")
     assert response.status_code == 404
