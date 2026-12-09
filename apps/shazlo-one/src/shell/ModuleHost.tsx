@@ -251,6 +251,10 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
         // the one it was sent running out is no reason to end the admin's session.
         clearTimeout(expiryTimer)
         session.dropModuleTokens(module.id)
+        // Nothing it sends from now on is heard (a title, a toast, a logout): Try again makes a new
+        // frame and channel. And the tab no longer names the page that failed.
+        channel.dispose()
+        document.title = pageTitle(module.title)
       },
     })
     channelRef.current = channel
