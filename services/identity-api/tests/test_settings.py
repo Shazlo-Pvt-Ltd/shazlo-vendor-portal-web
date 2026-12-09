@@ -84,6 +84,24 @@ def test_invalid_values_are_rejected(overrides: dict[str, object]) -> None:
         make(**overrides)
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"database_url": "mysql://identity:hunter2-db-password@db/identity"},
+        {"redis_url": "http://:hunter2-redis-password@redis:6379/0"},
+        # A model-level check: pydantic's input is then every setting at once.
+        {"rate_limit_hmac_key": "hunter2-short-key"},
+    ],
+    ids=["database-url", "redis-url", "whole-model"],
+)
+def test_a_rejected_setting_is_not_echoed_in_the_error(overrides: dict[str, object]) -> None:
+    """The error is printed when the service fails to start, and a mistyped URL carries its
+    password: the error says which setting and why, never the value."""
+    with pytest.raises(ValidationError) as exc:
+        make(**overrides)
+    assert "hunter2" not in str(exc.value)
+
+
 def test_rate_limit_defaults() -> None:
     s = make()
     assert (s.rate_limit_login_email.limit, s.rate_limit_login_email.window_seconds) == (5, 900)

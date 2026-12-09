@@ -37,7 +37,9 @@ class Settings(BaseSettings):
     Settings that carry credentials have no default, so the app refuses to start without them.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: the error is printed when the service fails to start, and the value
+    # of a mistyped setting can be a password in a URL, a key or (for a model check) all of them.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     env: Literal["dev", "test", "prod"] = "dev"
     log_level: str = "INFO"
