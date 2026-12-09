@@ -148,7 +148,7 @@ export function createUploadRouter({ rateLimits } = {}) {
       if (!req.files || req.files.length === 0) {
         return res.status(400).json({ message: "No images provided" });
       }
-      // Every file is checked before any is sent, so a batch is stored whole or not at all.
+      // Every file is checked before any is sent: a batch holding one that is not an image uploads none.
       if (!req.files.every((file) => looksLikeAllowedImage(file.buffer))) {
         return res.status(415).json({ message: UNSUPPORTED_TYPE_MESSAGE });
       }

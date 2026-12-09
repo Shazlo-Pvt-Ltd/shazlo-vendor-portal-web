@@ -114,7 +114,7 @@ export function createApp({
   // upload products. Refuse to build that application.
   if (legacyAdminEnabled(env) && !origins) {
     throw new Error(
-      "LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN: the unauthenticated admin and upload routes would answer every website. List the origins of the admin screens (for example http://localhost:5173)."
+      "LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN: the unauthenticated admin and upload routes would answer every website. List the origins you open the admin screens at (for example http://crm.localhost:5173)."
     );
   }
   app.use(cors(origins ? { origin: origins } : undefined));
