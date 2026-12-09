@@ -169,6 +169,10 @@ def test_a_32_character_hmac_key_is_accepted_in_prod() -> None:
         {"jwt_issuer": "https://127.0.0.1"},
         {"jwt_issuer": "http://identity.shazlo.example"},  # not https
         {"jwt_issuer": "identity.shazlo.example"},
+        # Below the OWASP Argon2id baseline: new hashes would be weak.
+        {"argon2_memory_cost_kib": 19_455},
+        {"argon2_memory_cost_kib": 1_945},  # a dropped digit
+        {"argon2_time_cost": 1},
     ],
 )
 def test_unsafe_prod_settings_are_rejected(overrides: dict[str, object]) -> None:
@@ -180,6 +184,32 @@ def test_unsafe_prod_settings_are_rejected(overrides: dict[str, object]) -> None
 def test_the_same_unsafe_settings_are_fine_outside_prod() -> None:
     s = make(cookie_secure=False, jwt_issuer="http://localhost:8001")
     assert s.cookie_secure is False
+    # The tests hash with tiny costs to stay fast.
+    cheap = make(env="test", argon2_memory_cost_kib=8, argon2_time_cost=1)
+    assert (cheap.argon2_memory_cost_kib, cheap.argon2_time_cost) == (8, 1)
+
+
+def test_the_argon2_baseline_and_more_are_accepted_in_prod() -> None:
+    base = {**PROD, "rate_limit_hmac_key": "x" * 32}
+    assert make(**base).argon2_memory_cost_kib == 19_456
+    stronger = make(**base, argon2_memory_cost_kib=65_536, argon2_time_cost=3, argon2_parallelism=4)
+    assert (stronger.argon2_time_cost, stronger.argon2_parallelism) == (3, 4)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"argon2_time_cost": 0},
+        {"argon2_parallelism": 0},
+        {"argon2_memory_cost_kib": 7},
+        {"argon2_memory_cost_kib": 15, "argon2_parallelism": 2},  # Argon2 needs 8 KiB a lane
+    ],
+)
+def test_argon2_costs_that_cannot_run_are_rejected_in_every_env(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        make(env="test", **overrides)
 
 
 def test_an_empty_hmac_key_outside_prod_counts_as_unset() -> None:
