@@ -33,7 +33,8 @@ let legacyUrl
 const budgets = (limit) => ({ publicSubmit: { limit }, preRegistration: { limit }, lookup: { limit }, upload: { limit }, admin: { limit } })
 // The admin and upload routes have no authentication and are mounted only with
 // LEGACY_ADMIN_ENABLED=true (#264): `app` is the default composition, `legacyApp` mounts them.
-const LEGACY = { LEGACY_ADMIN_ENABLED: 'true' }
+// They also need a CORS allow-list, or createApp refuses to build the application.
+const LEGACY = { LEGACY_ADMIN_ENABLED: 'true', CORS_ORIGIN: 'http://localhost:5173' }
 const app = createApp({ rateLimits: budgets(100_000) })
 const legacyApp = createApp({ env: LEGACY, rateLimits: budgets(100_000) })
 
@@ -174,7 +175,7 @@ describe('production HTTP application', () => {
     await writeFile(path.join(directory, '.env'), dotenv)
     const serverModule = new URL('../server.js', import.meta.url).href
     // dotenv never overrides a variable that is already set, even to "", so leave these out.
-    const { TRUST_PROXY, RENDER, MONGODB_URI, ...inherited } = process.env
+    const { TRUST_PROXY, RENDER, MONGODB_URI, CORS_ORIGIN, LEGACY_ADMIN_ENABLED, ...inherited } = process.env
     const child = spawn(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(serverModule)})`], {
       cwd: directory, env: { ...inherited, ...env }, stdio: ['ignore', 'ignore', 'pipe'],
     })
@@ -199,6 +200,12 @@ describe('production HTTP application', () => {
     expect(stderr).toMatch(/TRUST_PROXY=true would trust a client-supplied X-Forwarded-For/)
     // dotenv 17+ logs each file it loads unless told to be quiet; keep the service's stderr to errors.
     expect(stderr).not.toMatch(/injected env|\.env/)
+  })
+
+  it('refuses to start with the unauthenticated admin routes on and no CORS allow-list', async () => {
+    const { code, stderr } = await startServer({ dotenv: `LEGACY_ADMIN_ENABLED=true\nMONGODB_URI=${mongo.getUri('dotenv_tests')}\n` })
+    expect(code).not.toBe(0)
+    expect(stderr).toMatch(/LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN/)
   })
 
   it('refuses to start on Render without TRUST_PROXY, rather than give every visitor one budget', async () => {
@@ -1112,6 +1119,26 @@ describe('unauthenticated legacy routes are off by default (#264)', () => {
 
   it.each(['true', ' TRUE '])('turns on only for an explicit true (%j)', (value) => {
     expect(legacyAdminEnabled({ LEGACY_ADMIN_ENABLED: value })).toBe(true)
+  })
+
+  // Unset, CORS_ORIGIN lets every origin read every answer, and the admin routes have no
+  // authentication: any site the developer visits could list sellers and approve products.
+  it.each([{}, { CORS_ORIGIN: '' }, { CORS_ORIGIN: ' , ' }])('refuses to mount them without a CORS allow-list (%j)', (cors) => {
+    expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'true', ...cors } })).toThrow(/LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN/)
+  })
+
+  it('mounts them with a CORS allow-list, and answers only the listed origins', async () => {
+    await withServer(createApp({ env: { LEGACY_ADMIN_ENABLED: 'true', CORS_ORIGIN: 'http://localhost:5173' } }), async (base) => {
+      const listed = await request('/api/admin/sellers', { base, headers: { Origin: 'http://localhost:5173' } })
+      expect(listed.status).toBe(200)
+      expect(listed.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+      const other = await request('/api/admin/sellers', { base, headers: { Origin: 'https://evil.example' } })
+      expect(other.headers.get('access-control-allow-origin')).toBeNull()
+    })
+  })
+
+  it('still allows every origin on the public routes alone while CORS_ORIGIN is unset', () => {
+    expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'false' } })).not.toThrow()
   })
 
   it('stays off in a .env copied from .env.example, as the README setup says to do', () => {

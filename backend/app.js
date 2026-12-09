@@ -103,6 +103,14 @@ export function createApp({
   app.set("trust proxy", trustProxy);
   app.disable("x-powered-by");
   const origins = corsOrigins(env);
+  // With CORS_ORIGIN unset every origin may read every answer, and the admin and upload routes
+  // have no authentication: any site the developer visits could list the sellers and approve or
+  // upload products. Refuse to build that application.
+  if (legacyAdminEnabled(env) && !origins) {
+    throw new Error(
+      "LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN: the unauthenticated admin and upload routes would answer every website. List the origins of the admin screens (for example http://localhost:5173)."
+    );
+  }
   app.use(cors(origins ? { origin: origins } : undefined));
   // Small bodies everywhere (forms and admin actions), except the catalog upload. JSON only:
   // a urlencoded, multipart or text/plain body is one any website can make a visitor's browser
