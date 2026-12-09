@@ -60,8 +60,9 @@ cp .env.example .env                       # set POSTGRES_PASSWORD
 docker compose up -d                       # Postgres, Redis and Mailpit (the email catcher)
 cd services/vendor-api
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-shared.txt     # packages/py-auth and py-security, from the repository path
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt   # third-party packages, hash-locked
+pip install --no-deps -r requirements-shared.txt        # packages/py-auth and py-security, from the repository path
+pip install --no-deps -e .
 cp .env.example .env                       # put the same POSTGRES_PASSWORD into DATABASE_URL
 python -m vendor_api.cli generate-key      # writes ./.keys/<kid>.pem; JWT_KEYS_DIR in .env points there
 alembic upgrade head
@@ -732,7 +733,7 @@ DATABASE_URL=postgresql://shazlo:<password>@localhost:5432/vendor_test pytest
 
 The suite drops and recreates the schema (`alembic downgrade base` then `upgrade head`) and refuses any database whose name is not `test` or `*_test`.
 
-The end-to-end tests (`test_e2e_auth.py` for sign-in and sessions, `test_e2e_catalog.py` for the brand page, the catalog, the review and the vendor account, `test_e2e_publishing.py` for the outbox, the worker and the central app) also need a real Redis in `REDIS_URL`, on a database other than 0 because they empty it (CI sets one), and are skipped without it. Cloudinary is the one fake in them: nothing talks to the network. `test_e2e_publishing.py` also needs the stub receiver, which CI installs from its path (`pip install -e ../central-stub`, once the shared packages are installed); without it that test is skipped. The contract tests (`test_central_contract.py`, `test_central_events.py`) read the schemas and examples in `docs/adr/0003-contract/`.
+The end-to-end tests (`test_e2e_auth.py` for sign-in and sessions, `test_e2e_catalog.py` for the brand page, the catalog, the review and the vendor account, `test_e2e_publishing.py` for the outbox, the worker and the central app) also need a real Redis in `REDIS_URL`, on a database other than 0 because they empty it (CI sets one), and are skipped without it. Cloudinary is the one fake in them: nothing talks to the network. `test_e2e_publishing.py` also needs the stub receiver, which CI installs from its path (`pip install --no-deps -e ../central-stub`, once the shared packages are installed); without it that test is skipped. The contract tests (`test_central_contract.py`, `test_central_events.py`) read the schemas and examples in `docs/adr/0003-contract/`.
 
 ## Docker
 

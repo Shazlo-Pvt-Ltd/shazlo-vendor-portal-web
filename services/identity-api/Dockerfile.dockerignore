@@ -3,6 +3,7 @@
 !packages/py-auth
 !packages/py-security
 !services/identity-api/pyproject.toml
+!services/identity-api/requirements.txt
 !services/identity-api/identity_api
 !services/identity-api/alembic.ini
 

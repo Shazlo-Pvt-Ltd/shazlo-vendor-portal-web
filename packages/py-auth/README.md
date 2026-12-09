@@ -12,11 +12,14 @@ Verifies identity-api access tokens the same way in every service, so security c
 
 Keep the option **before** `-e`. Dependabot reads the text after `-e` as the path, so an option after it breaks every Python dependency update; pip accepts either order.
 
-and installs that first, from the service directory (CI does the same whenever the file exists):
+and installs it from its path, after the service's hash-locked third-party packages and without
+dependencies (CI does the same whenever the file exists; the lock already holds this package's
+dependencies):
 
 ```sh
-pip install -r requirements-shared.txt
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps -r requirements-shared.txt
+pip install --no-deps -e .
 ```
 
 `editable_mode=compat` keeps the package visible to mypy. In Docker, build from the repository root and build `packages/py-auth` from its path along with the service (see `services/identity-api/Dockerfile`).
@@ -88,6 +91,6 @@ A service that holds its keys itself (identity-api) passes `StaticKeySource` ins
 
 ```sh
 cd packages/py-auth
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .
 ruff check . && ruff format --check . && mypy && pytest
 ```

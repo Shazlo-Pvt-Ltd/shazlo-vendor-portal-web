@@ -62,19 +62,32 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: ${{ startsWith(matrix.service, 'py-') && format('packages/{0}', matrix.service) || format('services/{0}', matrix.service) }}/pyproject.toml
-      # Shared packages (packages/py-auth, packages/py-security) come from the repository path, never from an index:
-      # a service lists them in requirements-shared.txt, not in its pyproject dependencies.
-      - if: ${{ !startsWith(matrix.service, 'py-') }}
+          cache-dependency-path: ${{ startsWith(matrix.service, 'py-') && format('packages/{0}', matrix.service) || format('services/{0}', matrix.service) }}/requirements-dev.txt
+      # Every third-party package comes from the project's hash-locked requirements-dev.txt (made by
+      # .github/scripts/lock-python.sh), and only as a wheel. The repository's own projects are then
+      # installed from their paths with --no-deps, so nothing else is resolved from an index, and
+      # built with the locked setuptools (--no-build-isolation would otherwise fetch one). Shared
+      # packages (packages/py-auth, packages/py-security) are listed in requirements-shared.txt,
+      # never in a pyproject; each path is passed to `pip install -e` explicitly, because a
+      # requirements file hides from Scorecard that it holds only local paths.
+      - name: Install the locked dependencies, then the project
+        env:
+          SERVICE: ${{ matrix.service }}
         run: |
+          pip install --require-hashes --only-binary :all: -r requirements-dev.txt
           if [ -f requirements-shared.txt ]; then
-            pip install -r requirements-shared.txt
+            while read -r path; do
+              pip install --no-deps --no-build-isolation --config-settings editable_mode=compat -e "$path"
+            done < <(sed -n 's/^--config-settings editable_mode=compat -e //p' requirements-shared.txt)
           fi
-      - run: pip install -e '.[dev]'
-      # vendor-api's publishing end-to-end test talks to the real stub receiver, which is a sibling
-      # service (not a shared package): install it from its path so that test runs instead of skipping.
-      - if: ${{ matrix.service == 'vendor-api' }}
-        run: pip install --config-settings editable_mode=compat -e ../central-stub
+          pip install --no-deps --no-build-isolation -e .
+          # vendor-api's publishing end-to-end test talks to the real stub receiver, which is a sibling
+          # service (not a shared package): install it from its path so that test runs instead of skipping.
+          if [ "$SERVICE" = vendor-api ]; then
+            pip install --no-deps --no-build-isolation --config-settings editable_mode=compat -e ../central-stub
+          fi
+          # --no-deps installs trust the lock: fail here if it no longer satisfies a pyproject.toml.
+          pip check
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
@@ -159,12 +172,14 @@ jobs:
       - run: docker compose run --rm vendor-cli alembic upgrade head
       - run: docker compose run --rm vendor-cli python -m vendor_api.cli db-logins
       - run: docker compose --profile vendor up -d --wait
+      # From here on, JSON answers are read with jq (preinstalled on the runner): piping a download
+      # into an interpreter is what Scorecard flags as download-then-run, whatever the script does.
       - name: vendor-api ready, and its key is not identity-api's
         run: |
           curl -fsS localhost:8002/ready
           curl -fsS localhost:8002/.well-known/jwks.json | grep -q '"kid"'
-          vendor_kid=$(curl -fsS localhost:8002/.well-known/jwks.json | python3 -c "import json,sys; print(json.load(sys.stdin)['keys'][0]['kid'])")
-          identity_kid=$(curl -fsS localhost:8001/.well-known/jwks.json | python3 -c "import json,sys; print(json.load(sys.stdin)['keys'][0]['kid'])")
+          vendor_kid=$(curl -fsS localhost:8002/.well-known/jwks.json | jq -er '.keys[0].kid')
+          identity_kid=$(curl -fsS localhost:8001/.well-known/jwks.json | jq -er '.keys[0].kid')
           test "$vendor_kid" != "$identity_kid"
       - name: An email sent by vendor-api shows up in Mailpit
         run: |
@@ -178,28 +193,30 @@ jobs:
             vendor-cli python -m vendor_api.cli seed-dev
           docker compose run --rm -e SEED_VENDOR_PASSWORD=compose-ci-password-1 \
             vendor-cli python -m vendor_api.cli seed-dev | grep -q 'already exists'
-          login=$(curl -fsS localhost:8002/v1/auth/login -H 'content-type: application/json' \
-            -d '{"email": "owner@demo-brand.test", "password": "compose-ci-password-1"}')
-          token=$(echo "$login" | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+          token=$(curl -fsS localhost:8002/v1/auth/login -H 'content-type: application/json' \
+            -d '{"email": "owner@demo-brand.test", "password": "compose-ci-password-1"}' | jq -er '.access_token')
           curl -fsS localhost:8002/v1/vendor/me -H "Authorization: Bearer $token" | grep -q '"approved"'
           curl -fsS localhost:8002/docs | grep -qi 'swagger'
-          curl -fsS localhost:8002/openapi.json | python3 -c "
-          import json, sys
-          served = json.load(sys.stdin)
-          committed = json.load(open('services/vendor-api/openapi.json'))
-          assert served == committed, 'openapi.json is stale: python -m vendor_api.cli export-openapi'
-          "
+          curl -fsS localhost:8002/openapi.json > "$RUNNER_TEMP/openapi.served.json"
+          # jq's == compares parsed JSON (key order aside), as the committed file's test needs.
+          jq -en --slurpfile served "$RUNNER_TEMP/openapi.served.json" \
+            --slurpfile committed services/vendor-api/openapi.json '$served == $committed' > /dev/null || {
+            echo "::error::openapi.json is stale: python -m vendor_api.cli export-openapi"
+            diff <(jq -S . services/vendor-api/openapi.json) <(jq -S . "$RUNNER_TEMP/openapi.served.json") | head -40
+            exit 1
+          }
       # vendor-api runs as two apps (ADR 0011): the seller app on 8002 (the Vendor Portal's backend)
       # and the admin app on 8004 (the backend of Shazlo One's Vendors module), over one database.
       - name: Each vendor app serves only its own routes
         run: |
           curl -fsS localhost:8004/ready
-          curl -fsS localhost:8004/openapi.json | python3 -c "
-          import json, sys
-          served = json.load(sys.stdin)
-          committed = json.load(open('services/vendor-api/openapi.admin.json'))
-          assert served == committed, 'openapi.admin.json is stale: python -m vendor_api.cli export-openapi'
-          "
+          curl -fsS localhost:8004/openapi.json > "$RUNNER_TEMP/openapi.admin.served.json"
+          jq -en --slurpfile served "$RUNNER_TEMP/openapi.admin.served.json" \
+            --slurpfile committed services/vendor-api/openapi.admin.json '$served == $committed' > /dev/null || {
+            echo "::error::openapi.admin.json is stale: python -m vendor_api.cli export-openapi"
+            diff <(jq -S . services/vendor-api/openapi.admin.json) <(jq -S . "$RUNNER_TEMP/openapi.admin.served.json") | head -40
+            exit 1
+          }
           for url in localhost:8002/v1/admin/me localhost:8004/v1/vendor/me localhost:8004/.well-known/jwks.json; do
             status=$(curl -s -o /dev/null -w '%{http_code}' "$url")
             test "$status" = 404 || { echo "$url answered $status, not 404"; exit 1; }
@@ -208,50 +225,39 @@ jobs:
       - name: The seeded admin sets a new password
         run: |
           first=$(curl -fsS localhost:8001/v1/auth/login -H 'content-type: application/json' \
-            -d '{"email": "admin@shazlo.test", "password": "compose-ci-password-1"}' \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+            -d '{"email": "admin@shazlo.test", "password": "compose-ci-password-1"}' | jq -er '.access_token')
           curl -fsS localhost:8001/v1/auth/change-password -H 'content-type: application/json' \
             -H "Authorization: Bearer $first" \
             -d '{"current_password": "compose-ci-password-1", "new_password": "compose-ci-password-2"}' > /dev/null
       - name: An admin approves in the admin app, and the seller app shows the decision
         run: |
           admin=$(curl -fsS localhost:8001/v1/auth/login -H 'content-type: application/json' \
-            -d '{"email": "admin@shazlo.test", "password": "compose-ci-password-2"}' \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+            -d '{"email": "admin@shazlo.test", "password": "compose-ci-password-2"}' | jq -er '.access_token')
           token=$(curl -fsS localhost:8001/v1/auth/token -H 'content-type: application/json' \
-            -H "Authorization: Bearer $admin" -d '{"audience": "vendor-api"}' \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
-          read -r review_id version product_id < <(
-            curl -fsS 'localhost:8004/v1/admin/reviews?subject=product&limit=100' \
-              -H "Authorization: Bearer $token" | python3 -c "
-          import json, sys
-          mine = [r for r in json.load(sys.stdin)['items'] if r['vendor']['slug'] == 'demo-brand']
-          print(mine[0]['id'], mine[0]['version'], mine[0]['product_id'])
-          ")
+            -H "Authorization: Bearer $admin" -d '{"audience": "vendor-api"}' | jq -er '.access_token')
+          review=$(curl -fsS 'localhost:8004/v1/admin/reviews?subject=product&limit=100' \
+            -H "Authorization: Bearer $token" \
+            | jq -er 'first(.items[] | select(.vendor.slug == "demo-brand")) | "\(.id) \(.version) \(.product_id)"')
+          read -r review_id version product_id <<< "$review"
           curl -fsS -X POST "localhost:8004/v1/admin/reviews/$review_id/approve" \
             -H "Authorization: Bearer $token" -H 'content-type: application/json' \
-            -d "{\"version\": $version}" > /dev/null
+            -d "$(jq -cn --argjson version "$version" '{version: $version}')" > /dev/null
           seller=$(curl -fsS localhost:8002/v1/auth/login -H 'content-type: application/json' \
-            -d '{"email": "owner@demo-brand.test", "password": "compose-ci-password-1"}' \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+            -d '{"email": "owner@demo-brand.test", "password": "compose-ci-password-1"}' | jq -er '.access_token')
           curl -fsS 'localhost:8002/v1/vendor/submissions?limit=100' -H "Authorization: Bearer $seller" \
-            | python3 -c "
-          import json, sys
-          items = json.load(sys.stdin)['items']
-          assert any(
-              i['id'] == '$product_id' and i['version'] == $version and i['status'] == 'approved'
-              for i in items
-          ), 'the seller app does not show the approval'
-          "
+            | jq -e --arg id "$product_id" --argjson version "$version" \
+              'any(.items[]; .id == $id and .version == $version and .status == "approved")' > /dev/null \
+            || { echo "::error::the seller app does not show the approval"; exit 1; }
           # Shazlo One's Home and badge read the module summary (ADR 0011), cross-origin from the shell.
-          curl -fsS localhost:8004/v1/admin/module-summary -H "Authorization: Bearer $token"             -H 'Origin: http://localhost:5192' -D /tmp/summary-headers | python3 -c "
-          import json, sys
-          body = json.load(sys.stdin)
-          assert body['v'] == 1, body
-          assert [s['title'] for s in body['sections']] == ['Vendors', 'Publishing to the app'], body
-          assert any(i['status']['label'] == 'Approved' for i in body['activity']['items']), 'no approval in the activity'
-          "
-          grep -qi '^access-control-allow-origin: http://localhost:5192' /tmp/summary-headers
+          summary=$(curl -fsS localhost:8004/v1/admin/module-summary -H "Authorization: Bearer $token" \
+            -H 'Origin: http://localhost:5192' -D "$RUNNER_TEMP/summary-headers")
+          summary_has() {
+            jq -e "$1" <<< "$summary" > /dev/null || { echo "::error::module summary: $2"; echo "$summary"; exit 1; }
+          }
+          summary_has '.v == 1' 'v is not 1'
+          summary_has '[.sections[].title] == ["Vendors", "Publishing to the app"]' 'unexpected sections'
+          summary_has 'any(.activity.items[]; .status.label == "Approved")' 'no approval in the activity'
+          grep -qi '^access-control-allow-origin: http://localhost:5192' "$RUNNER_TEMP/summary-headers"
       - name: Each vendor app is connected as its own login, with only its rights
         run: |
           owner=$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)
@@ -283,11 +289,9 @@ jobs:
           docker compose --profile vendor up -d --wait --no-deps vendor-admin-api
           curl -fsS localhost:8004/ready
           admin=$(curl -fsS localhost:8001/v1/auth/login -H 'content-type: application/json' \
-            -d '{"email": "admin@shazlo.test", "password": "compose-ci-password-2"}' \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+            -d '{"email": "admin@shazlo.test", "password": "compose-ci-password-2"}' | jq -er '.access_token')
           token=$(curl -fsS localhost:8001/v1/auth/token -H 'content-type: application/json' \
-            -H "Authorization: Bearer $admin" -d '{"audience": "vendor-api"}' \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+            -H "Authorization: Bearer $admin" -d '{"audience": "vendor-api"}' | jq -er '.access_token')
           curl -fsS 'localhost:8004/v1/admin/reviews' -H "Authorization: Bearer $token" | grep -q '"items"'
           curl -fsS 'localhost:8004/v1/admin/module-summary' -H "Authorization: Bearer $token" | grep -q '"badge"'
           docker compose --profile vendor start vendor-api

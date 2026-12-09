@@ -24,6 +24,12 @@ updates:
       npm-minor-and-patch:
         update-types: [minor, patch]
 
+  # Each Python project's hash-locked requirements.txt / requirements-dev.txt (.github/scripts/
+  # lock-python.sh) is updated pin by pin, with hashes. Dependabot does not re-resolve the other pins,
+  # so a bump that no longer fits them (a library and its exact-pinned core, say) fails services-ci's
+  # install or pip check: then run lock-python.sh on the Dependabot branch and push the result.
+  # .github/requirements (the pip-audit workflow's own lock) is left out on purpose: Dependabot would
+  # recompile its .in with pip-tools for its own Python, dropping the universal markers.
   - package-ecosystem: pip
     directories: ["/services/identity-api", "/services/vendor-api", "/services/central-stub", "/packages/py-auth", "/packages/py-security"]
     schedule:

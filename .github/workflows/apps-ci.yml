@@ -52,6 +52,25 @@ jobs:
           echo "web=$([ -n "$web" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "deps=$([ -n "$deps" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
+  # The repository's contract tests (test/contracts) read the workflows, Dockerfiles, Python locks
+  # and shared requirements: exactly the files that skip the web jobs below. So they run on every
+  # pull request, without coverage (a subset run with coverage fails the coverage floors).
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npx vitest run --project contracts
+
   audit:
     # Only PRs that change npm manifests must leave the audit clean; main and the weekly run report the rest.
     needs: changes
