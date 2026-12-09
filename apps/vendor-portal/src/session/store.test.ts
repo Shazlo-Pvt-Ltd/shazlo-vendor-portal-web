@@ -519,7 +519,9 @@ describe('a renewal that brings someone else', () => {
     const { store, onCleared } = renewingTo(next)
     await store.start()
     saveDraft('apply', { brand: 'Kalki' })
-    expect(await store.renew()).toBe(true)
+    // The new session is taken, but the renewal says no: whatever asked for it (a request that got a
+    // 401) was made for the previous one and must not be sent again with the new token.
+    expect(await store.renew()).toBe(false)
     expect(store.getSnapshot().status).toBe('signedIn')
     expect(store.getAccessToken()).toBe('t2')
     expect(onCleared).toHaveBeenCalledOnce()

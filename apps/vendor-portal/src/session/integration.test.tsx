@@ -140,6 +140,38 @@ describe('the session against the API', () => {
     store.close()
   })
 
+  it('a 401 whose renewal brings another seller does not send the first seller’s request again', async () => {
+    let refreshes = 0
+    const saves: Array<{ auth: string | null; body: unknown }> = []
+    server.use(
+      // The cookie now belongs to seller Y: another tab signed out and in, and this one missed it.
+      http.post(`${BASE}/v1/auth/refresh`, () => {
+        refreshes += 1
+        const body = sessionBody({ token: refreshes === 1 ? 'tX' : 'tY' })
+        return HttpResponse.json(refreshes === 1 ? body : { ...body, user: { ...body.user, id: 'uY' }, vendor: { ...body.vendor, id: 'vY' } })
+      }),
+      http.put(`${BASE}/v1/vendor/brand-profile`, async ({ request }) => {
+        const auth = request.headers.get('Authorization')
+        saves.push({ auth, body: await request.json() })
+        return auth === 'Bearer tX'
+          ? HttpResponse.json({ error: { code: 'unauthorized', message: 'expired' } }, { status: 401 })
+          : HttpResponse.json({ ok: true })
+      }),
+    )
+    const onCleared = vi.fn()
+    const store = wire(onCleared)
+    await store.start()
+    await expect(getApiClient().PUT('/v1/vendor/brand-profile', { body: { brand_name: 'Seller X brand' } as never })).rejects.toMatchObject({ status: 401 })
+    // Seller X's change never reaches seller Y's account.
+    expect(saves).toEqual([{ auth: 'Bearer tX', body: { brand_name: 'Seller X brand' } }])
+    expect(refreshes).toBe(2)
+    // This tab now shows seller Y, with nothing of X's kept.
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedIn', user: { id: 'uY' }, vendor: { id: 'vY' } })
+    expect(store.getAccessToken()).toBe('tY')
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+
   it('logout posts to the server and leaves no token', async () => {
     let logouts = 0
     server.use(

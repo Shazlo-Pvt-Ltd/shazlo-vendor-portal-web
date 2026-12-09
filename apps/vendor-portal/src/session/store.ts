@@ -183,7 +183,9 @@ export class SessionStore {
 
   /**
    * Gets a new access token. Every caller while one is under way gets that one's answer (ten
-   * requests that find the token expired cause one refresh). Resolves true when there is a session.
+   * requests that find the token expired cause one refresh). Resolves true when there is a session
+   * of the same seller: false when there is none, and also when the renewal brought someone else's
+   * (the new session is taken, but a request made for the previous one must not be sent again).
    */
   renew = (): Promise<boolean> => {
     const endings = this.endings
@@ -207,8 +209,9 @@ export class SessionStore {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) or blocked while the refresh ran: its answer belongs to nobody.
       if (stale()) return false
-      this.adopt(session)
-      return true
+      // Someone else's session (another user, vendor or role): the caller's request was built for the
+      // previous one, and resending it with this token would write it into the wrong account.
+      return !this.adopt(session)
     } catch (error) {
       if (stale()) return false
       if (error instanceof ApiError && error.code === 'vendor_not_allowed') {
@@ -239,12 +242,13 @@ export class SessionStore {
     }
   }
 
-  private adopt(session: SessionResponse): void {
+  /** Takes a session. True when it is someone else's than the one held: another user, vendor or role. */
+  private adopt(session: SessionResponse): boolean {
     const { user, vendor } = this.state
-    if (
+    const changed =
       user !== null &&
       (user.id !== session.user.id || vendor?.id !== session.vendor.id || this.state.role !== roleOf(session.user.role))
-    ) {
+    if (changed) {
       // The refresh cookie now belongs to someone else, or to another role (another tab signed out
       // and in, and this one missed it): nothing read or typed for the previous one may carry over.
       clearDrafts()
@@ -261,6 +265,7 @@ export class SessionStore {
       signedOutByUser: false,
     })
     this.scheduleRenewal(session.expires_in * (this.deps.renewAt ?? 0.8))
+    return changed
   }
 
   private scheduleRenewal(seconds: number): void {
