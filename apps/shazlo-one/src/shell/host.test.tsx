@@ -283,6 +283,50 @@ describe('what a module says is shown as plain text, cut to size', () => {
   })
 })
 
+// ADR 0001 §7: a fatal error stops that load for good. Its frame stays (hidden under the error panel)
+// until Try again, so nothing of the load may keep running.
+describe('a module that stopped on a fatal error', () => {
+  async function stopped() {
+    const shell = await renderShell({ route: '/catalogue/queue' })
+    const tokens = frameTokens(shell.context)
+    await screen.findByTitle('Catalogue')
+    const post = vi.spyOn(frame().contentWindow!, 'postMessage')
+    const drop = vi.spyOn(shell.context.session, 'dropModuleTokens')
+    ready()
+    await waitFor(() => expect(authsTo(post)).toHaveLength(1))
+    fromModule(moduleMessage('error', { code: 'boom', message: 'Broken', fatal: true }))
+    await screen.findByRole('heading', { name: 'Catalogue did not load' })
+    return { ...shell, tokens, post, drop }
+  }
+
+  it('does not sign the admin out when the token it was sent runs out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { context, router, tokens } = await stopped()
+    // Past the end of the module's token (5 minutes), with the identity token still good.
+    await act(() => vi.advanceTimersByTimeAsync(330_000))
+    expect(context.session.get().status).toBe('signed_in')
+    expect(router.state.location.pathname).toBe('/catalogue/queue')
+    expect(screen.getByRole('heading', { name: 'Catalogue did not load' })).toBeInTheDocument()
+    // A ready from it now, with nothing good held, starts no exchange either.
+    ready()
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+    expect(tokens.n).toBe(1)
+  })
+
+  it('gets no token again: not for a token:request, a replayed ready or new roles, and none is kept for it', async () => {
+    const { context, tokens, post, drop } = await stopped()
+    expect(drop).toHaveBeenCalledWith('catalogue')
+    fromModule(moduleMessage('token:request', { reason: 'unauthorized' }))
+    // Not even an exchange whose answer would be thrown away.
+    ready()
+    const admin = context.session.get().admin!
+    act(() => context.session.signIn({ access_token: context.session.accessToken()!, expires_in: 900, must_change_password: false, admin: { ...admin, roles: [...admin.roles, 'vendor_reviewer'] } }))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(tokens.n).toBe(1)
+    expect(authsTo(post)).toHaveLength(1)
+  })
+})
+
 describe('a module’s logout', () => {
   it('removes the frame at once and signs out once, however often it is sent', async () => {
     const logouts = count('/v1/auth/logout')

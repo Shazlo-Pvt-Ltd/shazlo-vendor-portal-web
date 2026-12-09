@@ -121,7 +121,7 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
     /** Sends `auth` for this token and arms the timers that follow from it. */
     function deliver(token: ModuleToken, replyTo?: string): boolean {
       const who = latest.current.admin
-      if (!who) return false
+      if (!who || stopped) return false
       const sent = channel.sendAuth(
         { accessToken: token.accessToken, expiresAt: Math.floor(token.expiresAt / 1000), user: { id: who.id, email: who.email, roles: [...who.roles] }, locale: 'en-IN' },
         replyTo === undefined ? {} : { replyTo },
@@ -146,15 +146,15 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
 
     /** A new token for the module. On failure it keeps the one it has, and the shell tries again soon. */
     async function refresh(): Promise<void> {
-      if (disposed || refreshing) return
+      if (disposed || stopped || refreshing) return
       refreshing = true
       clearTimeout(refreshTimer)
       try {
         const token = await session.getModuleToken(module.audience, module.id, { fresh: true })
-        if (disposed) return
+        if (disposed || stopped) return
         if (!deliver(token)) throw new NotSignedInError()
       } catch (error) {
-        if (disposed) return
+        if (disposed || stopped) return
         const state = statusForExchangeError(error)
         // The admin lost the role: the module closes, with the 403 page.
         if (state.kind === 'forbidden') return report(state)
@@ -164,7 +164,7 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
         failures += 1
       } finally {
         refreshing = false
-        if (refreshAgain && !disposed) {
+        if (refreshAgain && !disposed && !stopped) {
           refreshAgain = false
           void refresh()
         }
@@ -172,12 +172,14 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
     }
 
     onRolesChanged.current = (roles) => {
-      if (disposed || held === undefined || roles === heldRoles) return
+      if (disposed || stopped || held === undefined || roles === heldRoles) return
       if (refreshing) refreshAgain = true
       else void refresh()
     }
 
     async function answer(info: ReadyInfo): Promise<void> {
+      // A load stopped by a fatal error stays stopped (only Try again starts a new one): no exchange.
+      if (stopped) return
       // The module is alive. A second `ready` (it reloaded) gets the token it was last sent while that
       // is good: no exchange.
       clearTimeout(readyTimer)
@@ -232,7 +234,7 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
       // once it holds one.
       onTokenRequest: () => {
         const now = Date.now()
-        if (held === undefined || now - lastTokenRequest < TOKEN_REQUEST_THROTTLE_MS) return
+        if (stopped || held === undefined || now - lastTokenRequest < TOKEN_REQUEST_THROTTLE_MS) return
         lastTokenRequest = now
         void refresh()
       },
@@ -244,6 +246,10 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
         stopped = true
         clearTimeout(readyTimer)
         clearTimeout(refreshTimer)
+        // Its frame stays, hidden under the error panel, until Try again: it gets no more tokens, and
+        // the one it was sent running out is no reason to end the admin's session.
+        clearTimeout(expiryTimer)
+        session.dropModuleTokens(module.id)
       },
     })
     channelRef.current = channel
