@@ -47,6 +47,11 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+    groups:
+      # CodeQL refuses to analyze when init and analyze come from different releases, so its
+      # actions (init, analyze, upload-sarif) move together in one PR.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
 
   # The services' base images. The Python version is chosen together with services-ci's
   # python-version and ruff's target-version, so a new Python minor is a deliberate change, not
