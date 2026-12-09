@@ -451,6 +451,70 @@ describe('brand registration', () => {
     expect(response.status).toBe(201)
     expect((await Brand.findOne().lean()).status).toBe('pending')
   })
+
+  it.each(['brand_name', 'founder_contact', 'website_or_instagram', 'product_type', 'phone', 'email'])(
+    'answers a %s sent as an object or a list with 400, not a database error', async (field) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (const value of [{ name: 'Kalki' }, ['Kalki']]) {
+        const response = await post('/api/register-brand', { ...brandInput(), [field]: value })
+        expect(response.status).toBe(400)
+        expect(json(response)).toEqual({ message: 'All fields must be text' })
+      }
+      expect(logged).not.toHaveBeenCalled()
+      expect(await Brand.countDocuments()).toBe(0)
+    })
+
+  it('accepts a price range that starts at 0', async () => {
+    const response = await post('/api/register-brand', { ...brandInput(), price_range: { min: 0, max: 100 } })
+    expect(response.status).toBe(201)
+    expect((await Brand.findOne().lean()).price_range).toEqual({ min: 0, max: 100 })
+  })
+
+  it.each([
+    ['a minimum above the maximum', { min: 5000, max: 100 }],
+    ['a negative price', { min: -1, max: 100 }],
+    ['prices written as text', { min: '500', max: '5000' }],
+    ['a price that is not a number', { min: true, max: 100 }],
+    ['a list', [500, 5000]],
+  ])('rejects %s', async (_label, price_range) => {
+    const response = await post('/api/register-brand', { ...brandInput(), price_range })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid price range' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it('rejects an infinite price (1e400 in the JSON)', async () => {
+    const raw = JSON.stringify({ ...brandInput(), price_range: { min: 100, max: 1 } }).replace('"max":1}', '"max":1e400}')
+    expect(raw).toContain('"max":1e400')
+    const response = await request('/api/register-brand', { method: 'POST', raw })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid price range' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it.each(['x', 'kiran@', 'kiran example.test', `${'a'.repeat(250)}@example.test`])('rejects the email %j', async (email) => {
+    const response = await post('/api/register-brand', { ...brandInput(), email })
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Please provide a valid email address' })
+    expect(await Brand.countDocuments()).toBe(0)
+  })
+
+  it('answers a validation failure in the database layer with 400 and logs no stack', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Brand, 'create').mockRejectedValue(new mongoose.Error.ValidationError())
+    const response = await post('/api/register-brand', brandInput())
+    expect(response.status).toBe(400)
+    expect(json(response)).toEqual({ message: 'Invalid brand registration' })
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('still answers an unexpected failure with a generic 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(Brand, 'create').mockRejectedValue(new Error('private connection details'))
+    const response = await post('/api/register-brand', brandInput())
+    expect(response.status).toBe(500)
+    expect(json(response)).toEqual({ message: 'Failed to register brand' })
+  })
 })
 
 describe('catalog upload and moderation persistence (routes mounted with LEGACY_ADMIN_ENABLED=true)', () => {

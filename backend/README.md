@@ -81,6 +81,7 @@ If network B is also limited, `TRUST_PROXY` is too low (every visitor shares one
 ## Other limits
 
 - JSON and form bodies: 100 KB, except `POST /api/upload/products` (5 MB, read only after its rate limit). Larger bodies answer `413`; compressed bodies are measured after decompression.
+- `POST /api/register-brand`: the text fields must be strings, `email` a valid address, and `price_range` two numbers with `0 <= min <= max` (text such as `"500"` is refused). Anything else answers `400`.
 - `POST /api/upload/products`: `sellerId` must be a 24-character ObjectId and `products` a list of 1 to 1000 objects.
 - `POST /api/upload/images`: at most 20 images of 5 MB each, declared as JPEG, PNG, WebP, GIF, AVIF or HEIC/HEIF (not SVG, which can carry script; a `.heic`/`.heif` file the browser could not name is accepted too), and at most 10 small text fields beside them.
 - Only strings reach a database query: an object such as `{"$gt": ""}` in an email or id answers `400`. Mongoose's `sanitizeFilter` is on as a second line of defence.
