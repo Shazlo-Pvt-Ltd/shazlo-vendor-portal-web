@@ -320,10 +320,14 @@ def test_the_summary_indexes_migration_alone_can_be_undone_and_redone(
 
 # 0016's triggers and the functions behind them.
 SELLER_RIGHTS = {
+    "reviews_seller_rights",
+    "review_events_seller_rights",
     "outbox_events_seller_rights",
     "products_seller_rights",
     "brand_profiles_seller_rights",
     "acting_as_seller",
+    "seller_review_rights",
+    "seller_review_event_rights",
     "seller_outbox_rights",
     "seller_product_rights",
     "seller_brand_profile_rights",

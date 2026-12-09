@@ -16,6 +16,7 @@ import pytest
 from factories import (
     saved_product,
     saved_profile,
+    saved_review,
     saved_revision,
     saved_user,
     saved_vendor,
@@ -173,6 +174,20 @@ async def refused(session: AsyncSession, role: str, statement: str) -> bool:
     return denied
 
 
+async def failure(session: AsyncSession, role: str, statement: str) -> str | None:
+    """Why `role` cannot run `statement`, or None when it runs. In a savepoint, like `refused`."""
+    savepoint = await session.begin_nested()
+    try:
+        await session.execute(text(f"SET ROLE {role}"))
+        await session.execute(text(statement))
+    except DBAPIError as error:
+        problem: str | None = str(error.orig)
+    else:
+        problem = None
+    await savepoint.rollback()
+    return problem
+
+
 # --- The rights ------------------------------------------------------------------------------
 
 
@@ -299,17 +314,50 @@ async def rows(session: AsyncSession) -> dict[str, str]:
     gone = await saved_product(session, vendor, "GONE-1", status="archived")
     theirs = await saved_product(session, other, "THEIRS-1", status="archived")
     profile = await saved_profile(session, vendor)
+    review = await saved_review(session, vendor, user, profile=profile)
     await session.commit()
     ids = {
         "vendor": vendor.id,
+        "user": user.id,
         "other": other.id,
         "draft": draft.id,
         "revision": revision.id,
         "gone": gone.id,
         "theirs": theirs.id,
         "profile": profile.id,
+        "review": review.id,
     }
     return {name: str(value) for name, value in ids.items()}
+
+
+# What ProductService.submit and BrandProfileService.submit write: a pending review and the
+# vendor's `submitted` event.
+OPEN_REVIEW = (
+    "INSERT INTO reviews (vendor_id, subject, product_revision_id, submitted_by) "
+    "VALUES ('{vendor}', 'product', '{revision}', '{user}')"
+)
+SUBMITTED_EVENT = (
+    "INSERT INTO review_events (review_id, action, actor_type, actor_id) "
+    "VALUES ('{review}', 'submitted', 'vendor', '{user}')"
+)
+# Decisions are the admin app's.
+DECIDED_REVIEWS = [
+    "INSERT INTO reviews (vendor_id, subject, product_revision_id, submitted_by, status, "
+    "reviewer_id, decided_at) VALUES ('{vendor}', 'product', '{revision}', '{user}', "
+    "'approved', gen_random_uuid(), now() + interval '1 second')",
+    "INSERT INTO reviews (vendor_id, subject, product_revision_id, submitted_by, status, "
+    "reviewer_id, decided_at, reason) VALUES ('{vendor}', 'product', '{revision}', '{user}', "
+    "'rejected', gen_random_uuid(), now() + interval '1 second', 'Blurry photos')",
+    "INSERT INTO review_events (review_id, action, actor_type, actor_id) "
+    "VALUES ('{review}', 'approved', 'admin', gen_random_uuid())",
+    "INSERT INTO review_events (review_id, action, actor_type, actor_id, reason) "
+    "VALUES ('{review}', 'rejected', 'admin', gen_random_uuid(), 'Blurry photos')",
+    # A vendor event about another user's submission, or with a reason, is not one either.
+    "INSERT INTO review_events (review_id, action, actor_type, actor_id) "
+    "VALUES ('{review}', 'submitted', 'vendor', gen_random_uuid())",
+    "INSERT INTO review_events (review_id, action, actor_type, actor_id, reason) "
+    "VALUES ('{review}', 'submitted', 'vendor', '{user}', 'Approved by me')",
+]
 
 
 @pytest.mark.parametrize(
@@ -378,6 +426,64 @@ async def test_a_temporary_table_cannot_stand_in_for_the_one_the_check_reads(
             await session.execute(text(archived(rows["vendor"], rows["draft"])))
     finally:
         await savepoint.rollback()
+
+
+async def test_the_seller_app_opens_reviews_but_never_decides_one(
+    session: AsyncSession, rows: dict[str, str]
+) -> None:
+    for statement in DECIDED_REVIEWS:
+        assert await refused(session, SELLER_ROLE, statement.format(**rows)), statement
+    for statement in (OPEN_REVIEW, SUBMITTED_EVENT):
+        assert await failure(session, SELLER_ROLE, statement.format(**rows)) is None, statement
+
+
+def owner_writes(rows: dict[str, str]) -> list[str]:
+    """What the owner of the tables may still do: the resync command's outbox events, an
+    approval fixed by hand, a decision recorded by hand."""
+    by_hand = [
+        "UPDATE products SET status = 'approved', live_revision_id = '{revision}' "
+        "WHERE id = '{draft}'",
+        "UPDATE brand_profiles SET state = 'published', published_at = now(), "
+        "submitted_at = now(), categories = '{{kurtas}}' WHERE id = '{profile}'",
+        *DECIDED_REVIEWS[:3],
+    ]
+    resync = event(
+        "product", "product.published", vendor=rows["vendor"], aggregate=rows["draft"], title="K"
+    )
+    return [resync, *(statement.format(**rows) for statement in by_hand)]
+
+
+OWNED_TABLES = ("products", "brand_profiles", "outbox_events", "reviews", "review_events")
+
+
+@pytest.mark.parametrize(
+    "creator_grant",
+    [
+        # What CREATE ROLE gives its non-superuser creator on Postgres 16 and later: it
+        # administers the role (0012's vendor_seller) without its rights.
+        "ADMIN TRUE, INHERIT FALSE, SET FALSE",
+        # A provider that sets createrole_self_grant = 'set, inherit' gives it the rights too.
+        "ADMIN TRUE, INHERIT TRUE, SET TRUE",
+    ],
+    ids=["postgres-16-default", "self-grant-inherit"],
+)
+async def test_an_owner_with_createrole_is_not_held_to_the_sellers_rules(
+    session: AsyncSession, rows: dict[str, str], creator_grant: str
+) -> None:
+    # Production's owner is not a superuser: it has CREATEROLE, made vendor_seller (0012) and
+    # the seller's login (db-logins), and owns the tables. All of it is rolled back after the test.
+    tag = uuid.uuid4().hex[:8]
+    owner, login = f"t_owner_{tag}", f"t_seller_{tag}"
+    await session.execute(text(f"CREATE ROLE {owner} NOLOGIN CREATEROLE"))
+    await session.execute(text(f"GRANT {SELLER_ROLE} TO {owner} WITH {creator_grant}"))
+    for table in OWNED_TABLES:
+        await session.execute(text(f"ALTER TABLE {table} OWNER TO {owner}"))
+    await session.execute(text(f"SET ROLE {owner}"))
+    await session.execute(text(f"CREATE ROLE {login} LOGIN IN ROLE {SELLER_ROLE}"))
+    await session.execute(text("RESET ROLE"))
+    for statement in owner_writes(rows):
+        assert await failure(session, owner, statement) is None, statement
+        assert await refused(session, login, statement), statement
 
 
 async def test_the_seller_app_still_edits_submits_and_archives(

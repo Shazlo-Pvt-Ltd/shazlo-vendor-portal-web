@@ -7,7 +7,10 @@ Create Date: 2026-12-09
 0012 gave each app whole-table rights. A review found the seller login could do more than seller
 code ever does, and the admin login could read what the admin app must never see:
 
-- `reviews`: the seller app opens a review (INSERT) and never changes one; its UPDATE is revoked.
+- `reviews` and `review_events`: the seller app opens a review and writes its `submitted` event,
+  and never changes or decides one; its UPDATE on reviews is revoked, and a trigger refuses it a
+  review that is not a fresh pending one (a status, reviewer, decision time, reason or code), and
+  any event but the vendor's own `submitted` one for a pending review its user submitted.
 - `outbox_events`: the seller app writes one event, `product.unpublished` for a live product it
   archived (`OutboxWriter.product_archived`), yet could insert any event for any aggregate. A
   trigger now refuses every other INSERT by the seller login: another type, reason or aggregate,
@@ -22,11 +25,15 @@ code ever does, and the admin login could read what the admin app must never see
   column but that one (it uses the email, in the review queue). A column added later stays hidden
   from it until a migration grants it.
 
-The triggers apply to members of `vendor_seller` only, never to a superuser (who is a member of
-every role): the owner, the CLI and the tests' fixtures write what they need. Their refusals say
-"permission denied" (SQLSTATE 42501) like a missing grant. Their functions pin `search_path` with
-pg_temp last: any login may create temporary tables, which are otherwise searched first, so a
-temporary `products` of the seller's own could answer the outbox check.
+The triggers apply to whoever uses vendor_seller's rights (its login, or `SET ROLE vendor_seller`)
+and is not the owner of the table: the owner, the CLI (`resync`, data fixes) and the tests'
+fixtures write what they need. "Uses the rights" is `pg_has_role(..., 'USAGE')`, not `'MEMBER'`:
+from Postgres 16 a non-superuser owner with CREATEROLE administers the roles it created (0012's
+groups, db-logins' logins), and 'MEMBER' counts that. Excluding the table's owner also covers a
+provider whose createrole_self_grant gives the creator the rights too, and every superuser. The
+refusals say "permission denied" (SQLSTATE 42501) like a missing grant. The functions pin
+`search_path` with pg_temp last: any login may create temporary tables, which are otherwise
+searched first, so a temporary `products` of the seller's own could answer the outbox check.
 """
 
 from collections.abc import Sequence
@@ -44,6 +51,8 @@ ADMIN_USER_COLUMNS = (
     "created_at, updated_at"
 )
 TRIGGERS = (
+    ("reviews_seller_rights", "reviews", "INSERT", "seller_review_rights"),
+    ("review_events_seller_rights", "review_events", "INSERT", "seller_review_event_rights"),
     ("outbox_events_seller_rights", "outbox_events", "INSERT", "seller_outbox_rights"),
     ("products_seller_rights", "products", "INSERT OR UPDATE", "seller_product_rights"),
     (
@@ -60,14 +69,66 @@ def upgrade() -> None:
     op.execute("REVOKE SELECT ON vendor_users FROM vendor_admin")
     op.execute("GRANT SELECT (" + ADMIN_USER_COLUMNS + ") ON vendor_users TO vendor_admin")
 
-    # Whether the statement runs as the seller app's login (or `SET ROLE vendor_seller`). A
-    # superuser is a member of every role, so it is excluded by name.
+    # Whether the statement uses the seller app's rights on `target` (see the docstring): its
+    # login or `SET ROLE vendor_seller`, but never the table's owner nor a superuser, who holds
+    # the rights of every role.
     op.execute(
         """
-        CREATE FUNCTION acting_as_seller() RETURNS boolean
+        CREATE FUNCTION acting_as_seller(target oid) RETURNS boolean
         LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
-            SELECT pg_has_role(current_user, 'vendor_seller', 'MEMBER')
-                AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+            SELECT pg_has_role(current_user, 'vendor_seller', 'USAGE')
+                AND NOT pg_has_role(
+                    current_user, (SELECT relowner FROM pg_class WHERE oid = target), 'USAGE'
+                )
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION seller_review_rights() RETURNS trigger
+        LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+        BEGIN
+            IF NOT acting_as_seller(TG_RELID) THEN
+                RETURN NEW;
+            END IF;
+            IF NEW.status IS DISTINCT FROM 'pending'
+               OR NEW.reviewer_id IS NOT NULL OR NEW.decided_at IS NOT NULL
+               OR NEW.reason IS NOT NULL OR NEW.reason_code IS NOT NULL
+               OR NOT EXISTS (
+                   SELECT 1 FROM vendor_users
+                   WHERE id = NEW.submitted_by AND vendor_id = NEW.vendor_id
+               )
+            THEN
+                RAISE EXCEPTION 'permission denied: the seller app opens pending reviews only'
+                    USING ERRCODE = 'insufficient_privilege';
+            END IF;
+            RETURN NEW;
+        END;
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION seller_review_event_rights() RETURNS trigger
+        LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+        BEGIN
+            IF NOT acting_as_seller(TG_RELID) THEN
+                RETURN NEW;
+            END IF;
+            IF NEW.action IS DISTINCT FROM 'submitted'
+               OR NEW.actor_type IS DISTINCT FROM 'vendor'
+               OR NEW.reason IS NOT NULL OR NEW.detail IS NOT NULL
+               OR NOT EXISTS (
+                   SELECT 1 FROM reviews
+                   WHERE id = NEW.review_id AND status = 'pending'
+                     AND submitted_by = NEW.actor_id
+               )
+            THEN
+                RAISE EXCEPTION 'permission denied: the seller app records submissions only'
+                    USING ERRCODE = 'insufficient_privilege';
+            END IF;
+            RETURN NEW;
+        END;
         $$
         """
     )
@@ -76,7 +137,7 @@ def upgrade() -> None:
         CREATE FUNCTION seller_outbox_rights() RETURNS trigger
         LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
         BEGIN
-            IF NOT acting_as_seller() THEN
+            IF NOT acting_as_seller(TG_RELID) THEN
                 RETURN NEW;
             END IF;
             IF NEW.event_type IS DISTINCT FROM 'product.unpublished'
@@ -104,7 +165,7 @@ def upgrade() -> None:
         CREATE FUNCTION seller_product_rights() RETURNS trigger
         LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
         BEGIN
-            IF NOT acting_as_seller() THEN
+            IF NOT acting_as_seller(TG_RELID) THEN
                 RETURN NEW;
             END IF;
             IF TG_OP = 'INSERT' THEN
@@ -133,7 +194,7 @@ def upgrade() -> None:
         CREATE FUNCTION seller_brand_profile_rights() RETURNS trigger
         LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
         BEGIN
-            IF NOT acting_as_seller() THEN
+            IF NOT acting_as_seller(TG_RELID) THEN
                 RETURN NEW;
             END IF;
             IF TG_OP = 'INSERT' THEN
@@ -169,7 +230,7 @@ def downgrade() -> None:
     for name, table, _, function in TRIGGERS:
         op.execute(f"DROP TRIGGER {name} ON {table}")
         op.execute(f"DROP FUNCTION {function}()")
-    op.execute("DROP FUNCTION acting_as_seller()")
+    op.execute("DROP FUNCTION acting_as_seller(oid)")
     # Revoking a table's privilege revokes the same privilege on each of its columns too.
     op.execute("REVOKE SELECT ON vendor_users FROM vendor_admin")
     op.execute("GRANT SELECT ON vendor_users TO vendor_admin")
