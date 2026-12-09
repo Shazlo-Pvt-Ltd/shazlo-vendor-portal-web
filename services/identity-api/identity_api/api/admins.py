@@ -1,9 +1,10 @@
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 from shazlo_auth.fastapi import AuthenticatedAdmin
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,32 @@ Email = Annotated[
         strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=EMAIL_PATTERN
     ),
 ]
+
+# Refused in a display name: controls, format characters (bidirectional overrides and isolates
+# that make "Eve‮resU" read as another name, zero-width spaces), lone surrogates (Postgres
+# cannot store them) and line or paragraph separators. Every signed-in admin reads these names.
+_UNREADABLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+# The zero-width (non-)joiners shape Indic scripts and emoji, so names written in them keep them.
+_JOINERS = frozenset({"‌", "‍"})
+
+
+def _readable(value: str) -> str:
+    if any(
+        unicodedata.category(char) in _UNREADABLE_CATEGORIES and char not in _JOINERS
+        for char in value
+    ):
+        raise ValueError("must not contain control or invisible formatting characters")
+    return value
+
+
+# Trimmed before the length check, so a name of spaces is refused rather than stored as "".
+DisplayName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(_readable),
+]
+# Past any real list; also keeps the OFFSET within what Postgres and the driver accept.
+MAX_OFFSET = 100_000
 
 
 def get_admin_service(request: Request) -> AdminService:
@@ -68,7 +95,7 @@ class RoleOut(BaseModel):
 
 class CreateAdminRequest(BaseModel):
     email: Email
-    display_name: str = Field(min_length=1, max_length=200)
+    display_name: DisplayName
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
     roles: list[str] = Field(min_length=1, max_length=20)
 
@@ -76,7 +103,7 @@ class CreateAdminRequest(BaseModel):
 class UpdateAdminRequest(BaseModel):
     """Only the fields that are sent change."""
 
-    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    display_name: DisplayName | None = None
     roles: list[str] | None = Field(default=None, min_length=1, max_length=20)
     is_active: bool | None = None
 
@@ -114,7 +141,7 @@ async def list_admins(
     db: Db,
     service: Service,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
     q: Annotated[str | None, Query(max_length=200, description="Email or name contains")] = None,
     role: Annotated[str | None, Query(max_length=64)] = None,
     is_active: bool | None = None,

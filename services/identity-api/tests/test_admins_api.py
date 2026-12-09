@@ -330,7 +330,18 @@ async def test_list_admins_with_pagination(
     assert len(last["items"]) == 1
 
 
-@pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1", "limit=abc"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=0",
+        "limit=101",
+        "offset=-1",
+        "limit=abc",
+        "offset=100001",
+        # Past what Postgres's bigint OFFSET holds: the driver overflowed (500) before.
+        "offset=99999999999999999999",
+    ],
+)
 async def test_list_rejects_bad_paging(
     client: httpx.AsyncClient, boss: dict[str, str], query: str
 ) -> None:
@@ -404,6 +415,80 @@ async def test_patch_name_and_roles(
     assert body["display_name"] == "Renamed"
     assert body["roles"] == ["super_admin", "vendor_reviewer"]
     assert body["is_active"] is True
+
+
+NAMES_NOBODY_CAN_READ = [
+    "   ",  # stored as "" once trimmed
+    "　 ",  # ideographic and no-break spaces
+    "Eve‮resU nimdA",  # a right-to-left override: reads as "Eve Admin User" reversed
+    "Bob⁦Admin",  # an isolate
+    "Zero​Width",  # a zero-width space
+    "Bell\x07",
+    "Nul\x00",
+    "Two\nLines",
+    "Line Separator",
+]
+
+
+@pytest.mark.parametrize("name", NAMES_NOBODY_CAN_READ)
+async def test_create_refuses_names_others_cannot_read(
+    client: httpx.AsyncClient, boss: dict[str, str], name: str
+) -> None:
+    """Every signed-in admin sees display names (`/v1/admins/names`): an empty one, or one that
+    a bidirectional override makes read as someone else's, misleads them."""
+    response = await client.post("/v1/admins", headers=boss, json=new_admin_body(display_name=name))
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "display_name"]
+
+
+@pytest.mark.parametrize("name", NAMES_NOBODY_CAN_READ)
+async def test_patch_refuses_names_others_cannot_read(
+    client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any], name: str
+) -> None:
+    admin = await make_admin()
+    response = await client.patch(
+        f"/v1/admins/{admin.id}", headers=boss, json={"display_name": name}
+    )
+    assert response.status_code == 422
+    assert (await client.get(f"/v1/admins/{admin.id}", headers=boss)).json()[
+        "display_name"
+    ] == "Test Admin"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Priya Mehta",
+        "  Priya Mehta  ",
+        "प्रिया मेहता",
+        "क्‍ष",  # a zero-width joiner shapes Devanagari
+        "\U0001f469‍\U0001f4bb Ops",  # and joins emoji
+        "O'Brien-Smith Jr.",
+        "x" * 200,
+    ],
+)
+async def test_names_people_write_are_accepted_and_trimmed(
+    client: httpx.AsyncClient, boss: dict[str, str], name: str
+) -> None:
+    response = await client.post("/v1/admins", headers=boss, json=new_admin_body(display_name=name))
+    assert response.status_code == 201
+    assert response.json()["display_name"] == name.strip()
+
+
+async def test_a_name_is_trimmed_before_its_length_is_checked(
+    client: httpx.AsyncClient, boss: dict[str, str]
+) -> None:
+    padded = "  " + "x" * 200 + "  "
+    response = await client.post(
+        "/v1/admins", headers=boss, json=new_admin_body(display_name=padded)
+    )
+    assert response.status_code == 201
+    too_long = await client.post(
+        "/v1/admins",
+        headers=boss,
+        json=new_admin_body(email="other@shazlo.test", display_name="x" * 201),
+    )
+    assert too_long.status_code == 422
 
 
 async def test_patch_only_changes_what_is_sent(
