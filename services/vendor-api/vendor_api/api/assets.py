@@ -190,11 +190,16 @@ async def register_asset(
     signed for this vendor can be registered (anything else is `404 asset_not_found`).
     `409 upload_not_found` until the file has been uploaded; registering twice is harmless."""
     no_store(response)
-    # Limited per vendor, before Cloudinary is asked: each call can spend one call of the
+    # Limited per user, just before Cloudinary is asked: each such call spends one call of the
     # account-wide Admin API quota, and a pending asset can be registered again and again.
     settings = cast(Settings, request.app.state.settings)
-    await limits.check(
-        "asset_register",
-        [Check("vendor", str(current.vendor.id), settings.rate_limit_asset_register_vendor)],
+
+    async def before_asking() -> None:
+        await limits.check(
+            "asset_register",
+            [Check("user", str(current.user.id), settings.rate_limit_asset_register_user)],
+        )
+
+    return asset_out(
+        await assets.register(db, current.vendor, body.public_id, before_asking=before_asking)
     )
-    return asset_out(await assets.register(db, current.vendor, body.public_id))

@@ -351,7 +351,7 @@ Images go **straight from the browser to Cloudinary** (ADR 0005): this service s
 
 1. **`POST /v1/vendor/assets/sign`** with `{kind, content_type, size_bytes}` (`kind`: `brand_logo`, `brand_banner` or `product_image`; `content_type`: `image/jpeg`, `image/png` or `image/webp`). The service picks the file's name itself, `<root>/vendors/<vendor id>/<brand|products>/<random 128-bit>`, signs it, and records a `pending` asset. It answers `{asset_id, public_id, upload_url, fields, expires_at, max_bytes, allowed_content_types}`. Limited per user (`asset_sign`).
 2. **The browser** POSTs `multipart/form-data` to `upload_url` with every entry of `fields` and the file as `file`. Nothing else: Cloudinary rejects parameters that were not signed.
-3. **`POST /v1/vendor/assets`** with `{public_id}`. Cloudinary is asked (Admin API, with the secret) what it really stored; the asset becomes `ready` with the **real** format, size and dimensions, which the client cannot claim. Registering again returns the same asset. Limited per vendor (`asset_register`), before Cloudinary is asked: the Admin API quota is the whole account's.
+3. **`POST /v1/vendor/assets`** with `{public_id}`. Cloudinary is asked (Admin API, with the secret) what it really stored; the asset becomes `ready` with the **real** format, size and dimensions, which the client cannot claim. Registering again returns the same asset. Limited per user (`asset_register`), counting only the calls that ask Cloudinary (not those for an image already registered): the Admin API quota is the whole account's.
 
 What the signature fixes, so the browser cannot change it:
 - **The folder and name.** `public_id` is signed, so a vendor can only upload to the one name it was given, inside its own folder. Registration only accepts a name this service issued to the calling vendor: another vendor's name and a name nobody issued are the same `404 asset_not_found`.
@@ -526,14 +526,14 @@ Keys are `vendor:rl:<endpoint>:<scope>:<hash>`: the prefix and the `RATE_LIMIT_H
 | `set_password` | IP | 20 per 15 minutes |
 | `staff_invite` (invite and resend-invite) | vendor | 20 per hour |
 | `asset_sign` (upload signatures) | user | 60 per hour |
-| `asset_register` (registering an upload: one Cloudinary Admin API call) | vendor | 120 per hour |
+| `asset_register` (registering an upload, when it asks Cloudinary's Admin API) | user | 300 per hour |
 | `bulk_import` (product import and its validation runs) | vendor | 10 per hour |
 | `ifsc_lookup` (public) | IP | 60 per minute |
 | `commission_proposal` | vendor | 10 per hour |
 
 - **Nobody can lock a vendor out.** The checks run in order and stop at the first one that refuses, so a request the per-IP or per-pair counter already refuses never reaches the per-email counter: one attacking IP adds at most 5 per 15 minutes to it. And an email + IP pair that logged in successfully in the last 30 days skips the per-email counter, so a vendor on their usual network gets in even while someone guesses from elsewhere.
 - **Signup and resend are limited on the address as typed**, whether or not it is registered, so the limit looks the same either way and reveals nothing. Per address matters because those endpoints send email (verification, or "you already have an account"): without it they would mail-bomb an inbox.
-- **When Redis is down** the endpoints in `RATE_LIMIT_FAIL_CLOSED` answer `503 rate_limiter_unavailable`: the ones that check a password (`login`, `change_password`) so guessing stays limited, the ones that send email (`signup`, `resend_verification`, `forgot_password`, `staff_invite`) so an outage cannot be used to flood an inbox, and `asset_register`, so an outage cannot be used to spend the image host's account-wide Admin API quota. The others skip the limit and log a warning (fail open): `asset_sign` and `bulk_import` (add them to `RATE_LIMIT_FAIL_CLOSED` to enforce the limits during an outage), `refresh` (signed-in vendors keep working; refreshing needs Redis anyway), `verify_email` and `set_password` (they need a 256-bit token, which cannot be guessed at any rate).
+- **When Redis is down** the endpoints in `RATE_LIMIT_FAIL_CLOSED` answer `503 rate_limiter_unavailable`: the ones that check a password (`login`, `change_password`) so guessing stays limited, and the ones that send email (`signup`, `resend_verification`, `forgot_password`, `staff_invite`) so an outage cannot be used to flood an inbox. The others skip the limit and log a warning (fail open): `asset_sign` and `asset_register` together (an upload signed during an outage can still be registered; add both to `RATE_LIMIT_FAIL_CLOSED` to guard the image host's quota instead) and `bulk_import` (add it to enforce its limit during an outage), `refresh` (signed-in vendors keep working; refreshing needs Redis anyway), `verify_email` and `set_password` (they need a 256-bit token, which cannot be guessed at any rate).
 - **Behind a proxy**, set `TRUSTED_PROXIES`. Without it every client looks like the proxy and shares one set of per-IP counters.
 
 ## Email

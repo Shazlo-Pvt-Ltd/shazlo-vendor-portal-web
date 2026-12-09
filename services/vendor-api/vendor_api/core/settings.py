@@ -159,9 +159,12 @@ class Settings(BaseSettings):
     # RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_asset_sign_user: Rule = RateRule(limit=60, window_seconds=3600)
     # Registering an uploaded image asks Cloudinary's Admin API what was stored, and that quota is
-    # the whole account's: a pending asset answers 409 as often as it is asked. So it is limited
-    # per vendor (two tries for each signature a user may get) and fails closed by default.
-    rate_limit_asset_register_vendor: Rule = RateRule(limit=120, window_seconds=3600)
+    # the whole account's: a pending asset answers 409 as often as it is asked. So the calls that
+    # ask (not those for an image already registered) are limited per user, with room for every
+    # signature a user may get and the portal's retries of each (up to 4). Like signing, it is not
+    # fail-closed by default: an outage would otherwise strand every file uploaded meanwhile. Add
+    # `asset_sign` and `asset_register` to RATE_LIMIT_FAIL_CLOSED to guard the quota instead.
+    rate_limit_asset_register_user: Rule = RateRule(limit=300, window_seconds=3600)
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
@@ -170,10 +173,9 @@ class Settings(BaseSettings):
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
     rate_limit_commission_proposal_vendor: Rule = RateRule(limit=10, window_seconds=3600)
     # What happens when Redis is down. Endpoints listed here answer 503 (fail closed): the ones
-    # that check a password (login, change_password) so guessing stays limited, the ones that
+    # that check a password (login, change_password) so guessing stays limited, and the ones that
     # send email (signup, resend_verification, forgot_password, staff_invite) so an outage cannot
-    # be used to flood an inbox, and asset_register, which spends the image host's account-wide
-    # quota. The others skip the limit and log a warning (fail open):
+    # be used to flood an inbox. The others skip the limit and log a warning (fail open):
     # refresh (signed-in vendors keep working), verify_email and set_password (they need a 256-bit
     # token, which cannot be guessed at any rate).
     rate_limit_fail_closed: Annotated[list[str], NoDecode] = [
@@ -183,7 +185,6 @@ class Settings(BaseSettings):
         "forgot_password",
         "change_password",
         "staff_invite",
-        "asset_register",
     ]
     # Keys the hashes that name subjects in Redis, so a Redis dump does not reveal emails.
     # Every instance must share it, and it is not identity-api's. Required in prod; elsewhere a
