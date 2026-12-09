@@ -1,6 +1,6 @@
 import { Box, Card, Checkbox, IconButton, LinearProgress, Link, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { emphasis, neutral } from '@shazlo/ui'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type Updater } from '@tanstack/react-table'
+import { rowSelectionFeature, tableFeatures, useTable, type ColumnDef, type RowSelectionState, type Updater } from '@tanstack/react-table'
 import { MoreHorizontal } from 'lucide-react'
 import { useMemo, type MouseEvent, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'
@@ -16,6 +16,9 @@ import { PAGE_SIZE } from './useListParams'
 
 const copy = productsCopy.table
 type Product = Schemas['ProductSummary']
+
+// Row selection is the one table feature in use; the server pages, sorts and filters the rows.
+const features = tableFeatures({ rowSelectionFeature })
 
 // Strings, not numbers: sx reads width: 1 as 100%.
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
@@ -112,14 +115,15 @@ type Props = {
 }
 
 export function ProductTable({ items, fetching, selection, onSelectionChange, onOpen, onMenu, selectAllId, footer }: Props) {
-  const columns = useMemo<ColumnDef<Product>[]>(
+  const columns = useMemo<ColumnDef<typeof features, Product>[]>(
     () => [
       {
         id: 'select',
         header: ({ table }) => (
           <Checkbox
             checked={table.getIsAllPageRowsSelected()}
-            indeterminate={table.getIsSomePageRowsSelected()}
+            // "Some" includes "all" in Table v9; half-checked means some but not all.
+            indeterminate={table.getIsSomePageRowsSelected() && !table.getIsAllPageRowsSelected()}
             onChange={table.getToggleAllPageRowsSelectedHandler()}
             disabled={table.getRowModel().rows.length === 0}
             slotProps={{ input: { 'aria-label': copy.selectAll, id: selectAllId } as object }}
@@ -170,20 +174,17 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
   )
 
   const data = useMemo(() => items ?? [], [items])
-  // TanStack Table is the picked table engine (docs/ui-plan). Its instance stays inside this
-  // component, so the compiler skipping memoisation here is expected.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
+  // TanStack Table is the picked table engine (docs/ui-plan); its instance stays inside this component.
+  const table = useTable({
+    features,
     data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
     getRowId: (row) => row.id,
     state: { rowSelection: selection },
     enableRowSelection: true,
+    // Each click picks one row; Shift does not select a range.
+    enableRowRangeSelection: false,
     onRowSelectionChange: (updater: Updater<RowSelectionState>) => onSelectionChange(typeof updater === 'function' ? updater(selection) : updater),
-    manualPagination: true,
-    manualSorting: true,
-    manualFiltering: true,
   })
 
   const loading = items === undefined
@@ -207,7 +208,7 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
                       padding={header.column.id === 'select' ? 'checkbox' : 'normal'}
                       sx={{ width, typography: 'subtitle2', color: 'text.secondary', py: 1, borderColor: neutral.line }}
                     >
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableCell>
                   )
                 })}
@@ -232,7 +233,7 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
                     '&:last-of-type td': { borderBottom: footer ? undefined : 0 },
                   }}
                 >
-                  {row.getVisibleCells().map((cell) => {
+                  {row.getAllCells().map((cell) => {
                     const { align } = layout[cell.column.id] ?? {}
                     const id = cell.column.id
                     return (
@@ -242,7 +243,7 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
                         padding={id === 'select' ? 'checkbox' : id === 'actions' ? 'none' : 'normal'}
                         sx={{ py: 1, borderColor: neutral.line, ...(align === 'right' ? tabular : null) }}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <table.FlexRender cell={cell} />
                       </TableCell>
                     )
                   })}

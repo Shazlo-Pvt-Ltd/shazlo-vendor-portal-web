@@ -1,6 +1,6 @@
 import { Avatar, Box, Card, IconButton, LinearProgress, Link, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { brand, emphasis, neutral, StatusPill } from '@shazlo/ui'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
+import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { MoreHorizontal } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link as RouterLink } from 'react-router'
@@ -16,6 +16,9 @@ import { CommissionValue } from './CommissionValue'
 
 const copy = vendorsCopy.table
 type Vendor = M.VendorSummary
+
+// Core rows and columns only: the server sorts and filters the vendors.
+const features = tableFeatures({})
 
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 const SKELETON_ROWS = 8
@@ -92,7 +95,7 @@ type Props = {
 }
 
 export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
-  const columns = useMemo<ColumnDef<Vendor>[]>(
+  const columns = useMemo<ColumnDef<typeof features, Vendor>[]>(
     () => [
       { id: 'brand', header: copy.brand, cell: ({ row }) => <BrandCell vendor={row.original} /> },
       {
@@ -157,10 +160,8 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
   )
 
   const data = useMemo(() => items ?? [], [items])
-  // TanStack Table is the picked table engine (docs/ui-plan). Its instance stays inside this
-  // component, so the compiler skipping memoisation here is expected.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id, manualSorting: true, manualFiltering: true })
+  // TanStack Table is the picked table engine (docs/ui-plan); its instance stays inside this component.
+  const table = useTable({ features, data, columns, getRowId: (row) => row.id })
   const loading = items === undefined
 
   return (
@@ -175,7 +176,7 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
                   const { align, width } = layout[header.column.id] ?? {}
                   return (
                     <TableCell key={header.id} align={align} sx={{ width, px: 1.5, typography: 'subtitle2', color: neutral.ink, py: 1, borderColor: neutral.line, whiteSpace: 'nowrap' }}>
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableCell>
                   )
                 })}
@@ -188,11 +189,11 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
             ) : (
               table.getRowModel().rows.map((row) => (
                 <TableRow key={row.id} onClick={onRowClick(() => onOpen(row.original))} sx={{ ...linkRowSx, height: 56, '&:last-of-type td': { borderBottom: 0 } }}>
-                  {row.getVisibleCells().map((cell) => {
+                  {row.getAllCells().map((cell) => {
                     const { align } = layout[cell.column.id] ?? {}
                     return (
                       <TableCell key={cell.id} align={align} sx={{ px: 1.5, py: 1, borderColor: neutral.line, ...(align === 'right' ? tabular : null) }}>
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <table.FlexRender cell={cell} />
                       </TableCell>
                     )
                   })}

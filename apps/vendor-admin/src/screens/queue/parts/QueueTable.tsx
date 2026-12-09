@@ -1,6 +1,6 @@
 import { Box, Card, LinearProgress, Link, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { emphasis, neutral, radius, status, statusBackground, StatusPill } from '@shazlo/ui'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
+import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { Clock } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link as RouterLink } from 'react-router'
@@ -15,6 +15,9 @@ import { formatWait, queuePill } from '../../../lib/status'
 
 const copy = queueCopy.table
 type QueueItem = M.QueueItem
+
+// Core rows and columns only: the server sorts and filters the queue.
+const features = tableFeatures({})
 
 const DAY_MS = 24 * 3_600_000
 const SKELETON_ROWS = 8
@@ -134,7 +137,7 @@ type Props = {
 }
 
 export function QueueTable({ items, fetching, onOpen }: Props) {
-  const columns = useMemo<ColumnDef<QueueItem>[]>(
+  const columns = useMemo<ColumnDef<typeof features, QueueItem>[]>(
     () => [
       { id: 'item', header: copy.item, cell: ({ row }) => <ItemCell item={row.original} /> },
       {
@@ -170,10 +173,8 @@ export function QueueTable({ items, fetching, onOpen }: Props) {
   )
 
   const data = useMemo(() => items ?? [], [items])
-  // TanStack Table is the picked table engine (docs/ui-plan). Its instance stays inside this
-  // component, so the compiler skipping memoisation here is expected.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id, manualSorting: true, manualFiltering: true })
+  // TanStack Table is the picked table engine (docs/ui-plan); its instance stays inside this component.
+  const table = useTable({ features, data, columns, getRowId: (row) => row.id })
 
   const loading = items === undefined
 
@@ -191,7 +192,7 @@ export function QueueTable({ items, fetching, onOpen }: Props) {
                     aria-hidden={decorative(header.column.id) || undefined}
                     sx={{ width: layout[header.column.id]?.width, typography: 'subtitle2', color: neutral.ink, py: 1, borderColor: neutral.line }}
                   >
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                   </TableCell>
                 ))}
               </TableRow>
@@ -203,9 +204,9 @@ export function QueueTable({ items, fetching, onOpen }: Props) {
             ) : (
               table.getRowModel().rows.map((row) => (
                 <TableRow key={row.id} onClick={onRowClick(() => onOpen(row.original))} sx={{ ...linkRowSx, height: 56, '&:last-of-type td': { borderBottom: 0 } }}>
-                  {row.getVisibleCells().map((cell) => (
+                  {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id} aria-hidden={decorative(cell.column.id) || undefined} sx={{ py: 1, borderColor: neutral.line, ...(decorative(cell.column.id) ? { pl: 0, textAlign: 'right' } : null) }}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      <table.FlexRender cell={cell} />
                     </TableCell>
                   ))}
                 </TableRow>

@@ -1,6 +1,6 @@
 import { Avatar, Box, Card, IconButton, LinearProgress, ListItemText, Menu, MenuItem, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography, useMediaQuery, useTheme } from '@mui/material'
 import { brand, emphasis, neutral } from '@shazlo/ui'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
+import { columnVisibilityFeature, tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { MoreHorizontal } from 'lucide-react'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { adminsCopy } from '../../copy/admins'
@@ -9,6 +9,8 @@ import { formatRelative } from '../../lib/format'
 import { AdminStatus, initials, RolePill, type Admin } from './shared'
 
 const copy = adminsCopy.table
+// Column visibility hides the last sign-in column on tablets.
+const features = tableFeatures({ columnVisibilityFeature })
 export type RowAction = 'roles' | 'reset' | 'deactivate' | 'reactivate'
 
 const layout: Record<string, { width?: number | string }> = {
@@ -166,7 +168,7 @@ export function AdminTable({ items, fetching, selfId, onAction, empty }: Props) 
   const tablet = useMediaQuery(theme.breakpoints.between('sm', 'md'), { noSsr: true })
   const [menu, setMenu] = useState<{ anchor: HTMLElement; admin: Admin } | null>(null)
   const openMenu = useCallback((anchor: HTMLElement, admin: Admin) => setMenu({ anchor, admin }), [])
-  const columns = useMemo<ColumnDef<Admin>[]>(
+  const columns = useMemo<ColumnDef<typeof features, Admin>[]>(
     () => [
       { id: 'person', header: copy.person, cell: ({ row }) => <Person admin={row.original} self={row.original.id === selfId} /> },
       {
@@ -203,8 +205,7 @@ export function AdminTable({ items, fetching, selfId, onAction, empty }: Props) 
   )
   const data = useMemo(() => items ?? [], [items])
   // TanStack Table is the picked table engine (docs/ui-plan); its instance stays in this component.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id, state: { columnVisibility: { last: !tablet } } })
+  const table = useTable({ features, data, columns, getRowId: (row) => row.id, state: { columnVisibility: { last: !tablet } } })
   const loading = items === undefined
   const widths = tablet ? tabletLayout : layout
 
@@ -222,7 +223,7 @@ export function AdminTable({ items, fetching, selfId, onAction, empty }: Props) 
                   {group.headers.map((header) => (
                     // Head cells take the theme's semibold Bodoni Moda in ink.
                     <TableCell key={header.id} sx={{ width: widths[header.column.id]?.width, py: 1, borderColor: neutral.line }}>
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableCell>
                   ))}
                 </TableRow>
@@ -236,7 +237,7 @@ export function AdminTable({ items, fetching, selfId, onAction, empty }: Props) 
                   <TableRow key={row.id} sx={{ height: 64, '&:last-of-type td': { borderBottom: 0 } }}>
                     {row.getVisibleCells().map((cell) => (
                       <TableCell key={cell.id} padding={cell.column.id === 'actions' ? 'none' : 'normal'} sx={{ py: 1, borderColor: neutral.line }}>
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <table.FlexRender cell={cell} />
                       </TableCell>
                     ))}
                   </TableRow>
