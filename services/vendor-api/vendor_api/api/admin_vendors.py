@@ -61,7 +61,7 @@ class ReasonRequest(AdminRequest):
         json_schema_extra={"examples": [{"reason": "Repeated chargebacks: contact support."}]}
     )
 
-    reason: str = Field(min_length=1, max_length=2000)
+    reason: DatabaseText = Field(min_length=1, max_length=2000)
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -76,7 +76,7 @@ class ApproveVendorRequest(AdminRequest):
         json_schema_extra={"examples": [{"reason": "Documents checked."}, {}]}
     )
 
-    reason: str | None = Field(default=None, max_length=2000)
+    reason: DatabaseText | None = Field(default=None, max_length=2000)
 
     @field_validator("reason", mode="before")
     @classmethod

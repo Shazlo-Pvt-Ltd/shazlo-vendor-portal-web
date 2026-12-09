@@ -365,6 +365,19 @@ async def test_rejecting_and_suspending_need_a_reason(
     assert await events_of(session, a_id) == []
 
 
+@pytest.mark.parametrize(("action", "status"), [("reject", "pending"), ("approve", "pending")])
+async def test_a_reason_with_a_nul_is_a_422_not_a_database_error(
+    tenants: Tenants, session: AsyncSession, action: str, status: str
+) -> None:
+    # Postgres cannot hold a NUL in text: saving the reason would fail (a 500).
+    a_id = tenants.a.vendor.id
+    await put_status(session, a_id, status)
+    response = await act(tenants, a_id, action, "Bad\x00documents")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert await events_of(session, a_id) == []
+
+
 async def test_approving_takes_an_optional_reason(tenants: Tenants, session: AsyncSession) -> None:
     a_id, b_id = tenants.a.vendor.id, tenants.b.vendor.id
     assert (await act(tenants, a_id, "approve", None)).json()["status_reason"] is None
