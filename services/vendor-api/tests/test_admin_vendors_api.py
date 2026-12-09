@@ -221,6 +221,13 @@ async def test_the_list_filters_by_status_and_text(tenants: Tenants, session: As
     assert ids(await get(tenants, "?status=all&q=_")) == []
 
 
+async def test_a_search_with_a_nul_is_a_422_not_a_database_error(tenants: Tenants) -> None:
+    # Postgres cannot hold a NUL in text: it would fail the query (a 500).
+    response = await get(tenants, "?status=all&q=%00")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 async def test_the_list_is_paged_with_a_total(tenants: Tenants) -> None:
     first = (await get(tenants, "?status=all&limit=1")).json()
     rest = (await get(tenants, "?status=all&limit=1&offset=1")).json()

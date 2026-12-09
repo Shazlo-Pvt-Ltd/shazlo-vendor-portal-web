@@ -23,6 +23,7 @@ from vendor_api.api.views import (
     commission_out,
     store_details_of_vendor,
 )
+from vendor_api.core.validation import DatabaseText
 from vendor_api.db.models import CommissionState, Vendor, VendorStatus, VendorStatusEvent
 from vendor_api.db.session import get_session
 from vendor_api.services.commission import CommissionService, CommissionView
@@ -177,7 +178,7 @@ async def list_vendors(
         Query(description="`pending` (default), `approved`, `rejected`, `suspended` or `all`"),
     ] = "pending",
     q: Annotated[
-        str | None, Query(max_length=100, description="Part of the name, slug or email")
+        DatabaseText | None, Query(max_length=100, description="Part of the name, slug or email")
     ] = None,
     commission: Annotated[
         CommissionState | None,
