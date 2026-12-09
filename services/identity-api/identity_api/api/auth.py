@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Annotated, cast
 from urllib.parse import urlsplit
@@ -30,6 +31,8 @@ from identity_api.services.auth import (
     AuthService,
     AuthSession,
 )
+
+logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "identity_refresh"
 # The browser sends the cookie to the auth endpoints only.
@@ -88,6 +91,8 @@ class TokenResponse(BaseModel):
 
 
 ORIGIN_NOT_ALLOWED = fixed_error(403, "origin_not_allowed", "Request origin is not allowed")
+# Sessions live in Redis: while it is down, a refresh cannot rotate and a logout cannot revoke.
+SESSIONS_UNAVAILABLE = fixed_error(503, "service_unavailable", "Service temporarily unavailable")
 
 
 def _settings(request: Request) -> Settings:
@@ -232,6 +237,7 @@ async def login(
             (409, ("refresh_conflict",)),
             (422, ("validation_error",)),
             (429, ("rate_limited",)),
+            (503, ("service_unavailable",)),
         ),
     },
 )
@@ -258,14 +264,19 @@ async def refresh(
     try:
         if not token:
             raise INVALID_REFRESH_TOKEN
-        session = await auth.refresh(db, token)
+        try:
+            session = await auth.refresh(db, token)
+        except RedisError as error:
+            _log_sessions_unavailable("refresh", error)
+            raise SESSIONS_UNAVAILABLE from error
     except ApiError as error:
         failure = error_response(request, error.status_code, error.code, error.message)
         no_store(failure)
         # A rejected token is of no further use: have the browser drop it. Not on a conflict:
         # the browser already holds the new cookie the concurrent request set, and clearing it
-        # here would log the user out.
-        if error.code != REFRESH_CONFLICT.code:
+        # here would log the user out. Nor while Redis is down: the token may be good, and the
+        # client retries with it.
+        if error.code not in (REFRESH_CONFLICT.code, SESSIONS_UNAVAILABLE.code):
             _clear_cookie(failure, settings)
         return failure
     return _session_response(response, settings, session)
@@ -275,15 +286,37 @@ async def refresh(
     "/logout",
     status_code=204,
     dependencies=CookieOrigin,
-    responses=error_responses((403, ("origin_not_allowed",)), (422, ("validation_error",))),
+    responses=error_responses(
+        (403, ("origin_not_allowed",)),
+        (422, ("validation_error",)),
+        (503, ("service_unavailable",)),
+    ),
 )
 async def logout(request: Request, auth: Auth, token: RefreshCookie = None) -> Response:
-    if token:
-        await auth.logout(token)
+    """Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+    ended (it expires on its own): the answer is 503, and the cookie is cleared all the same."""
     response = Response(status_code=204)
+    if token:
+        try:
+            await auth.logout(token)
+        except RedisError as error:
+            _log_sessions_unavailable("logout", error)
+            response = error_response(
+                request,
+                SESSIONS_UNAVAILABLE.status_code,
+                SESSIONS_UNAVAILABLE.code,
+                SESSIONS_UNAVAILABLE.message,
+            )
     no_store(response)
     _clear_cookie(response, _settings(request))
     return response
+
+
+def _log_sessions_unavailable(endpoint: str, error: RedisError) -> None:
+    # No traceback: every refresh hits this while Redis is down.
+    logger.warning(
+        "sessions unavailable", extra={"endpoint": endpoint, "error": type(error).__name__}
+    )
 
 
 @router.post(

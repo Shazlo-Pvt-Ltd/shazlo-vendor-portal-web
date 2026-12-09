@@ -186,7 +186,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Logout */
+        /**
+         * Logout
+         * @description Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+         *     ended (it expires on its own): the answer is 503, and the cookie is cleared all the same.
+         */
         post: operations["logout_v1_auth_logout_post"];
         delete?: never;
         options?: never;
@@ -1080,6 +1084,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `service_unavailable`: Redis, where sessions live, is down: the session was neither rotated nor ended. Retry shortly. A refresh keeps the cookie; a logout clears it all the same. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     refresh_v1_auth_refresh_post: {
@@ -1140,6 +1153,15 @@ export interface operations {
             };
             /** @description `rate_limited`: Too many requests; wait `Retry-After` seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `service_unavailable`: Redis, where sessions live, is down: the session was neither rotated nor ended. Retry shortly. A refresh keeps the cookie; a logout clears it all the same. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

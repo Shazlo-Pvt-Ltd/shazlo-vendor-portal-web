@@ -60,8 +60,13 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         "409": {"refresh_conflict"},
         "422": {"validation_error"},
         "429": {"rate_limited"},
+        "503": {"service_unavailable"},
     },
-    ("post", "/v1/auth/logout"): {"403": {"origin_not_allowed"}, "422": {"validation_error"}},
+    ("post", "/v1/auth/logout"): {
+        "403": {"origin_not_allowed"},
+        "422": {"validation_error"},
+        "503": {"service_unavailable"},
+    },
     ("post", "/v1/auth/change-password"): {
         "400": {"invalid_current_password"},
         # invalid_credentials: a concurrent password change or deactivation won the race.

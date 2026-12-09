@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity_api.app import create_app
@@ -24,9 +25,12 @@ class RecordingAuth:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.redis_down = False
 
     async def logout(self, token: str) -> None:
         self.calls.append(("logout", token))
+        if self.redis_down:
+            raise RedisConnectionError("redis is down")
 
     async def family_of(self, token: str) -> str | None:
         # The refresh rate limit looks up the family; none is known here.
@@ -34,6 +38,8 @@ class RecordingAuth:
 
     async def refresh(self, db: AsyncSession, token: str) -> AuthSession:
         self.calls.append(("refresh", token))
+        if self.redis_down:
+            raise RedisConnectionError("redis is down")
         raise INVALID_REFRESH_TOKEN
 
 
@@ -121,3 +127,36 @@ async def test_refresh_from_the_shell_passes_the_origin_check(
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_refresh_token"
     assert auth.calls == [("refresh", TOKEN)]
+
+
+def cookie_cleared(response: httpx.Response) -> bool:
+    return any(
+        header.startswith("identity_refresh=") and "Max-Age=0" in header
+        for header in response.headers.get_list("set-cookie")
+    )
+
+
+async def test_refresh_with_redis_down_is_a_503_and_keeps_the_cookie(
+    client: httpx.AsyncClient, auth: RecordingAuth
+) -> None:
+    """The token may be good: Redis is down, so it cannot be checked. A 500 told the shell
+    nothing; 503 is a retry, and the browser keeps the cookie for it."""
+    auth.redis_down = True
+    response = await client.post("/v1/auth/refresh", headers=with_cookie({"Origin": ORIGIN}))
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "service_unavailable"
+    assert response.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in response.headers
+
+
+async def test_logout_with_redis_down_is_a_503_and_still_clears_the_cookie(
+    client: httpx.AsyncClient, auth: RecordingAuth
+) -> None:
+    """The browser forgets the session either way; the 503 says the server could not end it."""
+    auth.redis_down = True
+    response = await client.post("/v1/auth/logout", headers=with_cookie({"Origin": ORIGIN}))
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "service_unavailable"
+    assert response.headers["cache-control"] == "no-store"
+    assert cookie_cleared(response)
+    assert auth.calls == [("logout", TOKEN)]

@@ -354,6 +354,32 @@ async def test_login_fails_closed_when_redis_is_down(
     assert refresh_cookie(response) is None
 
 
+async def test_refresh_and_logout_answer_503_when_redis_is_down(
+    api_settings: Settings, session: AsyncSession, admin: Admin
+) -> None:
+    """Sessions live in Redis. Refresh skips its rate limit (fail open) but cannot rotate, and
+    logout cannot revoke: both were unhandled 500s, and logout left the cookie in place."""
+    server = FakeServer()
+    redis = FakeAsyncRedis(server=server)
+    async with serve(api_settings, session, redis) as http:
+        token = refresh_cookie(await sign_in(http))
+        assert token
+        server.connected = False
+        http.cookies.clear()
+        cookie = {"Cookie": f"identity_refresh={token}"}
+        refreshed = await http.post("/v1/auth/refresh", headers=cookie)
+        logged_out = await http.post("/v1/auth/logout", headers=cookie)
+        server.connected = True
+        # Nothing was revoked or rotated while Redis was down: the cookie still works.
+        assert (await http.post("/v1/auth/refresh", headers=cookie)).status_code == 200
+    assert refreshed.status_code == 503
+    assert refreshed.json()["error"]["code"] == "service_unavailable"
+    assert not refreshed.headers.get_list("set-cookie")
+    assert logged_out.status_code == 503
+    assert logged_out.json()["error"]["code"] == "service_unavailable"
+    assert refresh_cookie(logged_out) == ""  # cleared
+
+
 async def test_token_exchange_fails_open_when_redis_is_down(
     api_settings: Settings, session: AsyncSession, admin: Admin
 ) -> None:
