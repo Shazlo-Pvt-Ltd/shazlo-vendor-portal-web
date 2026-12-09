@@ -17,6 +17,6 @@ FastAPI services. Each has its own `pyproject.toml`, package and `tests/`.
 | mypy (strict) | `[tool.mypy]` in the service's `pyproject.toml` | `mypy` |
 | pytest | `[tool.pytest.ini_options]` in the service's `pyproject.toml` | `pytest` |
 
-Setup: `python -m venv .venv && . .venv/bin/activate && pip install -e '.[dev]'`. A service that uses `packages/py-auth` or `packages/py-security` lists it in `requirements-shared.txt` (never in its pyproject dependencies, so it is never looked up on PyPI) and installs that first: `pip install -r requirements-shared.txt`.
+Setup: `python -m venv .venv && . .venv/bin/activate && pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .`. Every third-party package comes from the service's hash-locked `requirements-dev.txt` (`requirements.txt` is what its image installs); both are made by `bash .github/scripts/lock-python.sh` after a `pyproject.toml` changes. A service that uses `packages/py-auth` or `packages/py-security` lists it in `requirements-shared.txt` (never in its pyproject dependencies, so it is never looked up on PyPI) and installs it from its path, before the service: `pip install --no-deps -r requirements-shared.txt`.
 
 Tests that need Postgres use the `*_test` databases created by the root `docker-compose.yml` and read the URL from `DATABASE_URL` (CI sets it to a Postgres service container). The end-to-end tests also need Redis, on a database other than 0 (`REDIS_URL=redis://localhost:6379/1`), because they empty it. `central-stub` needs neither.

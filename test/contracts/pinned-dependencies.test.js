@@ -1,0 +1,122 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { URL, fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+// OpenSSF Scorecard's Pinned-Dependencies check (Security > Code scanning) flags every dependency a
+// build fetches without pinning it to exact content. These checks keep the fixes from coming undone:
+// images are pinned by digest, pip installs only hash-locked or local, repository code, and nothing
+// downloaded is piped into an interpreter. The rules follow Scorecard's own (checks/raw/
+// shell_download_validate.go), so a change that passes here does not bring an alert back.
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const read = (path) => readFileSync(resolve(root, path), 'utf8')
+
+const workflows = readdirSync(resolve(root, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name))
+const pythonProjects = [
+  ...['identity-api', 'vendor-api', 'central-stub'].map((name) => ({ dir: `services/${name}`, service: true })),
+  ...['py-auth', 'py-security'].map((name) => ({ dir: `packages/${name}`, service: false })),
+]
+const dockerfiles = pythonProjects.filter((project) => project.service).map((project) => `${project.dir}/Dockerfile`)
+
+// Shell lines with their backslash continuations joined, as a shell reads them.
+const shellLines = (text) => text.replace(/\\\r?\n\s*/g, ' ').split(/\r?\n/)
+const pipInstalls = (text) =>
+  shellLines(text)
+    .map((line) => line.replace(/^\s*(?:-\s+)?(?:run:\s*)?(?:RUN\s+)?/, ''))
+    .flatMap((line) => line.split(/\s*(?:&&|\|\||;)\s*/))
+    .map((command) => command.trim())
+    .filter((command) => /(?:^|\s|\/)(?:pip3?|python3?\s+-m\s+pip)\s+install\b/.test(command) || /"\$RUNNER_TEMP\/[^"]+\/python"\s+-m\s+pip\s+install\b/.test(command))
+
+// Scorecard's rule: pinned if --require-hashes; or an editable install of local paths with --no-deps;
+// or only local wheel files. Anything else (a name, a requirements file, `.`) resolves from an index.
+function isPinnedPipInstall(command) {
+  const args = command.split(/\s+/)
+  const at = args.indexOf('install')
+  const rest = args.slice(at + 1)
+  if (rest.includes('--require-hashes')) return true
+  const editable = rest.includes('-e') || rest.includes('--editable')
+  if (editable) {
+    const sources = rest.filter((arg, i) => rest[i - 1] === '-e' || rest[i - 1] === '--editable')
+    return rest.includes('--no-deps') && sources.every((source) => !/^(git|svn|hg|bzr)/.test(source.replace(/^["']/, '')))
+  }
+  const packages = rest.filter((arg, i) => !arg.startsWith('-') && !/^(--config-settings|-r|--requirement|-c)$/.test(rest[i - 1] ?? ''))
+  return packages.length > 0 && packages.every((arg) => arg.endsWith('.whl'))
+}
+
+describe('pip installs are pinned (Scorecard: pipCommand)', () => {
+  it('knows a pinned install from an unpinned one, the way Scorecard does', () => {
+    expect(isPinnedPipInstall('pip install --require-hashes --only-binary :all: -r requirements-dev.txt')).toBe(true)
+    expect(isPinnedPipInstall('pip install --no-deps --no-build-isolation --config-settings editable_mode=compat -e "$path"')).toBe(true)
+    expect(isPinnedPipInstall('pip install --no-cache-dir --no-index --no-deps /wheels/*.whl')).toBe(true)
+    expect(isPinnedPipInstall('pip install -r requirements-shared.txt')).toBe(false)
+    expect(isPinnedPipInstall("pip install -e '.[dev]'")).toBe(false)
+    expect(isPinnedPipInstall('pip install --config-settings editable_mode=compat -e ../central-stub')).toBe(false)
+    expect(isPinnedPipInstall('python -m pip install --dry-run --report r.json .')).toBe(false)
+    expect(isPinnedPipInstall('pip install ruff')).toBe(false)
+  })
+
+  it.each([...workflows.map((name) => `.github/workflows/${name}`), ...dockerfiles])('%s', (path) => {
+    for (const command of pipInstalls(read(path))) {
+      expect(isPinnedPipInstall(command), `unpinned: ${command}`).toBe(true)
+    }
+  })
+})
+
+describe('nothing downloaded is run (Scorecard: downloadThenRun)', () => {
+  const interpreter = /\|\s*(?:sudo\s+)?(?:sh|bash|dash|ksh|zsh|python[\d.]*|node|nodejs|perl|ruby|php)\b/
+  it.each(workflows.map((name) => `.github/workflows/${name}`))('%s pipes no curl or wget into an interpreter', (path) => {
+    for (const line of shellLines(read(path))) {
+      if (/\b(curl|wget)\b/.test(line)) expect(line, `download piped into an interpreter: ${line.trim()}`).not.toMatch(interpreter)
+    }
+  })
+})
+
+describe('container images are pinned by digest (Scorecard: containerImage)', () => {
+  it.each(dockerfiles)('%s', (path) => {
+    const from = read(path).split(/\r?\n/).filter((line) => /^FROM\s/i.test(line))
+    expect(from.length).toBeGreaterThan(0)
+    for (const line of from) expect(line, line).toMatch(/^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?\s*$/i)
+  })
+})
+
+describe('the Python locks (.github/scripts/lock-python.sh)', () => {
+  const locks = pythonProjects.flatMap(({ dir, service }) => [`${dir}/requirements-dev.txt`, ...(service ? [`${dir}/requirements.txt`] : [])])
+  const requirements = (text) => text.replace(/\\\r?\n\s*/g, ' ').split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'))
+
+  it.each([...locks, '.github/requirements/pip-audit.txt'])('%s pins every package to one version with its hashes', (path) => {
+    const text = read(path)
+    expect(text).toMatch(/autogenerated by uv[\s\S]*bash \.github\/scripts\/lock-python\.sh/)
+    const lines = requirements(text)
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) {
+      expect(line, `not an exact, hashed pin: ${line}`).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]+\])?==[^\s;]+(\s*;[^-]+)?(\s+--hash=sha256:[0-9a-f]{64})+\s*$/)
+    }
+  })
+
+  it.each(locks)('%s holds no repository project (those install from their paths) and has the build backend', (path) => {
+    const names = requirements(read(path)).map((line) => line.split(/[=[ ]/, 1)[0].toLowerCase())
+    for (const own of ['shazlo-auth', 'shazlo-security', 'identity-api', 'vendor-api', 'central-stub']) expect(names).not.toContain(own)
+    // CI and the images build the projects with --no-build-isolation, from this setuptools.
+    expect(names).toContain('setuptools')
+  })
+
+  it.each(dockerfiles)("%s builds from its service's lock, which the build context includes", (path) => {
+    const dir = path.replace(/\/Dockerfile$/, '')
+    const dockerfile = read(path)
+    expect(dockerfile).toContain(`COPY ${dir}/requirements.txt ./`)
+    expect(dockerfile).toMatch(/pip wheel [^\n]*--require-hashes --only-binary :all: [^\n]*-r requirements\.txt/)
+    expect(read(`${path}.dockerignore`).split(/\r?\n/)).toContain(`!${dir}/requirements.txt`)
+  })
+
+  it('services-ci installs each shared package the way requirements-shared.txt lists it', () => {
+    const workflow = read('.github/workflows/services-ci.yml')
+    const prefix = /sed -n 's\/\^(.+?) \/\/p' requirements-shared\.txt/.exec(workflow)?.[1]
+    expect(prefix).toBe('--config-settings editable_mode=compat -e')
+    for (const { dir } of pythonProjects) {
+      const shared = resolve(root, dir, 'requirements-shared.txt')
+      if (!existsSync(shared)) continue
+      const lines = readFileSync(shared, 'utf8').split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('#'))
+      for (const line of lines) expect(line.startsWith(`${prefix} `), `${dir}: ${line}`).toBe(true)
+    }
+  })
+})

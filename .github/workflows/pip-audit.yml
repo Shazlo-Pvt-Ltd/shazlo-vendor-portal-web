@@ -1,7 +1,8 @@
 name: pip-audit
 
-# Audits what each Python service and package really installs (its runtime and dev dependencies,
-# resolved the way services-ci installs them) against the PyPI/OSV advisories.
+# Audits what each Python service and package really installs against the PyPI/OSV advisories:
+# its hash-locked requirements-dev.txt (what services-ci installs) and, for a service,
+# requirements.txt (what its image installs), both made by .github/scripts/lock-python.sh.
 # Like apps-ci's npm audit: a PR that changes a Python manifest must leave the audit clean; every
 # other run (PRs that do not touch them, main, the weekly run) reports findings without failing,
 # so an advisory published after a merge never fails an unrelated PR.
@@ -40,7 +41,7 @@ jobs:
             exit 0
           fi
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
-          python=$(printf '%s\n' "$files" | grep -E '^(services/[^/]+|packages/py-[^/]+)/(pyproject\.toml|requirements[^/]*\.txt)$|^\.github/workflows/pip-audit\.yml$' || true)
+          python=$(printf '%s\n' "$files" | grep -E '^(services/[^/]+|packages/py-[^/]+)/(pyproject\.toml|requirements[^/]*\.txt)$|^\.github/workflows/pip-audit\.yml$|^\.github/requirements/' || true)
           printf '%s\n' "$python"
           echo "python=$([ -n "$python" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
@@ -57,7 +58,6 @@ jobs:
         project: [identity-api, vendor-api, central-stub, py-auth, py-security]
     env:
       PROJECT_DIR: ${{ startsWith(matrix.project, 'py-') && format('packages/{0}', matrix.project) || format('services/{0}', matrix.project) }}
-      PIP_AUDIT_VERSION: 2.10.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,35 +66,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # The same install as services-ci, into an environment of its own, so the audit sees the
-      # project's dependencies and nothing of pip-audit's.
-      - name: Install the project
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          python -m venv "$RUNNER_TEMP/project"
-          "$RUNNER_TEMP/project/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade pip
-          if [ -f requirements-shared.txt ]; then
-            "$RUNNER_TEMP/project/bin/python" -m pip install --quiet --disable-pip-version-check -r requirements-shared.txt
-          fi
-          "$RUNNER_TEMP/project/bin/python" -m pip install --quiet --disable-pip-version-check -e '.[dev]'
-          # services-ci also installs the stub receiver for vendor-api's publishing end-to-end test.
-          if [ "$PROJECT_DIR" = services/vendor-api ]; then
-            "$RUNNER_TEMP/project/bin/python" -m pip install --quiet --disable-pip-version-check \
-              --config-settings editable_mode=compat -e ../central-stub
-          fi
+      # The auditor is hash-locked too (.github/requirements/pip-audit.txt), in an environment of its own.
       - name: Install pip-audit
         run: |
           python -m venv "$RUNNER_TEMP/pip-audit"
-          "$RUNNER_TEMP/pip-audit/bin/python" -m pip install --quiet --disable-pip-version-check "pip-audit==${PIP_AUDIT_VERSION}"
-      # Editable installs are this repository's own code (the project and the shared packages).
+          "$RUNNER_TEMP/pip-audit/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary :all: -r .github/requirements/pip-audit.txt
+      # The locks are exactly what gets installed (services-ci runs pip check against them), so they
+      # are audited as they are: nothing is installed or resolved (--disable-pip). The repository's
+      # own projects are never in a lock.
       - name: Audit
         continue-on-error: ${{ needs.changes.outputs.python != 'true' }}
-        env:
-          PIPAPI_PYTHON_LOCATION: ${{ runner.temp }}/project/bin/python
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set +e
-          "$RUNNER_TEMP/pip-audit/bin/pip-audit" --skip-editable --desc on --format markdown \
-            --output "$RUNNER_TEMP/pip-audit.md"
+          locks=(-r requirements-dev.txt)
+          if [ -f requirements.txt ]; then locks+=(-r requirements.txt); fi
+          "$RUNNER_TEMP/pip-audit/bin/pip-audit" --disable-pip --require-hashes "${locks[@]}" \
+            --desc on --format markdown --output "$RUNNER_TEMP/pip-audit.md"
           status=$?
           cat "$RUNNER_TEMP/pip-audit.md"
           {

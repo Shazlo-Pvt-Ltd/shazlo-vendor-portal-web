@@ -24,8 +24,11 @@ updates:
       npm-minor-and-patch:
         update-types: [minor, patch]
 
+  # Each Python project's hash-locked requirements.txt / requirements-dev.txt (.github/scripts/
+  # lock-python.sh) is updated with its pins and hashes; services-ci's pip check catches a bump that
+  # no longer fits the other pins. /.github/requirements holds the pip-audit workflow's own lock.
   - package-ecosystem: pip
-    directories: ["/services/identity-api", "/services/vendor-api", "/services/central-stub", "/packages/py-auth", "/packages/py-security"]
+    directories: ["/services/identity-api", "/services/vendor-api", "/services/central-stub", "/packages/py-auth", "/packages/py-security", "/.github/requirements"]
     schedule:
       interval: weekly
     cooldown:

@@ -13,8 +13,9 @@ Like `shazlo-auth`, it is not published and the name is not ours on PyPI, so a s
 Keep the option **before** `-e` (as in `py-auth`): Dependabot reads the text after `-e` as the path.
 
 ```sh
-pip install -r requirements-shared.txt
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps -r requirements-shared.txt
+pip install --no-deps -e .
 ```
 
 In Docker, build from the repository root, copy `packages/py-security` and add it to the `pip wheel` command (see `services/identity-api/Dockerfile`).
@@ -64,7 +65,7 @@ Cookie names are the service's business, and must differ per service: identity-a
 
 ```sh
 cd packages/py-security
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .
 ruff check . && ruff format --check . && mypy && pytest
 ```
 

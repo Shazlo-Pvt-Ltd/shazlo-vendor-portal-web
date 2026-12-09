@@ -1,0 +1,3 @@
+# The pip-audit that .github/workflows/pip-audit.yml runs. Locked with hashes into pip-audit.txt by
+# .github/scripts/lock-python.sh, so the auditor is pinned as tightly as what it audits.
+pip-audit==2.10.1

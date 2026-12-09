@@ -1,17 +1,31 @@
 # Build from the repository root: the image includes packages/py-security and the contract schemas.
 #   docker build -f services/central-stub/Dockerfile -t central-stub .
-FROM python:3.12-slim AS builder
+# The base image is pinned by digest, so every build starts from the same image; Dependabot's
+# docker updates move the digest (and only within Python 3.12) in a reviewed PR.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 WORKDIR /build
+# Third-party packages: exactly the versions and files in the service's hash-locked
+# requirements.txt (.github/scripts/lock-python.sh), and only as wheels, so the build never runs a
+# downloaded package's code. The locked setuptools is kept out of the image: it only builds the
+# repository's own projects below.
+COPY services/central-stub/requirements.txt ./
+RUN pip wheel --no-cache-dir --require-hashes --only-binary :all: --wheel-dir /wheels -r requirements.txt \
+ && mkdir /build-tools && mv /wheels/setuptools-*.whl /build-tools/ \
+ && pip install --no-cache-dir --no-index /build-tools/setuptools-*.whl
 COPY packages/py-security ./packages/py-security
 COPY services/central-stub/pyproject.toml ./services/central-stub/
 COPY services/central-stub/central_stub ./services/central-stub/central_stub
-RUN pip wheel --no-cache-dir --wheel-dir /wheels ./packages/py-security ./services/central-stub
+# --no-deps: their dependencies are the locked wheels above.
+RUN pip wheel --no-cache-dir --no-deps --no-build-isolation --wheel-dir /wheels \
+    ./packages/py-security ./services/central-stub
 
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 CONTRACT_DIR=/app/contract
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+# Only the wheels built above (--no-index, --no-deps); pip check fails the build if the lock is
+# missing something a project needs.
+RUN pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && pip check && rm -rf /wheels
 WORKDIR /app
 # The one source of truth for the event schemas is docs/adr/0003-contract (not a copy in the repo).
 COPY docs/adr/0003-contract/schemas /app/contract/schemas

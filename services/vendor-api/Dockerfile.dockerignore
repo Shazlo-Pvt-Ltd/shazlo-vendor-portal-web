@@ -3,6 +3,7 @@
 !packages/py-auth
 !packages/py-security
 !services/vendor-api/pyproject.toml
+!services/vendor-api/requirements.txt
 !services/vendor-api/vendor_api
 !services/vendor-api/alembic.ini
 !docs/adr/0003-contract/schemas

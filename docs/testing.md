@@ -175,13 +175,17 @@ state), which catch a large drop. Assertions, not line counts, determine the
 risk evidence. JUnit/HTML/JSON coverage and source/environment metadata are kept
 for 14 days by CI; all original exit codes propagate.
 
-Inside each Python service (and each package under `packages/`), use an isolated Python >=3.12
-environment (the shared packages first; `packages/py-auth` and `packages/py-security` have no
-`requirements-shared.txt`, so skip that line there):
+Inside each Python service (and each package under `packages/`), use an isolated Python 3.12
+environment. Third-party packages come from the project's hash-locked `requirements-dev.txt`; the
+shared packages and the project itself are then installed from their paths without dependencies
+(`packages/py-auth` and `packages/py-security` have no `requirements-shared.txt`, so skip that
+line there):
 
 ```sh
-pip install -r requirements-shared.txt
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps -r requirements-shared.txt
+pip install --no-deps -e .
+pip check
 ruff check .
 ruff format --check .
 mypy
@@ -208,7 +212,14 @@ For the database and end-to-end tests, start Postgres and Redis with `docker com
 repository root and point `DATABASE_URL` and `REDIS_URL` at them, for example
 `DATABASE_URL=postgresql://shazlo:<password>@localhost:5432/vendor_test REDIS_URL=redis://localhost:6379/1 pytest`
 in `services/vendor-api` (`identity_test` for identity-api). To include vendor-api's publishing
-end-to-end test, first `pip install -e ../central-stub` there.
+end-to-end test, first `pip install --no-deps -e ../central-stub` there (its dependencies are already in
+vendor-api's `requirements-dev.txt`).
+
+The locks (`requirements.txt` for a service's image, `requirements-dev.txt` for CI and development)
+are made by `bash .github/scripts/lock-python.sh` (it needs `uv`: `pip install uv`). Run it after
+changing a `pyproject.toml`'s dependencies and commit the result; `pip check` in CI fails when a
+lock no longer satisfies a `pyproject.toml`. It leaves out versions uploaded in the last 7 days,
+like Dependabot's cooldown, and keeps existing pins that still fit.
 
 ## GitHub evidence and enforcement
 

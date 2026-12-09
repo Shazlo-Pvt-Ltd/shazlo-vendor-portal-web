@@ -1,0 +1,4 @@
+# The build backend of the repository's own Python projects (none of them has a [build-system]
+# table, so pip builds them with setuptools). It goes into every lock so that CI and the images can
+# build the projects with --no-build-isolation: build isolation would fetch an unpinned setuptools.
+setuptools>=80

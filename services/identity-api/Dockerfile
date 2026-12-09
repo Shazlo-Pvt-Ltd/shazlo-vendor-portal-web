@@ -1,20 +1,34 @@
 # Build from the repository root: the image includes packages/py-auth and packages/py-security.
 #   docker build -f services/identity-api/Dockerfile -t identity-api .
-FROM python:3.12-slim AS builder
+# The base image is pinned by digest, so every build starts from the same image; Dependabot's
+# docker updates move the digest (and only within Python 3.12) in a reviewed PR.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 WORKDIR /build
+# Third-party packages: exactly the versions and files in the service's hash-locked
+# requirements.txt (.github/scripts/lock-python.sh), and only as wheels, so the build never runs a
+# downloaded package's code. The locked setuptools is kept out of the image: it only builds the
+# repository's own projects below.
+COPY services/identity-api/requirements.txt ./
+RUN pip wheel --no-cache-dir --require-hashes --only-binary :all: --wheel-dir /wheels -r requirements.txt \
+ && mkdir /build-tools && mv /wheels/setuptools-*.whl /build-tools/ \
+ && pip install --no-cache-dir --no-index /build-tools/setuptools-*.whl
 COPY packages/py-auth ./packages/py-auth
 COPY packages/py-security ./packages/py-security
 COPY services/identity-api/pyproject.toml ./services/identity-api/
 COPY services/identity-api/identity_api ./services/identity-api/identity_api
 # shazlo-auth and shazlo-security are built from the repository copy, never fetched from an
 # index: identity-api's pyproject does not list them (see requirements-shared.txt).
-RUN pip wheel --no-cache-dir --wheel-dir /wheels './packages/py-auth[fastapi]' ./packages/py-security ./services/identity-api
+# --no-deps: their dependencies are the locked wheels above.
+RUN pip wheel --no-cache-dir --no-deps --no-build-isolation --wheel-dir /wheels \
+    ./packages/py-auth ./packages/py-security ./services/identity-api
 
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+# Only the wheels built above (--no-index, --no-deps); pip check fails the build if the lock is
+# missing something a project needs.
+RUN pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && pip check && rm -rf /wheels
 WORKDIR /app
 # Lets `alembic upgrade head` run in the container; migrations ship inside the package.
 COPY services/identity-api/alembic.ini ./

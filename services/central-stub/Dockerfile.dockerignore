@@ -2,6 +2,7 @@
 *
 !packages/py-security
 !services/central-stub/pyproject.toml
+!services/central-stub/requirements.txt
 !services/central-stub/central_stub
 !docs/adr/0003-contract/schemas
 

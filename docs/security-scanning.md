@@ -42,14 +42,14 @@ What each one covers:
   log injection, partial server-side request forgery, and code injection in workflows).
 - **dependency-review** compares the dependency graph of the PR's base and head, so only what the
   PR adds can fail it. A dependency that is already on `main` never does.
-- **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json` and `backend/package-lock.json`.
-  The Python projects have version ranges in `pyproject.toml` and no lockfile, so the workflow first
-  resolves each project's runtime dependencies with `pip install --dry-run` (what its image
-  installs) into a `requirements-resolved.txt` next to its `pyproject.toml`. That file exists only in
-  the CI checkout; an alert pointing at it names the project.
-- **pip-audit** installs each project the way `services-ci` does (runtime and dev dependencies, the
-  shared packages from their paths, and for vendor-api the stub receiver its end-to-end test uses)
-  and audits that environment. The repository's own packages are skipped.
+- **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json` and `backend/package-lock.json`,
+  and each Python project's hash-locked `requirements.txt` (what a service's image installs) and
+  `requirements-dev.txt` (what CI installs). An alert names the project by its lock's path.
+- **pip-audit** audits the same Python locks as they are (`--disable-pip`: nothing installed or
+  resolved). The locks hold every third-party package and nothing else: the repository's own
+  packages install from their paths with `--no-deps`, and `services-ci` runs `pip check` to prove
+  the locks satisfy each `pyproject.toml`. pip-audit itself is installed from
+  `.github/requirements/pip-audit.txt`, hash-locked too.
 - **gitleaks** uses its default rules plus one for connection strings with an inline password
   (`mongodb://`, `postgresql://`, `redis://`, ...). Before scanning, the job runs
   `.github/scripts/check-gitleaks-allowlist.sh`, which checks that each allowlisted test value is
@@ -130,3 +130,20 @@ Code security adds coverage the workflows cannot give:
 - **Secret scanning** and **push protection**: GitHub's provider-verified patterns, and blocking a
   push that contains a secret before it reaches the repository (gitleaks can only report afterwards).
 - **Private vulnerability reporting**, so a reporter has a private channel.
+
+## Scorecard checks that code cannot fix
+
+These Scorecard results are settings or history, so only an organization admin can clear them:
+
+- **Branch-Protection**: in main's ruleset, apply the rules to administrators (no bypass), dismiss
+  stale approvals on a new push, require approval of the most recent push, require review from Code
+  Owners (`.github/CODEOWNERS` names them) and two approving reviews.
+- **CII-Best-Practices**: register the project at <https://www.bestpractices.dev> and earn the
+  passing badge (most answers are in this document, `SECURITY.md` and `docs/testing.md`).
+- **Code-Review**: counts how many of the last changesets were approved before merging; it rises
+  as unreviewed merges age out, so keep every merge reviewed.
+
+The others are fixed in code and tested by `test/contracts/pinned-dependencies.test.js`: images are
+pinned by digest, every `pip install` is hash-locked or a local path with `--no-deps`, and no
+workflow pipes a download into an interpreter. **Fuzzing** is met by the fast-check properties in
+`packages/shell-protocol/src/fuzz.test.ts`, and **License** by `LICENSE`.

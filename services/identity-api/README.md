@@ -25,8 +25,9 @@ The first start creates the `identity` and `identity_test` databases.
 ```sh
 cd services/identity-api
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-shared.txt   # packages/py-auth and py-security, from the repository path
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt   # third-party packages, hash-locked
+pip install --no-deps -r requirements-shared.txt        # packages/py-auth and py-security, from the repository path
+pip install --no-deps -e .
 cp .env.example .env
 ```
 
