@@ -19,11 +19,41 @@ type Vendor = M.VendorDetail
 
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 
-export const siteHref = (site: string) => (/^https?:\/\//i.test(site) ? site : `https://${site}`)
+// What the portal's sign-up accepts (its lib/validators.ts): an Instagram handle, with or without its
+// @, or a web address, with or without https://.
+const HANDLE = /^@?(?!.*\.\.)[a-z0-9._]{1,30}$/i
+const BARE_ADDRESS = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i
+const DOTTED_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 
+/**
+ * Where a brand's "Instagram or website" answer leads, or undefined when it is no address to link to.
+ * A handle (`@kalkistudio`, `kalki_studio`) is its Instagram profile, as in the portal; a bare address
+ * (`kalkistudio.in`) is taken as https. Only a plain https address is linked: `javascript:`, `http:`,
+ * credentials or an empty user name (`https://@kalkistudio`) are not.
+ */
+export function siteHref(site: string): string | undefined {
+  const text = site.trim()
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text)
+  if (text.startsWith('@') || (!hasScheme && !BARE_ADDRESS.test(text))) {
+    return HANDLE.test(text) ? `https://www.instagram.com/${text.replace(/^@/, '')}` : undefined
+  }
+  const href = hasScheme ? text : `https://${text}`
+  // A user name, even an empty one, before the host: the link would not go where it reads.
+  if (/[\s\\]/.test(href) || /^https:\/\/[^/?#]*@/i.test(href)) return undefined
+  try {
+    const url = new URL(href)
+    return url.protocol === 'https:' && url.username === '' && url.password === '' && DOTTED_HOST.test(url.hostname) ? href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The address as a link that opens in a new tab; an answer that is no plain https address stays text. */
 export function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  const url = siteHref(href)
+  if (url === undefined) return <>{children}</>
   return (
-    <Link href={siteHref(href)} target="_blank" rel="noopener noreferrer" sx={{ overflowWrap: 'anywhere' }}>
+    <Link href={url} target="_blank" rel="noopener noreferrer" sx={{ overflowWrap: 'anywhere' }}>
       {children}
       <Box component="span" sx={srOnly}>
         {' '}
