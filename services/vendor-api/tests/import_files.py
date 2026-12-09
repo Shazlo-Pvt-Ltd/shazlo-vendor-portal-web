@@ -106,6 +106,20 @@ def with_parts(xlsx: bytes, parts: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
+def with_stated_size(xlsx: bytes, name: str, size: int) -> bytes:
+    """The workbook with the central directory saying that `name` unpacks to `size` bytes, which
+    is what the size checks read; the data itself is unchanged."""
+    data = bytearray(xlsx)
+    start = data.find(b"PK\x01\x02")
+    while start != -1:
+        name_length = int.from_bytes(data[start + 28 : start + 30], "little")
+        if data[start + 46 : start + 46 + name_length] == name.encode():
+            data[start + 24 : start + 28] = size.to_bytes(4, "little")
+            return bytes(data)
+        start = data.find(b"PK\x01\x02", start + 46)
+    raise KeyError(name)
+
+
 SHARED_STRINGS_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
 )

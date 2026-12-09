@@ -24,6 +24,7 @@ from import_files import (
     shared_string_book,
     wide_row_sheet,
     with_parts,
+    with_stated_size,
     xlsx_bytes,
 )
 
@@ -290,6 +291,15 @@ def test_a_row_of_half_a_million_cells_is_refused_at_once() -> None:
     )
     assert len(book) < 2 * 1024 * 1024
     quickly_refused(book)
+
+
+def test_a_part_that_unpacks_to_more_than_it_says_is_refused() -> None:
+    # The size checks read the sizes the zip states. zipfile never unpacks past them (the CRC
+    # check fails), so a file that understates them is refused, not read in full.
+    sheet = "xl/worksheets/sheet1.xml"
+    book = with_parts(xlsx_bytes([good_row()]), {sheet: wide_row_sheet(500_000)})
+    error = quickly_refused(with_stated_size(book, sheet, 4096))
+    assert error.message == "This is not a valid .xlsx file"
 
 
 def test_one_part_that_unpacks_to_too_much_is_refused() -> None:

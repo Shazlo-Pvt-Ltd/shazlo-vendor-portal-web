@@ -136,10 +136,10 @@ class CountedChecks:
         self.runs["outbox"] += 1
 
     def app(self, settings: Settings) -> httpx.AsyncClient:
-        app = create_seller_app(
+        self.served = create_seller_app(
             settings, readiness_checks={name: self.check(name) for name in ("postgres", "redis")}
         )
-        transport = httpx.ASGITransport(app=app)
+        transport = httpx.ASGITransport(app=self.served)
         return httpx.AsyncClient(transport=transport, base_url="http://vendor-api.test")
 
 
@@ -175,6 +175,28 @@ async def test_after_a_moment_ready_checks_again(
         now[0] += 0.2
         await client.get("/ready")
         assert checks.runs["postgres"] == 2
+
+
+async def test_a_probe_cut_off_mid_round_does_not_hold_up_the_next(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = asyncio.Event()
+
+    async def hang() -> None:
+        started.set()
+        await asyncio.sleep(60)
+
+    checks = CountedChecks(monkeypatch)
+    async with checks.app(settings) as client:
+        checks.served.state.readiness_checks = {"postgres": hang}
+        probe = asyncio.create_task(client.get("/ready"))
+        await started.wait()
+        probe.cancel()  # the client went away while the round held the lock
+        with pytest.raises(asyncio.CancelledError):
+            await probe
+        checks.served.state.readiness_checks = {"postgres": checks.check("postgres")}
+        async with asyncio.timeout(1):
+            assert (await client.get("/ready")).status_code == 200
 
 
 def test_ready_503_with_real_checks_when_nothing_is_listening(settings: Settings) -> None:
