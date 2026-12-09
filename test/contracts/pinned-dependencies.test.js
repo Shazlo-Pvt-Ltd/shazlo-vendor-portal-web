@@ -25,7 +25,7 @@ const pipInstalls = (text) =>
     .map((line) => line.replace(/^\s*(?:-\s+)?(?:run:\s*)?(?:RUN\s+)?/, ''))
     .flatMap((line) => line.split(/\s*(?:&&|\|\||;)\s*/))
     .map((command) => command.trim())
-    .filter((command) => /(?:^|\s|\/)(?:pip3?|python3?\s+-m\s+pip)\s+install\b/.test(command) || /"\$RUNNER_TEMP\/[^"]+\/python"\s+-m\s+pip\s+install\b/.test(command))
+    .filter((command) => /(?:^|[\s/"'])(?:pip3?|python3?(?:\.\d+)?["']?\s+-m\s+pip)["']?\s+install\b/.test(command))
 
 // Scorecard's rule: pinned if --require-hashes; or an editable install of local paths with --no-deps;
 // or only local wheel files. Anything else (a name, a requirements file, `.`) resolves from an index.
@@ -44,6 +44,19 @@ function isPinnedPipInstall(command) {
 }
 
 describe('pip installs are pinned (Scorecard: pipCommand)', () => {
+  it('finds pip however it is called', () => {
+    const found = (line) => pipInstalls(line).length
+    expect(found('pip install ruff')).toBe(1)
+    expect(found('pip3 install ruff')).toBe(1)
+    expect(found('python -m pip install ruff')).toBe(1)
+    expect(found('python3.12 -m pip install ruff')).toBe(1)
+    expect(found('"$RUNNER_TEMP/venv/bin/pip" install ruff')).toBe(1)
+    expect(found('"$RUNNER_TEMP/venv/bin/python" -m pip install ruff')).toBe(1)
+    expect(found('RUN pip install --no-cache-dir ruff && rm -rf /tmp/x')).toBe(1)
+    expect(found('pip check')).toBe(0)
+    expect(found('pip wheel --no-deps .')).toBe(0)
+  })
+
   it('knows a pinned install from an unpinned one, the way Scorecard does', () => {
     expect(isPinnedPipInstall('pip install --require-hashes --only-binary :all: -r requirements-dev.txt')).toBe(true)
     expect(isPinnedPipInstall('pip install --no-deps --no-build-isolation --config-settings editable_mode=compat -e "$path"')).toBe(true)

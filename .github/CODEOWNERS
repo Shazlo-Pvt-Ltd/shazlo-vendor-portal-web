@@ -11,5 +11,13 @@
 /packages/py-auth/        @pratika719 @suryaraj09
 /packages/py-security/    @pratika719 @suryaraj09
 
-# CI, the supply-chain checks and this file.
+# CI, the supply-chain checks and this file, and the security configuration they rely on.
 /.github/                 @notnamansinha
+/test/contracts/          @notnamansinha
+/SECURITY.md              @notnamansinha
+/.gitleaks.toml           @notnamansinha
+/.gitignore               @notnamansinha
+
+# The local stack the services run in.
+/docker-compose.yml       @pratika719 @suryaraj09
+/docker/                  @pratika719 @suryaraj09

@@ -76,7 +76,8 @@ failure, choose another package; an exception for one package goes in
 `allow-dependencies-licenses` (as a purl) with a comment saying why.
 
 **OSV-Scanner or pip-audit finding.** Update the package (for npm, `npm update <pkg>` or a
-Dependabot PR; for Python, raise the lower bound in `pyproject.toml`). For an advisory that does not
+Dependabot PR; for Python, raise the lower bound in `pyproject.toml`, then relock with the fixed
+package exempt from the 7-day cooldown: `LOCK_NO_COOLDOWN="<package>" bash .github/scripts/lock-python.sh`). For an advisory that does not
 apply, an `osv-scanner.toml` next to the lockfile can ignore one vulnerability ID with a reason and
 an expiry date (`[[IgnoredVulns]]`, `id`, `ignoreUntil`, `reason`); dismiss the code scanning alert
 with the same reason. pip-audit takes `--ignore-vuln <id>` in `pip-audit.yml`, also with a comment.
@@ -143,7 +144,8 @@ These Scorecard results are settings or history, so only an organization admin c
 - **Code-Review**: counts how many of the last changesets were approved before merging; it rises
   as unreviewed merges age out, so keep every merge reviewed.
 
-The others are fixed in code and tested by `test/contracts/pinned-dependencies.test.js`: images are
-pinned by digest, every `pip install` is hash-locked or a local path with `--no-deps`, and no
+The others are fixed in code and tested by `test/contracts/pinned-dependencies.test.js` (run on every
+pull request by apps-ci's `contracts` job, which an admin should make a required check): the
+services' Dockerfiles pin their base image by digest, every `pip install` is hash-locked or a local path with `--no-deps`, and no
 workflow pipes a download into an interpreter. **Fuzzing** is met by the fast-check properties in
 `packages/shell-protocol/src/fuzz.test.ts`, and **License** by `LICENSE`.

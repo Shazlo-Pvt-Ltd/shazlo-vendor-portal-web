@@ -11,10 +11,22 @@
 # Versions uploaded in the last 7 days are left out, like Dependabot's cooldown, so a broken or
 # compromised release has time to be pulled before it is locked. An existing lock keeps its pins
 # where they still satisfy the pyproject.toml files (uv reads the output file as preferences).
+#
+# A security fix cannot wait a week: raise the package's lower bound in the pyproject.toml, then name
+# it, and it is taken as new as it comes (everything else keeps the cooldown):
+#   LOCK_NO_COOLDOWN="starlette jinja2" bash .github/scripts/lock-python.sh
+# Name it again when relocking within 7 days of such a fix, or the cooldown would undo it.
+# LOCK_EXCLUDE_NEWER replaces the window itself (any value uv's --exclude-newer takes).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 export UV_PYTHON_DOWNLOADS=never
+
+exclude=(--exclude-newer "${LOCK_EXCLUDE_NEWER:-7 days}")
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+for package in ${LOCK_NO_COOLDOWN:-}; do
+  exclude+=(--exclude-newer-package "$package=$now")
+done
 
 build=../../.github/scripts/python-build.in
 py_auth=../../packages/py-auth/pyproject.toml
@@ -26,7 +38,7 @@ compile() {
   (
     cd "$dir"
     uv pip compile --quiet --universal --python-version 3.12 --generate-hashes \
-      --exclude-newer "7 days" --custom-compile-command "bash .github/scripts/lock-python.sh" \
+      "${exclude[@]}" --custom-compile-command "bash .github/scripts/lock-python.sh" \
       --output-file "$output" "$@"
   )
   echo "$dir/$output"
