@@ -41,8 +41,9 @@ export const routes: RouteObject[] = [
           { index: true, element: <Titled title="Home"><Home /></Titled>, handle: crumbs({ label: 'Home' }) },
           { path: 'admins', element: <Titled title="Admins & roles"><SuperAdminOnly><Admins /></SuperAdminOnly></Titled>, handle: crumbs({ label: 'Admins & roles' }) },
           // One route per registered module (ADR 0011); the crumb and the tab title use the registry title,
-          // which a module's manifest title should match, until the module names its page.
-          ...registry.map((m) => ({ path: `${m.basePath.slice(1)}/*`, element: <Titled title={m.fallbackTitle}><ModuleRoute entry={m} /></Titled>, handle: crumbs({ label: m.fallbackTitle, to: m.basePath }) })),
+          // which a module's manifest title should match, until the module names its page. Keyed by the
+          // module: moving straight to another module's route must not keep the first one's frame and channel.
+          ...registry.map((m) => ({ path: `${m.basePath.slice(1)}/*`, element: <Titled key={m.id} title={m.fallbackTitle}><ModuleRoute entry={m} /></Titled>, handle: crumbs({ label: m.fallbackTitle, to: m.basePath }) })),
           { path: '*', element: <Titled title="Not found"><NotFound /></Titled>, handle: crumbs({ label: 'Not found' }) },
         ],
       },

@@ -474,6 +474,26 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     expect(shellTop()).toBe('56px')
   })
 
+  it('gives another module a frame of its own when the admin moves straight from one to the other', async () => {
+    const { router } = await renderShell({ route: '/catalogue/queue' })
+    const first = await screen.findByTitle('Catalogue')
+    const firstWindow = (first as HTMLIFrameElement).contentWindow
+    ready()
+    fromModule(moduleMessage('title', { path: '/queue', title: 'Review queue' }))
+    await waitFor(() => expect(document.title).toBe('Review queue · Catalogue · Shazlo One'))
+    await act(() => router.navigate('/campaigns/drafts'))
+    const second = await screen.findByTitle('Campaigns')
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('src')).toBe('https://campaigns.test/drafts')
+    expect(screen.queryByTitle('Catalogue')).toBeNull()
+    expect(document.querySelectorAll('iframe')).toHaveLength(1)
+    // A late title from the Catalogue's window moves nothing: its channel went with its frame.
+    postFromFrame(second as HTMLIFrameElement, moduleMessage('title', { path: '/sellers/s_kalki', title: 'Kalki Studio' }), { origin: MODULE_ORIGIN, source: firstWindow })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(router.state.location.pathname).toBe('/campaigns/drafts')
+    expect(document.title).not.toContain('Kalki Studio')
+  })
+
   it('makes the header taller inside a module, so the iframe still fills the screen exactly', async () => {
     const { router } = await renderShell({ route: '/catalogue/queue' })
     await screen.findByTitle('Catalogue')
