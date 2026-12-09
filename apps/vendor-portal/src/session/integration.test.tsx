@@ -1,7 +1,7 @@
 import { http, HttpResponse, delay, type RequestHandler } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getApiClient } from '../api/instance'
-import { registerSessionHooks } from '../api/session'
+import { handleUnauthorized, registerSessionHooks } from '../api/session'
 import { createVendorSessionStore } from './vendorSession'
 import { stubApi, TEST_API as BASE } from './testApi'
 import { sessionBody } from './testing'
@@ -137,6 +137,25 @@ describe('the session against the API', () => {
     expect(refreshes).toBe(1)
     expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
     expect(store.getAccessToken()).toBeNull()
+    store.close()
+  })
+
+  it('the password change’s own 401 renewal (it skips the client’s) also needs a token: none after a sign-out', async () => {
+    let refreshes = 0
+    server.use(
+      http.post(`${BASE}/v1/auth/refresh`, () => {
+        refreshes += 1
+        return HttpResponse.json(sessionBody())
+      }),
+      http.post(`${BASE}/v1/auth/logout`, () => HttpResponse.error()),
+    )
+    const store = wire()
+    await store.start()
+    await store.logout()
+    // What useChangePassword (api/queries.ts) asks when its call is refused.
+    expect(await handleUnauthorized()).toBe(false)
+    expect(refreshes).toBe(1)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
     store.close()
   })
 
