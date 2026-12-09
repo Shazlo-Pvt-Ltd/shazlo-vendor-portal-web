@@ -7,6 +7,7 @@ import { useAppContext } from '../api/context'
 import { paths } from '../app/paths'
 import { moduleTarget, type ResolvedModule } from '../app/registry'
 import { useCrumb } from '../app/crumbs'
+import { pageTitle } from '../app/title'
 import { shellCopy } from '../copy/shell'
 import { AudienceNotAllowedError, NotSignedInError, UnknownAudienceError, type ModuleToken } from '../session/store'
 import { useSession } from '../session/useSession'
@@ -210,7 +211,7 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
       modulePath.current = path
       const name = moduleText(title, MODULE_TEXT.title)
       latest.current.onTitle(name)
-      document.title = `${name} · ${module.title} · Shazlo One`
+      document.title = pageTitle(name, module.title)
       // `path` is a module path (the channel refused anything else), so this stays inside the module.
       const shellPath = module.basePath + path
       if (window.location.pathname + window.location.search !== shellPath) latest.current.navigate(shellPath, { replace: true })
@@ -262,8 +263,10 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
       clearTimeout(expiryTimer)
       channel.dispose()
       if (channelRef.current === channel) channelRef.current = null
-      // The page is left, or the frame is reloaded: the module's tokens go with it.
+      // The page is left, or the frame is reloaded: the module's tokens go with it, and so does the
+      // title of the page it showed (it may name a seller). The next page sets its own.
       session.dropModuleTokens(module.id)
+      document.title = pageTitle(module.title)
     }
     // A new load is a new component (the parent keys it), so this runs once per load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
