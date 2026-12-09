@@ -23,6 +23,14 @@ updates:
         update-types: [major, minor, patch]
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # typescript-eslint 8.74 makes a TypeScript 7.1 dev or beta build a required peer
+      # (@typescript/native), which clashes with the repo's @typescript/native ^7.0.2 and would pull a
+      # nightly compiler into the lockfile. Lift this once TypeScript 7.1 is released.
+      - dependency-name: "typescript-eslint"
+        versions: [">=8.74.0"]
+      - dependency-name: "@typescript-eslint/*"
+        versions: [">=8.74.0"]
 
   # Each Python project's hash-locked requirements.txt / requirements-dev.txt (.github/scripts/
   # lock-python.sh) is updated pin by pin, with hashes. Dependabot does not re-resolve the other pins,
