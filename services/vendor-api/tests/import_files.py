@@ -195,3 +195,56 @@ def wide_row_sheet(cells: int) -> bytes:
     return (
         f'<worksheet xmlns="{MAIN_NS}"><sheetData><row r="1">{row}</row></sheetData></worksheet>'
     ).encode()
+
+
+def formatted_sheet(rows: list[dict[str, Any]], through_row: int, columns: int) -> bytes:
+    """A worksheet as Excel writes one whose owner formatted a range: the header and `rows` (as
+    inline strings), then a styled empty cell in each of `columns` columns of every row down to
+    `through_row`. Excel keeps such cells, so openpyxl parses them like any other."""
+    lines = [list(COLUMNS), *[[str(row.get(name, "")) for name in COLUMNS] for row in rows]]
+    xml_rows = []
+    for number, values in enumerate(lines, start=1):
+        cells = "".join(
+            f'<c r="{get_column_letter(column)}{number}" t="inlineStr"><is><t>{escape(value)}</t>'
+            "</is></c>"
+            for column, value in enumerate(values, start=1)
+            if value
+        )
+        xml_rows.append(f'<row r="{number}">{cells}</row>')
+    for number in range(len(lines) + 1, through_row + 1):
+        cells = "".join(
+            f'<c r="{get_column_letter(column)}{number}" s="1"/>'
+            for column in range(1, columns + 1)
+        )
+        xml_rows.append(f'<row r="{number}">{cells}</row>')
+    sheet = f'<worksheet xmlns="{MAIN_NS}"><sheetData>{"".join(xml_rows)}</sheetData></worksheet>'
+    return sheet.encode()
+
+
+def bloated_stylesheet(formats: int, fonts: int, lean: bool = False) -> bytes:
+    """A stylesheet with `formats` cell formats over `fonts` fonts, as a workbook gathers them
+    from years of copying and pasting (Excel stops at 64,000 formats). `lean` writes each format
+    in a few bytes, to stay under the size limit with far more of them (a random number in each
+    keeps the part from packing well enough to trip the ratio check)."""
+    font = '<font><sz val="{size}"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>'
+    xf = (
+        '<xf numFmtId="0" fontId="{font}" fillId="0" borderId="0" xfId="0" applyFont="1" '
+        'applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>'
+    )
+    if lean:
+        xf = '<xf numFmtId="{number}" fontId="0"/>'
+    fonts_xml = "".join(font.format(size=9 + i % 20) for i in range(fonts))
+    rng = random.Random(5)  # noqa: S311 (test data)
+    formats_xml = "".join(
+        xf.format(font=i % fonts, number=rng.randrange(10**5, 10**6)) for i in range(formats)
+    )
+    return (
+        f'<styleSheet xmlns="{MAIN_NS}"><fonts count="{fonts}">{fonts_xml}</fonts>'
+        '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill></fills>'
+        '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
+        f'</cellStyleXfs><cellXfs count="{formats}">{formats_xml}</cellXfs>'
+        '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+        "</styleSheet>"
+    ).encode()

@@ -18,7 +18,9 @@ import openpyxl.xml
 import pytest
 from import_files import (
     bloated_strings,
+    bloated_stylesheet,
     csv_bytes,
+    formatted_sheet,
     good_row,
     more_variant,
     shared_string_book,
@@ -280,7 +282,7 @@ def test_a_string_table_within_every_size_limit_is_refused_by_its_count(name: st
     # Within the size of one part too: what costs openpyxl is the number of strings. openpyxl
     # finds the table by its content type, so the part's name decides nothing.
     error = quickly_refused(bloated_strings(400_000, name))
-    assert "product sheet" in error.message
+    assert "different texts" in error.message and "product sheet" in error.message
 
 
 def test_a_row_of_half_a_million_cells_is_refused_at_once() -> None:
@@ -290,7 +292,43 @@ def test_a_row_of_half_a_million_cells_is_refused_at_once() -> None:
         xlsx_bytes([good_row()]), {"xl/worksheets/sheet1.xml": wide_row_sheet(500_000)}
     )
     assert len(book) < 2 * 1024 * 1024
-    quickly_refused(book)
+    error = quickly_refused(book)
+    assert "A row" in error.message
+
+
+def test_a_product_sheet_with_heavy_formatting_is_still_read() -> None:
+    # What real workbooks carry: thousands of cell formats gathered over the years, and a range
+    # formatted well below the products (A1:Z5000), whose empty cells Excel keeps.
+    book = with_parts(
+        xlsx_bytes([good_row()]),
+        {
+            "xl/styles.xml": bloated_stylesheet(20_000, 500),
+            "xl/worksheets/sheet1.xml": formatted_sheet([good_row()], 5000, 26),
+        },
+    )
+    sheet = read(book, max_rows=1000)
+    assert [row.number for row in sheet.rows] == [2]
+    assert sheet.rows[0].cells["sku"].value == "KURTA-001"
+
+
+# The two below count up to a whole budget before they refuse, about half a second (more with
+# coverage measuring every line), so they are not timed like the bombs above.
+
+
+def test_formatting_beyond_what_excel_allows_is_refused_and_says_so() -> None:
+    styles = bloated_stylesheet(400_000, 10, lean=True)
+    assert len(styles) < import_sheet.MAX_PART_BYTES
+    book = with_parts(xlsx_bytes([good_row()]), {"xl/styles.xml": styles})
+    error = refused(book, "invalid_file", max_rows=1000)
+    assert "formatting" in error.message
+
+
+def test_more_formatted_cells_than_the_rows_read_can_hold_are_refused_and_says_so() -> None:
+    # Every row the reader may scan, formatted across more than the columns it reads.
+    sheet = formatted_sheet([good_row()], 6000, 50)
+    book = with_parts(xlsx_bytes([good_row()]), {"xl/worksheets/sheet1.xml": sheet})
+    error = refused(book, "invalid_file", max_rows=1000)
+    assert "cells" in error.message and "empty" in error.message
 
 
 def test_a_part_that_unpacks_to_more_than_it_says_is_refused() -> None:

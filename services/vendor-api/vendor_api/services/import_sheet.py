@@ -42,16 +42,24 @@ MAX_COMPRESSION_RATIO = 100
 # openpyxl spends tens of microseconds on each shared string and each cell, and reads every shared
 # string of the workbook, and every cell of a row, before this module sees the first row: a 700 KB
 # file of three million one-letter strings kept a worker busy for minutes. So the elements of the
-# file's XML are counted first (with expat, the parser openpyxl uses) and the file is refused once
-# it holds more than a full sheet would: a string and a cell for each of the MAX_COLUMNS + 1 cells
-# of each row read, twice as many cells (styled empty rows below the products have cells too), and
-# four elements per cell over everything (a cell and its value, or a string and its text, are two
-# each). Strings of other sheets (the template's instructions) and the fixed parts (styles, theme,
-# relationships) get a little room of their own. The slowest file within these limits costs about
-# what a full sheet of real products does.
-ELEMENTS_PER_CELL = 4
+# file's XML are counted first (with expat, the parser openpyxl uses), by what openpyxl does with
+# them rather than by the part they are in (the file names its parts itself):
+# - a shared string (`si`): one for each of the MAX_COLUMNS + 1 cells of each row read, and a
+#   little room for other sheets' strings (the template's instructions);
+# - a cell (any child of a `row`): one for each of the MAX_COLUMNS + 1 columns of every row the
+#   reader may scan (blank rows count), since Excel keeps the empty cells of a formatted range;
+#   and at most MAX_ROW_CELLS in one row, which a single row of millions of cells hits at once;
+# - what is inside strings (rich-text runs cost openpyxl as much as strings) and inside rows, a
+#   few elements for each string and each cell;
+# - everything else (styles, theme, workbook, relationships): OTHER_ELEMENTS, room for the 64,000
+#   cell formats Excel allows at most.
+# The slowest file within these limits costs about what a full sheet of real, heavily formatted
+# products does.
 STRINGS_SLACK = 1_000
-ELEMENTS_SLACK = 10_000
+MAX_ROW_CELLS = 1024
+ELEMENTS_PER_STRING = 4
+ELEMENTS_PER_CELL = 3
+OTHER_ELEMENTS = 200_000
 SCAN_CHUNK_BYTES = 64 * 1024
 # Parts of a workbook that have no place in a product list: macros, links to other files and
 # embedded objects can run code or fetch things. A workbook that has one is refused.
@@ -173,7 +181,7 @@ def _read_csv(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
     # Excel in some countries writes `;` between the columns, and a tab for "text".
     delimiter = max(",;\t", key=first_line.count)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
-    scan_limit = max_rows * 5 + 1000
+    scan_limit = _scan_limit(max_rows)
     records: list[tuple[int, list[Cell]]] = []
     data_rows = 0
     try:
@@ -238,27 +246,76 @@ def _check_zip(data: bytes, max_rows: int) -> None:
 
 
 class _ElementCount:
-    """Counts the elements of a workbook's XML and refuses it past what a full sheet holds (see
-    ELEMENTS_PER_CELL)."""
+    """Counts the elements of a workbook's XML by what openpyxl does with them, and refuses the
+    file past what a full, heavily formatted sheet holds (see MAX_ROW_CELLS and the budgets)."""
 
     def __init__(self, max_rows: int) -> None:
-        cells = (max_rows + 1) * (MAX_COLUMNS + 1)
-        self.strings_left = cells + STRINGS_SLACK
-        self.cells_left = 2 * cells + STRINGS_SLACK
-        self.elements_left = ELEMENTS_PER_CELL * cells + ELEMENTS_SLACK
+        strings = (max_rows + 1) * (MAX_COLUMNS + 1) + STRINGS_SLACK
+        cells = _scan_limit(max_rows) * (MAX_COLUMNS + 1)
+        self.max_strings, self.max_cells = strings, cells
+        self.strings_left, self.cells_left = strings, cells
+        self.content_left = ELEMENTS_PER_STRING * strings + ELEMENTS_PER_CELL * cells
+        self.other_left = OTHER_ELEMENTS
+        self.new_part()
+
+    def new_part(self) -> None:
+        self.depth = 0
+        # The open `row` elements ([depth, cells so far]) and `si` elements (depth), innermost
+        # last. openpyxl takes them wherever they are, so nesting them hides nothing.
+        self.rows: list[list[int]] = []
+        self.strings: list[int] = []
 
     def start(self, name: str, _attributes: object) -> None:
         # With a namespace separator, expat names an element "<namespace> <local name>".
-        self.elements_left -= 1
-        if name.endswith(" c"):
+        self.depth += 1
+        if self.rows and self.rows[-1][0] == self.depth - 1:
+            # A child of a row: openpyxl parses it as a cell, whatever its name.
+            row = self.rows[-1]
+            row[1] += 1
             self.cells_left -= 1
+            if row[1] > MAX_ROW_CELLS:
+                raise invalid_file(
+                    f"A row of this sheet has more than {MAX_ROW_CELLS} cells, formatted empty "
+                    "ones included. Delete the empty columns beside your products (or save the "
+                    "sheet as CSV)"
+                )
+            if self.cells_left < 0:
+                raise invalid_file(
+                    f"This sheet has more than {self.max_cells} cells, formatted empty ones "
+                    "included. Delete the empty rows and columns below and beside your products "
+                    "(or save the sheet as CSV)"
+                )
+        if name.endswith(" row"):
+            self.rows.append([self.depth, 0])
         elif name.endswith(" si"):
+            self.strings.append(self.depth)
             self.strings_left -= 1
-        if self.elements_left < 0 or self.cells_left < 0 or self.strings_left < 0:
-            raise invalid_file(
-                "This workbook holds far more cells or text than a product list. Keep only the "
-                "product sheet in the file (or save it as CSV)"
-            )
+            if self.strings_left < 0:
+                raise invalid_file(
+                    f"This workbook holds more than {self.max_strings} different texts. Keep "
+                    "only the product sheet in the file (or save it as CSV)"
+                )
+        if self.rows or self.strings:
+            self.content_left -= 1
+            if self.content_left < 0:
+                raise invalid_file(
+                    "The cells of this workbook hold far more than a product list. Keep only the "
+                    "product sheet in the file (or save it as CSV)"
+                )
+        else:
+            self.other_left -= 1
+            if self.other_left < 0:
+                raise invalid_file(
+                    "This workbook's formatting (its styles and other parts) is far too large. "
+                    "Copy the product sheet into a new workbook (or save it as CSV)"
+                )
+
+    def end(self, _name: str) -> None:
+        if self.rows and self.rows[-1][0] == self.depth:
+            self.rows.pop()
+        if self.strings and self.strings[-1] == self.depth:
+            self.strings.pop()
+        self.depth -= 1
 
     def doctype(self, *_: object) -> None:
         # A spreadsheet never declares a DTD; entity tricks start with one (defusedxml refuses
@@ -273,8 +330,10 @@ def _count_elements(
     content types and relationships, which the file itself sets."""
     count = _ElementCount(max_rows)
     for entry in entries:
+        count.new_part()
         parser = expat.ParserCreate(namespace_separator=" ")
         parser.StartElementHandler = count.start
+        parser.EndElementHandler = count.end
         parser.StartDoctypeDeclHandler = count.doctype
         with archive.open(entry) as part:
             try:
@@ -288,7 +347,7 @@ def _count_elements(
 
 def _read_xlsx(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
     _check_zip(data, max_rows)
-    scan_limit = max_rows * 5 + 1000
+    scan_limit = _scan_limit(max_rows)
     records: list[tuple[int, list[Cell]]] = []
     data_rows = 0
     workbook = None
@@ -331,6 +390,11 @@ def _read_xlsx(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
 
 def _limited(value: object) -> object:
     return value[: MAX_CELL_CHARS + 1] if isinstance(value, str) else value
+
+
+def _scan_limit(max_rows: int) -> int:
+    """How many rows a reader looks at, blank ones included, before it gives up."""
+    return max_rows * 5 + 1000
 
 
 def _too_many_rows(max_rows: int) -> ApiError:
