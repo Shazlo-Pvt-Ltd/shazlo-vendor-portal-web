@@ -13,24 +13,26 @@ from shazlo_security.tokens import IssuedToken, TokenIssuer, TokenWindowClosedEr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity_api.core.errors import ApiError
+from identity_api.core.errors import ApiError, fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin
 
 # The audience of tokens the shell holds for identity-api itself (ADR 0009).
 SELF_AUDIENCE = "identity-api"
 
-INVALID_CREDENTIALS = ApiError(401, "invalid_credentials", "Invalid email or password")
-INVALID_REFRESH_TOKEN = ApiError(401, "invalid_refresh_token", "Invalid or expired refresh token")
-INVALID_CURRENT_PASSWORD = ApiError(
+INVALID_CREDENTIALS = fixed_error(401, "invalid_credentials", "Invalid email or password")
+INVALID_REFRESH_TOKEN = fixed_error(
+    401, "invalid_refresh_token", "Invalid or expired refresh token"
+)
+INVALID_CURRENT_PASSWORD = fixed_error(
     400, "invalid_current_password", "The current password is wrong"
 )
-EXPIRED_ACCESS_TOKEN = ApiError(
+EXPIRED_ACCESS_TOKEN = fixed_error(
     401, "unauthorized", "Missing or invalid access token", headers={"WWW-Authenticate": "Bearer"}
 )
 # Another request (usually a second tab) used the same refresh token a moment ago. The session
 # is intact and the browser already has that request's new cookie, so the client retries.
-REFRESH_CONFLICT = ApiError(
+REFRESH_CONFLICT = fixed_error(
     409, "refresh_conflict", "The refresh token was just used by another request; retry"
 )
 

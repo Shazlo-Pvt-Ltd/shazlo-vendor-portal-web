@@ -96,6 +96,11 @@ def error_responses(*codes_by_status: tuple[int, tuple[str, ...]]) -> dict[int |
 class ApiError(Exception):
     """An expected failure with its own error code, e.g. `invalid_credentials`."""
 
+    status_code: int
+    code: str
+    message: str
+    headers: dict[str, str] | None
+
     def __init__(
         self,
         status_code: int,
@@ -108,6 +113,33 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.headers = headers
+
+
+def fixed_error(
+    status_code: int, code: str, message: str, headers: dict[str, str] | None = None
+) -> type[ApiError]:
+    """An error that is always the same, to raise as `raise INVALID_CREDENTIALS`.
+
+    It is an exception type, so every raise makes a new exception. A module-level ApiError
+    instance would be one object shared by every request that raises it, and Python adds the
+    frames of each raise to the traceback of the object raised: where the error is answered
+    locally (refresh) and not by Starlette's handler, which clears it, the traceback grew with
+    every request and kept its frames, requests and sessions alive. Concurrent requests would
+    also set `__traceback__` and `__cause__` on the same object.
+
+    `status_code`, `code` and `message` are readable on the type too (`REFRESH_CONFLICT.code`).
+    """
+
+    class FixedError(ApiError):
+        def __init__(self) -> None:
+            super().__init__(status_code, code, message, dict(headers) if headers else None)
+
+    FixedError.status_code, FixedError.code, FixedError.message = status_code, code, message
+    FixedError.headers = headers
+    # `InvalidCredentialsError` in a traceback or a log line, rather than `FixedError`.
+    name = "".join(part.title() for part in code.split("_")) + "Error"
+    FixedError.__name__ = FixedError.__qualname__ = name
+    return FixedError
 
 
 def register_exception_handlers(app: FastAPI) -> None:

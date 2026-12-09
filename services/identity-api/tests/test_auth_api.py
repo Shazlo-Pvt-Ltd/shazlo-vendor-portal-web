@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import logging
 import uuid
@@ -418,6 +419,44 @@ async def test_role_changes_apply_on_refresh(
     assert refreshed.json()["admin"]["roles"] == ["super_admin"]
     claims = jwt.decode(refreshed.json()["access_token"], options={"verify_signature": False})
     assert claims["roles"] == ["super_admin"]
+
+
+REFUSALS = 50
+
+
+def traceback_depth(error: BaseException) -> int:
+    depth, entry = 0, error.__traceback__
+    while entry is not None:
+        depth, entry = depth + 1, entry.tb_next
+    return depth
+
+
+def deepest_api_error_traceback() -> int:
+    """The longest traceback that any ApiError still alive holds."""
+    gc.collect()
+    return max(
+        (traceback_depth(obj) for obj in gc.get_objects() if isinstance(obj, ApiError)),
+        default=0,
+    )
+
+
+@pytest.mark.parametrize("cookie", [None, "made-up-token"], ids=["no-cookie", "unknown-token"])
+async def test_refused_refreshes_do_not_pile_up_in_a_traceback(
+    api_settings: Settings, redis: FakeAsyncRedis, cookie: str | None
+) -> None:
+    """Python adds the frames of each raise to the traceback of the object it raises. One error
+    object shared by every refused refresh, which refresh answers itself (so Starlette never
+    clears it), kept the frames of every such request, and the requests and sessions in them,
+    for as long as the process ran. An allowed Origin and no cookie is enough to send one."""
+    app = create_app(api_settings, readiness_checks={}, redis=redis)
+    headers = {"Origin": ORIGIN, **({"Cookie": f"identity_refresh={cookie}"} if cookie else {})}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://identity.test"
+    ) as http:
+        for _ in range(REFUSALS):
+            response = await http.post("/v1/auth/refresh", headers=headers)
+            assert response.json()["error"]["code"] == "invalid_refresh_token"
+    assert deepest_api_error_traceback() < REFUSALS
 
 
 # --- logout --------------------------------------------------------------------------------

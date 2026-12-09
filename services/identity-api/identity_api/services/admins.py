@@ -7,16 +7,18 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity_api.core.errors import ApiError
+from identity_api.core.errors import ApiError, fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
 
-ADMIN_NOT_FOUND = ApiError(404, "admin_not_found", "Admin not found")
-EMAIL_TAKEN = ApiError(409, "email_taken", "An admin with this email already exists")
-LAST_SUPER_ADMIN = ApiError(
+ADMIN_NOT_FOUND = fixed_error(404, "admin_not_found", "Admin not found")
+EMAIL_TAKEN = fixed_error(409, "email_taken", "An admin with this email already exists")
+LAST_SUPER_ADMIN = fixed_error(
     409, "last_super_admin", "The last active super_admin cannot be deactivated or lose the role"
 )
-CANNOT_DEACTIVATE_SELF = ApiError(409, "cannot_deactivate_self", "You cannot deactivate yourself")
+CANNOT_DEACTIVATE_SELF = fixed_error(
+    409, "cannot_deactivate_self", "You cannot deactivate yourself"
+)
 # The unique constraint on admins.email (named by the metadata naming convention).
 EMAIL_UNIQUE_CONSTRAINT = "uq_admins_email"
 

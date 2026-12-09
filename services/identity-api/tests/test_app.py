@@ -1,5 +1,7 @@
 import asyncio
+import importlib
 import json
+import pkgutil
 from typing import cast
 
 import httpx
@@ -9,9 +11,12 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from shazlo_security.rate_limit import RateLimited, RateLimiterUnavailable
 
+import identity_api
 from identity_api.api import health
 from identity_api.app import create_app
+from identity_api.core.errors import ApiError
 from identity_api.core.settings import Settings
+from identity_api.services.auth import INVALID_REFRESH_TOKEN
 
 
 async def _ok() -> None:
@@ -152,6 +157,42 @@ def test_validation_errors_never_echo_what_was_sent(
     details = response.json()["error"]["details"]
     # Where and why are still there, only the value is not.
     assert details and all({"loc", "msg", "type"} <= set(d) and "input" not in d for d in details)
+
+
+def test_a_fixed_error_raised_again_carries_only_its_own_traceback() -> None:
+    raised: list[ApiError] = []
+    for _ in range(3):
+        try:
+            raise INVALID_REFRESH_TOKEN
+        except ApiError as error:
+            raised.append(error)
+    depths = []
+    for caught in raised:
+        depth, entry = 0, caught.__traceback__
+        while entry is not None:
+            depth, entry = depth + 1, entry.tb_next
+        depths.append(depth)
+    assert depths == [1, 1, 1]
+    assert {(e.status_code, e.code, e.message) for e in raised} == {
+        (401, "invalid_refresh_token", "Invalid or expired refresh token")
+    }
+    # Still readable without raising it, for comparisons.
+    assert INVALID_REFRESH_TOKEN.code == "invalid_refresh_token"
+
+
+def test_no_module_keeps_an_api_error_object_to_raise() -> None:
+    """A module-level ApiError instance is one object that every request raising it shares:
+    each raise adds its frames to that object's traceback. Errors that are always the same are
+    made with `fixed_error`, which raises a new exception each time."""
+    shared = []
+    for module in pkgutil.walk_packages(identity_api.__path__, "identity_api."):
+        # main builds the app from the environment; migrations run Alembic when imported.
+        if module.name == "identity_api.main" or module.name.startswith("identity_api.migrations"):
+            continue
+        for name, value in vars(importlib.import_module(module.name)).items():
+            if isinstance(value, ApiError):
+                shared.append(f"{module.name}.{name}")
+    assert shared == []
 
 
 def test_unhandled_error_is_hidden_but_traceable(settings: Settings) -> None:

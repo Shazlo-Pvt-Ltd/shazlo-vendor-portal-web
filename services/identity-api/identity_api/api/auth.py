@@ -19,7 +19,7 @@ from identity_api.api.deps import (
     get_rate_limit_ip,
     get_rate_limits,
 )
-from identity_api.core.errors import ApiError, error_response, error_responses
+from identity_api.core.errors import ApiError, error_response, error_responses, fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin
 from identity_api.db.session import get_session
@@ -87,7 +87,7 @@ class TokenResponse(BaseModel):
     audience: str
 
 
-ORIGIN_NOT_ALLOWED = ApiError(403, "origin_not_allowed", "Request origin is not allowed")
+ORIGIN_NOT_ALLOWED = fixed_error(403, "origin_not_allowed", "Request origin is not allowed")
 
 
 def _settings(request: Request) -> Settings:
