@@ -27,6 +27,7 @@ from vendor_api.core.logging import configure_logging
 from vendor_api.core.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
 from vendor_api.core.settings import Settings
 from vendor_api.db.session import create_engine, create_sessionmaker
+from vendor_api.services.central_contract import contract
 from vendor_api.services.commission import CommissionService
 from vendor_api.services.deployment_marker import WebApp, marker_problems, record_marker
 from vendor_api.services.email import EmailService, build_sender
@@ -97,12 +98,16 @@ def add_common_state(
     app.state.emails = EmailService(build_sender(settings), attempts=settings.email_send_attempts)
     # The seller app writes archive events with it, the admin app approvals and status changes.
     app.state.outbox_writer = OutboxWriter(settings.outbox_events_enabled)
+    # The events are checked against the contract's schemas: read them now, so a missing schema
+    # or a format nobody checks stops the app at startup, not at the first approval.
+    contract()
     app.state.commissions = CommissionService()
     app.state.readiness_checks = (
         readiness_checks
         if readiness_checks is not None
         else health.default_readiness_checks(settings, app.state.web_app)
     )
+    app.state.readiness = health.Readiness()
 
 
 def add_middleware(

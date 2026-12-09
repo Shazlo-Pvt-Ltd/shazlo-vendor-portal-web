@@ -9,9 +9,12 @@ from typing import Any
 import httpx
 import pytest
 from conftest import Tenant, Tenants
+from fakeredis import FakeAsyncRedis, FakeServer
+from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vendor_api.core.security import RATE_LIMIT_KEY_PREFIX, rate_limit_config
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import Asset
 from vendor_api.services.assets import AssetService
@@ -267,6 +270,69 @@ async def test_signing_is_limited_per_user(
     assert "retry-after" in limited.headers
     # Another user is counted on their own.
     assert (await sign(uploads, uploads.a, token=uploads.a.staff_token)).status_code == 201
+
+
+def with_register_limit(uploads: Tenants, override: Callable[..., Settings], rule: str) -> None:
+    uploads.api.app.state.settings = override(
+        uploads.api.app.state.settings, rate_limit_asset_register_user=rule
+    )
+
+
+async def test_registering_is_limited_per_user_before_the_image_host_is_asked(
+    uploads: Tenants, host: FakeHost, override: Callable[..., Settings]
+) -> None:
+    # Each registration of a pending asset is one call to Cloudinary's Admin API, whose quota is
+    # the whole account's: an upload that never happened answers 409 again and again.
+    with_register_limit(uploads, override, "3/60")
+    public_id = await signed_id(uploads, uploads.a)
+    for _ in range(3):
+        assert (await register(uploads, uploads.a, public_id)).status_code == 409
+    limited = await register(uploads, uploads.a, public_id)
+    assert limited.status_code == 429
+    assert "retry-after" in limited.headers
+    assert host.asked == [public_id] * 3
+    # Each user has a budget of their own, as for signing: staff onboarding a catalogue together
+    # do not use up each other's.
+    staff = await register(uploads, uploads.a, public_id, token=uploads.a.staff_token)
+    assert staff.status_code == 409
+    assert len(host.asked) == 4
+
+
+async def test_registering_a_ready_image_again_is_not_counted(
+    uploads: Tenants, host: FakeHost, override: Callable[..., Settings]
+) -> None:
+    # Only the calls that ask Cloudinary count: a retry of one already registered asks nothing.
+    with_register_limit(uploads, override, "1/60")
+    ready = await signed_id(uploads, uploads.a)
+    host.upload(ready)
+    for _ in range(3):
+        assert (await register(uploads, uploads.a, ready)).status_code == 201
+    assert host.asked == [ready]
+    pending = await signed_id(uploads, uploads.a)
+    assert (await register(uploads, uploads.a, pending)).status_code == 429
+    assert host.asked == [ready]
+
+
+async def test_registering_goes_on_while_the_rate_limiter_is_down_like_signing(
+    uploads: Tenants, host: FakeHost, configured: Settings
+) -> None:
+    # Signing fails open (a Redis outage does not stop uploads); a registration that failed closed
+    # would leave every file uploaded meanwhile stored at Cloudinary and never registered.
+    public_id = await signed_id(uploads, uploads.a)
+    host.upload(public_id)
+    server = FakeServer()
+    server.connected = False
+    dead = FakeAsyncRedis(server=server)
+    uploads.api.app.state.rate_limits = RateLimitGuard(
+        RedisRateLimiter(dead, RATE_LIMIT_KEY_PREFIX), rate_limit_config(configured)
+    )
+    try:
+        signed = await sign(uploads, uploads.a)
+        response = await register(uploads, uploads.a, public_id)
+    finally:
+        await dead.aclose()
+    assert (signed.status_code, response.status_code) == (201, 201)
+    assert host.asked == [public_id]
 
 
 async def test_uploads_that_are_not_set_up_answer_503(tenants: Tenants) -> None:

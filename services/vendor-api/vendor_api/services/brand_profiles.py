@@ -24,10 +24,10 @@ from vendor_api.db.scoped import scoped_select
 
 Clock = Callable[[], datetime]
 
-NO_PUBLISHED_PROFILE = ApiError(
+NO_PUBLISHED_PROFILE = ApiError.kind(
     404, "no_published_profile", "No brand profile has been approved yet"
 )
-REVIEW_PENDING = ApiError(
+REVIEW_PENDING = ApiError.kind(
     409,
     "review_pending",
     "A version of the brand profile is already in review. "

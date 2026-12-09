@@ -5,6 +5,8 @@ good ones: binary junk, zip bombs, macros, XML entity tricks, formulas, huge fil
 """
 
 import io
+import random
+import time
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -12,8 +14,21 @@ from decimal import Decimal
 from typing import Any
 
 import openpyxl
+import openpyxl.xml
 import pytest
-from import_files import csv_bytes, good_row, more_variant, with_parts, xlsx_bytes
+from import_files import (
+    bloated_strings,
+    bloated_stylesheet,
+    csv_bytes,
+    formatted_sheet,
+    good_row,
+    more_variant,
+    shared_string_book,
+    wide_row_sheet,
+    with_parts,
+    with_stated_size,
+    xlsx_bytes,
+)
 
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
@@ -242,6 +257,108 @@ def test_a_zip_bomb_is_refused_by_ratio() -> None:
 def test_a_workbook_that_unpacks_to_too_much_is_refused() -> None:
     parts = {f"xl/media/p{i}.bin": bytes(1024 * 1024) for i in range(51)}
     refused(with_parts(xlsx_bytes([good_row()]), parts), "invalid_file")
+
+
+def quickly_refused(data: bytes, max_rows: int = 1000) -> ApiError:
+    """Refused as `invalid_file` well within a second (max_rows: the import's default)."""
+    started = time.perf_counter()
+    error = refused(data, "invalid_file", max_rows)
+    assert time.perf_counter() - started < 1.0
+    return error
+
+
+def test_a_small_workbook_of_millions_of_tiny_strings_is_refused_at_once() -> None:
+    # The file from the report: under 700 KB, 51 MB unpacked at a ratio of 75, so the total and
+    # the ratio pass. openpyxl spent minutes reading its shared strings before any row.
+    book = bloated_strings(3_000_000)
+    assert len(book) < 1024 * 1024
+    quickly_refused(book)
+
+
+@pytest.mark.parametrize(
+    "name", ["xl/sharedStrings.xml", "xl/media/strings.bin"], ids=["usual-name", "any-name"]
+)
+def test_a_string_table_within_every_size_limit_is_refused_by_its_count(name: str) -> None:
+    # Within the size of one part too: what costs openpyxl is the number of strings. openpyxl
+    # finds the table by its content type, so the part's name decides nothing.
+    error = quickly_refused(bloated_strings(400_000, name))
+    assert "different texts" in error.message and "product sheet" in error.message
+
+
+def test_a_row_of_half_a_million_cells_is_refused_at_once() -> None:
+    # openpyxl parses every cell of a row, however few columns are read: about 15 s for this one,
+    # which is within the upload limit (10 MB unpacked, at a ratio of 5).
+    book = with_parts(
+        xlsx_bytes([good_row()]), {"xl/worksheets/sheet1.xml": wide_row_sheet(500_000)}
+    )
+    assert len(book) < 2 * 1024 * 1024
+    error = quickly_refused(book)
+    assert "A row" in error.message
+
+
+def test_a_product_sheet_with_heavy_formatting_is_still_read() -> None:
+    # What real workbooks carry: thousands of cell formats gathered over the years, and a range
+    # formatted well below the products (A1:Z5000), whose empty cells Excel keeps.
+    book = with_parts(
+        xlsx_bytes([good_row()]),
+        {
+            "xl/styles.xml": bloated_stylesheet(20_000, 500),
+            "xl/worksheets/sheet1.xml": formatted_sheet([good_row()], 5000, 26),
+        },
+    )
+    sheet = read(book, max_rows=1000)
+    assert [row.number for row in sheet.rows] == [2]
+    assert sheet.rows[0].cells["sku"].value == "KURTA-001"
+
+
+# The two below count up to a whole budget before they refuse, about half a second (more with
+# coverage measuring every line), so they are not timed like the bombs above.
+
+
+def test_formatting_beyond_what_excel_allows_is_refused_and_says_so() -> None:
+    styles = bloated_stylesheet(400_000, 10, lean=True)
+    assert len(styles) < import_sheet.MAX_PART_BYTES
+    book = with_parts(xlsx_bytes([good_row()]), {"xl/styles.xml": styles})
+    error = refused(book, "invalid_file", max_rows=1000)
+    assert "formatting" in error.message
+
+
+def test_more_formatted_cells_than_the_rows_read_can_hold_are_refused_and_says_so() -> None:
+    # Every row the reader may scan, formatted across more than the columns it reads.
+    sheet = formatted_sheet([good_row()], 6000, 50)
+    book = with_parts(xlsx_bytes([good_row()]), {"xl/worksheets/sheet1.xml": sheet})
+    error = refused(book, "invalid_file", max_rows=1000)
+    assert "cells" in error.message and "empty" in error.message
+
+
+def test_a_part_that_unpacks_to_more_than_it_says_is_refused() -> None:
+    # The size checks read the sizes the zip states. zipfile never unpacks past them (the CRC
+    # check fails), so a file that understates them is refused, not read in full.
+    sheet = "xl/worksheets/sheet1.xml"
+    book = with_parts(xlsx_bytes([good_row()]), {sheet: wide_row_sheet(500_000)})
+    error = quickly_refused(with_stated_size(book, sheet, 4096))
+    assert error.message == "This is not a valid .xlsx file"
+
+
+def test_one_part_that_unpacks_to_too_much_is_refused() -> None:
+    # Random bytes do not compress, so the ratio passes, and the total is under its limit.
+    big = random.Random(1).randbytes(import_sheet.MAX_PART_BYTES + 1)  # noqa: S311
+    refused(with_parts(xlsx_bytes([good_row()]), {"xl/media/photo.bin": big}), "invalid_file")
+
+
+def test_a_full_sheet_with_a_shared_string_table_is_still_read() -> None:
+    # The most a sheet within the limits holds, written as Excel writes it: every cell of
+    # max_rows rows by MAX_COLUMNS columns a different string from the shared table.
+    columns = [*COLUMNS, *[f"extra{i}" for i in range(import_sheet.MAX_COLUMNS - len(COLUMNS))]]
+    rows = [[f"{column}-{number}" for column in columns] for number in range(100)]
+    sheet = read(shared_string_book([columns, *rows]), max_rows=100)
+    assert len(sheet.rows) == 100
+    assert sheet.rows[-1].cells["sku"].value == "sku-99"
+
+
+def test_openpyxl_parses_with_expat_like_the_size_checks() -> None:
+    # The checks count elements with expat. lxml (libxml2) would read encodings expat refuses.
+    assert openpyxl.xml.LXML is False
 
 
 def test_a_workbook_with_too_many_parts_is_refused() -> None:

@@ -1,6 +1,8 @@
 import base64
 import json
+import re
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -8,6 +10,8 @@ from pydantic import ValidationError
 from vendor_api.admin_app import check_admin_settings
 from vendor_api.app import check_seller_settings
 from vendor_api.core.settings import Settings
+
+REPOSITORY = Path(__file__).resolve().parents[3]
 
 # What prod needs besides email: where admin tokens come from (identity-api), over https.
 # Payout numbers are sealed with these in prod (#265). Every prod construction below spreads
@@ -491,6 +495,17 @@ def test_the_upload_size_limit_has_sane_bounds(size: int) -> None:
         make(upload_max_bytes=size)
 
 
+def test_asset_registration_is_limited_per_user_and_fails_open_like_signing() -> None:
+    # Each registration may cost a call to the image host's account-wide Admin API quota. The
+    # budget covers a user's signatures (60 an hour) and the portal's retries of each (up to 4).
+    s = make()
+    rule = s.rate_limit_asset_register_user
+    assert (rule.limit, rule.window_seconds) == (300, 3600)
+    assert "asset_register" not in s.rate_limit_fail_closed
+    both = make(rate_limit_fail_closed=["asset_sign", "asset_register"])
+    assert both.rate_limit_fail_closed == ["asset_sign", "asset_register"]
+
+
 def test_asset_sign_is_a_known_rate_limited_endpoint() -> None:
     s = make(rate_limit_fail_closed=["asset_sign"])
     assert s.rate_limit_fail_closed == ["asset_sign"]
@@ -592,6 +607,106 @@ def test_the_central_url_is_https_outside_dev() -> None:
 
 def test_the_signing_secret_is_not_printed() -> None:
     assert SECRET not in repr(make(**CENTRAL))
+
+
+def published_secrets() -> list[str]:
+    """The signing secrets written in the repository: compose's default for the stub receiver
+    (also in .env.example and the stub's own settings) and the contract's test vector."""
+    compose = (REPOSITORY / "docker-compose.yml").read_text(encoding="utf-8")
+    contract = (REPOSITORY / "docs" / "adr" / "0003-contract" / "README.md").read_text(
+        encoding="utf-8"
+    )
+    found = [
+        re.search(r"CENTRAL_SIGNING_SECRET:-([^}]+)\}", compose),
+        re.search(r"^secret:\s+(\S+)$", contract, re.MULTILINE),
+    ]
+    return [match.group(1) for match in found if match is not None]
+
+
+def test_the_repository_holds_two_signing_secrets() -> None:
+    assert len(published_secrets()) == 2
+
+
+@pytest.mark.parametrize("secret", published_secrets())
+def test_prod_refuses_a_signing_secret_published_in_the_repository(secret: str) -> None:
+    published = {**CENTRAL, "central_signing_secret": secret}
+    assert make(**published).central_signing_secret is not None  # fine for local work
+    with pytest.raises(ValidationError, match="CENTRAL_SIGNING_SECRET") as refused:
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, **published)
+    assert secret not in str(refused.value)
+    # Not even with publishing off: the secret would still be set for when it is turned on.
+    with pytest.raises(ValidationError, match="CENTRAL_SIGNING_SECRET"):
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, central_signing_secret=f" {secret} ")
+
+
+def test_prod_takes_a_signing_secret_of_its_own() -> None:
+    prod = make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, **CENTRAL)
+    assert prod.central_signing_secret is not None
+
+
+# --- Argon2 cost ---------------------------------------------------------------------------------
+
+
+# OWASP's Argon2id settings, each as strong as the others: memory in KiB and passes, one lane.
+OWASP_ARGON2 = [(47_104, 1), (19_456, 2), (12_288, 3), (9_216, 4), (7_168, 5)]
+
+
+def argon2(memory: int, passes: int, lanes: int = 1) -> Settings:
+    return make(
+        env="prod",
+        **PROD_EMAIL,
+        **PROD_IDENTITY,
+        argon2_memory_cost_kib=memory,
+        argon2_time_cost=passes,
+        argon2_parallelism=lanes,
+    )
+
+
+@pytest.mark.parametrize(("memory", "passes"), OWASP_ARGON2)
+def test_prod_takes_any_of_owasps_settings_and_stronger_ones(memory: int, passes: int) -> None:
+    for stronger in ((memory, passes), (memory * 2, passes), (memory, passes + 1)):
+        settings = argon2(*stronger)
+        assert (settings.argon2_memory_cost_kib, settings.argon2_time_cost) == stronger
+
+
+@pytest.mark.parametrize(
+    ("memory", "passes"),
+    [
+        (19, 2),
+        (47_103, 1),
+        (19_455, 2),
+        (12_287, 3),
+        (9_215, 4),
+        (7_167, 5),
+        (7_167, 10),
+        (65_536, 0),
+    ],
+)
+def test_prod_refuses_a_cost_under_every_owasp_setting(memory: int, passes: int) -> None:
+    # A typo here (19 for 19456) would weaken every password at its next login: a hash is redone
+    # whenever the settings differ from the ones it was made with.
+    with pytest.raises(ValidationError, match="ARGON2_MEMORY_COST_KIB and ARGON2_TIME_COST"):
+        argon2(memory, passes)
+
+
+def test_prod_needs_at_least_one_lane() -> None:
+    with pytest.raises(ValidationError, match="ARGON2_PARALLELISM"):
+        argon2(19_456, 2, lanes=0)
+
+
+def test_prod_takes_the_baseline_and_more_and_tests_may_go_lower() -> None:
+    baseline = make(env="prod", **PROD_EMAIL, **PROD_IDENTITY)
+    assert (
+        baseline.argon2_memory_cost_kib,
+        baseline.argon2_time_cost,
+        baseline.argon2_parallelism,
+    ) == (19_456, 2, 1)
+    stronger = make(
+        env="prod", **PROD_EMAIL, **PROD_IDENTITY, argon2_memory_cost_kib=65_536, argon2_time_cost=3
+    )
+    assert stronger.argon2_memory_cost_kib == 65_536
+    # The tests hash with tiny costs to stay fast.
+    assert make(env="test", argon2_memory_cost_kib=8, argon2_time_cost=1).argon2_time_cost == 1
 
 
 def test_the_signer_is_built_from_the_settings() -> None:

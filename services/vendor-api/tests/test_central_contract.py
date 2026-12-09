@@ -15,6 +15,8 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from shazlo_security.signing import sign
 
+from vendor_api.services.central_contract import Contract, contract, formats_in
+
 CONTRACT = Path(__file__).resolve().parents[3] / "docs" / "adr" / "0003-contract"
 SCHEMAS = CONTRACT / "schemas"
 EXAMPLES = CONTRACT / "examples"
@@ -211,6 +213,46 @@ def test_a_timestamp_must_be_a_date_time(event_type: str) -> None:
     event = example(event_type)
     event["occurred_at"] = "yesterday"
     assert not validator(event_type).is_valid(event)
+
+
+# --- every format is checked -----------------------------------------------------------------
+
+
+def test_every_format_the_schemas_use_is_checked() -> None:
+    # jsonschema checks a format only when a checker is registered for it, and passes anything
+    # otherwise: `uri` needs rfc3986-validator and `date-time` rfc3339-validator.
+    used = set().union(*(formats_in(load(path)) for path in SCHEMAS.glob("*.schema.json")))
+    assert used == {"uuid", "date-time", "uri"}
+    assert used <= set(Draft202012Validator.FORMAT_CHECKER.checkers)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://a.example/<x>",
+        "https://a.example/a b",
+        'https://a.example/"x"',
+        "https://a.example/%zz",
+    ],
+)
+def test_a_url_field_that_is_not_a_uri_is_refused(url: str) -> None:
+    brand = example("brand_profile.published")
+    brand["payload"]["website_url"] = url
+    assert "payload.website_url" in contract().problems(brand)
+    product = example("product.published")
+    product["payload"]["images"][0]["url"] = url
+    assert "payload.images.0.url" in contract().problems(product)
+
+
+def test_the_contract_refuses_to_start_with_a_format_it_cannot_check(tmp_path: Path) -> None:
+    (tmp_path / "schemas").mkdir()
+    for path in SCHEMAS.glob("*.schema.json"):
+        (tmp_path / "schemas" / path.name).write_text(path.read_text(encoding="utf-8"))
+    brand = tmp_path / "schemas" / "brand_profile.published.schema.json"
+    brand.write_text(brand.read_text(encoding="utf-8").replace('"uri"', '"x-unchecked"'))
+    with pytest.raises(RuntimeError, match="x-unchecked"):
+        Contract(tmp_path)
+    assert Contract(CONTRACT).event_types == EVENT_TYPES
 
 
 # --- the OpenAPI file agrees with the schemas ---------------------------------------------

@@ -8,7 +8,7 @@ app do between two nightly runs.
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -27,12 +27,14 @@ from shazlo_security.signing import (
 )
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from support import WORKER_ROLE, as_role
+from support import WORKER_ROLE, as_role, live_frames
 
 from vendor_api import cli
+from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import OutboxEvent, Product, Vendor, VendorStatusEvent
 from vendor_api.services import publisher
+from vendor_api.services.central_events import BuiltEvent
 from vendor_api.services.outbox import OutboxWriter
 from vendor_api.services.publisher import CentralClient, CentralError
 from vendor_api.services.reconciliation import (
@@ -632,6 +634,37 @@ async def test_a_full_outbox_stops_the_run_and_the_next_one_carries_on(
     assert len(central.held["product"]) == 5
     done = await reconciler(session, central).reconcile()
     assert done.total == 0
+
+
+class RacingWriter(OutboxWriter):
+    """Loses every chunk to a concurrent approval, with one and the same error object each time,
+    as an error kept at module level would be."""
+
+    def __init__(self) -> None:
+        super().__init__(True)
+        self.error = ApiError(409, "outbox_conflict", "An approval took the version first")
+
+    async def write_many(
+        self, db: AsyncSession, events: Sequence[BuiltEvent], context: dict[str, str]
+    ) -> None:
+        raise self.error
+
+
+async def test_chunks_that_lose_a_race_leave_no_frames_behind(
+    world: Tenants, session: AsyncSession
+) -> None:
+    # The worker runs for months, and the job handles the error itself: Starlette's handler,
+    # which clears a raised error's traceback, is never involved.
+    await live_product(session, world, "P-1")
+    await session.commit()
+    writer = RacingWriter()
+    for _ in range(5):
+        report = await Reconciler(
+            shared(session), writer, FakeCentral(), pause=0, clock=lambda: T0
+        ).reconcile()
+        assert (report.conflicts, report.total) == (3, 0)
+    assert writer.error.__traceback__ is None
+    assert live_frames(Reconciler._repair_chunk) == 0
 
 
 # --- A resync waits for a full outbox, a reconciliation does not ---------------------------------

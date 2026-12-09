@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.admin import reviewer_dependency
 from vendor_api.api.common import no_store
+from vendor_api.core.validation import DatabaseText
 from vendor_api.db.session import get_session
 from vendor_api.services.admin_queue import (
     DEFAULT_PAGE_SIZE,
@@ -120,7 +121,7 @@ async def list_queue(
         uuid.UUID | None, Query(alias="vendor", description="Only this vendor's items")
     ] = None,
     q: Annotated[
-        str | None,
+        DatabaseText | None,
         Query(
             max_length=MAX_TEXT,
             description="Text in the title, the detail or the vendor name, ignoring case",

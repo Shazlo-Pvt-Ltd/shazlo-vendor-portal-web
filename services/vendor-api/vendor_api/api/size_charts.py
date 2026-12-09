@@ -21,7 +21,7 @@ router = APIRouter(prefix="/vendor/size-charts", tags=["size-charts"])
 Db = Annotated[AsyncSession, Depends(get_session)]
 Current = Annotated[CurrentVendorUser, Depends(current_vendor_user)]
 
-NO_SUCH_GROUP = ApiError(
+NO_SUCH_GROUP = ApiError.kind(
     404,
     "not_found",
     "There is no size chart for that group: use bottoms, tops, dresses or jackets.",

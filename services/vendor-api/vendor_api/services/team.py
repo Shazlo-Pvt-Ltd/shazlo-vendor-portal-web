@@ -24,12 +24,12 @@ from vendor_api.services.email import EmailTemplate, OutgoingEmail
 
 Clock = Callable[[], datetime]
 
-USER_NOT_FOUND = ApiError(404, "user_not_found", "User not found")
-CANNOT_DISABLE_SELF = ApiError(409, "cannot_disable_self", "You cannot disable yourself")
-OWNER_CANNOT_BE_DISABLED = ApiError(
+USER_NOT_FOUND = ApiError.kind(404, "user_not_found", "User not found")
+CANNOT_DISABLE_SELF = ApiError.kind(409, "cannot_disable_self", "You cannot disable yourself")
+OWNER_CANNOT_BE_DISABLED = ApiError.kind(
     409, "owner_cannot_be_disabled", "The owner cannot be disabled: a vendor always keeps its owner"
 )
-NOT_INVITED = ApiError(409, "not_invited", "This user has already set a password")
+NOT_INVITED = ApiError.kind(409, "not_invited", "This user has already set a password")
 
 
 class TeamError(Exception):

@@ -29,6 +29,7 @@ RATE_LIMITED_ENDPOINTS = frozenset(
         "change_password",
         "staff_invite",
         "asset_sign",
+        "asset_register",
         "bulk_import",
         "ifsc_lookup",
         "commission_proposal",
@@ -40,6 +41,18 @@ MIN_HMAC_KEY_LENGTH = 32
 FOLDER_PATH = re.compile(r"^[a-z0-9_-]+(/[a-z0-9_-]+)*$")
 # Hosts a production JWT_ISSUER must not name.
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noqa: S104
+# Signing secrets written in the repository, which anyone can sign as us with: the stub
+# receiver's development default (docker-compose.yml, .env.example, central-stub's settings) and
+# the contract's test vector (docs/adr/0003-contract). Production refuses them.
+PUBLISHED_SIGNING_SECRETS = frozenset(
+    {
+        "central-stub-dev-secret-change-me-0123456789",
+        "shazlo-contract-test-secret-not-for-production",
+    }
+)
+# OWASP's Argon2id settings, each as strong as the others (memory in KiB, passes; one lane):
+# production hashes at or above one of them, never below all. Tests go lower to stay fast.
+ARGON2_FLOORS = ((47_104, 1), (19_456, 2), (12_288, 3), (9_216, 4), (7_168, 5))
 
 
 def _parse_rule(value: object) -> object:
@@ -101,8 +114,9 @@ class Settings(BaseSettings):
     jwt_signing_kid: str | None = None
     access_token_ttl_seconds: int = Field(default=15 * 60, gt=0, le=3600)
 
-    # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Raising any of these makes
-    # existing hashes rehash on the next successful login.
+    # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Changing any of these makes
+    # existing hashes rehash on the next successful login, so prod refuses values under every
+    # OWASP setting (ARGON2_FLOORS): a typo would weaken every password that signs in.
     argon2_memory_cost_kib: int = 19_456
     argon2_time_cost: int = 2
     argon2_parallelism: int = 1
@@ -144,6 +158,13 @@ class Settings(BaseSettings):
     # Not fail-closed by default (a Redis outage should not stop uploads); add `asset_sign` to
     # RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_asset_sign_user: Rule = RateRule(limit=60, window_seconds=3600)
+    # Registering an uploaded image asks Cloudinary's Admin API what was stored, and that quota is
+    # the whole account's: a pending asset answers 409 as often as it is asked. So the calls that
+    # ask (not those for an image already registered) are limited per user, with room for every
+    # signature a user may get and the portal's retries of each (up to 4). Like signing, it is not
+    # fail-closed by default: an outage would otherwise strand every file uploaded meanwhile. Add
+    # `asset_sign` and `asset_register` to RATE_LIMIT_FAIL_CLOSED to guard the quota instead.
+    rate_limit_asset_register_user: Rule = RateRule(limit=300, window_seconds=3600)
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
@@ -441,6 +462,15 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"CENTRAL_SIGNING_SECRET must be at least {MIN_HMAC_KEY_LENGTH} characters"
             )
+        if (
+            self.env == "prod"
+            and secret is not None
+            and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS
+        ):
+            raise ValueError(
+                "CENTRAL_SIGNING_SECRET is a development or test secret from the repository: "
+                "generate one for prod (docs/runbooks/central-api-key-rotation.md)"
+            )
         if self.central_publishing_enabled and not self.outbox_events_enabled:
             raise ValueError("CENTRAL_PUBLISHING_ENABLED needs OUTBOX_EVENTS_ENABLED")
         if self.central_publishing_enabled and (url is None or key_id is None or secret is None):
@@ -502,6 +532,21 @@ class Settings(BaseSettings):
                 raise ValueError("SMTP_SECURITY=none is not allowed in prod")
             if not self.portal_base_url.startswith("https://"):
                 raise ValueError("PORTAL_BASE_URL must be https in prod")
+        return self
+
+    @model_validator(mode="after")
+    def _check_argon2(self) -> Self:
+        if self.env != "prod":
+            return self
+        memory, passes = self.argon2_memory_cost_kib, self.argon2_time_cost
+        if not any(memory >= m and passes >= t for m, t in ARGON2_FLOORS):
+            settings = ", ".join(f"{m} and {t}" for m, t in ARGON2_FLOORS)
+            raise ValueError(
+                "ARGON2_MEMORY_COST_KIB and ARGON2_TIME_COST must be at least one of OWASP's "
+                f"settings in prod: {settings}"
+            )
+        if self.argon2_parallelism < 1:
+            raise ValueError("ARGON2_PARALLELISM must be at least 1 in prod")
         return self
 
     @model_validator(mode="after")

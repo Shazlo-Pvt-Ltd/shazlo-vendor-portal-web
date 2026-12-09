@@ -54,7 +54,7 @@ from vendor_api.services.outbox import OutboxWriter
 
 logger = logging.getLogger("vendor_api.vendor_accounts")
 
-VENDOR_NOT_FOUND = ApiError(404, "vendor_not_found", "Vendor not found")
+VENDOR_NOT_FOUND = ApiError.kind(404, "vendor_not_found", "Vendor not found")
 MAX_PAGE_SIZE = 100
 
 

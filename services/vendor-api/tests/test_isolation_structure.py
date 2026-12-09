@@ -339,6 +339,6 @@ async def test_get_owned_or_404_refuses_an_error_that_is_not_a_404() -> None:
     from vendor_api.core.errors import ApiError
     from vendor_api.db.scoped import get_owned_or_404
 
-    forbidden = ApiError(403, "forbidden", "no")
+    forbidden = ApiError.kind(403, "forbidden", "no")
     with pytest.raises(ValueError, match="404"):
         await get_owned_or_404(None, VendorUser, uuid.uuid4(), uuid.uuid4(), forbidden)  # type: ignore[arg-type]

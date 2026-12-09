@@ -5,6 +5,7 @@ loaders at the end read real rows and need one.
 """
 
 import json
+import logging
 import uuid
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta, timezone
@@ -264,6 +265,30 @@ def test_a_brand_page_without_images_or_extras_leaves_them_out() -> None:
     ):
         assert left_out not in payload
     contract().validate(brand_profile_published(bare).envelope())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://bücher.de/",
+        "https://shop.example.in/?filter[color]=red",
+        "https://example.com/a|b",
+    ],
+)
+def test_a_stored_website_the_contract_refuses_is_left_out_with_a_warning(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Saved before the API checked `format: uri` (the old check took any https:// without
+    # spaces): the page must still publish, or reinstating its vendor would fail.
+    snapshot = a_brand(website_url=url)
+    with caplog.at_level(logging.WARNING, logger="vendor_api.services.central_events"):
+        event = brand_profile_published(snapshot)
+    assert "website_url" not in event.payload
+    assert event.payload["instagram_handle"] == "indigo.lane"  # the rest of the page is there
+    contract().validate(event.envelope())
+    warned = [r for r in caplog.records if "website" in r.getMessage()]
+    assert warned and getattr(warned[0], "profile_id", None) == str(snapshot.profile.id)
+    assert url not in caplog.text  # what the vendor typed is not logged
 
 
 def test_the_product_carries_variants_and_images_in_order() -> None:

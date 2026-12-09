@@ -177,11 +177,29 @@ async def sign_upload(
 
 @router.post("", status_code=201)
 async def register_asset(
-    body: RegisterRequest, response: Response, db: Db, assets: Assets, current: Current
+    request: Request,
+    body: RegisterRequest,
+    response: Response,
+    db: Db,
+    assets: Assets,
+    limits: Limits,
+    current: Current,
 ) -> AssetOut:
     """Registers an uploaded image: Cloudinary is asked what it stored (never the browser), and
     the asset becomes `ready` if its real size and format are allowed. Only a `public_id` that was
     signed for this vendor can be registered (anything else is `404 asset_not_found`).
     `409 upload_not_found` until the file has been uploaded; registering twice is harmless."""
     no_store(response)
-    return asset_out(await assets.register(db, current.vendor, body.public_id))
+    # Limited per user, just before Cloudinary is asked: each such call spends one call of the
+    # account-wide Admin API quota, and a pending asset can be registered again and again.
+    settings = cast(Settings, request.app.state.settings)
+
+    async def before_asking() -> None:
+        await limits.check(
+            "asset_register",
+            [Check("user", str(current.user.id), settings.rate_limit_asset_register_user)],
+        )
+
+    return asset_out(
+        await assets.register(db, current.vendor, body.public_id, before_asking=before_asking)
+    )
