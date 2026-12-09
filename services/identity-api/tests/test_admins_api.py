@@ -349,6 +349,16 @@ async def test_list_rejects_bad_paging(
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("query", ["q=%00", "q=a%00b", "role=%00"])
+async def test_list_refuses_a_nul_in_the_filters(
+    client: httpx.AsyncClient, boss: dict[str, str], query: str
+) -> None:
+    """Postgres cannot take a NUL in text: it failed the query, a 500."""
+    response = await client.get(f"/v1/admins?{query}", headers=boss)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
@@ -419,14 +429,19 @@ async def test_patch_name_and_roles(
 
 NAMES_NOBODY_CAN_READ = [
     "   ",  # stored as "" once trimmed
-    "　 ",  # ideographic and no-break spaces
-    "Eve‮resU nimdA",  # a right-to-left override: reads as "Eve Admin User" reversed
-    "Bob⁦Admin",  # an isolate
-    "Zero​Width",  # a zero-width space
+    "\u3000\u00a0",  # ideographic and no-break spaces
+    "Eve\u202eresU nimdA",  # a right-to-left override: shows as "EveAdmin User"
+    "Bob\u2066Admin",  # an isolate
+    "Zero\u200bWidth",  # a zero-width space
     "Bell\x07",
     "Nul\x00",
     "Two\nLines",
-    "Line Separator",
+    "Line\u2028Separator",
+    # Something is there, but nothing shows: lone joiners, Hangul fillers, blank braille.
+    "\u200d",
+    "\u200c\u200d ",
+    "\u3164",
+    "\u2800\u2800",
 ]
 
 
@@ -461,8 +476,8 @@ async def test_patch_refuses_names_others_cannot_read(
         "Priya Mehta",
         "  Priya Mehta  ",
         "प्रिया मेहता",
-        "क्‍ष",  # a zero-width joiner shapes Devanagari
-        "\U0001f469‍\U0001f4bb Ops",  # and joins emoji
+        "क्\u200dष",  # a zero-width joiner shapes Devanagari
+        "\U0001f469\u200d\U0001f4bb Ops",  # and joins emoji
         "O'Brien-Smith Jr.",
         "x" * 200,
     ],

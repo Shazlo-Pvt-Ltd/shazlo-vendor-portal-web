@@ -36,11 +36,16 @@ Email = Annotated[
 ]
 
 # Refused in a display name: controls, format characters (bidirectional overrides and isolates
-# that make "Eve‮resU" read as another name, zero-width spaces), lone surrogates (Postgres
+# that make "Eve\u202eresU" read as another name, zero-width spaces), lone surrogates (Postgres
 # cannot store them) and line or paragraph separators. Every signed-in admin reads these names.
 _UNREADABLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 # The zero-width (non-)joiners shape Indic scripts and emoji, so names written in them keep them.
-_JOINERS = frozenset({"‌", "‍"})
+_JOINERS = frozenset({"\u200c", "\u200d"})
+
+
+# Letters and symbols that draw nothing (the Hangul fillers, the blank braille cell). Unicode does
+# not class them as spaces or format characters, so neither the trim nor the check above sees them.
+_BLANK_LOOKING = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"}) | _JOINERS
 
 
 def _readable(value: str) -> str:
@@ -49,6 +54,16 @@ def _readable(value: str) -> str:
         for char in value
     ):
         raise ValueError("must not contain control or invisible formatting characters")
+    # Something is there, but a reader sees nothing: only spaces, fillers and lone joiners.
+    if all(char.isspace() or char in _BLANK_LOOKING for char in value):
+        raise ValueError("must contain something a reader can see")
+    return value
+
+
+def _without_nul(value: str | None) -> str | None:
+    # Postgres cannot take a NUL in text: the query failed, and the request with it (a 500).
+    if value is not None and "\x00" in value:
+        raise ValueError("must not contain NUL characters")
     return value
 
 
@@ -142,8 +157,12 @@ async def list_admins(
     service: Service,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
-    q: Annotated[str | None, Query(max_length=200, description="Email or name contains")] = None,
-    role: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=200, description="Email or name contains"),
+        AfterValidator(_without_nul),
+    ] = None,
+    role: Annotated[str | None, Query(max_length=64), AfterValidator(_without_nul)] = None,
     is_active: bool | None = None,
 ) -> AdminList:
     no_store(response)
