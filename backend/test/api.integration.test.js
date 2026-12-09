@@ -670,20 +670,22 @@ describe('brand registration', () => {
     expect((await Brand.findOne().lean())[field]).toHaveLength(limit)
   })
 
-  it('answers a repeat registration with the same email as already registered, and keeps the first', async () => {
+  it('refuses a repeat registration with the same email with 409, and keeps the first unchanged', async () => {
     expect((await post('/api/register-brand', brandInput())).status).toBe(201)
-    const response = await post('/api/register-brand', { ...brandInput(), brand_name: 'Other', email: '  KIRAN@Example.test ' })
-    expect(response.status).toBe(200)
-    // Nothing about the brand already registered under that address.
-    expect(json(response)).toEqual({ message: 'Brand already registered', alreadyRegistered: true })
+    // A correction sent through the form again (a new phone number) is not stored: the form must
+    // say so rather than claim success.
+    const response = await post('/api/register-brand', { ...brandInput(), phone: '+911234567890', email: '  KIRAN@Example.test ' })
+    expect(response.status).toBe(409)
+    // It says the address is registered (as the waitlist does), and nothing about that brand.
+    expect(json(response)).toEqual({ message: 'This email is already registered', alreadyRegistered: true })
     expect(await Brand.countDocuments()).toBe(1)
-    expect((await Brand.findOne().lean()).brand_name).toBe('Kalki Studio')
+    expect((await Brand.findOne().lean()).phone).toBe('+919876543210')
   })
 
   it('keeps one brand when the same registration arrives several times at once', async () => {
     const statuses = await Promise.all(Array.from({ length: 5 }, () =>
       post('/api/register-brand', brandInput()).then((response) => response.status)))
-    expect(statuses.sort()).toEqual([200, 200, 200, 200, 201])
+    expect(statuses.sort()).toEqual([201, 409, 409, 409, 409])
     expect(await Brand.countDocuments()).toBe(1)
   })
 })
@@ -1238,7 +1240,7 @@ describe('odd bodies on the public forms', () => {
   it('keeps one brand when the same address arrives at once written differently', async () => {
     const statuses = await Promise.all(['kiran@example.test', ' KIRAN@example.test', 'Kiran@Example.Test '].map((email) =>
       post('/api/register-brand', { ...brandInput(), email }).then((response) => response.status)))
-    expect(statuses.sort()).toEqual([200, 200, 201])
+    expect(statuses.sort()).toEqual([201, 409, 409])
     expect(await Brand.countDocuments()).toBe(1)
   })
 

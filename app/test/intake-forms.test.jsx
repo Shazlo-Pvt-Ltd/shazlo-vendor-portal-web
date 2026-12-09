@@ -70,6 +70,18 @@ describe('brand registration form (transport mocked)', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
+  it('says the email is already registered, and how to change the details, instead of claiming success', async () => {
+    fetch.mockResolvedValueOnce({ ok: false, status: 409 })
+    render(<RegisterBrand />)
+    fillBrand()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('This email is already registered. To change your details, contact us at connect@shazlo.store.')
+    expect(alert.textContent).not.toMatch(/try again/i)
+    expect(screen.queryByText('Your brand has been registered successfully.')).toBeNull()
+    expect(screen.getByLabelText('Contact phone').value).toBe('+919876543210')
+  })
+
   it.each(['http', 'network'])('shows %s failure without a false success message and permits retry', async (failure) => {
     if (failure === 'http') fetch.mockResolvedValueOnce({ ok: false })
     else fetch.mockRejectedValueOnce(new Error('offline'))

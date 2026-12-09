@@ -36,7 +36,7 @@ Mounted in `app.js`:
 | --- | --- |
 | `GET /api/health` | Health check |
 | `POST /api/waitlist/add` | Add `{ name, email, gender, city }` to the waitlist; a repeated email answers `200` with `alreadyAdded: true`, also when two sign-ups with it arrive at once |
-| `POST /api/register-brand` | Register a brand; a repeated email (in any case, with any padding) answers `200` with `alreadyRegistered: true` and stores nothing |
+| `POST /api/register-brand` | Register a brand; a repeated email (in any case, with any padding) answers `409` with `alreadyRegistered: true` and stores nothing, so the first registration stands (the form then points to connect@shazlo.store for changes). Like the waitlist's repeat answer, this tells anyone whether an address is registered |
 | `POST /api/upload/images` (only with `LEGACY_ADMIN_ENABLED=true`) | Upload images (multipart field `images`) to Cloudinary and return their URLs |
 | `POST /api/upload/products` (only with `LEGACY_ADMIN_ENABLED=true`) | Save `{ products, sellerId }`; every product is stored as `pending` |
 | `GET /api/admin/sellers` (all `/api/admin` routes: only with `LEGACY_ADMIN_ENABLED=true`) | List sellers |
