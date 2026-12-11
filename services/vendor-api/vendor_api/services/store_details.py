@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from shazlo_security.passwords import MAX_PASSWORD_LENGTH, PasswordService
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,8 +31,11 @@ from vendor_api.db.models import (
     StoreDetails,
     Vendor,
     VendorChangeEvent,
+    VendorUser,
 )
 from vendor_api.services import indian_formats as fmt
+from vendor_api.services.auth import INVALID_CURRENT_PASSWORD
+from vendor_api.services.email import EmailTemplate, OutgoingEmail
 from vendor_api.services.ifsc_directory import lookup_ifsc
 from vendor_api.services.payout_cipher import PayoutCipher
 
@@ -113,6 +117,9 @@ class PayoutIn(_Body):
     account_number: Code | None = None
     ifsc: Code | None = None
     upi_id: Short | None = None
+    # The signed-in owner's own password, checked before the destination changes (#381). Never
+    # stored, audited or echoed (`repr=False`; the 422 handler drops the input).
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH, repr=False)
 
 
 class BusinessIn(_Body):
@@ -381,9 +388,36 @@ async def read_store_details(db: AsyncSession, vendor: Vendor) -> StoreDetailsVi
     return view_of(vendor, await stored_row(db, vendor.id))
 
 
+def payout_destination(payout: dict[str, Any]) -> str:
+    """The masked new payout destination, as a line for the notification email."""
+    if payout["method"] == "upi":
+        return f"UPI ID {payout['upi_id']}"
+    bank = payout.get("bank_name") or "Bank"
+    return f"{bank} account ending {payout['account_last4']}"
+
+
+def payout_changed_email(vendor: Vendor, user: VendorUser, view: StoreDetailsView) -> OutgoingEmail:
+    """The email to the vendor user who changed the payout: the masked destination, nothing
+    that could be used to pay or to look the account up."""
+    if view.payout is None:  # a saved payout always has one
+        raise ValueError("payout missing after save")
+    return OutgoingEmail(
+        to=user.email,
+        template=EmailTemplate.PAYOUT_CHANGED,
+        context={"vendor_name": vendor.name, "destination": payout_destination(view.payout)},
+    )
+
+
 class StoreDetailsService:
-    def __init__(self, cipher: PayoutCipher) -> None:
+    def __init__(self, cipher: PayoutCipher, passwords: PasswordService) -> None:
         self._cipher = cipher
+        self._passwords = passwords
+
+    async def confirm_password(self, user: VendorUser, password: str) -> None:
+        """Refuses (400 `invalid_current_password`) unless `password` is the user's own."""
+        check = await self._passwords.verify_login(user.password_hash, password)
+        if not check.ok:
+            raise INVALID_CURRENT_PASSWORD
 
     async def _row(self, db: AsyncSession, vendor_id: uuid.UUID) -> StoreDetails | None:
         return await stored_row(db, vendor_id)

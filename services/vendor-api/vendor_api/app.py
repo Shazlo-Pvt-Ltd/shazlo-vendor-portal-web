@@ -121,7 +121,9 @@ def create_seller_app(
     payout_keys, payout_kid = settings.payout_encryption_keys, settings.payout_encryption_kid
     assert payout_keys is not None and payout_kid is not None  # noqa: S101 (checked above)
     app.state.payout_cipher = PayoutCipher(parse_keys(payout_keys.get_secret_value()), payout_kid)
-    app.state.store_details = StoreDetailsService(app.state.payout_cipher)
+    app.state.store_details = StoreDetailsService(
+        app.state.payout_cipher, app.state.passwords
+    )
     app.state.size_charts = SizeChartService()
 
     # Credentials on: the refresh token is the HttpOnly `vendor_refresh` cookie.

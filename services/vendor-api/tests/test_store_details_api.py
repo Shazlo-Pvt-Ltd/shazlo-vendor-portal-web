@@ -14,7 +14,7 @@ import pytest
 from conftest import Tenant, Tenants
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from support import set_vendor_status
+from support import PASSWORD, record_emails, set_vendor_status
 
 from vendor_api.db.models import StoreDetails, VendorChangeEvent
 
@@ -44,8 +44,9 @@ BANK = {
     "holder_name": "Kalki Studio",
     "account_number": ACCOUNT,
     "ifsc": "hdfc0001234",
+    "current_password": PASSWORD,
 }
-UPI = {"method": "upi", "upi_id": "Kalki.Studio@OKHDFCBANK"}
+UPI = {"method": "upi", "upi_id": "Kalki.Studio@OKHDFCBANK", "current_password": PASSWORD}
 BUSINESS = {"legal_name": "Kalki Studio LLP", "gstin": "27aapfu0939f1zv"}
 
 ALL_SECTIONS: list[tuple[str, dict[str, Any]]] = [
@@ -253,7 +254,7 @@ BAD: list[tuple[str, dict[str, Any], str]] = [
     ("payout", {**BANK, "account_number": "12345"}, "account_number"),
     ("payout", {**BANK, "ifsc": "HDFC1001234"}, "ifsc"),
     ("payout", {**BANK, "holder_name": ""}, "holder_name"),
-    ("payout", {"method": "upi", "upi_id": "not-a-upi"}, "upi_id"),
+    ("payout", {"method": "upi", "upi_id": "not-a-upi", "current_password": PASSWORD}, "upi_id"),
     ("payout", {"method": "cheque"}, "method"),
     ("business", {**BUSINESS, "gstin": "27AAPFU0939F1ZA"}, "gstin"),
     ("business", {**BUSINESS, "legal_name": "x" * 121}, "legal_name"),
@@ -439,3 +440,68 @@ async def test_ifsc_lookup_is_rate_limited_per_ip(tenants: Tenants) -> None:
     ]
     assert statuses[:-1] == [200] * rule.limit
     assert statuses[-1] == 429
+
+
+# --- changing the payout needs the password and tells the owner (#381) ---------------------
+
+
+def _without_password(body: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k != "current_password"}
+
+
+async def _stored(session: AsyncSession, tenant: Tenant) -> StoreDetails | None:
+    return await session.scalar(
+        select(StoreDetails)
+        .where(StoreDetails.vendor_id == tenant.vendor.id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_payout_without_the_password_is_refused(tenants: Tenants) -> None:
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", _without_password(BANK))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert "current_password" in fields(response)
+    assert ACCOUNT not in response.text
+    assert sender.sent == []
+
+
+async def test_payout_with_a_wrong_password_is_refused_and_nothing_changes(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await session.commit()
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", {**BANK, "current_password": "wrong one"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_current_password"
+    assert "wrong one" not in response.text
+    assert await _stored(session, tenants.a) is None
+    assert sender.sent == []
+
+
+async def test_a_successful_payout_change_sends_exactly_one_masked_email(
+    tenants: Tenants,
+) -> None:
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", BANK)
+    assert response.status_code == 200
+    assert len(sender.sent) == 1
+    to, template, context = sender.sent[0]
+    assert to == tenants.a.owner.email
+    assert template == "payout_changed"
+    assert "4821" in str(context["destination"])
+    assert ACCOUNT not in str(context) and PASSWORD not in str(context)
+
+    sender.sent.clear()
+    assert (await put(tenants, tenants.a, "payout", UPI)).status_code == 200
+    assert len(sender.sent) == 1
+    assert sender.sent[0][2]["destination"].endswith("ka•••@okhdfcbank")
+    assert "kalki.studio@okhdfcbank" not in str(sender.sent[0][2])
+
+
+async def test_other_sections_send_no_email(tenants: Tenants) -> None:
+    sender = record_emails(tenants.api)
+    assert (await put(tenants, tenants.a, "brand", BRAND)).status_code == 200
+    assert sender.sent == []
+

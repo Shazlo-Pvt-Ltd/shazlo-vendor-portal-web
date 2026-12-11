@@ -1435,6 +1435,12 @@
             ],
             "title": "Account Number"
           },
+          "current_password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          },
           "holder_name": {
             "anyOf": [
               {
@@ -1481,7 +1487,8 @@
           }
         },
         "required": [
-          "method"
+          "method",
+          "current_password"
         ],
         "title": "PayoutIn",
         "type": "object"
@@ -4824,7 +4831,7 @@
     },
     "/v1/vendor/store-details/payout": {
       "put": {
-        "description": "Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,\n`account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never\nreturned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last\nfour digits, or the masked UPI ID. Every change is audited.",
+        "description": "Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,\n`account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. Needs the owner's\n`current_password` (400 `invalid_current_password` when wrong), so a stolen access token\nalone cannot redirect payouts. The number is sealed and never returned; the answer shows\nthe bank (from the IFSC, null for an unlisted bank) and the last four digits, or the masked\nUPI ID. Every change is audited and emailed to the owner with the masked destination.",
         "operationId": "save_payout_v1_vendor_store_details_payout_put",
         "requestBody": {
           "content": {

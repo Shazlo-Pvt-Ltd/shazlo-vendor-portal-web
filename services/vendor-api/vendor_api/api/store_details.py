@@ -7,14 +7,18 @@ numbers never come back: only the bank's name, the last four digits and a masked
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from shazlo_security.rate_limit import Check
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api.api.common import no_store
-from vendor_api.api.deps import FORBIDDEN, CurrentVendorUser, current_vendor_user
+from vendor_api.api.common import Emails, no_store
+from vendor_api.api.deps import FORBIDDEN, CurrentVendorUser, Limits, current_vendor_user
 from vendor_api.api.views import StoreDetailsOut, store_details_out
+from vendor_api.core.errors import ApiError
+from vendor_api.core.settings import Settings
 from vendor_api.db.models import VendorUserRole
 from vendor_api.db.session import get_session
+from vendor_api.services.auth import INVALID_CURRENT_PASSWORD
 from vendor_api.services.store_details import (
     OWNER_ONLY_SECTIONS,
     BrandIn,
@@ -27,6 +31,7 @@ from vendor_api.services.store_details import (
     Section,
     SectionBody,
     StoreDetailsService,
+    payout_changed_email,
 )
 
 router = APIRouter(prefix="/vendor/store-details", tags=["store-details"])
@@ -113,13 +118,40 @@ async def save_payment(
 
 @router.put("/payout")
 async def save_payout(
-    body: PayoutIn, response: Response, db: Db, service: Service, current: Current
+    body: PayoutIn,
+    request: Request,
+    response: Response,
+    db: Db,
+    service: Service,
+    current: Current,
+    limits: Limits,
+    emails: Emails,
+    background: BackgroundTasks,
 ) -> StoreDetailsOut:
     """Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,
-    `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never
-    returned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last
-    four digits, or the masked UPI ID. Every change is audited."""
-    return await _save("payout", body, response, db, service, current)
+    `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. Needs the owner's
+    `current_password` (400 `invalid_current_password` when wrong), so a stolen access token
+    alone cannot redirect payouts. The number is sealed and never returned; the answer shows
+    the bank (from the IFSC, null for an unlisted bank) and the last four digits, or the masked
+    UPI ID. Every change is audited and emailed to the owner with the masked destination."""
+    no_store(response)
+    if current.role != VendorUserRole.OWNER:
+        raise FORBIDDEN
+    # The same limit as change-password: it bounds password guesses made with a stolen token.
+    settings = cast(Settings, request.app.state.settings)
+    subject = str(current.user.id)
+    rule = settings.rate_limit_change_password_user
+    await limits.check("change_password", [Check("user", subject, rule)])
+    try:
+        await service.confirm_password(current.user, body.current_password)
+    except ApiError as error:
+        if error.code != INVALID_CURRENT_PASSWORD.code:
+            await limits.reset("change_password", "user", subject)
+        raise
+    await limits.reset("change_password", "user", subject)
+    view = await service.save(db, current.vendor, current.user.id, "payout", body)
+    emails.queue(background, payout_changed_email(current.vendor, current.user, view))
+    return store_details_out(view)
 
 
 @router.put("/business")

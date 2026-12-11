@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from support import PASSWORD
 from test_e2e_auth import real_redis, stack_settings  # noqa: F401  (fixtures, used by name)
 from test_e2e_catalog import (  # noqa: F401  (world is a fixture, used by name)
     OWNER,
@@ -43,6 +44,7 @@ SECTIONS: list[tuple[str, dict[str, Any]]] = [
             "holder_name": "Rangrez Prints",
             "account_number": "5010 0123 4548 21",
             "ifsc": "SBIN0000691",
+            "current_password": PASSWORD,
         },
     ),
     ("business", {"legal_name": "Rangrez Prints Pvt Ltd", "gstin": None}),

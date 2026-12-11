@@ -20,6 +20,10 @@ CONTEXTS: dict[EmailTemplate, dict[str, object]] = {
     EmailTemplate.VENDOR_APPROVED: {"vendor_name": "Atelier Rao"},
     EmailTemplate.VENDOR_REJECTED: {"vendor_name": "Atelier Rao", "reason": "Photos are blurry"},
     EmailTemplate.VENDOR_SUSPENDED: {"vendor_name": "Atelier Rao", "reason": "Chargebacks"},
+    EmailTemplate.PAYOUT_CHANGED: {
+        "vendor_name": "Atelier Rao",
+        "destination": "HDFC Bank account ending 4821",
+    },
 }
 PATHS = {
     EmailTemplate.VERIFY_EMAIL: "/verify-email",
@@ -29,6 +33,7 @@ PATHS = {
     EmailTemplate.VENDOR_APPROVED: "/login",
     EmailTemplate.VENDOR_REJECTED: "/login",
     EmailTemplate.VENDOR_SUSPENDED: "/login",
+    EmailTemplate.PAYOUT_CHANGED: "/login",
 }
 
 

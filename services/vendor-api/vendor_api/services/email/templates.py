@@ -14,6 +14,8 @@ class EmailTemplate(StrEnum):
     VENDOR_APPROVED = "vendor_approved"
     VENDOR_REJECTED = "vendor_rejected"
     VENDOR_SUSPENDED = "vendor_suspended"
+    # Told to the vendor's own address on every successful payout change (#381).
+    PAYOUT_CHANGED = "payout_changed"
 
 
 class EmailContextError(ValueError):
@@ -40,6 +42,7 @@ _PATHS = {
     EmailTemplate.VENDOR_APPROVED: "/login",
     EmailTemplate.VENDOR_REJECTED: "/login",
     EmailTemplate.VENDOR_SUSPENDED: "/login",
+    EmailTemplate.PAYOUT_CHANGED: "/login",
 }
 
 # The context each template takes: exactly these keys.
@@ -51,6 +54,8 @@ _KEYS: dict[EmailTemplate, frozenset[str]] = {
     EmailTemplate.VENDOR_APPROVED: frozenset({"vendor_name"}),
     EmailTemplate.VENDOR_REJECTED: frozenset({"vendor_name", "reason"}),
     EmailTemplate.VENDOR_SUSPENDED: frozenset({"vendor_name", "reason"}),
+    # `destination` is already masked ("HDFC Bank account ending 4821"); never raw details.
+    EmailTemplate.PAYOUT_CHANGED: frozenset({"vendor_name", "destination"}),
 }
 
 MAX_NAME_LENGTH = 100
@@ -168,6 +173,16 @@ def render(
             "If you think this is a mistake, please contact Shazlo support.",
         ]
         action = "Open the vendor portal"
+    elif template is EmailTemplate.PAYOUT_CHANGED:
+        vendor = _one_line(context["vendor_name"])
+        destination = _one_line(context["destination"])
+        subject = "Your Shazlo payout destination was changed"
+        paragraphs = [
+            f"The payout destination of {vendor} on Shazlo was changed to {destination}.",
+            "If you made this change, you do not need to do anything.",
+            "If it was not you, change your password now and contact Shazlo support.",
+        ]
+        action = "Sign in"
     else:
         subject = "You already have a Shazlo account"
         paragraphs = [
