@@ -57,7 +57,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_staff_invites")),
         sa.UniqueConstraint("token_hash", name=op.f("uq_staff_invites_token_hash")),
-        sa.UniqueConstraint("vendor_id", "email", name=op.f("uq_staff_invites_vendor_email")),
+        sa.UniqueConstraint("vendor_id", "email", name=op.f("uq_staff_invites_vendor_id_email")),
     )
     op.create_index(op.f("ix_staff_invites_vendor_id"), "staff_invites", ["vendor_id"])
     op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON staff_invites TO vendor_seller")

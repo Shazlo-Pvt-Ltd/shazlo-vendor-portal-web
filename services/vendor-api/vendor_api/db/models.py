@@ -322,7 +322,7 @@ class StaffInvite(Base):
     __table_args__ = (
         CheckConstraint("email = lower(btrim(email))", name="email_lower"),
         CheckConstraint("token_hash ~ '^[0-9a-f]{64}$'", name="token_hash_sha256_hex"),
-        UniqueConstraint("vendor_id", "email", name="vendor_email"),
+        UniqueConstraint("vendor_id", "email"),
         Index("ix_staff_invites_vendor_id", "vendor_id"),
     )
     __mapper_args__ = {"eager_defaults": True}
