@@ -11,10 +11,6 @@ const DEFAULT_RATE_LIMITS = Object.freeze({
   // Unauthenticated writes: the waitlist and brand registration, each on its own. High enough that a
   // campus or office network sharing one address can still sign up together.
   publicSubmit: Object.freeze({ windowMs: FIFTEEN_MINUTES, limit: 50 }),
-  // Pre-registration sign-up (routes/preRegister.js, not mounted): the router's original budget.
-  preRegistration: Object.freeze({ windowMs: FIFTEEN_MINUTES, limit: 5 }),
-  // Unauthenticated reads by token or address (pre-registration confirm, check and stats).
-  lookup: Object.freeze({ windowMs: FIFTEEN_MINUTES, limit: 60 }),
   // Image upload to Cloudinary and catalog import.
   upload: Object.freeze({ windowMs: FIFTEEN_MINUTES, limit: 30 }),
   // Seller and product moderation screens, which reload their lists after every action.

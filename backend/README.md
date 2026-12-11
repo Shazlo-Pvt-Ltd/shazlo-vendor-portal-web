@@ -43,8 +43,6 @@ Mounted in `app.js`:
 | `GET /api/admin/products`, `GET /api/admin/products/:sellerId` | List products, or one seller's |
 | `PUT /api/admin/products/:productId/approve`, `PUT /api/admin/products/:productId/reject` | Approve or reject a product |
 
-`routes/preRegister.js` (pre-registration with email confirmation) and its model exist but are **not mounted**, so `/api/preregister/*` does not respond.
-
 ## Rate limits
 
 Each client address gets a budget per 15 minutes (`lib/rateLimits.js`):
@@ -52,8 +50,6 @@ Each client address gets a budget per 15 minutes (`lib/rateLimits.js`):
 | Class | Routes | Requests per 15 min |
 | --- | --- | --- |
 | Public forms | `POST /api/waitlist/add` and `POST /api/register-brand`, each on its own | 50 |
-| Pre-registration (not mounted) | `register` | 5 |
-| Lookups | pre-registration `confirm`, `check` and `stats` (not mounted) | 60 |
 | Uploads (only with `LEGACY_ADMIN_ENABLED=true`) | `POST /api/upload/images` and `POST /api/upload/products`, together | 30 |
 | Admin (only with `LEGACY_ADMIN_ENABLED=true`) | every `/api/admin` route, together | 300 |
 
@@ -91,7 +87,7 @@ If network B is also limited, `TRUST_PROXY` is too low (every visitor shares one
 
 ## Data models
 
-`models/`: `Brand`, `Product` (status `pending`, `approved` or `rejected`), `WaitlistUser` and `PreRegister` (not used by a mounted route). What the rewrite takes from them is listed in the [roadmap](../docs/ROADMAP.md#what-carries-over-from-the-legacy-code).
+`models/`: `Brand`, `Product` (status `pending`, `approved` or `rejected`) and `WaitlistUser`. What the rewrite takes from them is listed in the [roadmap](../docs/ROADMAP.md#what-carries-over-from-the-legacy-code).
 
 ## Environment variables read by the code
 

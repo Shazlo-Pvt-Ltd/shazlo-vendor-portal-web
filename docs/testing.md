@@ -67,7 +67,6 @@ executable code below.
 | Seller portal | `apps/vendor-portal` screens, shell, API client, session and mock API | Real router, Query client and MSW mock API in jsdom; Playwright journeys, axe and screenshots in Chromium | Shared UI; the mock API (`src/mocks`), which answers vendor-api's real routes (`services/vendor-api/openapi.json`) and the proposed ones (`apps/vendor-portal/openapi/proposed.yaml`), checked against both by `src/mocks/contract.test.ts` | Adapter unit tests; hook integration tests through the real client and session (`src/api/queries.test.tsx`, `breakit.test.tsx`); per-screen integration tests; `e2e/*.spec.ts` | The proposed routes run against the mock until vendor-api ships them. Shazlo One and vendor-admin have their own Vitest projects (see their READMEs) |
 | Legacy public site | `app/src/main.jsx`, `App.jsx`, `Home_v2.jsx`, `v2_components/` | Router, landing content, external links and Google Form embed | React 19.1, MUI 7, Vite, animations | No existing tests | Static presentations and old home variants have no independent domain rules; build covers import resolution, not layout |
 | Waitlist and brand intake | `components/SceneWaitlistForm.jsx`, `components/partner.jsx`, `backend/routes/waitlist.js`, `routes/brand.js` | Required inputs, persisted identity, duplicate handling, pending brand status | Fetch, Express, MongoDB | None at baseline | False success on unsuccessful HTTP responses reproduced and fixed; the backend now checks types, lengths, emails and price ranges, and refuses a repeated brand email with 409, which the form explains (no unique index on existing data) |
-| Pre-registration | `components/PreRegisterButton.jsx`, `services/api.js`, `routes/preRegister.js`, `models/PreRegister.js` | Validation, session interceptor, opt-ins and retry state | Axios, express-validator, rate limiter, Mongoose | None | Router is **not mounted**; model has neither `confirm()` nor `getStats()` used by the router; end-to-end registration/confirmation is unavailable |
 | Catalog and moderation | `Seller.jsx`, `AdminPortal.jsx`, `components/Products.jsx`, `CatalogUpload.jsx`, `Add_Product_admin.jsx`, `ImagesUpload.jsx`; `backend/routes/upload.js`, `routes/admin.js` | Seller filtering, batch validation, pending/approved/rejected state, provider errors | Redux, XLSX, local HTTP API, MongoDB, Cloudinary | None | No authentication/ownership authorization; single-product/image UI uploads simulate persistence; the bulk UI sends the signed-in seller's ID, which nothing verifies |
 | Recommendation feed | `ShadowUserLoader.jsx`, `swipePage.jsx`, `FeedQueue.js`, `api/*.js`, `utils/shadowUser.js` | Card ordering, late/empty batches, filter serialization, identity and vector persistence | External consumer API, localStorage | None | External API is outside this repo; overlapping filter loads and vector updates have no stale-response guard |
 | Redux persistence | `state/index.js`, `main.jsx` | Logout clears session state; catalog/post updates do not mutate old state | Redux Toolkit, redux-persist | None | Persisted storage migration and external account providers are not implemented/testable here; Vercel token is not cleared by logout |
@@ -98,12 +97,11 @@ All selected checks run on every pull request (any base branch), and pushes to
 | Session interceptor and encoded email | `services/api.js` | None | ADD | Real Axios pipeline attaches bearer, 401 removes it, other errors retain it, URL-encoded email and response unwrapping | Client test; transport adapter substituted | PR/main | No live API |
 | Logout/catalog/post corruption | `state/index.js` | None | ADD | Clear supported session credentials, immutable old state, replace/append and matching post behavior | Reducer | PR/main | No storage provider |
 | Filter dialog state | Three filter components | None | ADD | Case-insensitive search, selection/deselection, clear/apply/reopen, numeric/open/zero price bounds | Real component/DOM | PR/main | jsdom; real MUI 7 |
-| Pre-register input/submission state | `PreRegisterButton.jsx` | None; server route absent | ADD | Reject bad inputs, submit exact preferences, pending button disabled, error preserves input, retry succeeds | Real component/DOM; API mocked | PR/main | Does not prove server registration |
 | Live intake false confirmation | `SceneWaitlistForm.jsx`, `partner.jsx` | None; success ignored HTTP status | ADD | Exact form payloads; pending/completed buttons prevent repeats; unsuccessful HTTP and network error show an alert, preserve fields and allow retry | Real component/DOM/regression; transport mocked | PR/main | No live submissions |
 | Waitlist/brand writes and duplicates | Production router/controller/model stack | None | ADD | Required input creates no writes; normalized fields persist; duplicate does not overwrite; unique index resolves concurrent writes | Real HTTP + MongoDB | PR/main | Disposable MongoDB 7.0.24 binary downloaded once |
 | Catalog batch and review integrity | Production upload/admin routes | None | ADD | Required fields, validation prevents partial batch, seller filter, persisted approval/rejection, missing IDs, new uploads cannot self-approve | Real HTTP + MongoDB/regression | PR/main | Same isolated DB; not an authorization test |
 | Multipart/provider failure | Multer and Cloudinary upload stream | None | ADD | Real multipart bytes parsed, URL order retained, missing input avoids provider, provider failure returns error | HTTP/Multer; only Cloudinary mocked | PR/main | No credentials/network |
-| Model validation | Product and pre-registration schemas | None | ADD | Required fields, name boundaries, enums, normalization, zero stock | Real Mongoose validation | PR/main | No server needed |
+| Model validation | Product schema | None | ADD | Required fields, name boundaries, enums, normalization, zero stock | Real Mongoose validation | PR/main | No server needed |
 | Contract drift/privacy | Five schemas and examples, documented HMAC vector | None | ADD | Every example validates; malformed envelope rejected; no private/stock fields; money, image and return boundaries; documented signature reproduces | Schema/executable documentation | PR/main | Ajv 2020 + formats, Node crypto; no receiver claim |
 | Broken shipped imports | Legacy Vite entry point and transitive imports | No build in CI | ADD | Production build completes using the legacy lockfile | Build | PR/main | Legacy dependencies installed separately |
 | New service behavior | Both packages contain only `__version__` | Existing import smokes are appropriate | KEEP | Existing pytest/lint/format/types | Python | PR/main | Python 3.12 in CI |
@@ -247,7 +245,7 @@ workflow is unrelated to testing and remains unchanged.
 ## Remaining product limitations
 
 The suite is not evidence of secure admin authentication, seller authorization,
-successful cross-repository signup, a working pre-register confirmation flow,
+successful cross-repository signup,
 email delivery, real Cloudinary delivery or a complete vendor/admin browser journey.
 Known gaps above are explicit deferrals, not skipped or expected-failure tests.
 In particular, the schemas do not enforce `max_paise >= min_paise`,
@@ -269,8 +267,6 @@ This closes that input path only; the legacy admin endpoints have no authenticat
 `backend/app.js` separates the existing HTTP composition from `server.js` database
 startup and signal handlers. Routes, response shapes and startup commands are
 preserved, and the integration suite imports the actual production composition.
-The pre-registration component uses direct imports for its two icons, avoiding
-evaluation of the entire icons package during component tests.
 
 The intake form regressions reproduced missing error recovery and false success
 on HTTP failures. Both forms now require a successful HTTP response before

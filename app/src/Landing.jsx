@@ -6,7 +6,6 @@ import ss1 from "./assets/ss1.jpg";
 import ss2 from "./assets/ss2.jpg";
 import ss3 from "./assets/ss3.jpg";
 import Button from "./components/Button";
-import PreRegisterButton from "./components/PreRegisterButton";
 import Style from "./components/Swipe";
 import Closet from "./components/Closet";
 import Footer from "./Footer";
@@ -90,8 +89,6 @@ const Landing = () => {
           }}
         >
           <Button />
-          
-          {/* <PreRegisterButton /> */}
         </Box>
         <br /> <br /> <br /> <br /> <br /> <br /> <br />
         {/* Cards - Only show on desktop */}

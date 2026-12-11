@@ -15,11 +15,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { v2 as cloudinary } from 'cloudinary'
 import express from 'express'
 import { corsOrigins, corsOriginsEmpty, createApp, legacyAdminEnabled } from '../app.js'
-import { createPreRegisterRouter } from '../routes/preRegister.js'
 import Brand from '../models/Brand.js'
 import Product from '../models/Product.js'
 import WaitlistUser from '../models/WaitlistUser.js'
-import PreRegister from '../models/PreRegister.js'
 
 let mongo
 let server
@@ -30,7 +28,7 @@ let legacyUrl
 // Every route class with the same budget. The shared server below makes far more requests from
 // 127.0.0.1 than any production budget allows; the rate limiting suite builds its own
 // applications with tiny budgets.
-const budgets = (limit) => ({ publicSubmit: { limit }, preRegistration: { limit }, lookup: { limit }, upload: { limit }, admin: { limit } })
+const budgets = (limit) => ({ publicSubmit: { limit }, upload: { limit }, admin: { limit } })
 // The admin and upload routes have no authentication and are mounted only with
 // LEGACY_ADMIN_ENABLED=true (#264): `app` is the default composition, `legacyApp` mounts them.
 // They also need a CORS allow-list, or createApp refuses to build the application.
@@ -55,14 +53,6 @@ async function withServer(application, test) {
   } finally {
     await running.close()
   }
-}
-
-// routes/preRegister.js is not mounted in app.js; these tests mount it on their own application.
-function preRegisterApp(options) {
-  const application = express()
-  application.use(express.json())
-  application.use('/api/preregister', createPreRegisterRouter(options))
-  return application
 }
 
 const brandInput = () => ({
@@ -109,7 +99,7 @@ beforeAll(async () => {
   // No DATABASE_URL or MONGODB_URI is consumed: this always owns its own local database.
   mongo = await MongoMemoryServer.create({ binary: { version: '7.0.24' } })
   await mongoose.connect(mongo.getUri(), { dbName: 'shazlo_tests' })
-  await Promise.all([Brand.init(), Product.init(), WaitlistUser.init(), PreRegister.init()])
+  await Promise.all([Brand.init(), Product.init(), WaitlistUser.init()])
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   baseUrl = `http://127.0.0.1:${server.address().port}`
@@ -123,7 +113,7 @@ beforeEach(async () => {
   vi.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation(() => {
     throw new Error('Unexpected Cloudinary request in test')
   })
-  await Promise.all([Brand.deleteMany({}), Product.deleteMany({}), WaitlistUser.deleteMany({}), PreRegister.deleteMany({})])
+  await Promise.all([Brand.deleteMany({}), Product.deleteMany({}), WaitlistUser.deleteMany({})])
 })
 
 afterEach(() => vi.restoreAllMocks())
@@ -947,24 +937,6 @@ describe('NoSQL injection (CodeQL js/sql-injection)', () => {
     expect(json(response)).toEqual({ message })
   })
 
-  it.each([{ $gt: '' }, ['asha@example.com'], { $ne: 'x' }])('rejects the pre-registration email %j, so it cannot match an existing one', async (email) => {
-    await PreRegister.create({ email: 'asha@example.com', name: 'Asha', ipAddress: '127.0.0.1', userAgent: 'test' })
-    await withServer(preRegisterApp(), async (base) => {
-      const response = await post('/api/preregister/register', { email, name: 'Eve' }, { base })
-      expect(response.status).toBe(400)
-      expect(json(response)).toMatchObject({ success: false, message: 'Validation failed' })
-    })
-    expect(await PreRegister.countDocuments()).toBe(1)
-  })
-
-  it('still registers and detects a duplicate pre-registration', async () => {
-    await withServer(preRegisterApp(), async (base) => {
-      expect((await post('/api/preregister/register', { email: 'asha@example.com', name: 'Asha' }, { base })).status).toBe(201)
-      expect((await post('/api/preregister/register', { email: 'asha@example.com', name: 'Asha' }, { base })).status).toBe(409)
-    })
-    expect(await PreRegister.countDocuments()).toBe(1)
-  })
-
   it('matches operator objects literally in any query, as defence in depth behind the checks above', async () => {
     await WaitlistUser.create(waitlistInput())
     // Without Mongoose's sanitizeFilter this returns every user; with it the operator is wrapped in
@@ -1048,15 +1020,6 @@ describe('rate limiting (CodeQL js/missing-rate-limiting)', () => {
     })
   })
 
-  it('limits the unmounted pre-registration router as well', async () => {
-    await withServer(preRegisterApp({ rateLimits: budgets(2) }), async (base) => {
-      for (let i = 0; i < 2; i += 1) expect((await request('/api/preregister/check/asha%40example.com', { base })).status).toBe(200)
-      expectLimited(await request('/api/preregister/check/asha%40example.com', { base }))
-      expectLimited(await request('/api/preregister/confirm/token', { base }))
-      expectLimited(await request('/api/preregister/stats', { base }))
-    })
-  })
-
   it('keys budgets on the client address the trusted proxy reports', async () => {
     await withServer(createApp({ env: LEGACY, rateLimits: budgets(1), trustProxy: 1 }), async (base) => {
       const from = forwardedFrom(base)
@@ -1101,16 +1064,6 @@ describe('rate limiting (CodeQL js/missing-rate-limiting)', () => {
       const response = await request('/api/upload/products', { method: 'POST', raw: `{${'x'.repeat(1024 * 1024)}`, base })
       expect(response.status).toBe(429)
     })
-  })
-
-  it('keeps pre-registration at 5 attempts per 15 minutes by default', async () => {
-    await withServer(preRegisterApp(), async (base) => {
-      for (let i = 0; i < 5; i += 1) {
-        expect((await post('/api/preregister/register', { email: `pre${i}@example.com`, name: 'Asha' }, { base })).status).toBe(201)
-      }
-      expectLimited(await post('/api/preregister/register', { email: 'pre5@example.com', name: 'Asha' }, { base }), 5)
-    })
-    expect(await PreRegister.countDocuments()).toBe(5)
   })
 
   it('does not limit the health check, which touches no database', async () => {

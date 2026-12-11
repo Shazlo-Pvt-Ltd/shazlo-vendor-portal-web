@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import PreRegister from '../models/PreRegister.js'
 import { EMAIL_PATTERN, isValidEmail } from '../lib/validation.js'
 import { parseTrustProxy } from '../lib/trustProxy.js'
 
@@ -18,18 +17,6 @@ const adversarial = (n) => [
   `a@a.${'a'.repeat(n)} `,
   `${'a-'.repeat(n / 2)}@a-a`,
 ]
-
-const registration = (email) => ({ email, name: 'Asha', ipAddress: '127.0.0.1', userAgent: 'test' })
-
-describe('pre-registration email check (CodeQL js/redos, models/PreRegister.js)', () => {
-  it.each(adversarial(100_000))('rejects the adversarial address %#', async (email) => {
-    await expect(new PreRegister(registration(email)).validate()).rejects.toHaveProperty('errors.email')
-  })
-
-  it('accepts addresses the old pattern refused for a top-level domain longer than three letters', async () => {
-    await expect(new PreRegister(registration('asha@shazlo.store')).validate()).resolves.toBeUndefined()
-  })
-})
 
 describe('isValidEmail', () => {
   it.each([
