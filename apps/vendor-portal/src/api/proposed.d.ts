@@ -292,7 +292,7 @@ export interface components {
             payout?: components["schemas"]["SignupPayout"];
             business?: components["schemas"]["BusinessIn"];
         };
-        /** @description The payout given at sign-up. The same fields as `PUT /v1/vendor/store-details/payout` (`PayoutIn`) without `current_password`, which only changing a saved payout asks for (#381); the sign-up password is the one being chosen. */
+        /** @description The payout given at sign-up. The same fields as `PUT /v1/vendor/store-details/payout` (`PayoutIn`) without `current_password`, which only changing a saved payout asks for (issue 381); the sign-up password is the one being chosen. */
         SignupPayout: {
             /** @enum {string} */
             method: "bank" | "upi";

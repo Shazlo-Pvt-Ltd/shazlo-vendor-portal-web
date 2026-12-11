@@ -664,7 +664,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (!read.ok) return badJson(db)
       const shape = readSection(name, read.body)
       if (shape.length > 0) return fail(db, 422, 'validation_error', 'Request validation failed', shape)
-      // A payout change needs the signed-in owner's own password (#381), checked before the rules.
+      // A payout change needs the signed-in owner's own password (issue 381), checked before the rules.
       if (password && (user.password === null || read.body.current_password !== user.password)) return fail(db, 400, 'invalid_current_password', 'The current password is wrong')
       const problems = checkSection(name, read.body)
       if (hasErrors(problems)) return invalid(db, problems, { type: 'invalid' })
