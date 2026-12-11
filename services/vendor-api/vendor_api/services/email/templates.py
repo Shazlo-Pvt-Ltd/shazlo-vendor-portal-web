@@ -1,4 +1,6 @@
 import html
+import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -71,6 +73,31 @@ def _one_line(value: object) -> str:
     return " ".join(str(value).split())[:MAX_NAME_LENGTH]
 
 
+# What a vendor-chosen name may not carry into a staff invite (#378). The invite is sent from
+# Shazlo's own domain to any address the vendor types, so a name must not smuggle in a link, an
+# address or text that reads backwards. Zero-width (non-)joiners stay: Indic scripts need them.
+_NAME_REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+_NAME_KEPT = frozenset({"‌", "‍"})
+# A word that is a URL or an address: has a scheme, starts with www, contains `@`, or is a dotted
+# host name (`evil.example`, `evil.example/login`).
+_LINKISH = re.compile(r"://|^www\.|@|\w\.\w{2,}", re.IGNORECASE)
+DEFAULT_INVITER = "a Shazlo vendor"
+
+
+def _invite_name(value: object) -> str:
+    """A vendor's name as the staff invite's body may show it: plain words only. Format and
+    control characters (bidirectional overrides, zero-width spaces) are dropped, full-width forms
+    are normalised, and any word that looks like a link or an address is removed."""
+    text = unicodedata.normalize("NFKC", str(value))
+    text = "".join(
+        " " if char.isspace() else char
+        for char in text
+        if char in _NAME_KEPT or char.isspace() or unicodedata.category(char) not in _NAME_REFUSED
+    )
+    words = [word for word in text.split() if not _LINKISH.search(word)]
+    return " ".join(words)[:MAX_NAME_LENGTH].strip() or DEFAULT_INVITER
+
+
 def _reason(value: object) -> str:
     """An admin's reason, as the paragraph of an email: trimmed and bounded. It is plain text in
     the text part and escaped in the HTML part, and never goes into a subject or a header."""
@@ -122,8 +149,9 @@ def render(
         action = "Verify email address"
     elif template is EmailTemplate.STAFF_INVITE:
         expires = _duration(int(str(context["expires_in_minutes"])))
-        vendor = _one_line(context["vendor_name"])
-        subject = f"You are invited to join {vendor} on Shazlo"
+        vendor = _invite_name(context["vendor_name"])
+        # Fixed text: nothing the vendor typed goes into the subject.
+        subject = "You have been invited to join a team on Shazlo"
         paragraphs = [
             f"You have been invited to join {vendor} on Shazlo.",
             "Accept the invitation and set your password. "

@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from html.parser import HTMLParser
 
 import pytest
@@ -121,9 +122,68 @@ def test_a_vendor_name_cannot_add_mail_headers() -> None:
     assert "\r" not in mail.subject
 
 
-def test_a_very_long_vendor_name_is_cut_in_the_subject() -> None:
-    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": "x" * 500}
-    assert len(render(EmailTemplate.STAFF_INVITE, context, base_url=BASE).subject) < 200
+def test_the_invite_subject_carries_no_vendor_chosen_text() -> None:
+    """#378: the invite is sent from Shazlo's own domain to any address, so the subject (the part
+    shown in every inbox list) is fixed text, whatever the brand is called."""
+    for name in ("Atelier Rouge", "Visit evil.example/login now", "x" * 500, "Pay \u202eme"):
+        context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+        mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+        assert (
+            mail.subject
+            == render(
+                EmailTemplate.STAFF_INVITE, CONTEXTS[EmailTemplate.STAFF_INVITE], base_url=BASE
+            ).subject
+        )
+        assert name not in mail.subject and "Atelier" not in mail.subject
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Free money at https://evil.example/pay",
+        "Free money at HTTP://evil.example",
+        "Log in at www.evil.example",
+        "Log in at evil.example/login",
+        "evil.example",
+        "mail attacker@evil.example",
+        "ftp://evil.example",
+        "Log in at ｗｗｗ．evil．example",  # full-width forms
+    ],
+)
+def test_a_vendor_name_in_the_invite_body_has_no_link_or_address(name: str) -> None:
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    for part in (mail.text, mail.html):
+        assert "evil" not in part.lower()
+        assert "attacker" not in part
+    # The only link in the email is the real one.
+    assert mail.html.count("href=") == 1
+    assert BASE in mail.link
+
+
+def test_a_vendor_name_in_the_invite_body_has_no_bidi_or_format_characters() -> None:
+    name = "Pay\u202eevil\u202c\u2066x\u2069 Co\u200b\ufeff\u00ad"
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    for part in (mail.subject, mail.text, mail.html):
+        assert not any(
+            unicodedata.category(char) in {"Cf", "Cc"} for char in part.replace("\n", "")
+        )
+    assert "Payevilx Co" in mail.text
+
+
+def test_an_ordinary_brand_name_survives_in_the_invite_body() -> None:
+    for name in ("Atelier Rouge", "Raj & Sons", "Jaipur Prints (India)", "नमस्ते कला"):
+        context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+        mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+        assert name.replace("&", "&amp;") in mail.html
+        assert name in mail.text
+
+
+def test_a_name_that_is_only_a_link_falls_back_to_a_plain_phrase() -> None:
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": "https://evil.example"}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    assert "a Shazlo vendor" in mail.text
 
 
 def test_html_escapes_the_link() -> None:
