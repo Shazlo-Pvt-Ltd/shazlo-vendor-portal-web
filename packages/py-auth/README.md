@@ -94,3 +94,7 @@ cd packages/py-auth
 pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .
 ruff check . && ruff format --check . && mypy && pytest
 ```
+
+## Updating the locked dependencies
+
+`pyproject.toml` keeps only ranges; the exact versions and hashes are in `requirements-dev.txt` (what CI and local development install). After changing a dependency in `pyproject.toml`, run `pip install uv && bash .github/scripts/lock-python.sh` from anywhere in the repository and commit the regenerated files (it relocks everything, since projects share dependencies); `pip check` in services-ci fails if the lock no longer satisfies `pyproject.toml`. Dependabot's weekly PRs bump single pins and run the full services-ci. Versions released in the last 7 days are left out; for an urgent security fix use `LOCK_NO_COOLDOWN="<package>" bash .github/scripts/lock-python.sh`. Details: [docs/testing.md](../../docs/testing.md).

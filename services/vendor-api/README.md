@@ -742,3 +742,7 @@ docker build -f services/vendor-api/Dockerfile -t vendor-api .
 ```
 
 Run it from the repository root: the build context must include `packages/py-auth` and `packages/py-security`, and `docs/adr/0003-contract/schemas` (the image sets `CONTRACT_DIR` to its copy). The image runs as a non-root user on port 8002 and has a healthcheck on `/health`. The same image runs the publisher worker: `python -m vendor_api.worker` (compose service `vendor-worker`, which turns the healthcheck off because the worker serves no `/health`).
+
+## Updating the locked dependencies
+
+`pyproject.toml` keeps only ranges; the exact versions and hashes are in `requirements-dev.txt` (what CI and local development install) and `requirements.txt` (what the Docker image installs). After changing a dependency in a `pyproject.toml` (this one, or `packages/py-*`), run `pip install uv && bash .github/scripts/lock-python.sh` from anywhere in the repository and commit the regenerated files; `pip check` in services-ci fails if a lock no longer satisfies a `pyproject.toml`. Dependabot's weekly PRs bump single pins and run the full services-ci; if one fails to install, run the script on its branch and push. Versions released in the last 7 days are left out; for an urgent security fix use `LOCK_NO_COOLDOWN="<package>" bash .github/scripts/lock-python.sh`. Details: [docs/testing.md](../../docs/testing.md).

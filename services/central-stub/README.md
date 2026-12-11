@@ -49,3 +49,7 @@ curl -X PUT localhost:8003/_stub/mode -H 'content-type: application/json' -d '{"
 ## Tests
 
 the same install, then `pytest`: every example of the contract is accepted, and each rule above has a test.
+
+## Updating the locked dependencies
+
+`pyproject.toml` keeps only ranges; the exact versions and hashes are in `requirements-dev.txt` (what CI and local development install) and `requirements.txt` (what the Docker image installs). After changing a dependency in a `pyproject.toml` (this one, or `packages/py-*`), run `pip install uv && bash .github/scripts/lock-python.sh` from anywhere in the repository and commit the regenerated files; `pip check` in services-ci fails if a lock no longer satisfies a `pyproject.toml`. Dependabot's weekly PRs bump single pins and run the full services-ci; if one fails to install, run the script on its branch and push. Versions released in the last 7 days are left out; for an urgent security fix use `LOCK_NO_COOLDOWN="<package>" bash .github/scripts/lock-python.sh`. Details: [docs/testing.md](../../docs/testing.md).
