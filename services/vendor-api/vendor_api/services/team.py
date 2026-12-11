@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -10,6 +11,7 @@ from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
     ActorType,
+    StaffInvite,
     TokenPurpose,
     Vendor,
     VendorStatus,
@@ -21,6 +23,7 @@ from vendor_api.db.models import (
 from vendor_api.db.scoped import get_owned_or_404, scoped_select
 from vendor_api.services import auth_tokens
 from vendor_api.services.email import EmailTemplate, OutgoingEmail
+from vendor_api.services.one_time_tokens import hash_token, new_token
 
 Clock = Callable[[], datetime]
 
@@ -36,9 +39,37 @@ class TeamError(Exception):
     """A team operation cannot be done. The message is safe to print (the CLI shows it)."""
 
 
+@dataclass(frozen=True)
+class TeamMember:
+    """A line of the owner's team list: a user, or a pending invite (always `staff`, `invited` or
+    `disabled`, no last login). `is_invite` tells which; an invite has no sessions."""
+
+    id: uuid.UUID
+    email: str
+    role: str
+    status: str
+    last_login_at: datetime | None
+    created_at: datetime
+    is_invite: bool
+
+    @classmethod
+    def of_user(cls, user: VendorUser) -> "TeamMember":
+        return cls(
+            user.id, user.email, user.role, user.status, user.last_login_at, user.created_at, False
+        )
+
+    @classmethod
+    def of_invite(cls, invite: StaffInvite) -> "TeamMember":
+        status = VendorUserStatus.DISABLED if invite.disabled_at else VendorUserStatus.INVITED
+        return cls(
+            invite.id, invite.email, VendorUserRole.STAFF, status, None, invite.created_at, True
+        )
+
+
 class TeamService:
-    """A vendor's users: invite staff, list, disable and enable, resend an invite. Also the
-    invite of a vendor's owner, which the Phase 8 migration uses. Commits its own changes.
+    """A vendor's users and pending invites: invite staff, list, disable and enable, resend an
+    invite. Also the invite of a vendor's owner, which the Phase 8 migration uses. Commits its
+    own changes.
 
     Every user is looked up through the vendor id of the signed-in owner, so another vendor's
     user is a 404, never a 403 (it must not reveal that the id exists).
@@ -52,43 +83,64 @@ class TeamService:
     async def invite_staff(
         self, db: AsyncSession, vendor: Vendor, email: str
     ) -> OutgoingEmail | None:
-        """Creates an `invited` staff user (no password) and returns the invite to send.
+        """Records a pending staff invite and returns the email to send, if there is one.
 
-        An address that is already used anywhere (any vendor, any role) creates nothing and
-        returns None: the owner gets the same answer either way, so the endpoint cannot be used
-        to find out who is registered.
+        The invite is a `staff_invites` row, never a `vendor_users` row, so it does not reserve
+        the address: the invitee can still sign up or reset a password themselves, and the owner's
+        list shows a pending invite the same way for any address. An address that is already used
+        anywhere (any vendor, any role) is recorded just the same but gets no email, and cannot
+        be accepted later (`CredentialService.set_password`): the owner cannot tell either way.
+        Inviting the same address again renews the link instead of adding a second row.
         """
         email = email.strip().lower()
-        if await email_in_use(db, email):
-            return None
         now = self._clock()
+        token, token_hash = new_token()
         try:
-            user = VendorUser(
-                vendor_id=vendor.id,
-                email=email,
-                role=VendorUserRole.STAFF,
-                status=VendorUserStatus.INVITED,
+            invite = await db.scalar(
+                select(StaffInvite)
+                .where(StaffInvite.vendor_id == vendor.id, StaffInvite.email == email)
+                .execution_options(populate_existing=True)
             )
-            db.add(user)
-            await db.flush()
-            token = auth_tokens.issue_token(db, user.id, TokenPurpose.INVITE, now, self._invite_ttl)
+            if invite is None:
+                db.add(
+                    StaffInvite(
+                        vendor_id=vendor.id,
+                        email=email,
+                        token_hash=token_hash,
+                        expires_at=now + self._invite_ttl,
+                    )
+                )
+            else:
+                invite.token_hash = token_hash
+                invite.expires_at = now + self._invite_ttl
+                invite.disabled_at = None
+            in_use = await email_in_use(db, email)
             await db.commit()
         except IntegrityError:
             await db.rollback()
-            return None  # a concurrent signup or invite took the address
+            return None  # a concurrent invite for the same address won
         except Exception:
             await db.rollback()
             raise
+        if in_use:
+            return None
         return self._invite_email(vendor, email, token)
 
-    async def list_users(self, db: AsyncSession, vendor_id: uuid.UUID) -> list[VendorUser]:
-        """The vendor's users, oldest first. A vendor has few, so there is no paging."""
-        rows = await db.scalars(
-            scoped_select(VendorUser, vendor_id)
-            .order_by(VendorUser.created_at, VendorUser.id)
+    async def list_users(self, db: AsyncSession, vendor_id: uuid.UUID) -> list[TeamMember]:
+        """The vendor's users and its pending invites, oldest first. A vendor has few, so there
+        is no paging. A pending invite is listed as `invited` whether or not its address is
+        registered somewhere."""
+        users = await db.scalars(
+            scoped_select(VendorUser, vendor_id).execution_options(populate_existing=True)
+        )
+        invites = await db.scalars(
+            select(StaffInvite)
+            .where(StaffInvite.vendor_id == vendor_id)
             .execution_options(populate_existing=True)
         )
-        return list(rows)
+        members = [TeamMember.of_user(user) for user in users]
+        members += [TeamMember.of_invite(invite) for invite in invites]
+        return sorted(members, key=lambda member: (member.created_at, str(member.id)))
 
     async def set_disabled(
         self,
@@ -98,13 +150,18 @@ class TeamService:
         user_id: uuid.UUID,
         *,
         disabled: bool,
-    ) -> VendorUser:
-        """Disables or enables a staff user.
+    ) -> TeamMember:
+        """Disables or enables a staff user or a pending invite.
 
         Disabling also ends the user's unused invite and reset links, so a disabled user cannot
         come back through an old email; the caller ends their sessions. Enabling restores
-        `active`, or `invited` for a user who never set a password (they need a new invite).
+        `active`, or `invited` for a user who never set a password (they need a new invite). A
+        pending invite is the same: disabling kills its link, enabling makes it `invited` again
+        and a resend sends a new link.
         """
+        invite = await self._invite_of_vendor(db, vendor_id, user_id)
+        if invite is not None:
+            return await self._set_invite_disabled(db, invite, disabled)
         user = await self._user_of_vendor(db, vendor_id, user_id)
         if user.id == actor_id:
             raise CANNOT_DISABLE_SELF
@@ -127,12 +184,18 @@ class TeamService:
         except Exception:
             await db.rollback()
             raise
-        return user
+        return TeamMember.of_user(user)
 
     async def resend_invite(
         self, db: AsyncSession, vendor: Vendor, user_id: uuid.UUID
-    ) -> OutgoingEmail:
-        """A new invite for a user who has not set a password yet; it ends the older ones."""
+    ) -> OutgoingEmail | None:
+        """A new invite for a pending invite or a user who has not set a password yet; it ends
+        the older links. None (and no email) for an address that is registered elsewhere."""
+        invite = await self._invite_of_vendor(db, vendor.id, user_id)
+        if invite is not None:
+            if invite.disabled_at is not None:
+                raise NOT_INVITED
+            return await self._renew_invite(db, vendor, invite)
         user = await self._user_of_vendor(db, vendor.id, user_id)
         if user.status != VendorUserStatus.INVITED:
             raise NOT_INVITED
@@ -240,6 +303,46 @@ class TeamService:
             raise
         return self._invite_email(vendor, user.email, token)
 
+    async def _renew_invite(
+        self, db: AsyncSession, vendor: Vendor, invite: StaffInvite
+    ) -> OutgoingEmail | None:
+        now = self._clock()
+        token, token_hash = new_token()
+        email = invite.email
+        try:
+            invite.token_hash = token_hash
+            invite.expires_at = now + self._invite_ttl
+            in_use = await email_in_use(db, email)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+        return None if in_use else self._invite_email(vendor, email, token)
+
+    async def _set_invite_disabled(
+        self, db: AsyncSession, invite: StaffInvite, disabled: bool
+    ) -> TeamMember:
+        try:
+            if disabled and invite.disabled_at is None:
+                invite.disabled_at = self._clock()
+                invite.token_hash = hash_token(new_token()[0])  # the old link is dead
+            elif not disabled:
+                invite.disabled_at = None
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+        return TeamMember.of_invite(invite)
+
+    async def _invite_of_vendor(
+        self, db: AsyncSession, vendor_id: uuid.UUID, invite_id: uuid.UUID
+    ) -> StaffInvite | None:
+        return await db.scalar(
+            select(StaffInvite)
+            .where(StaffInvite.id == invite_id, StaffInvite.vendor_id == vendor_id)
+            .execution_options(populate_existing=True)
+        )
+
     def _invite_email(self, vendor: Vendor, email: str, token: str) -> OutgoingEmail:
         return OutgoingEmail(
             email,
@@ -264,4 +367,4 @@ async def email_in_use(db: AsyncSession, email: str) -> bool:
     return await db.scalar(select(Vendor.id).where(Vendor.email == email)) is not None
 
 
-__all__ = ["TeamError", "TeamService", "email_in_use"]
+__all__ = ["TeamError", "TeamMember", "TeamService", "email_in_use"]

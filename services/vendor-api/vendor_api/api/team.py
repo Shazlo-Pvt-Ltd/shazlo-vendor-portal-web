@@ -16,9 +16,9 @@ from vendor_api.api.deps import (
     require_vendor_role,
 )
 from vendor_api.core.settings import Settings
-from vendor_api.db.models import VendorUser, VendorUserRole
+from vendor_api.db.models import VendorUserRole
 from vendor_api.db.session import get_session
-from vendor_api.services.team import TeamService
+from vendor_api.services.team import TeamMember, TeamService
 
 router = APIRouter(prefix="/vendor/users", tags=["team"])
 
@@ -71,15 +71,15 @@ class UpdateUserRequest(BaseModel):
     disabled: bool
 
 
-def user_out(user: VendorUser) -> UserOut:
+def user_out(member: TeamMember) -> UserOut:
     """Profile fields only: never a password hash or a token."""
     return UserOut(
-        id=user.id,
-        email=user.email,
-        role=user.role,
-        status=user.status,
-        last_login_at=user.last_login_at,
-        created_at=user.created_at,
+        id=member.id,
+        email=member.email,
+        role=member.role,
+        status=member.status,
+        last_login_at=member.last_login_at,
+        created_at=member.created_at,
     )
 
 
@@ -107,10 +107,11 @@ async def invite_staff(
     limits: Limits,
     owner: Owner,
 ) -> Message:
-    """Invites a staff member by email: an `invited` user with no password and an emailed link.
+    """Invites a staff member by email: a pending invite and an emailed link. The user is
+    created only when the invite is accepted, so the address is not reserved meanwhile.
 
-    An address that is already used anywhere (any vendor) gets the same answer and no email, so
-    the endpoint cannot be used to find out who is registered.
+    An address that is already used anywhere (any vendor) gets the same answer, the same entry
+    in the list and no email, so the endpoint cannot be used to find out who is registered.
     """
     no_store(response)
     await _limit_invites(request, limits, owner)
@@ -137,12 +138,12 @@ async def update_user(
     """Disables or enables a staff user. Disabling ends their sessions at once. The owner cannot
     be disabled (so nobody can disable themselves), and another vendor's user is a 404."""
     no_store(response)
-    user = await team.set_disabled(
+    member = await team.set_disabled(
         db, owner.vendor.id, owner.user.id, user_id, disabled=body.disabled
     )
-    if body.disabled:
-        await sessions.end_sessions_of_user(user.id)
-    return user_out(user)
+    if body.disabled and not member.is_invite:
+        await sessions.end_sessions_of_user(member.id)
+    return user_out(member)
 
 
 @router.post("/{user_id}/resend-invite", status_code=204)
@@ -156,7 +157,8 @@ async def resend_invite(
     limits: Limits,
     owner: Owner,
 ) -> Response:
-    """A new invite for a user who has not set a password yet; it ends the older ones."""
+    """A new invite for a pending invite or a user who has not set a password yet; it ends the
+    older links. An address registered elsewhere gets the same answer and no email."""
     await _limit_invites(request, limits, owner)
     emails.queue(background, await team.resend_invite(db, owner.vendor, user_id))
     response = Response(status_code=204)

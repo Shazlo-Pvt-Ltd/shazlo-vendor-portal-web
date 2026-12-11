@@ -4,15 +4,24 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from shazlo_security.passwords import PasswordPolicyError, PasswordService, check_password
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
-from vendor_api.db.models import TokenPurpose, VendorUser, VendorUserStatus
+from vendor_api.db.models import (
+    StaffInvite,
+    TokenPurpose,
+    VendorUser,
+    VendorUserRole,
+    VendorUserStatus,
+)
 from vendor_api.services import auth_tokens
 from vendor_api.services.email import EmailTemplate, OutgoingEmail
+from vendor_api.services.one_time_tokens import hash_token
 from vendor_api.services.signup import INVALID_TOKEN
+from vendor_api.services.team import email_in_use
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +97,18 @@ class CredentialService:
         row = await auth_tokens.find_usable(
             db, token, [TokenPurpose.INVITE, TokenPurpose.RESET_PASSWORD], now
         )
+        if row is None:
+            invite = await db.scalar(
+                select(StaffInvite)
+                .where(
+                    StaffInvite.token_hash == hash_token(token),
+                    StaffInvite.expires_at > now,
+                    StaffInvite.disabled_at.is_(None),
+                )
+                .execution_options(populate_existing=True)
+            )
+            if invite is not None:
+                return await self._accept_staff_invite(db, invite, password, before_commit)
         user = (
             await db.scalar(
                 select(VendorUser)
@@ -127,6 +148,52 @@ class CredentialService:
             )
             await before_commit(user.id)
             await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+        return user.id
+
+    async def _accept_staff_invite(
+        self,
+        db: AsyncSession,
+        invite: StaffInvite,
+        password: str,
+        before_commit: Callable[[uuid.UUID], Awaitable[None]],
+    ) -> uuid.UUID:
+        """Accepting a staff invite is when the user is created (#378). The invite is deleted in
+        the same transaction, so the link works once. An address that has been registered since
+        (by anyone) is the generic invalid-token error, the same as an expired link."""
+        now = self._clock()
+        invite_id, vendor_id, email = invite.id, invite.vendor_id, invite.email
+        if await email_in_use(db, email):
+            await db.rollback()
+            raise INVALID_TOKEN
+        try:
+            check_password(password, email=email, min_length=self._settings.password_min_length)
+        except PasswordPolicyError as error:
+            raise ApiError(422, "weak_password", str(error)) from error
+        password_hash = await self._passwords.hash(password)
+        try:
+            spent = await db.scalar(
+                delete(StaffInvite).where(StaffInvite.id == invite_id).returning(StaffInvite.id)
+            )
+            if spent is None:
+                raise INVALID_TOKEN  # another request used it between the check and now
+            user = VendorUser(
+                vendor_id=vendor_id,
+                email=email,
+                role=VendorUserRole.STAFF,
+                status=VendorUserStatus.ACTIVE,
+                password_hash=password_hash,
+                email_verified_at=now,  # the link proved the address
+            )
+            db.add(user)
+            await db.flush()
+            await before_commit(user.id)
+            await db.commit()
+        except IntegrityError as error:
+            await db.rollback()  # the address was registered in the meantime
+            raise INVALID_TOKEN from error
         except Exception:
             await db.rollback()
             raise

@@ -321,3 +321,61 @@ def test_the_summary_indexes_migration_alone_can_be_undone_and_redone(
 def test_models_match_migrations(alembic_config: Config, migrated_db: str) -> None:
     # Fails if a model changes without a migration.
     command.check(alembic_config)
+
+
+def test_the_staff_invite_migration_moves_pending_staff_out_of_vendor_users(
+    alembic_config: Config, migrated_db: str
+) -> None:
+    """#378: `invited` staff rows (which reserved their addresses) become pending invites, with
+    their unused link; owners and staff who set a password stay users."""
+    engine = create_engine(sync_url(migrated_db))
+    token_hash = "ab" * 32
+    try:
+        command.downgrade(alembic_config, "0015")
+        with engine.begin() as connection:
+            vendor_id = connection.scalar(
+                text(
+                    "INSERT INTO vendors (name, slug, email, phone, contact_name, product_type, "
+                    "price_min_paise, price_max_paise) VALUES ('V', 'mig-v', 'v@mig.test', "
+                    "'+911234567890', 'C', 'apparel', 0, 0) RETURNING id"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO vendor_users (vendor_id, email, role, status, password_hash) "
+                    "VALUES (:v, 'owner@mig.test', 'owner', 'active', 'x')"
+                ),
+                {"v": vendor_id},
+            )
+            invited = connection.scalar(
+                text(
+                    "INSERT INTO vendor_users (vendor_id, email, role, status) "
+                    "VALUES (:v, 'invited@mig.test', 'staff', 'invited') RETURNING id"
+                ),
+                {"v": vendor_id},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO auth_tokens (vendor_user_id, purpose, token_hash, expires_at) "
+                    "VALUES (:u, 'invite', :h, now() + interval '1 day')"
+                ),
+                {"u": invited, "h": token_hash},
+            )
+        command.upgrade(alembic_config, "head")
+        with engine.connect() as connection:
+            invites = connection.execute(
+                text("SELECT id, email, token_hash FROM staff_invites")
+            ).all()
+            emails = {
+                row[0] for row in connection.execute(text("SELECT email FROM vendor_users")).all()
+            }
+        assert [tuple(row) for row in invites] == [(invited, "invited@mig.test", token_hash)]
+        assert "invited@mig.test" not in emails
+        assert "owner@mig.test" in emails
+    finally:
+        command.upgrade(alembic_config, "head")
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM staff_invites"))
+            connection.execute(text("DELETE FROM vendor_users WHERE email LIKE '%@mig.test'"))
+            connection.execute(text("DELETE FROM vendors WHERE slug = 'mig-v'"))
+        engine.dispose()

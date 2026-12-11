@@ -304,6 +304,46 @@ class AuthToken(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class StaffInvite(Base):
+    """A staff invite that has not been accepted yet (#378).
+
+    It is *not* a user: `vendor_users.email` is unique across all vendors, so an invite that
+    inserted a user row would reserve the address (the invitee's own signup or forgot-password
+    would find it taken) and would show the owner, by its absence, which addresses are already
+    registered. The `vendor_users` row is created only when the invite is accepted, and the invite
+    is deleted then. `email` is deliberately **not** unique (it is unique per vendor only), and
+    nothing here is checked against `vendor_users` when it is written.
+
+    Only the SHA-256 of the link's token is stored. A disabled invite has its token replaced by
+    an unknown one, so the old link is dead.
+    """
+
+    __tablename__ = "staff_invites"
+    __table_args__ = (
+        CheckConstraint("email = lower(btrim(email))", name="email_lower"),
+        CheckConstraint("token_hash ~ '^[0-9a-f]{64}$'", name="token_hash_sha256_hex"),
+        UniqueConstraint("vendor_id", "email", name="vendor_email"),
+        Index("ix_staff_invites_vendor_id", "vendor_id"),
+    )
+    __mapper_args__ = {"eager_defaults": True}
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    vendor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("vendors.id", ondelete="CASCADE")
+    )
+    email: Mapped[str] = mapped_column(String(320))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+
+    @validates("email")
+    def _normalise_email(self, _key: str, value: str) -> str:
+        return value.strip().lower()
+
+
 class Asset(Base):
     """An uploaded image. The file lives at the provider (Cloudinary); this row is its record.
 

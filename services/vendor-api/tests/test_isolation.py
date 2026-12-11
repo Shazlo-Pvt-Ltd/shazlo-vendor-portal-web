@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import without_request_id
 
-from vendor_api.db.models import VendorUser
+from vendor_api.db.models import StaffInvite, VendorUser
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -166,13 +166,13 @@ async def test_an_invite_always_lands_in_the_callers_vendor(
         headers=bearer(tenants.a.owner_token),
     )
     assert response.status_code == 202
-    user = await session.scalar(
-        select(VendorUser)
-        .where(VendorUser.email == "newcomer@a.test")
+    pending = await session.scalar(
+        select(StaffInvite)
+        .where(StaffInvite.email == "newcomer@a.test")
         .execution_options(populate_existing=True)
     )
-    assert user is not None
-    assert user.vendor_id == tenants.a.vendor.id
+    assert pending is not None
+    assert pending.vendor_id == tenants.a.vendor.id
     # There is no way to ask for another vendor: the body forbids unknown fields.
     spoofed = await tenants.api.http.post(
         "/v1/vendor/users",

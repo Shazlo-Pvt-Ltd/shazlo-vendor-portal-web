@@ -32,10 +32,12 @@ from vendor_api.core.security import password_config
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
     AuthToken,
+    StaffInvite,
     TokenPurpose,
     Vendor,
     VendorUser,
 )
+from vendor_api.services import auth_tokens
 from vendor_api.services.email import EmailTemplate
 
 STAFF_PASSWORD = "a long staff password"  # noqa: S105
@@ -126,17 +128,65 @@ async def user_by_email(session: AsyncSession, email: str) -> VendorUser:
     ).one()
 
 
+async def invite_row(session: AsyncSession, email: str) -> StaffInvite:
+    return (
+        await session.scalars(
+            select(StaffInvite)
+            .where(StaffInvite.email == email)
+            .execution_options(populate_existing=True)
+        )
+    ).one()
+
+
+async def users_with(session: AsyncSession, email: str) -> int:
+    return int(
+        await session.scalar(
+            select(func.count()).select_from(VendorUser).where(VendorUser.email == email)
+        )
+        or 0
+    )
+
+
+async def legacy_invited_user(
+    session: AsyncSession, vendor: Vendor, email: str = "legacy@atelier.test"
+) -> tuple[VendorUser, str]:
+    """An `invited` user row with an invite link in `auth_tokens`: what staff invites made before
+    #378, and what the CLI's owner invite still makes. Returns the user and the token."""
+    user = VendorUser(vendor_id=vendor.id, email=email, role="staff", status="invited")
+    session.add(user)
+    await session.flush()
+    token = auth_tokens.issue_token(
+        session, user.id, TokenPurpose.INVITE, datetime.now(UTC), timedelta(hours=1)
+    )
+    await session.commit()
+    return user, token
+
+
+def signup_body(email: str) -> dict[str, Any]:
+    return {
+        "brand_name": "Invitee Brand",
+        "contact_name": "Ira",
+        "email": email,
+        "phone": "+91 98765 43210",
+        "product_type": "apparel",
+        "price_min_paise": 99_900,
+        "price_max_paise": 499_900,
+        "password": STAFF_PASSWORD,
+        "terms_accepted": True,
+    }
+
+
 async def count_users(session: AsyncSession) -> int:
     return int(await session.scalar(select(func.count()).select_from(VendorUser)) or 0)
 
 
 async def invited_staff(
     api: Api, sender: RecordingSender, session: AsyncSession, email: str = "staff@atelier.test"
-) -> tuple[VendorUser, str]:
-    """The owner invites a staff member; returns the user and the invite token."""
+) -> tuple[StaffInvite, str]:
+    """The owner invites a staff member; returns the pending invite and the invite token."""
     response = await invite(api, await access_token(api), email)
     assert response.status_code == 202
-    return await user_by_email(session, email), sender.tokens()[-1]
+    return await invite_row(session, email), sender.tokens()[-1]
 
 
 async def active_staff(
@@ -163,20 +213,22 @@ async def test_an_invited_user_can_sign_in_only_after_setting_a_password(
     assert (to, template) == ("staff@atelier.test", EmailTemplate.STAFF_INVITE)
     assert context["vendor_name"] == account.vendor.name
     assert context["expires_in_minutes"] == 24 * 60
-    user = await user_by_email(session, "staff@atelier.test")
-    assert (user.role, user.status) == ("staff", "invited")
-    assert user.vendor_id == account.vendor.id
-    assert (user.password_hash, user.email_verified_at) == (None, None)
+    # A pending invite, not a user: the address is not reserved (#378).
+    assert await users_with(session, "staff@atelier.test") == 0
+    pending = await invite_row(session, "staff@atelier.test")
+    assert pending.vendor_id == account.vendor.id
 
     # The invited user cannot sign in, with any password.
     assert (await api.login("staff@atelier.test", STAFF_PASSWORD)).status_code == 401
 
     assert (await set_password(api, str(context["token"]))).status_code == 204
     user = await user_by_email(session, "staff@atelier.test")
-    assert user.status == "active"
+    assert (user.role, user.status) == ("staff", "active")
+    assert user.vendor_id == account.vendor.id
     assert user.password_hash is not None
     assert user.password_hash.startswith("$argon2id$")
     assert user.email_verified_at is not None  # the link proved the address
+    assert await session.scalar(select(func.count()).select_from(StaffInvite)) == 0  # spent
     login = await api.login("staff@atelier.test", STAFF_PASSWORD)
     assert login.status_code == 200
     assert login.json()["user"]["role"] == "staff"
@@ -186,11 +238,7 @@ async def test_an_invited_user_can_sign_in_only_after_setting_a_password(
 async def test_the_invite_token_is_stored_as_a_hash_for_24_hours(
     api: Api, account: Account, sender: RecordingSender, session: AsyncSession
 ) -> None:
-    user, token = await invited_staff(api, sender, session)
-    (stored,) = (
-        await session.scalars(select(AuthToken).where(AuthToken.vendor_user_id == user.id))
-    ).all()
-    assert stored.purpose == TokenPurpose.INVITE
+    stored, token = await invited_staff(api, sender, session)
     assert stored.token_hash == hashlib.sha256(token.encode()).hexdigest()
     assert token not in json.dumps({k: str(v) for k, v in vars(stored).items()})
     lifetime = stored.expires_at - datetime.now(UTC)
@@ -218,7 +266,7 @@ async def test_a_weak_password_can_be_corrected_with_the_same_link(
     assert weak.status_code == 422
     assert weak.json()["error"]["code"] == "weak_password"
     assert password not in weak.text
-    assert (await user_by_email(session, "staff@atelier.test")).status == "invited"
+    assert await users_with(session, "staff@atelier.test") == 0
     assert (await set_password(api, token)).status_code == 204  # the token was not spent
 
 
@@ -246,15 +294,15 @@ async def test_an_invite_works_once(
 async def test_an_expired_invite_is_refused(
     api: Api, account: Account, sender: RecordingSender, session: AsyncSession
 ) -> None:
-    user, token = await invited_staff(api, sender, session)
+    _, token = await invited_staff(api, sender, session)
     await session.execute(
-        update(AuthToken).values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+        update(StaffInvite).values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
     )
     await session.commit()  # a failing request rolls the shared session back
     response = await set_password(api, token)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_token"
-    assert (await user_by_email(session, "staff@atelier.test")).status == "invited"
+    assert await users_with(session, "staff@atelier.test") == 0
 
 
 async def test_a_used_an_expired_and_an_unknown_token_give_the_same_error(
@@ -264,8 +312,8 @@ async def test_a_used_an_expired_and_an_unknown_token_give_the_same_error(
     await set_password(api, used)
     _, expired = await invited_staff(api, sender, session, "two@atelier.test")
     await session.execute(
-        update(AuthToken)
-        .where(AuthToken.token_hash == hashlib.sha256(expired.encode()).hexdigest())
+        update(StaffInvite)
+        .where(StaffInvite.token_hash == hashlib.sha256(expired.encode()).hexdigest())
         .values(expires_at=datetime.now(UTC) - timedelta(hours=1))
     )
     await session.commit()
@@ -279,24 +327,33 @@ async def test_a_used_an_expired_and_an_unknown_token_give_the_same_error(
 
 
 async def test_a_verification_token_cannot_set_a_password(
-    api: Api, account: Account, sender: RecordingSender, session: AsyncSession
+    api: Api, account: Account, session: AsyncSession
 ) -> None:
-    user, token = await invited_staff(api, sender, session)
+    _, token = await legacy_invited_user(session, account.vendor)
     await session.execute(update(AuthToken).values(purpose=TokenPurpose.VERIFY_EMAIL))
     await session.commit()
     assert (await set_password(api, token)).status_code == 400
-    assert (await user_by_email(session, "staff@atelier.test")).status == "invited"
+    assert (await user_by_email(session, "legacy@atelier.test")).status == "invited"
 
 
 async def test_an_invite_for_a_user_who_is_not_invited_is_refused(
-    api: Api, account: Account, sender: RecordingSender, session: AsyncSession
+    api: Api, account: Account, session: AsyncSession
 ) -> None:
     """E.g. a leftover link, or one that was made before the user was disabled."""
-    user, token = await invited_staff(api, sender, session)
+    user, token = await legacy_invited_user(session, account.vendor)
     await set_user(session, user, status="disabled")
     response = await set_password(api, token)
     assert response.status_code == 400
-    assert (await user_by_email(session, "staff@atelier.test")).password_hash is None
+    assert (await user_by_email(session, "legacy@atelier.test")).password_hash is None
+
+
+async def test_a_legacy_invited_user_can_still_accept_their_link(
+    api: Api, account: Account, session: AsyncSession
+) -> None:
+    """Owners invited by the CLI are still `invited` user rows with an `auth_tokens` link."""
+    _, token = await legacy_invited_user(session, account.vendor)
+    assert (await set_password(api, token)).status_code == 204
+    assert (await user_by_email(session, "legacy@atelier.test")).status == "active"
 
 
 async def test_the_owner_of_a_vendor_invites_into_their_own_vendor_only(
@@ -306,7 +363,7 @@ async def test_the_owner_of_a_vendor_invites_into_their_own_vendor_only(
         email = f"helper@{tenant.vendor.slug}.test"
         response = await invite(tenants.api, tenant.owner_token, email)
         assert response.status_code == 202
-        assert (await user_by_email(session, email)).vendor_id == tenant.vendor.id
+        assert (await invite_row(session, email)).vendor_id == tenant.vendor.id
 
 
 # --- Who may invite ----------------------------------------------------------------------
@@ -367,7 +424,6 @@ async def test_an_address_already_used_anywhere_gets_the_same_answer_and_no_emai
 
     used = [
         EMAIL,  # the owner's own address
-        "BRAND.NEW@atelier.test",  # invited a moment ago, in another letter case
         "elsewhere@else.test",  # another vendor's user
         "lonely@vendor.test",  # another vendor's address
     ]
@@ -375,8 +431,109 @@ async def test_an_address_already_used_anywhere_gets_the_same_answer_and_no_emai
         response = await invite(api, access, email)
         assert response.status_code == new.status_code
         assert response.json() == new.json()
-    assert await count_users(session) == users_before
-    assert len(sender.sent) == sent_before
+    assert await count_users(session) == users_before  # an invite never creates a user
+    assert len(sender.sent) == sent_before  # and a used address gets no email
+
+
+async def test_the_list_shows_an_invite_alike_whether_or_not_the_address_is_registered(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    hasher: PasswordService,
+) -> None:
+    """#378: no row used to mean "registered". Now both addresses show one `invited` entry of
+    the same shape, and the same follow-up calls work on both."""
+    await make_account(session, hasher, email="elsewhere@else.test")
+    access = await access_token(api)
+    for email in ("elsewhere@else.test", "fresh@atelier.test"):
+        assert (await invite(api, access, email)).status_code == 202
+
+    listed = (await api.http.get("/v1/vendor/users", headers=bearer(access))).json()
+    entries = {entry["email"]: entry for entry in listed}
+    taken, fresh = entries["elsewhere@else.test"], entries["fresh@atelier.test"]
+    assert set(taken) == set(fresh)
+    for entry in (taken, fresh):
+        assert (entry["role"], entry["status"], entry["last_login_at"]) == (
+            "staff",
+            "invited",
+            None,
+        )
+    assert len(listed) == 3  # the owner and the two pending invites
+
+    # The same follow-up on both: a resend answers 204 for each.
+    for entry in (taken, fresh):
+        resent = await api.http.post(
+            f"/v1/vendor/users/{entry['id']}/resend-invite", headers=bearer(access)
+        )
+        assert resent.status_code == 204
+    # Only the fresh address got email; the registered one got none, and the owner cannot see
+    # the difference.
+    assert [to for to, _, _ in sender.sent] == ["fresh@atelier.test"] * 2
+
+
+async def test_an_invite_for_a_registered_address_cannot_be_accepted(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    hasher: PasswordService,
+) -> None:
+    """Even with the link in hand (the address was free when the email went out)."""
+    _, token = await invited_staff(api, sender, session, "late@atelier.test")
+    await make_account(session, hasher, email="late@atelier.test")
+    response = await set_password(api, token)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_token"
+    assert await users_with(session, "late@atelier.test") == 1  # the existing one, untouched
+
+
+# --- An invite does not reserve the address (#378) --------------------------------------
+
+
+async def test_signing_up_with_an_invited_unaccepted_address_succeeds(
+    api: Api, account: Account, sender: RecordingSender, session: AsyncSession
+) -> None:
+    assert (await invite(api, await access_token(api), "invitee@else.test")).status_code == 202
+    sent_before = len(sender.sent)
+
+    response = await api.http.post("/v1/auth/signup", json=signup_body("invitee@else.test"))
+    assert response.status_code == 202
+    # The invitee got a verification email, not an "account exists" one.
+    to, template, _ = sender.sent[sent_before]
+    assert (to, template) == ("invitee@else.test", EmailTemplate.VERIFY_EMAIL)
+    assert await users_with(session, "invitee@else.test") == 1
+    assert (await user_by_email(session, "invitee@else.test")).vendor_id != account.vendor.id
+
+
+async def test_forgot_password_works_for_an_address_that_has_a_pending_invite(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    hasher: PasswordService,
+) -> None:
+    """The invitee already has an account elsewhere; the pending invite must not block a reset."""
+    await make_account(session, hasher, email="two@else.test")
+    assert (await invite(api, await access_token(api), "two@else.test")).status_code == 202
+    sent_before = len(sender.sent)
+    assert (await forgot(api, "two@else.test")).status_code == 202
+    assert [(to, tpl) for to, tpl, _ in sender.sent[sent_before:]] == [
+        ("two@else.test", EmailTemplate.PASSWORD_RESET)
+    ]
+
+
+async def test_inviting_the_same_address_again_renews_the_link_not_the_row(
+    api: Api, account: Account, sender: RecordingSender, session: AsyncSession
+) -> None:
+    _, old = await invited_staff(api, sender, session)
+    again = await invite(api, await access_token(api), "STAFF@atelier.test")
+    assert again.status_code == 202
+    new = sender.tokens()[-1]
+    assert new != old
+    assert (await session.scalar(select(func.count()).select_from(StaffInvite))) == 1
+    assert (await set_password(api, old)).status_code == 400
+    assert (await set_password(api, new)).status_code == 204
 
 
 # --- Listing and disabling ---------------------------------------------------------------
@@ -673,11 +830,11 @@ async def test_a_reset_link_does_not_work_for_a_user_who_was_disabled_afterwards
 async def test_a_reset_token_cannot_activate_an_invited_user(
     api: Api, account: Account, sender: RecordingSender, session: AsyncSession
 ) -> None:
-    user, token = await invited_staff(api, sender, session)
+    _, token = await legacy_invited_user(session, account.vendor)
     await session.execute(update(AuthToken).values(purpose=TokenPurpose.RESET_PASSWORD))
     await session.commit()
     assert (await set_password(api, token)).status_code == 400
-    assert (await user_by_email(session, "staff@atelier.test")).status == "invited"
+    assert (await user_by_email(session, "legacy@atelier.test")).status == "invited"
 
 
 async def test_a_staff_members_reset_does_not_touch_the_owners_sessions(
