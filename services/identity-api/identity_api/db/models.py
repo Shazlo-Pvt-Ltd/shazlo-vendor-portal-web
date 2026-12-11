@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import (
     Boolean,
@@ -72,8 +72,20 @@ class Admin(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Access tokens issued before this moment are refused (set by `end_access_tokens`).
+    sessions_valid_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     roles: Mapped[list[Role]] = relationship(secondary=admin_roles, lazy="selectin")
+
+    def end_access_tokens(self, now: datetime | None = None) -> None:
+        """Makes every access token issued up to now stop working.
+
+        Token `iat` has whole-second resolution, so the cut-off is the next whole second: any
+        token issued before this call has an `iat` below it. Tokens issued afterwards are given
+        an `iat` of at least this moment (`TokenIssuer.issue(min_issued_at=...)`).
+        """
+        now = now or datetime.now(UTC)
+        self.sessions_valid_after = now.replace(microsecond=0) + timedelta(seconds=1)
 
     @validates("email")
     def _normalise_email(self, _key: str, value: str) -> str:

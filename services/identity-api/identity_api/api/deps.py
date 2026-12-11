@@ -74,6 +74,11 @@ def _admin_dependency(*, allow_password_change: bool) -> Callable[..., Awaitable
         admin = await db.get(Admin, claims.subject)
         if admin is None or not admin.is_active:
             raise UNAUTHORIZED
+        # A password change, a reset or a deactivation ended every token issued before it.
+        if admin.sessions_valid_after is not None and (
+            claims.issued_at is None or claims.issued_at < admin.sessions_valid_after
+        ):
+            raise UNAUTHORIZED
         # Both the token and the database say so: a stale token cannot skip the change.
         if (claims.must_change_password or admin.must_change_password) and not (
             allow_password_change

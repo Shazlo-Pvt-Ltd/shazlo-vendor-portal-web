@@ -140,6 +140,24 @@ def test_not_after_in_the_past_is_refused(
         )
 
 
+def test_min_issued_at_raises_iat_but_never_lowers_it(
+    configured: Configure, key_pems: dict[str, str]
+) -> None:
+    settings = configured(key_pems, "test-key-1")
+    issuer = make_issuer(settings, load_keyring(settings.keys))
+    later = NOW + timedelta(seconds=1)
+    raised = issuer.issue(subject=ADMIN_ID, roles=[], audience="a", min_issued_at=later)
+    claims = jwt.decode(raised.token, options={"verify_signature": False})
+    assert claims["iat"] == int(later.timestamp())
+    assert claims["exp"] - claims["iat"] == ACCESS_TTL_SECONDS
+
+    earlier = issuer.issue(
+        subject=ADMIN_ID, roles=[], audience="a", min_issued_at=NOW - timedelta(hours=1)
+    )
+    claims = jwt.decode(earlier.token, options={"verify_signature": False})
+    assert claims["iat"] == int(NOW.timestamp())
+
+
 def test_expired_token_is_rejected(configured: Configure, key_pems: dict[str, str]) -> None:
     settings = configured(key_pems, "test-key-1")
     ring = load_keyring(settings.keys)

@@ -510,7 +510,58 @@ async def test_logout_ends_only_its_own_family(
     assert (await refresh_with(client, phone)).status_code == 200
 
 
-# --- change password -----------------------------------------------------------------------
+# --- access tokens end with a password change (#377) ----------------------------------------
+
+
+async def test_change_password_ends_the_old_access_tokens(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    here = await login(client)
+    stolen = bearer(await login(client))
+    assert (await client.get("/v1/me", headers=stolen)).status_code == 200
+
+    changed = await client.post(
+        "/v1/auth/change-password",
+        headers=bearer(here),
+        json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+    )
+    assert changed.status_code == 200
+
+    # Every old token fails at once, in the same second as the change too.
+    for headers in (stolen, bearer(here)):
+        assert (await client.get("/v1/me", headers=headers)).status_code == 401
+        assert (await client.get("/v1/protected", headers=headers)).status_code == 401
+        exchange = await client.post(
+            "/v1/auth/token", headers=headers, json={"audience": "vendor-api"}
+        )
+        assert exchange.status_code == 401
+    # The token the change itself returned works.
+    assert (await client.get("/v1/me", headers=bearer(changed))).status_code == 200
+
+
+async def test_a_token_issued_after_the_change_works(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    here = await login(client)
+    await client.post(
+        "/v1/auth/change-password",
+        headers=bearer(here),
+        json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+    )
+    client.cookies.clear()
+    again = await client.post(
+        "/v1/auth/login", json={"email": "reviewer@shazlo.test", "password": NEW_PASSWORD}
+    )
+    assert again.status_code == 200
+    assert (await client.get("/v1/me", headers=bearer(again))).status_code == 200
+    # ... and so does a refreshed one.
+    refreshed = await refresh_with(client, refresh_token(again))
+    assert (await client.get("/v1/me", headers=bearer(refreshed))).status_code == 200
+
+
+# --- change password ---------------------------------------------------------------------
 
 
 async def test_change_password_revokes_other_families_and_starts_a_new_one(

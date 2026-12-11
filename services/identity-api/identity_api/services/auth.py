@@ -107,7 +107,7 @@ class AuthService:
     ) -> AuthSession:
         """Sets a new password, ends every refresh family and starts one new session.
 
-        The access tokens already issued stay valid until they expire (at most 15 minutes).
+        Access tokens issued before the change are refused at once (`sessions_valid_after`).
         """
         verified_hash = admin.password_hash
         check = await self._passwords.verify_login(verified_hash, current_password)
@@ -134,6 +134,7 @@ class AuthService:
             raise INVALID_CREDENTIALS
         admin.password_hash = new_hash
         admin.must_change_password = False
+        admin.end_access_tokens()
         await db.commit()
         # The commit comes first: a login that reads the new generation also sees the new hash.
         generation = await self._refresh_tokens.revoke_all(admin.id)
@@ -187,4 +188,6 @@ class AuthService:
             roles=[role.name for role in admin.roles],
             audience=SELF_AUDIENCE,
             must_change_password=admin.must_change_password,
+            # A token issued in the second of a password change must not look older than it.
+            min_issued_at=admin.sessions_valid_after,
         )

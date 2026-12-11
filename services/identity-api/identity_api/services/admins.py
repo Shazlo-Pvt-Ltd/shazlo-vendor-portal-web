@@ -55,7 +55,8 @@ class AdminService:
     """Admin management (super_admin only; the routes enforce that). Commits its own changes.
 
     Role changes reach tokens when the next one is issued (within 15 minutes). Deactivating an
-    admin or resetting their password also ends every refresh family, so they cannot renew.
+    admin or resetting their password also ends every refresh family, so they cannot renew, and
+    refuses the access tokens issued so far (`sessions_valid_after`).
     """
 
     def __init__(
@@ -179,6 +180,8 @@ class AdminService:
             admin.roles = role_rows
         if is_active is not None:
             admin.is_active = is_active
+        if deactivating:
+            admin.end_access_tokens()
         await db.commit()
         if deactivating:
             await self._refresh_tokens.revoke_all(admin.id)
@@ -192,6 +195,7 @@ class AdminService:
         self._check_password(new_password, admin.email)
         admin.password_hash = await self._passwords.hash(new_password)
         admin.must_change_password = True
+        admin.end_access_tokens()
         await db.commit()
         await self._refresh_tokens.revoke_all(admin.id)
         return admin

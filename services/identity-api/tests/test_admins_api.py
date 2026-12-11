@@ -668,6 +668,32 @@ async def test_renaming_or_changing_roles_keeps_sessions(
     assert (await refresh_with(client, token)).status_code == 200
 
 
+async def test_deactivating_refuses_the_access_tokens_issued_so_far(
+    client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any]
+) -> None:
+    admin = await make_admin()
+    headers = bearer(await login(client, REVIEWER))
+    assert (await client.get("/v1/me", headers=headers)).status_code == 200
+    await client.patch(f"/v1/admins/{admin.id}", headers=boss, json={"is_active": False})
+    await client.patch(f"/v1/admins/{admin.id}", headers=boss, json={"is_active": True})
+    # Reactivating does not revive a token issued before the deactivation.
+    assert (await client.get("/v1/me", headers=headers)).status_code == 401
+    assert (
+        await client.get("/v1/me", headers=bearer(await login(client, REVIEWER)))
+    ).status_code == 200
+
+
+async def test_reset_password_refuses_the_access_tokens_issued_so_far(
+    client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any]
+) -> None:
+    admin = await make_admin()
+    headers = bearer(await login(client, REVIEWER))
+    await client.post(
+        f"/v1/admins/{admin.id}/reset-password", headers=boss, json={"new_password": NEW_PASSWORD}
+    )
+    assert (await client.get("/v1/me", headers=headers)).status_code == 401
+
+
 async def test_reset_password(
     client: httpx.AsyncClient,
     boss: dict[str, str],

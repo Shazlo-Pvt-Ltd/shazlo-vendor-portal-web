@@ -45,6 +45,12 @@ async def test_the_expiry_is_returned(verifier: TokenVerifier, sign: Sign) -> No
     assert claims.expires_at == datetime.fromtimestamp(exp, UTC)
 
 
+async def test_the_issue_time_is_returned(verifier: TokenVerifier, sign: Sign) -> None:
+    iat = int(time.time()) - 5
+    claims = await verifier.verify(sign(iat=iat))
+    assert claims.issued_at == datetime.fromtimestamp(iat, UTC)
+
+
 async def test_the_pending_password_flag_is_read(verifier: TokenVerifier, sign: Sign) -> None:
     claims = await verifier.verify(sign(roles=[], must_change_password=True))
     assert claims.must_change_password is True

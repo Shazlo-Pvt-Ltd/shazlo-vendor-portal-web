@@ -82,6 +82,7 @@ class TokenVerifier:
                 jti=claims["jti"],
                 must_change_password=claims.get("must_change_password") is True,
                 expires_at=datetime.fromtimestamp(claims["exp"], UTC),
+                issued_at=datetime.fromtimestamp(claims["iat"], UTC),
                 extra=MappingProxyType(extra),
             )
         except InvalidTokenError:

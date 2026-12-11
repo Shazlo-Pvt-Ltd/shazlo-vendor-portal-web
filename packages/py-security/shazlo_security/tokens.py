@@ -51,6 +51,7 @@ class TokenIssuer:
         ttl_seconds: int | None = None,
         not_after: datetime | None = None,
         extra_claims: Mapping[str, Any] | None = None,
+        min_issued_at: datetime | None = None,
     ) -> IssuedToken:
         """`audience` is a single service name; there is deliberately no way to pass several.
 
@@ -66,10 +67,16 @@ class TokenIssuer:
         `extra_claims` adds claims of the service's own (vendor-api adds `vendor_id`). They
         cannot replace a claim set here: that raises ValueError. Keep them to ids, never
         personal data.
+
+        `min_issued_at` raises `iat` to that time when the clock is behind it (never lowers it).
+        identity-api passes the moment its older tokens stop being accepted, so a token issued in
+        the same second as a password change is not refused as an old one. `exp` follows `iat`.
         """
         if not audience:
             raise ValueError("audience is required")
         issued_at = int(self._clock().timestamp())
+        if min_issued_at is not None:
+            issued_at = max(issued_at, int(min_issued_at.timestamp()))
         expires_at = issued_at + (self._ttl_seconds if ttl_seconds is None else ttl_seconds)
         if not_after is not None:
             expires_at = min(expires_at, int(not_after.timestamp()))
