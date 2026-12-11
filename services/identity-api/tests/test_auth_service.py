@@ -11,6 +11,7 @@ from typing import Any, cast
 
 import pytest
 from fakeredis import FakeAsyncRedis
+from redis.exceptions import RedisError
 from shazlo_security.keys import load_keyring
 from shazlo_security.passwords import PasswordCheck, PasswordService
 from shazlo_security.refresh_tokens import (
@@ -29,6 +30,7 @@ from identity_api.core.security import (
 )
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin
+from identity_api.services.admins import AdminService
 from identity_api.services.auth import AuthService, AuthSession
 
 ADMIN_ID = uuid.UUID("11111111-2222-3333-4444-555555555555")
@@ -277,3 +279,101 @@ async def test_concurrent_refreshes_return_a_conflict_not_a_revocation(
     assert len(winners) == 1
     assert [(e.status_code, e.code) for e in errors] == [(409, "refresh_conflict")]
     assert await auth.refresh(database.session(), winners[0].refresh.token)
+
+
+# --- Redis failing around a password change (#383) -------------------------------------------
+
+
+def fail_second_revoke(store: RefreshTokenStore, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The first `revoke_all` (before the commit) works; every later one raises, like Redis
+    going away after the commit. Returns the generations the working call returned."""
+    revoke_all = store.revoke_all
+    done: list[int] = []
+
+    async def flaky(subject_id: uuid.UUID) -> int:
+        if done:
+            raise RedisError("connection lost")
+        done.append(await revoke_all(subject_id))
+        return done[0]
+
+    monkeypatch.setattr(store, "revoke_all", flaky)
+    return done
+
+
+async def test_redis_failing_after_the_commit_still_ends_every_old_session(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other_device = await auth.login(database.session(), EMAIL, PASSWORD)
+    here = await auth.login(database.session(), EMAIL, PASSWORD)
+    fail_second_revoke(store, monkeypatch)
+
+    with pytest.raises(RedisError):
+        await change_password(auth, database)
+
+    # The password did change (the commit came first)...
+    assert database.row["must_change_password"] is False
+    # ... and the old sessions are dead all the same.
+    await assert_dead(store, other_device.refresh)
+    await assert_dead(store, here.refresh)
+
+
+async def test_redis_failing_before_the_commit_changes_nothing(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logged_in = await auth.login(database.session(), EMAIL, PASSWORD)
+    before = dict(database.row)
+
+    async def down(_subject_id: uuid.UUID) -> int:
+        raise RedisError("connection lost")
+
+    monkeypatch.setattr(store, "revoke_all", down)
+    with pytest.raises(RedisError):
+        await change_password(auth, database)
+    assert database.row == before
+    monkeypatch.undo()
+    assert (await auth.refresh(database.session(), logged_in.refresh.token)).admin.id == ADMIN_ID
+
+
+async def test_reset_with_redis_failing_after_the_commit_still_ends_old_sessions(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    fast_settings: Settings,
+    passwords: PasswordService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logged_in = await auth.login(database.session(), EMAIL, PASSWORD)
+    fail_second_revoke(store, monkeypatch)
+    admins = AdminService(fast_settings, passwords, store)
+
+    await admins.reset_password(database.session(), ADMIN_ID, RESET_PASSWORD)
+
+    assert database.row["must_change_password"] is True
+    await assert_dead(store, logged_in.refresh)
+
+
+async def test_reset_with_redis_failing_before_the_commit_changes_nothing(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    fast_settings: Settings,
+    passwords: PasswordService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await auth.login(database.session(), EMAIL, PASSWORD)
+    before = dict(database.row)
+
+    async def down(_subject_id: uuid.UUID) -> int:
+        raise RedisError("connection lost")
+
+    monkeypatch.setattr(store, "revoke_all", down)
+    admins = AdminService(fast_settings, passwords, store)
+    with pytest.raises(RedisError):
+        await admins.reset_password(database.session(), ADMIN_ID, RESET_PASSWORD)
+    assert database.row == before

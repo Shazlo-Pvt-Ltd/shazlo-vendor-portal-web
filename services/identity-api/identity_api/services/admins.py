@@ -1,6 +1,8 @@
+import logging
 import uuid
 from dataclasses import dataclass
 
+from redis.exceptions import RedisError
 from shazlo_security.passwords import PasswordPolicyError, PasswordService, check_password
 from shazlo_security.refresh_tokens import RefreshTokenStore
 from sqlalchemy import ColumnElement, func, select
@@ -10,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from identity_api.core.errors import ApiError, fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
+
+logger = logging.getLogger(__name__)
 
 ADMIN_NOT_FOUND = fixed_error(404, "admin_not_found", "Admin not found")
 EMAIL_TAKEN = fixed_error(409, "email_taken", "An admin with this email already exists")
@@ -196,8 +200,25 @@ class AdminService:
         admin.password_hash = await self._passwords.hash(new_password)
         admin.must_change_password = True
         admin.end_access_tokens()
+        # Bump the session generation before the commit and again after it (see
+        # `AuthService.change_password`). The first bump kills the old refresh families for good:
+        # refresh refuses a family older than the last bump. So a Redis failure after the commit
+        # leaves no old session alive, and the reset is still reported as done.
+        try:
+            await self._refresh_tokens.revoke_all(admin.id)
+        except RedisError:
+            await db.rollback()
+            raise
         await db.commit()
-        await self._refresh_tokens.revoke_all(admin.id)
+        try:
+            await self._refresh_tokens.revoke_all(admin.id)
+        except RedisError:
+            logger.warning(
+                "the second session revocation after a password reset failed; "
+                "the first one already ended the old sessions",
+                extra={"admin_id": str(admin.id)},
+                exc_info=False,
+            )
         return admin
 
     def _check_password(self, password: str, email: str) -> None:

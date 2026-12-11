@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from redis.exceptions import RedisError
 from shazlo_security.passwords import PasswordPolicyError, PasswordService, check_password
 from shazlo_security.refresh_tokens import (
     InvalidRefreshTokenError,
@@ -135,8 +136,16 @@ class AuthService:
         admin.password_hash = new_hash
         admin.must_change_password = False
         admin.end_access_tokens()
+        # Bump the generation before the commit and again after it. The first bump means the old
+        # families are dead even if Redis fails after the commit (refresh refuses a family older
+        # than the last bump); if Redis fails here, nothing is committed. The second one is the
+        # login race guard: a login that reads the new generation also sees the new hash.
+        try:
+            await self._refresh_tokens.revoke_all(admin.id)
+        except RedisError:
+            await db.rollback()
+            raise
         await db.commit()
-        # The commit comes first: a login that reads the new generation also sees the new hash.
         generation = await self._refresh_tokens.revoke_all(admin.id)
         try:
             return await self._start_session(admin, generation)
