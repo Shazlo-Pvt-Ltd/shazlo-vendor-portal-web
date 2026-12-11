@@ -39,13 +39,16 @@ class Settings(BaseSettings):
     """Runtime configuration, read from the environment (and `.env` in local dev).
 
     Settings that carry credentials have no default, so the app refuses to start without them.
+    `ENV` has none either: a deploy that forgets it must fail to start, not run with dev
+    settings (docs, an insecure cookie, a per-process rate-limit key).
     """
 
     # hide_input_in_errors: the error is printed when the service fails to start, and the value
     # of a mistyped setting can be a password in a URL, a key or (for a model check) all of them.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
-    env: Literal["dev", "test", "prod"] = "dev"
+    # Required, never defaulted: dev and test set it explicitly (compose, .env.example, the tests).
+    env: Literal["dev", "test", "prod"]
     log_level: str = "INFO"
 
     database_url: str

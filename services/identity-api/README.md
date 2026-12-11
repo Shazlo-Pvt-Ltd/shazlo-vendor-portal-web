@@ -31,7 +31,7 @@ pip install --no-deps -e .
 cp .env.example .env
 ```
 
-In `.env`, put your `POSTGRES_PASSWORD` into `DATABASE_URL` (the database is `identity`). If you will call the API with curl or from Safari over plain `http`, also set `COOKIE_SECURE=false` (see Cookies and CORS below). The rest of the defaults work.
+In `.env`, put your `POSTGRES_PASSWORD` into `DATABASE_URL` (the database is `identity`). If you will call the API with curl or from Safari over plain `http`, also set `COOKIE_SECURE=false` (see Cookies and CORS below). `ENV=dev` is already in `.env.example`; the service refuses to start without `ENV`. The rest of the defaults work.
 
 **3. Key, schema, first admin**:
 
@@ -115,7 +115,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 |---|---|---|
 | `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
-| `ENV` | `dev` | `dev`, `test` or `prod`; `prod` turns off `/docs` |
+| `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs`. There is no default, so a deploy that forgets `ENV=prod` fails to start instead of running with dev settings (`/docs`, `COOKIE_SECURE=false`, a per-process rate-limit key). `.env.example` and docker-compose set `dev`; the tests pass `env="test"`. |
 | `LOG_LEVEL` | `INFO` | |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (always host-only: no `Domain` attribute) |

@@ -6,6 +6,12 @@ from identity_api.core.settings import Settings
 PROD = {"env": "prod", "jwt_issuer": "https://identity.shazlo.example"}
 
 
+@pytest.fixture(autouse=True)
+def dev_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ENV has no default, so the tests that do not care about it run as dev."""
+    monkeypatch.setenv("ENV", "dev")
+
+
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "database_url": "postgresql://u:p@localhost/db",
@@ -16,12 +22,32 @@ def make(**overrides: object) -> Settings:
 
 
 def test_missing_required_settings_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ENV", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("REDIS_URL", raising=False)
     with pytest.raises(ValidationError) as exc:
         Settings(_env_file=None)
     missing = {error["loc"][0] for error in exc.value.errors()}
-    assert missing == {"database_url", "redis_url"}
+    assert missing == {"env", "database_url", "redis_url"}
+
+
+def test_env_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy that forgets ENV=prod must not start with dev safety settings."""
+    monkeypatch.delenv("ENV", raising=False)
+    with pytest.raises(ValidationError) as exc:
+        Settings(
+            _env_file=None,
+            database_url="postgresql://u:p@localhost/db",
+            redis_url="redis://localhost:6379/0",
+        )
+    assert {error["loc"][0] for error in exc.value.errors()} == {"env"}
+
+
+def test_env_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV", "prod")
+    # prod's own checks must now apply: it refuses the dev defaults
+    with pytest.raises(ValidationError, match="RATE_LIMIT_HMAC_KEY"):
+        make()
 
 
 def test_defaults() -> None:
