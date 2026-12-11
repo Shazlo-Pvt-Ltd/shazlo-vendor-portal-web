@@ -248,7 +248,7 @@ describe('store details, commission and the brand page', () => {
     const save = renderHook(() => useSaveStoreSection(), { wrapper })
     let details: Awaited<ReturnType<typeof save.result.current.mutateAsync>> | undefined
     await act(async () => {
-      details = await save.result.current.mutateAsync({ section: 'payout', body: { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '5010 0123 4567 4821', ifsc: 'hdfc0001234' } })
+      details = await save.result.current.mutateAsync({ section: 'payout', body: { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '5010 0123 4567 4821', ifsc: 'hdfc0001234', current_password: DEMO_LOGIN.password } })
     })
     expect(details).toMatchObject({ complete: true, missing: [], payout: { method: 'bank', bank_name: 'HDFC Bank', account_last4: '4821' } })
     await waitFor(() => expect(me.result.current.data?.setup.store_details).toBe(true))
@@ -475,7 +475,7 @@ describe('store details, commission, IFSC and size charts on vendor-api\'s real 
     )
     const save = renderHook(() => useSaveStoreSection(), { wrapper })
     await act(async () => {
-      await save.result.current.mutateAsync({ section: 'payout', body: { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '5010 0123 4567 4821', ifsc: 'hdfc0001234' } })
+      await save.result.current.mutateAsync({ section: 'payout', body: { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '5010 0123 4567 4821', ifsc: 'hdfc0001234', current_password: DEMO_LOGIN.password } })
     })
     const kalkiStore = () => [...db().stores.values()][0]!
     expect(kalkiStore().payout).toEqual({ method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '5010012345674821', ifsc: 'HDFC0001234' })
@@ -498,7 +498,7 @@ describe('store details, commission, IFSC and size charts on vendor-api\'s real 
     const save = renderHook(() => useSaveStoreSection(), { wrapper })
     let details: Awaited<ReturnType<typeof save.result.current.mutateAsync>> | undefined
     await act(async () => {
-      details = await save.result.current.mutateAsync({ section: 'payout', body: { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '123456789042', ifsc: 'ZZZZ0001234' } })
+      details = await save.result.current.mutateAsync({ section: 'payout', body: { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '123456789042', ifsc: 'ZZZZ0001234', current_password: DEMO_LOGIN.password } })
     })
     expect(details!.payout).toEqual({ method: 'bank', holder_name: 'Kalki Studio LLP', bank_name: null, account_last4: '9042', ifsc: 'ZZZZ0001234' })
     const lookup = renderHook(() => useIfsc('zzzz0001234'), { wrapper })
@@ -525,7 +525,7 @@ describe('store details, commission, IFSC and size charts on vendor-api\'s real 
     const propose = renderHook(() => useProposeCommission(), { wrapper })
     const refused: unknown[] = []
     await act(async () => {
-      refused.push(await save.result.current.mutateAsync({ section: 'payout', body: { method: 'upi', upi_id: 'kalki@okhdfcbank' } }).catch((e: unknown) => e))
+      refused.push(await save.result.current.mutateAsync({ section: 'payout', body: { method: 'upi', upi_id: 'kalki@okhdfcbank', current_password: DEMO_LOGIN.password } }).catch((e: unknown) => e))
       refused.push(await save.result.current.mutateAsync({ section: 'business', body: { legal_name: 'Kalki Studio LLP', gstin: null } }).catch((e: unknown) => e))
       refused.push(await propose.result.current.mutateAsync(1000).catch((e: unknown) => e))
     })

@@ -51,6 +51,8 @@ export type PayoutAnswers = {
   account_number_again: string
   ifsc: string
   upi_id: string
+  // Store details only: changing a payout asks for the owner's password; sign-up never does.
+  current_password?: string
 }
 export type BusinessAnswers = { legal_name: string; gstin: string }
 // Sign-up only: every answer is needed, so whether the business is registered for GST is asked
@@ -84,7 +86,7 @@ export const empty = {
   }),
   returns: (): ReturnsAnswers => ({ window_days: null, condition: null, refund_days: null }),
   payment: (): PaymentAnswers => ({ cash: false, upi: false }),
-  payout: (): PayoutAnswers => ({ method: '', holder_name: '', account_number: '', account_number_again: '', ifsc: '', upi_id: '' }),
+  payout: (): PayoutAnswers => ({ method: '', holder_name: '', account_number: '', account_number_again: '', ifsc: '', upi_id: '', current_password: '' }),
   business: (): BusinessAnswers => ({ legal_name: '', gstin: '' }),
   signupBusiness: (): SignupBusinessAnswers => ({ legal_name: '', gstin: '', gst_registered: null }),
   terms: (): TermsAnswers => ({ commission_choice: '', commission: '', agreed_terms: false, agreed_price_rule: false }),
@@ -97,7 +99,7 @@ export const FIELD_ORDER: Record<Topic | 'terms', readonly string[]> = {
   delivery: ['mode', 'pickup_address.line1', 'pickup_address.area', 'pickup_address.city', 'pickup_address.pin', 'areas', 'areas.places', 'delivery_days'],
   returns: ['window_days', 'condition', 'refund_days'],
   payment: ['pay_on_delivery'],
-  payout: ['method', 'holder_name', 'account_number', 'account_number_again', 'ifsc', 'upi_id'],
+  payout: ['method', 'holder_name', 'account_number', 'account_number_again', 'ifsc', 'upi_id', 'current_password'],
   business: ['legal_name', 'gstin'],
   terms: ['commission_choice', 'commission', 'agreed_terms', 'agreed_price_rule'],
 }
@@ -156,6 +158,11 @@ export function payoutBody(a: PayoutAnswers): Schemas['PayoutInput'] {
   return { method: a.method as 'bank', holder_name: a.holder_name.trim(), account_number: a.account_number.trim(), ifsc: a.ifsc.trim() }
 }
 
+// What PUT store-details/payout takes: the payout and the owner's password.
+export function payoutChangeBody(a: PayoutAnswers): Schemas['PayoutChangeInput'] {
+  return { ...payoutBody(a), current_password: a.current_password ?? '' }
+}
+
 export function businessBody(a: BusinessAnswers): Schemas['BusinessDetails'] {
   return { legal_name: a.legal_name.trim() || null, gstin: a.gstin.trim() || null }
 }
@@ -186,6 +193,13 @@ export function checkPayoutAnswers(a: PayoutAnswers): FieldErrors {
   if (a.method === 'bank' && !out.account_number && isValidAccountNumber(a.account_number) && normaliseAccountNumber(a.account_number) !== normaliseAccountNumber(a.account_number_again)) {
     out.account_number_again = storeCopy.payout.accountMismatch
   }
+  return out
+}
+
+// The Store details check of a payout: the sign-up checks plus the password the change needs.
+export function checkPayoutChange(a: PayoutAnswers): FieldErrors {
+  const out = checkPayoutAnswers(a)
+  if (!a.current_password) out.current_password = storeCopy.payout.passwordRequired
   return out
 }
 
@@ -255,6 +269,11 @@ export function checkTopic<T extends Topic>(topic: T, answers: TopicAnswers[T], 
   return {}
 }
 
+// What Store details checks on Save: the topic's checks, and for a payout the password too.
+export function checkSection<T extends Topic>(topic: T, answers: TopicAnswers[T]): FieldErrors {
+  return topic === 'payout' ? checkPayoutChange(answers as PayoutAnswers) : checkTopic(topic, answers)
+}
+
 // ---- from saved store details -----------------------------------------------------------------
 
 // What a Store details form starts from. Payout numbers come back masked, so the account number
@@ -287,7 +306,7 @@ export function sectionBody(topic: Topic, answers: TopicAnswers) {
     case 'delivery': return { section: 'delivery', body: deliveryBody(answers.delivery) } as const
     case 'returns': return { section: 'returns', body: returnsBody(answers.returns) } as const
     case 'payment': return { section: 'payment', body: paymentBody(answers.payment) } as const
-    case 'payout': return { section: 'payout', body: payoutBody(answers.payout) } as const
+    case 'payout': return { section: 'payout', body: payoutChangeBody(answers.payout) } as const
     case 'business': return { section: 'business', body: businessBody(answers.business) } as const
   }
 }

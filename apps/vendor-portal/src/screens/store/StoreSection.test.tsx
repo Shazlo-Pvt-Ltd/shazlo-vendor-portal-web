@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { DEMO_STAFF, type MockDb, type StoreRecord } from '../../mocks/db'
+import { DEMO_LOGIN, DEMO_STAFF, type MockDb, type StoreRecord } from '../../mocks/db'
 import { renderApp, type Viewport } from '../../test/render'
 import { server, setupMockApi } from '../../test/server'
 
@@ -35,6 +35,13 @@ async function typeIn(user: User, label: string, text: string) {
   await user.paste(text)
 }
 
+// The payout form asks for the owner's password (#381); it is a password input, not a textbox.
+async function typePassword(user: User, text = DEMO_LOGIN.password) {
+  const field = screen.getByLabelText('Current password')
+  await user.click(field)
+  await user.paste(text)
+}
+
 describe('Store details: changing one topic', () => {
   it('opens the sign-up page for the topic with the saved answers, and Save returns to the summary', async () => {
     const { user, router } = await openSection('returns')
@@ -62,7 +69,7 @@ describe('Store details: changing one topic', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Payouts' })).toBeInTheDocument()
     await save(user)
     expect(summary()).toHaveFocus()
-    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Choose a bank account or a UPI ID.'])
+    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Choose a bank account or a UPI ID.', 'Enter your current password.'])
     expect(store().payout).toBeNull()
 
     await user.click(screen.getByRole('radio', { name: 'Bank account' }))
@@ -72,6 +79,7 @@ describe('Store details: changing one topic', () => {
     await typeIn(user, 'IFSC code', 'hdfc0001234')
     // vendor-api names the bank; it has no branch names yet.
     expect(await screen.findByText('HDFC Bank')).toBeInTheDocument()
+    await typePassword(user)
     await save(user)
 
     expect(await screen.findByText('Payouts saved', {}, SLOW)).toBeInTheDocument()
@@ -94,7 +102,7 @@ describe('Store details: changing one topic', () => {
     expect(screen.getByRole('textbox', { name: 'IFSC code' })).toHaveValue('HDFC0001234')
     expect(screen.getByRole('textbox', { name: 'Account number' })).toHaveValue('')
     await save(user)
-    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Enter the account number.'])
+    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Enter the account number.', 'Enter your current password.'])
   })
 
   it('shows what the server refused (422) on the field, and clears it once changed', async () => {
@@ -204,6 +212,45 @@ describe('Store details: one topic, when things go wrong', () => {
     expect(store().payout).toBeNull()
   })
 
+  it('asks the owner for the current password before a payout changes, and keeps it out of the summary', async () => {
+    const { user } = await openSection('payout')
+    const field = screen.getByLabelText('Current password')
+    expect(field).toHaveAttribute('type', 'password')
+    expect(field).toHaveAttribute('autocomplete', 'current-password')
+    await user.click(screen.getByRole('radio', { name: 'UPI ID' }))
+    await typeIn(user, 'UPI ID', 'kalki.studio@okhdfcbank')
+    await save(user)
+    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Enter your current password.'])
+    expect(screen.getByLabelText('Current password')).toHaveAttribute('aria-invalid', 'true')
+    expect(store().payout).toBeNull()
+    expect(db().emails.filter((e) => e.kind === 'payout_changed')).toEqual([])
+  })
+
+  it('shows the refusal on the password field when it is wrong, and saves nothing', async () => {
+    const { user, router } = await openSection('payout')
+    await user.click(screen.getByRole('radio', { name: 'UPI ID' }))
+    await typeIn(user, 'UPI ID', 'kalki.studio@okhdfcbank')
+    await typePassword(user, 'not-my-password-26')
+    await save(user)
+    const field = await screen.findByLabelText('Current password')
+    await waitFor(() => expect(field).toHaveAccessibleDescription('This is not your current password.'))
+    expect(field).toHaveValue('')
+    expect(router.state.location.pathname).toBe('/store/details/payout')
+    expect(store().payout).toBeNull()
+    expect(db().emails.filter((e) => e.kind === 'payout_changed')).toEqual([])
+    // The right one then goes through, and the owner is emailed once.
+    await typePassword(user)
+    await save(user)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
+    expect(store().payout).toEqual({ method: 'upi', upi_id: 'kalki.studio@okhdfcbank' })
+    expect(db().emails.filter((e) => e.kind === 'payout_changed')).toEqual([{ to: DEMO_LOGIN.email, kind: 'payout_changed', token: null }])
+  })
+
+  it('does not ask the other topics for a password', async () => {
+    await openSection('returns')
+    expect(screen.queryByLabelText('Current password')).toBeNull()
+  })
+
   it('saves a payout to a bank vendor-api does not list, without a bank name (PR #281)', async () => {
     const { user } = await openSection('payout')
     await user.click(screen.getByRole('radio', { name: 'Bank account' }))
@@ -211,6 +258,7 @@ describe('Store details: one topic, when things go wrong', () => {
     await typeIn(user, 'Account number', '123456789042')
     await typeIn(user, 'Account number again', '123456789042')
     await typeIn(user, 'IFSC code', 'abcd0001234')
+    await typePassword(user)
     await save(user)
     expect(await screen.findByText('Payouts saved', {}, SLOW)).toBeInTheDocument()
     expect(store().payout).toEqual({ method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '123456789042', ifsc: 'ABCD0001234' })
@@ -260,6 +308,7 @@ describe('Store details: one topic, when things go wrong', () => {
     await typeIn(user, 'Account number', '50100123454821')
     await typeIn(user, 'Account number again', '50100123454821')
     await typeIn(user, 'IFSC code', 'HDFC0001234')
+    await typePassword(user)
     await save(user)
     await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
     expect(store().payout).toMatchObject({ method: 'bank', ifsc: 'HDFC0001234' })

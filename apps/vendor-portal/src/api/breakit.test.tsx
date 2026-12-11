@@ -364,8 +364,8 @@ describe('store details against vendor-api\'s real rules (PR #281)', () => {
   }
 
   it('refuses letters that only look like ASCII ones in a UPI ID, an IFSC, a GST number and a link', async () => {
-    expect(await refused('payout', { method: 'upi', upi_id: '\u212Aalki@okhdfcbank' })).toEqual({ upi_id: 'Enter a UPI ID like name@okhdfcbank.' })
-    expect(await refused('payout', { method: 'bank', holder_name: 'Kalki', account_number: '50100123454821', ifsc: '\u017FBIN0001234' })).toEqual({ ifsc: 'Enter an IFSC like HDFC0001234.' })
+    expect(await refused('payout', { method: 'upi', upi_id: '\u212Aalki@okhdfcbank', current_password: DEMO_LOGIN.password })).toEqual({ upi_id: 'Enter a UPI ID like name@okhdfcbank.' })
+    expect(await refused('payout', { method: 'bank', holder_name: 'Kalki', account_number: '50100123454821', ifsc: '\u017FBIN0001234', current_password: DEMO_LOGIN.password })).toEqual({ ifsc: 'Enter an IFSC like HDFC0001234.' })
     expect(await refused('business', { legal_name: null, gstin: '27\u017FAPFU0939F1ZV' })).toEqual({ gstin: 'Check the GST number: 15 characters, like 27AAPFU0939F1ZV.' })
     expect(await refused('brand', { sells: 'women', city: 'Ahmedabad', instagram_or_website: '@kalk\u0131.studio' })).toEqual({ instagram_or_website: 'Enter an Instagram handle like @yourbrand or a website.' })
   })
@@ -378,9 +378,9 @@ describe('store details against vendor-api\'s real rules (PR #281)', () => {
   })
 
   it('keeps the payout\'s number to itself: sending a masked number back is refused, the saved one stays', async () => {
-    const fields = await refused('payout', { method: 'bank', holder_name: 'Kalki', account_number: '•••• 4821', ifsc: 'HDFC0001234' })
+    const fields = await refused('payout', { method: 'bank', holder_name: 'Kalki', account_number: '•••• 4821', ifsc: 'HDFC0001234', current_password: DEMO_LOGIN.password })
     expect(fields).toEqual({ account_number: 'An account number has 9 to 18 digits.' })
-    expect(await refused('payout', { method: 'bank', holder_name: 'Kalki', account_number: '50100123454821', ifsc: 'HDFC0001234', upi_id: 'kalki@okhdfcbank' })).toEqual({ upi_id: 'Send a UPI ID only with the UPI method.' })
+    expect(await refused('payout', { method: 'bank', holder_name: 'Kalki', account_number: '50100123454821', ifsc: 'HDFC0001234', upi_id: 'kalki@okhdfcbank', current_password: DEMO_LOGIN.password })).toEqual({ upi_id: 'Send a UPI ID only with the UPI method.' })
   })
 })
 

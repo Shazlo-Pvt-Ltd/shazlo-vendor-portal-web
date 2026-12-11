@@ -60,6 +60,8 @@ export interface UpiPayoutInput {
   upi_id: string
 }
 export type PayoutInput = BankPayoutInput | UpiPayoutInput
+/** Changing a saved payout also needs the signed-in owner's password (vendor-api, #381). */
+export type PayoutChangeInput = PayoutInput & { current_password: string }
 /** A saved bank account, masked. */
 export interface BankPayout {
   method: 'bank'
@@ -509,6 +511,7 @@ export interface Schemas {
   BankPayoutInput: BankPayoutInput
   UpiPayoutInput: UpiPayoutInput
   PayoutInput: PayoutInput
+  PayoutChangeInput: PayoutChangeInput
   BankPayout: BankPayout
   UpiPayout: UpiPayout
   Payout: Payout

@@ -658,17 +658,21 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
    * owner's; the body's shape first (pydantic: types, unknown fields, length caps, hidden or
    * blank-looking text), then the section's rules, then the normal form is saved.
    */
-  const section = (name: string, save: (store: StoreRecord, body: Record<string, unknown>) => void, { owner = false }: { owner?: boolean } = {}) =>
-    http.put(at(`/v1/vendor/store-details/${name}`), authed(async ({ db, request, vendor }) => {
+  const section = (name: string, save: (store: StoreRecord, body: Record<string, unknown>) => void, { owner = false, password = false }: { owner?: boolean; password?: boolean } = {}) =>
+    http.put(at(`/v1/vendor/store-details/${name}`), authed(async ({ db, request, vendor, user }) => {
       const read = await readJson(request)
       if (!read.ok) return badJson(db)
       const shape = readSection(name, read.body)
       if (shape.length > 0) return fail(db, 422, 'validation_error', 'Request validation failed', shape)
+      // A payout change needs the signed-in owner's own password (#381), checked before the rules.
+      if (password && (user.password === null || read.body.current_password !== user.password)) return fail(db, 400, 'invalid_current_password', 'The current password is wrong')
       const problems = checkSection(name, read.body)
       if (hasErrors(problems)) return invalid(db, problems, { type: 'invalid' })
       const store = storeOf(db, vendor.id)
       save(store, read.body)
       store.updated_at = iso()
+      // vendor-api emails the owner's address on every payout change, masked.
+      if (password) db.emails.push({ to: user.email, kind: 'payout_changed', token: null })
       return json(db, storeOut(db, vendor))
     }, { owner }))
 
@@ -740,7 +744,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       // Each section is the same body as its PUT, checked by the same rules (an unlisted bank is fine).
       for (const name of ['delivery', 'returns', 'payment', 'payout', 'business']) {
         if (details[name] === undefined) continue
-        const shape = readSection(name, details[name])
+        const shape = readSection(name === 'payout' ? 'signup_payout' : name, details[name])
         const problems = shape.length > 0
           ? Object.fromEntries(shape.map((d) => [d.loc.slice(1).join('.'), d.msg]))
           : checkSection(name, details[name] as Record<string, unknown>)
@@ -898,7 +902,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
     }),
     section('payout', (store, b) => {
       store.payout = normalisePayout(b)
-    }, { owner: true }),
+    }, { owner: true, password: true }),
     section('business', (store, b) => {
       store.business = normaliseBusiness(b)
     }, { owner: true }),

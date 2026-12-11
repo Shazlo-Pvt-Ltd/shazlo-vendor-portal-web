@@ -7,6 +7,7 @@ import type { Schemas } from '../../../api/model'
 import { useIfsc } from '../../../api/queries'
 import { catalogCopy } from '../../../copy/catalog'
 import { storeCopy as copy } from '../../../copy/store'
+import { PasswordField } from '../../../security/PasswordField'
 import { DELIVERY_DAYS, DELIVERY_MODES, PAYOUT_METHODS, REFUND_DAYS, RETURN_CONDITIONS, RETURN_WINDOWS, type FieldErrors } from '../../../lib/storeDetails'
 import { CheckGroup, CheckOption, ChoiceGroup, FieldGroup, keyboards, PlacesField, TextInput, type Option } from './controls'
 import {
@@ -214,7 +215,7 @@ function IfscBank({ ifsc }: { ifsc: string }) {
 
 // Bank account (holder, number twice, IFSC) or UPI ID. `accountNote` explains, in sign-up, that the
 // account number is not kept on the device.
-export function PayoutFields({ values, onChange, errors, accountNote }: FieldsProps<PayoutAnswers> & { accountNote?: ReactNode }) {
+export function PayoutFields({ values, onChange, errors, accountNote, askPassword }: FieldsProps<PayoutAnswers> & { accountNote?: ReactNode; askPassword?: boolean }) {
   const set = (patch: Partial<PayoutAnswers>) => onChange({ ...values, ...patch })
   const p = copy.payout
   return (
@@ -242,6 +243,20 @@ export function PayoutFields({ values, onChange, errors, accountNote }: FieldsPr
       )}
       {values.method === 'upi' && (
         <TextInput path="upi_id" label={p.upi} value={values.upi_id} onChange={(upi_id) => set({ upi_id })} error={errors.upi_id} hint={p.upiHint} autoComplete="off" attrs={keyboards.upi} />
+      )}
+      {askPassword && (
+        <PasswordField
+          purpose="current"
+          id={fieldId('current_password')}
+          name="current_password"
+          label={p.password}
+          value={values.current_password}
+          onChange={(e) => set({ current_password: e.target.value })}
+          error={Boolean(errors.current_password)}
+          helperText={errors.current_password ?? p.passwordHint}
+          fullWidth
+          sx={{ '& .MuiInputBase-input': { fontSize: '1rem' } }}
+        />
       )}
     </Stack>
   )
@@ -349,6 +364,7 @@ export function TopicFields<T extends Topic>({
   errors,
   storeName = 'show',
   accountNote,
+  confirmWithPassword = false,
 }: {
   topic: T
   values: TopicAnswers[T]
@@ -356,6 +372,8 @@ export function TopicFields<T extends Topic>({
   errors: FieldErrors
   storeName?: 'edit' | 'show'
   accountNote?: ReactNode
+  // Store details: changing a payout asks for the owner's password. Sign-up does not.
+  confirmWithPassword?: boolean
 }) {
   const props = { errors, onChange: onChange as (next: unknown) => void }
   switch (topic) {
@@ -364,7 +382,7 @@ export function TopicFields<T extends Topic>({
     case 'delivery': return <DeliveryFields {...props} values={values as DeliveryAnswers} />
     case 'returns': return <ReturnsFields {...props} values={values as ReturnsAnswers} />
     case 'payment': return <PaymentFields {...props} values={values as PaymentAnswers} />
-    case 'payout': return <PayoutFields {...props} values={values as PayoutAnswers} accountNote={accountNote} />
+    case 'payout': return <PayoutFields {...props} values={values as PayoutAnswers} accountNote={accountNote} askPassword={confirmWithPassword} />
     case 'business': return <BusinessFields {...props} values={values as BusinessAnswers} />
   }
   return null

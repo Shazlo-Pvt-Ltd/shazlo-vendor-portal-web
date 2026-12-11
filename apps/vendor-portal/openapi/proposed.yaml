@@ -313,8 +313,21 @@ components:
         delivery: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/DeliveryIn' }
         returns: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ReturnsIn' }
         payment: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/PaymentIn' }
-        payout: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/PayoutIn' }
+        payout: { $ref: '#/components/schemas/SignupPayout' }
         business: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/BusinessIn' }
+
+    SignupPayout:
+      type: object
+      x-proposal: true
+      additionalProperties: false
+      required: [method]
+      description: The payout given at sign-up. The same fields as `PUT /v1/vendor/store-details/payout` (`PayoutIn`) without `current_password`, which only changing a saved payout asks for (#381); the sign-up password is the one being chosen.
+      properties:
+        method: { type: string, enum: [bank, upi] }
+        holder_name: { type: string, nullable: true, maxLength: 400 }
+        account_number: { type: string, nullable: true, maxLength: 64 }
+        ifsc: { type: string, nullable: true, maxLength: 64 }
+        upi_id: { type: string, nullable: true, maxLength: 400 }
 
     # ---- 4. products ---------------------------------------------------------------------------
     PhotoAngle:

@@ -217,7 +217,7 @@ export interface MockDb {
   cookie: { vendor_refresh: string | null }
   /** One-time links vendor-api would email: verify-email, reset or invite. */
   tokens: Map<string, { kind: 'verify' | 'reset' | 'invite'; userId: string }>
-  emails: { to: string; kind: 'verify' | 'reset' | 'invite' | 'exists'; token: string | null }[]
+  emails: { to: string; kind: 'verify' | 'reset' | 'invite' | 'exists' | 'payout_changed'; token: string | null }[]
   stores: Map<string, StoreRecord>
   commissions: Map<string, CommissionRecord>
   brands: Map<string, BrandVersion[]>

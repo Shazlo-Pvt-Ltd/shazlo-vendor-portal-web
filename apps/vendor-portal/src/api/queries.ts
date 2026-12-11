@@ -1000,7 +1000,7 @@ export type StoreSectionInput = {
   delivery: Schemas['Delivery']
   returns: Schemas['Returns']
   payment: Schemas['PayOnDelivery']
-  payout: Schemas['PayoutInput']
+  payout: Schemas['PayoutChangeInput']
   business: Schemas['BusinessDetails']
 }
 export type StoreSectionSave = { [K in StoreSection]: { section: K; body: StoreSectionInput[K] } }[StoreSection]

@@ -14,7 +14,7 @@ import { StickyFooter } from '../../shell/StickyFooter'
 import { useSession } from '../../session/AuthProvider'
 import { ErrorSummary, touch } from './topics/controls'
 import { TopicFields } from './topics/forms'
-import { answersFrom, checkTopic, FIELD_ORDER, hasErrors, isTopic, OWNER_ONLY_TOPICS, placesOf, sectionBody, TOPIC_TITLES, unknownIfsc, type Topic, type TopicAnswers } from './topics/model'
+import { answersFrom, checkSection, FIELD_ORDER, hasErrors, isTopic, OWNER_ONLY_TOPICS, placesOf, sectionBody, TOPIC_TITLES, unknownIfsc, type Topic, type TopicAnswers } from './topics/model'
 import { payoutLine } from './topics/summary'
 import { useFormErrors } from './topics/useFormErrors'
 
@@ -119,14 +119,14 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
 
   const change = (next: TopicAnswers[Topic]) => {
     setAnswers((all) => ({ ...all, [topic]: next }))
-    form.settle(checkTopic(topic, next), next)
+    form.settle(checkSection(topic, next), next)
   }
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     setFailure(null)
     const values = answers[topic]
-    const problems = checkTopic(topic, values)
+    const problems = checkSection(topic, values)
     const lookup = topic === 'payout' && payout.method === 'bank' && !problems.ifsc ? unknownIfsc(ifsc.error) : {}
     if (hasErrors(problems) || hasErrors(lookup)) {
       form.show(problems, lookup, values)
@@ -143,6 +143,13 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
       onSuccess: () => navigate(paths.storeDetails, { state: { saved: topic, wasIncomplete: !details.complete } satisfies SavedState }),
       onError: (error) => {
         saving.current = false
+        if (error instanceof ApiError && error.code === 'invalid_current_password') {
+          // Wrong password: say so on the field, and do not keep what was typed.
+          const cleared = { ...answers.payout, current_password: '' }
+          setAnswers((all) => ({ ...all, payout: cleared }))
+          form.show({}, { current_password: copy.payout.wrongPassword }, cleared)
+          return
+        }
         if (error instanceof ApiError && error.status === 422 && hasErrors(error.fields)) {
           form.show({}, error.fields, values)
           return
@@ -174,7 +181,7 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
           </Typography>
         </Box>
       )}
-      <TopicFields topic={topic} values={answers[topic]} onChange={change} errors={form.errors} />
+      <TopicFields topic={topic} values={answers[topic]} onChange={change} errors={form.errors} confirmWithPassword />
       <StickyFooter>
         <Button type="submit" variant="contained" size="large" disabled={save.isPending} sx={touch}>
           {save.isPending ? copy.section.saving : copy.section.save}

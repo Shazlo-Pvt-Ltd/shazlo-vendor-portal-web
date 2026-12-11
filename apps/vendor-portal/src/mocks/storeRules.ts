@@ -59,7 +59,7 @@ const BLANK: Omit<Detail, 'loc'> = { msg: 'This looks empty. Type the text itsel
 
 // ---- the request models (pydantic): shape, types, unknown fields, length caps ---------------------
 
-type Field = { kind: 'text'; max: number; optional?: boolean } | { kind: 'bool' } | { kind: 'int'; optional?: boolean } | { kind: 'enum'; values: readonly string[] } | { kind: 'object'; fields: Model; optional?: boolean } | { kind: 'list'; max: number; itemMax: number }
+type Field = { kind: 'text'; max: number; optional?: boolean } | { kind: 'secret'; max: number } | { kind: 'bool' } | { kind: 'int'; optional?: boolean } | { kind: 'enum'; values: readonly string[] } | { kind: 'object'; fields: Model; optional?: boolean } | { kind: 'list'; max: number; itemMax: number }
 type Model = Record<string, Field & { required?: boolean }>
 
 const SHORT = { kind: 'text', max: 400 } as const
@@ -76,7 +76,9 @@ const MODELS: Record<string, Model> = {
   },
   returns: { window_days: { kind: 'int', required: true }, condition: { ...CODE, optional: true }, refund_days: { kind: 'int', optional: true } },
   payment: { cash: { kind: 'bool', required: true }, upi: { kind: 'bool', required: true } },
-  payout: { method: { kind: 'enum', values: ['bank', 'upi'], required: true }, holder_name: { ...SHORT, optional: true }, account_number: { ...CODE, optional: true }, ifsc: { ...CODE, optional: true }, upi_id: { ...SHORT, optional: true } },
+  payout: { method: { kind: 'enum', values: ['bank', 'upi'], required: true }, holder_name: { ...SHORT, optional: true }, account_number: { ...CODE, optional: true }, ifsc: { ...CODE, optional: true }, upi_id: { ...SHORT, optional: true }, current_password: { kind: 'secret', max: 128, required: true } },
+  // The payout given at sign-up: the same, without the password only a change of a saved payout asks for.
+  signup_payout: { method: { kind: 'enum', values: ['bank', 'upi'], required: true }, holder_name: { ...SHORT, optional: true }, account_number: { ...CODE, optional: true }, ifsc: { ...CODE, optional: true }, upi_id: { ...SHORT, optional: true } },
   business: { legal_name: { ...SHORT, optional: true }, gstin: { ...CODE, optional: true } },
 }
 
@@ -111,6 +113,10 @@ function readField(field: Field, value: unknown, at: (string | number)[]): Detai
   switch (field.kind) {
     case 'text':
       return readText(value, field.max, at)
+    case 'secret':
+      if (typeof value !== 'string') return [{ loc: at, msg: 'Input should be a valid string', type: 'string_type' }]
+      if (value.length < 1) return [{ loc: at, msg: 'String should have at least 1 character', type: 'string_too_short' }]
+      return [...value].length > field.max ? [{ loc: at, msg: `String should have at most ${field.max} characters`, type: 'string_too_long' }] : []
     case 'bool':
       return typeof value === 'boolean' ? [] : [{ loc: at, msg: 'Input should be a valid boolean', type: 'bool_type' }]
     case 'int':

@@ -729,9 +729,11 @@ export interface paths {
         /**
          * Save Payout
          * @description Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,
-         *     `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never
-         *     returned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last
-         *     four digits, or the masked UPI ID. Every change is audited.
+         *     `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. Needs the owner's
+         *     `current_password` (400 `invalid_current_password` when wrong), so a stolen access token
+         *     alone cannot redirect payouts. The number is sealed and never returned; the answer shows
+         *     the bank (from the IFSC, null for an unlisted bank) and the last four digits, or the masked
+         *     UPI ID. Every change is audited and emailed to the owner with the masked destination.
          */
         put: operations["save_payout_v1_vendor_store_details_payout_put"];
         post?: never;
@@ -1338,6 +1340,8 @@ export interface components {
         PayoutIn: {
             /** Account Number */
             account_number?: string | null;
+            /** Current Password */
+            current_password: string;
             /** Holder Name */
             holder_name?: string | null;
             /** Ifsc */
