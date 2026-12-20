@@ -9,7 +9,7 @@ import { aboveStretch, CardList, ListCard, stretchSx } from '../../../components
 import { RowChevron } from '../../../components/rows'
 import { sellsLabel, vendorsCopy } from '../../../copy/vendors'
 import { formatCount, formatDate } from '../../../lib/format'
-import { vendorPill } from '../../../lib/status'
+import { vendorPillOf } from '../../../lib/status'
 import { CommissionValue } from './CommissionValue'
 import { BrandAvatar, isApplication } from './VendorTable'
 
@@ -34,7 +34,7 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 }
 
 function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLElement, vendor: Vendor) => void }) {
-  const pill = vendorPill[vendor.status]
+  const pill = vendorPillOf(vendor.status)
   return (
     <ListCard>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>

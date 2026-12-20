@@ -12,7 +12,7 @@ import { TabLabel, tabSx, tabsSx } from '../../components/tabs'
 import { vendorActionsCopy, vendorDetailCopy as copy } from '../../copy/vendors'
 import { formatDate } from '../../lib/format'
 import { phoneFullWidth, scrollingTabs } from '../../lib/responsive'
-import { vendorPill } from '../../lib/status'
+import { vendorPillOf } from '../../lib/status'
 import { useModuleTitle, useRuntime } from '../../runtime/runtime'
 import { ApplicationTab, ExternalLink } from './detail/ApplicationTab'
 import { apiFieldToForm, toApproveBody, useApprovalForm, type ApprovalValues } from './detail/approval'
@@ -63,7 +63,7 @@ function StateBanner({ vendor }: { vendor: Vendor }) {
   if (vendor.status !== 'rejected' && vendor.status !== 'suspended') return null
   const entry = lastEvent(vendor, vendor.status)
   const rejected = vendor.status === 'rejected'
-  const title = entry ? (rejected ? copy.rejected.title : copy.suspended.title)(formatDate(entry.at), entry.by) : vendorPill[vendor.status].label
+  const title = entry ? (rejected ? copy.rejected.title : copy.suspended.title)(formatDate(entry.at), entry.by) : vendorPillOf(vendor.status).label
   return (
     <Banner tone="info" label={rejected ? copy.rejected.label : copy.suspended.label} title={title}>
       {entry?.note ? `“${entry.note}”` : copy.rejected.noReason}
@@ -91,7 +91,7 @@ function VendorView({ vendor }: { vendor: Vendor }) {
   const { isValid } = form.formState
 
   const open = isApplication(vendor)
-  const pill = vendorPill[vendor.status]
+  const pill = vendorPillOf(vendor.status)
   const owner = vendor.owner_name
   const name = vendor.brand_name
 
