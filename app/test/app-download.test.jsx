@@ -10,8 +10,9 @@ import { APP_STORE_URL, PLAY_STORE_URL } from '../src/storeLinks'
 const PLAY = 'https://play.google.com/store/apps/details?id=com.shazlo.mobile'
 const APP_STORE = 'https://apps.apple.com/in/app/shazlo/id6756888889'
 
-// Every file the build copies from app/public, and the text the site is built from.
-const publicFiles = Object.keys(import.meta.glob('../public/**/*', { query: '?url' }))
+// Every file the build copies from app/public, and the text the site is built from. `exhaustive`
+// makes the globs enter dot directories: the build copies and serves app/public/.well-known.
+const publicFiles = Object.keys(import.meta.glob('../public/**/*', { query: '?url', exhaustive: true }))
 const sources = import.meta.glob(
   [
     '../src/**/*.{js,jsx,ts,tsx,json,css,html,svg}',
@@ -19,7 +20,7 @@ const sources = import.meta.glob(
     '../index.html',
     '../vercel.json',
   ],
-  { query: '?raw', import: 'default', eager: true },
+  { query: '?raw', import: 'default', eager: true, exhaustive: true },
 )
 
 describe('store links', () => {
