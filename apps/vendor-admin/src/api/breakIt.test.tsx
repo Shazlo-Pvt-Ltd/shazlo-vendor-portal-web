@@ -288,12 +288,13 @@ describe('break-it: statuses the admin does not know', () => {
   })
 
   it('shows a vendor page for a status it does not know, with that status and no decision to take', async () => {
-    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors/:id`, (vendor: { status: string }) => {
-      vendor.status = NEW_STATUS
+    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors/:id`, (vendor: { status: string; sells: string }) => {
+      Object.assign(vendor, { status: NEW_STATUS, sells: NEW_SELLS })
     }))
     renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     expect(await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' }, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.getByText(NEW_STATUS)).toBeInTheDocument()
+    expect(screen.getByText(NEW_SELLS)).toBeInTheDocument()
     for (const name of ['Approve vendor', 'Suspend', 'Reactivate']) expect(screen.queryByRole('button', { name })).toBeNull()
     noErrorPage()
   })
