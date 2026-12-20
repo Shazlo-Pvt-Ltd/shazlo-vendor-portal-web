@@ -236,6 +236,24 @@ class RefreshTokenStore:
             await self.revoke_family(family_id)
         raise InvalidRefreshTokenError(f"refresh rejected: {result}")
 
+    async def is_live(self, family_id: str) -> bool:
+        """Whether the family can still be used: not revoked, not past its hard limit, and of its
+        subject's current generation.
+
+        For a caller that rotated a token and then read something else the new session depends
+        on: asking afterwards catches a `revoke_all` that ran in between. `revoke_all` bumps the
+        generation before it deletes anything, so a family is not live from the moment it starts.
+        """
+        family = await self._redis.hmget(
+            self._key(f"rf:{family_id}"), ["subject_id", "expires_at", "generation"]
+        )
+        if family[0] is None or family[1] is None:
+            return False
+        if float(_text(family[1])) <= self._clock().timestamp():
+            return False
+        current = await self._redis.get(self._key(f"rg:{_text(family[0])}"))
+        return _text(family[2] or "0") == _text(current or "0")
+
     async def family_id_of(self, token: str) -> str | None:
         """The family a token belongs to, or None if it is unknown or expired (for rate limits)."""
         family_id = await self._redis.hget(self._key(f"rt:{hash_token(token)}"), "family_id")

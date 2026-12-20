@@ -39,6 +39,7 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 - `generation(subject)`, then `start_family(subject, generation)` at login. If `revoke_all` ran in between (a password change raced the login), `StaleSessionError` is raised.
 - `rotate(token)` exchanges a token for the next one in its family, atomically (Lua). A token that was already used revokes the whole family and raises `InvalidRefreshTokenError`, unless it was used less than `reuse_grace_seconds` ago: then `RefreshConflictError` is raised and nothing is revoked (a second tab).
 - `revoke_by_token`, `revoke_family`, `revoke_all(subject)` (also bumps the subject's generation) and `family_id_of(token)` (for rate limits).
+- `is_live(family_id)`: the family is not revoked, not past its hard limit and of the subject's current generation. A caller that rotated a token and then read something else the new session depends on asks it afterwards, to catch a `revoke_all` that ran in between (identity-api's refresh, #377).
 
 Redis key layout, each key starting with the prefix (for example `identity:`):
 

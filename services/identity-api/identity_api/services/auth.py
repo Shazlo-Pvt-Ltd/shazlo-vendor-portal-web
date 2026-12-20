@@ -69,8 +69,9 @@ class AuthService:
         if admin is None or not check.ok or not admin.is_active:
             raise INVALID_CREDENTIALS
         # Read the session generation, then re-read the row (locked until the commit below). A
-        # password change or deactivation commits before it bumps the generation, so either the
-        # re-read sees it, or the generation read here is stale and `start_family` refuses it.
+        # password change bumps the generation and commits while it holds the row lock; a reset
+        # or deactivation commits before it bumps the generation. Either way the re-read sees
+        # the change, or the generation read here is stale and `start_family` refuses it.
         generation = await self._refresh_tokens.generation(admin.id)
         await db.refresh(
             admin, ["password_hash", "is_active", "session_version"], with_for_update=True
@@ -97,6 +98,12 @@ class AuthService:
         admin = await db.get(Admin, rotation.subject_id)
         if admin is None or not admin.is_active:
             await self._refresh_tokens.revoke_family(rotation.session.family_id)
+            raise INVALID_REFRESH_TOKEN
+        # The token may have rotated just before a password change ended the families, while
+        # the row above already shows the change's new `session_version`. A change ends the
+        # families before it commits, so if the row shows it, the family is no longer live: no
+        # token of the new version for a session the change ended (#377).
+        if not await self._refresh_tokens.is_live(rotation.session.family_id):
             raise INVALID_REFRESH_TOKEN
         return AuthSession(admin, self._access_token(admin), rotation.session)
 
@@ -146,9 +153,14 @@ class AuthService:
         admin.password_hash = new_hash
         admin.must_change_password = False
         admin.session_version += 1
-        await db.commit()
-        # The commit comes first: a login that reads the new generation also sees the new hash.
+        # End the families before the commit, while the row is still locked (#377):
+        # - a refresh that reads the new `session_version` after the commit finds its family no
+        #   longer live, so it cannot leave with a token of the new version;
+        # - if Redis fails here, nothing is committed: the admin gets an error and tries again,
+        #   instead of a new password with the old families still alive.
+        # A login that reads the new generation waits for the row lock and then sees the new hash.
         generation = await self._refresh_tokens.revoke_all(admin.id)
+        await db.commit()
         try:
             return await self._start_session(admin, generation)
         except StaleSessionError as error:
