@@ -1,0 +1,356 @@
+"""Access tokens issued before a password change, a reset or a deactivation stop working (#377).
+
+Refresh families already end on those changes; these tests are about the access tokens that are
+still inside their 15 minutes. Each admin has a session version in the database, every identity-api
+token carries the version it was issued under, and a token whose version is not the current one
+is refused. A counter rather than a time, because `iat` has one-second resolution: an old token
+and the token issued by the change can share the same second.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+import jwt
+import pytest
+from fakeredis import FakeAsyncRedis
+from shazlo_security.passwords import PasswordService
+from shazlo_security.tokens import TokenIssuer
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from identity_api.app import create_app
+from identity_api.core.security import password_config
+from identity_api.core.settings import Settings
+from identity_api.db.models import Admin, Role
+from identity_api.db.session import get_session
+
+ORIGIN = "https://shell.test"
+PASSWORD = "correct horse battery"
+NEW_PASSWORD = "another long passphrase"
+TEMPORARY_PASSWORD = "temporary pass phrase"
+REVIEWER = "reviewer@shazlo.test"
+BOSS = "boss@shazlo.test"
+
+MakeAdmin = Callable[..., Any]
+
+
+@pytest.fixture
+def api_settings(settings: Settings, override: Callable[..., Settings]) -> Settings:
+    return override(
+        settings,
+        jwt_issuer="https://identity.test",
+        cors_allowed_origins=[ORIGIN],
+        argon2_memory_cost_kib=8,
+        argon2_time_cost=1,
+    )
+
+
+@pytest.fixture
+async def redis() -> AsyncIterator[FakeAsyncRedis]:
+    client = FakeAsyncRedis()
+    yield client
+    await client.flushall()
+    await client.aclose()
+
+
+@pytest.fixture
+async def client(
+    api_settings: Settings, session: AsyncSession, redis: FakeAsyncRedis
+) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(api_settings, readiness_checks={}, redis=redis)
+
+    async def test_session() -> AsyncIterator[AsyncSession]:
+        yield session  # rolled back after the test
+
+    app.dependency_overrides[get_session] = test_session
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="https://identity.test",
+        headers={"Origin": ORIGIN},
+    ) as http:
+        http.app = app  # type: ignore[attr-defined]
+        yield http
+
+
+@pytest.fixture
+def make_admin(api_settings: Settings, session: AsyncSession) -> MakeAdmin:
+    passwords = PasswordService(password_config(api_settings))
+
+    async def make(email: str = REVIEWER, *, role: str = "vendor_reviewer") -> Admin:
+        admin = Admin(
+            email=email,
+            password_hash=await passwords.hash(PASSWORD),
+            display_name="Test Admin",
+            must_change_password=False,
+            roles=[await session.get_one(Role, role)],
+        )
+        session.add(admin)
+        await session.commit()
+        return admin
+
+    return make
+
+
+def issuer_of(client: httpx.AsyncClient) -> TokenIssuer:
+    issuer: TokenIssuer = client.app.state.token_issuer  # type: ignore[attr-defined]
+    return issuer
+
+
+def auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def sign_in(client: httpx.AsyncClient, email: str, password: str = PASSWORD) -> str:
+    client.cookies.clear()
+    response = await client.post("/v1/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    token: str = response.json()["access_token"]
+    return token
+
+
+async def change_password(
+    client: httpx.AsyncClient, token: str, current: str, new: str
+) -> httpx.Response:
+    client.cookies.clear()
+    return await client.post(
+        "/v1/auth/change-password",
+        headers=auth(token),
+        json={"current_password": current, "new_password": new},
+    )
+
+
+async def assert_refused(client: httpx.AsyncClient, token: str) -> None:
+    """The token gets 401 on every kind of identity-api endpoint that takes a bearer token."""
+    me = await client.get("/v1/me", headers=auth(token))
+    assert me.status_code == 401, me.text
+    assert me.json()["error"]["code"] == "unauthorized"
+    exchanged = await client.post(
+        "/v1/auth/token", headers=auth(token), json={"audience": "vendor-api"}
+    )
+    assert exchanged.status_code == 401, exchanged.text
+    assert exchanged.json()["error"]["code"] == "unauthorized"
+    names = await client.get(
+        "/v1/admins/names", headers=auth(token), params={"ids": [str(uuid.uuid4())]}
+    )
+    assert names.status_code == 401
+    changed = await change_password(client, token, PASSWORD, "yet another pass phrase")
+    assert changed.status_code == 401
+
+
+async def assert_accepted(client: httpx.AsyncClient, token: str) -> None:
+    assert (await client.get("/v1/me", headers=auth(token))).status_code == 200
+    exchanged = await client.post(
+        "/v1/auth/token", headers=auth(token), json={"audience": "vendor-api"}
+    )
+    assert exchanged.status_code == 200, exchanged.text
+
+
+# --- change-password -----------------------------------------------------------------------
+
+
+async def test_change_password_ends_every_older_access_token(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    other_device = await sign_in(client, REVIEWER)
+    here = await sign_in(client, REVIEWER)
+    for token in (other_device, here):
+        await assert_accepted(client, token)
+
+    changed = await change_password(client, here, PASSWORD, NEW_PASSWORD)
+    assert changed.status_code == 200, changed.text
+
+    # The token that asked for the change and the one on the other device both stop at once.
+    await assert_refused(client, here)
+    await assert_refused(client, other_device)
+    # The token the change returned works, and so does a fresh login with the new password.
+    await assert_accepted(client, changed.json()["access_token"])
+    await assert_accepted(client, await sign_in(client, REVIEWER, NEW_PASSWORD))
+
+
+async def test_tokens_issued_in_the_same_second_as_the_change_are_told_apart(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every token below carries the same `iat`: the old one must still be refused and the new
+    # ones accepted, so the check cannot rest on the issue time.
+    frozen = datetime.now(UTC).replace(microsecond=0)
+    monkeypatch.setattr(issuer_of(client), "_clock", lambda: frozen)
+    await make_admin()
+    old = await sign_in(client, REVIEWER)
+
+    changed = await change_password(client, old, PASSWORD, NEW_PASSWORD)
+    assert changed.status_code == 200
+    new = changed.json()["access_token"]
+    fresh = await sign_in(client, REVIEWER, NEW_PASSWORD)
+    issued = {jwt.decode(t, options={"verify_signature": False})["iat"] for t in (old, new, fresh)}
+    assert issued == {int(frozen.timestamp())}
+
+    await assert_refused(client, old)
+    await assert_accepted(client, new)
+    await assert_accepted(client, fresh)
+
+
+async def test_a_failed_password_change_keeps_the_token(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    token = await sign_in(client, REVIEWER)
+    wrong = await change_password(client, token, "not the password", NEW_PASSWORD)
+    assert wrong.status_code == 400
+    weak = await change_password(client, token, PASSWORD, "short")
+    assert weak.status_code == 422
+    await assert_accepted(client, token)
+
+
+async def test_a_change_by_one_admin_leaves_other_admins_tokens(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    await make_admin("other@shazlo.test")
+    other = await sign_in(client, "other@shazlo.test")
+    mine = await sign_in(client, REVIEWER)
+    assert (await change_password(client, mine, PASSWORD, NEW_PASSWORD)).status_code == 200
+    await assert_accepted(client, other)
+
+
+async def test_refresh_after_the_change_issues_a_working_token(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    changed = await change_password(client, await sign_in(client, REVIEWER), PASSWORD, NEW_PASSWORD)
+    assert changed.status_code == 200
+    # The session the change started refreshes into a token of the new version.
+    refreshed = await client.post("/v1/auth/refresh")
+    assert refreshed.status_code == 200, refreshed.text
+    await assert_accepted(client, refreshed.json()["access_token"])
+
+
+# --- reset and deactivation by a super admin -------------------------------------------------
+
+
+async def test_a_reset_ends_older_access_tokens(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    old = await sign_in(client, REVIEWER)
+
+    reset = await client.post(
+        f"/v1/admins/{admin.id}/reset-password",
+        headers=auth(boss),
+        json={"new_password": TEMPORARY_PASSWORD},
+    )
+    assert reset.status_code == 204
+
+    # Not just `403 password_change_required`: the old token is no longer a session at all, so it
+    # cannot even set a new password with the temporary one.
+    me = await client.get("/v1/me", headers=auth(old))
+    assert me.status_code == 401
+    stolen = await change_password(client, old, TEMPORARY_PASSWORD, NEW_PASSWORD)
+    assert stolen.status_code == 401
+
+    # The admin signs in with the temporary password and changes it as usual.
+    pending = await sign_in(client, REVIEWER, TEMPORARY_PASSWORD)
+    changed = await change_password(client, pending, TEMPORARY_PASSWORD, NEW_PASSWORD)
+    assert changed.status_code == 200, changed.text
+    await assert_accepted(client, changed.json()["access_token"])
+    # The boss's own token is untouched.
+    await assert_accepted(client, boss)
+
+
+async def test_deactivating_and_reactivating_does_not_revive_older_tokens(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    old = await sign_in(client, REVIEWER)
+
+    for active in (False, True):
+        response = await client.patch(
+            f"/v1/admins/{admin.id}", headers=auth(boss), json={"is_active": active}
+        )
+        assert response.status_code == 200
+
+    await assert_refused(client, old)
+    await assert_accepted(client, await sign_in(client, REVIEWER))
+
+
+async def test_renaming_or_changing_roles_keeps_access_tokens(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    token = await sign_in(client, REVIEWER)
+    response = await client.patch(
+        f"/v1/admins/{admin.id}",
+        headers=auth(boss),
+        json={"display_name": "Renamed", "roles": ["super_admin", "vendor_reviewer"]},
+    )
+    assert response.status_code == 200
+    await assert_accepted(client, token)
+
+
+# --- the claim itself ------------------------------------------------------------------------
+
+
+async def test_tokens_carry_the_session_version(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    await make_admin()
+    first = await sign_in(client, REVIEWER)
+    changed = await change_password(client, first, PASSWORD, NEW_PASSWORD)
+    versions = [
+        jwt.decode(token, options={"verify_signature": False})["session_version"]
+        for token in (first, changed.json()["access_token"])
+    ]
+    assert versions == [0, 1]
+    # A token for another service does not carry it: only identity-api reads it.
+    exchanged = await client.post(
+        "/v1/auth/token",
+        headers=auth(changed.json()["access_token"]),
+        json={"audience": "vendor-api"},
+    )
+    claims = jwt.decode(exchanged.json()["access_token"], options={"verify_signature": False})
+    assert "session_version" not in claims
+
+
+async def test_a_token_from_before_the_version_existed_works_until_the_first_change(
+    client: httpx.AsyncClient, make_admin: MakeAdmin
+) -> None:
+    # Tokens issued before this release have no `session_version`: they count as version 0, so a
+    # deployment does not sign everyone out, but the first change ends them like any other.
+    admin = await make_admin()
+    legacy = (
+        issuer_of(client)
+        .issue(subject=admin.id, roles=["vendor_reviewer"], audience="identity-api")
+        .token
+    )
+    await assert_accepted(client, legacy)
+
+    current = await sign_in(client, REVIEWER)
+    assert (await change_password(client, current, PASSWORD, NEW_PASSWORD)).status_code == 200
+    await assert_refused(client, legacy)
+
+
+@pytest.mark.parametrize("value", ["0", True, False, None, 0.0, -1, [0]])
+async def test_a_malformed_session_version_is_refused(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, value: object
+) -> None:
+    admin = await make_admin()
+    token = (
+        issuer_of(client)
+        .issue(
+            subject=admin.id,
+            roles=["vendor_reviewer"],
+            audience="identity-api",
+            extra_claims={"session_version": value},
+        )
+        .token
+    )
+    response = await client.get("/v1/me", headers=auth(token))
+    assert response.status_code == 401
