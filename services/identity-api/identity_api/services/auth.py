@@ -19,6 +19,8 @@ from identity_api.db.models import Admin
 
 # The audience of tokens the shell holds for identity-api itself (ADR 0009).
 SELF_AUDIENCE = "identity-api"
+# The claim with the admin's `session_version` at issue time, in identity-api's own tokens only.
+SESSION_VERSION_CLAIM = "session_version"
 
 INVALID_CREDENTIALS = fixed_error(401, "invalid_credentials", "Invalid email or password")
 INVALID_REFRESH_TOKEN = fixed_error(
@@ -70,7 +72,9 @@ class AuthService:
         # password change or deactivation commits before it bumps the generation, so either the
         # re-read sees it, or the generation read here is stale and `start_family` refuses it.
         generation = await self._refresh_tokens.generation(admin.id)
-        await db.refresh(admin, ["password_hash", "is_active"], with_for_update=True)
+        await db.refresh(
+            admin, ["password_hash", "is_active", "session_version"], with_for_update=True
+        )
         if admin.password_hash != verified_hash or not admin.is_active:
             await db.rollback()
             raise INVALID_CREDENTIALS
@@ -105,11 +109,11 @@ class AuthService:
     async def change_password(
         self, db: AsyncSession, admin: Admin, current_password: str, new_password: str
     ) -> AuthSession:
-        """Sets a new password, ends every refresh family and starts one new session.
-
-        The access tokens already issued stay valid until they expire (at most 15 minutes).
-        """
+        """Sets a new password, ends every refresh family and every access token issued before
+        (by moving the admin's `session_version` on), and starts one new session."""
         verified_hash = admin.password_hash
+        # The version `current_admin` checked the asking token against.
+        token_version = admin.session_version
         check = await self._passwords.verify_login(verified_hash, current_password)
         if not check.ok:
             raise INVALID_CURRENT_PASSWORD
@@ -127,13 +131,21 @@ class AuthService:
         # Re-read the row (locked until the commit below), as login does. A super admin's reset
         # or a deactivation that committed since the row was loaded wins: without this, the
         # password checked against the old hash would overwrite the reset's temporary password
-        # and clear its must_change_password.
-        await db.refresh(admin, ["password_hash", "is_active"], with_for_update=True)
-        if admin.password_hash != verified_hash or not admin.is_active:
+        # and clear its must_change_password. A moved `session_version` means the asking token
+        # was ended meanwhile (a deactivation and reactivation leave the rest as it was).
+        await db.refresh(
+            admin, ["password_hash", "is_active", "session_version"], with_for_update=True
+        )
+        if (
+            admin.password_hash != verified_hash
+            or not admin.is_active
+            or admin.session_version != token_version
+        ):
             await db.rollback()
             raise INVALID_CREDENTIALS
         admin.password_hash = new_hash
         admin.must_change_password = False
+        admin.session_version += 1
         await db.commit()
         # The commit comes first: a login that reads the new generation also sees the new hash.
         generation = await self._refresh_tokens.revoke_all(admin.id)
@@ -182,9 +194,12 @@ class AuthService:
         return AuthSession(admin, self._access_token(admin), refresh)
 
     def _access_token(self, admin: Admin) -> IssuedToken:
+        # Only identity-api's own tokens carry the session version: it is checked against the
+        # database by `current_admin`, which other services do not have.
         return self._issuer.issue(
             subject=admin.id,
             roles=[role.name for role in admin.roles],
             audience=SELF_AUDIENCE,
             must_change_password=admin.must_change_password,
+            extra_claims={SESSION_VERSION_CLAIM: admin.session_version},
         )

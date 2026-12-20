@@ -7,24 +7,30 @@ is refused. A counter rather than a time, because `iat` has one-second resolutio
 and the token issued by the change can share the same second.
 """
 
+import asyncio
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any
 
 import httpx
 import jwt
 import pytest
 from fakeredis import FakeAsyncRedis
+from shazlo_auth import AccessClaims
 from shazlo_security.passwords import PasswordService
 from shazlo_security.tokens import TokenIssuer
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from identity_api.api.deps import token_session_version
 from identity_api.app import create_app
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin, Role
-from identity_api.db.session import get_session
+from identity_api.db.session import create_engine, create_sessionmaker, get_session
+from identity_api.services.admins import AdminService
 
 ORIGIN = "https://shell.test"
 PASSWORD = "correct horse battery"
@@ -354,3 +360,86 @@ async def test_a_malformed_session_version_is_refused(
     )
     response = await client.get("/v1/me", headers=auth(token))
     assert response.status_code == 401
+
+
+def claims_with(**extra: object) -> AccessClaims:
+    return AccessClaims(
+        subject=uuid.uuid4(), roles=(), jti="j", extra=MappingProxyType(dict(extra))
+    )
+
+
+def test_token_session_version_reads_only_plain_integers() -> None:
+    assert token_session_version(claims_with()) == 0
+    assert token_session_version(claims_with(session_version=0)) == 0
+    assert token_session_version(claims_with(session_version=7)) == 7
+    for bad in ("0", True, False, None, 0.0, 1.5, [0], {"v": 0}):
+        assert token_session_version(claims_with(session_version=bad)) is None
+
+
+# --- concurrent changes (real Postgres, one connection each, as two requests would have) ------
+
+Bump = Callable[[AdminService, AsyncSession, Admin], Coroutine[Any, Any, object]]
+
+
+async def _reset(admins: AdminService, db: AsyncSession, admin: Admin) -> object:
+    return await admins.reset_password(db, admin.id, TEMPORARY_PASSWORD)
+
+
+async def _deactivate(admins: AdminService, db: AsyncSession, admin: Admin) -> object:
+    return await admins.update_admin(db, admin.id, actor_id=uuid.uuid4(), is_active=False)
+
+
+@pytest.mark.parametrize("bump", [_reset, _deactivate], ids=["reset", "deactivate"])
+async def test_a_change_waiting_for_another_moves_the_version_on_from_the_latest_value(
+    api_settings: Settings, migrated_db: str, redis: FakeAsyncRedis, bump: Bump
+) -> None:
+    """Another change has moved the version from 0 to 1 and not committed yet. A reset or a
+    deactivation that loaded the row before must wait for it and end at 2: if both wrote 1, a
+    token issued by the first change would survive the second."""
+    app = create_app(api_settings, readiness_checks={}, redis=redis)
+    engine = create_engine(migrated_db)
+    sessions = create_sessionmaker(engine)
+    email = f"race-{uuid.uuid4().hex[:12]}@shazlo.test"
+    try:
+        async with sessions() as setup:
+            admin = Admin(
+                email=email,
+                password_hash=await PasswordService(password_config(api_settings)).hash(PASSWORD),
+                display_name="Race",
+                must_change_password=False,
+                roles=[await setup.get_one(Role, "vendor_reviewer")],
+            )
+            setup.add(admin)
+            await setup.commit()
+        async with sessions() as first, sessions() as second:
+            stale = await second.get_one(Admin, admin.id)  # loaded while the version is 0
+            locked = await first.get_one(Admin, admin.id, with_for_update=True)
+            locked.session_version += 1
+            await first.flush()  # updated and locked, not committed
+            task = asyncio.create_task(bump(app.state.admins, second, stale))
+            await wait_for_a_lock_wait(engine, task)
+            await first.commit()
+            await asyncio.wait_for(task, 10)
+        async with sessions() as check:
+            assert (await check.get_one(Admin, admin.id)).session_version == 2
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(text("DELETE FROM admins WHERE email = :e"), {"e": email})
+        await engine.dispose()
+
+
+async def wait_for_a_lock_wait(engine: AsyncEngine, task: asyncio.Task[Any]) -> None:
+    """Returns once some connection waits for a row lock (the second change, behind the first)."""
+    async with engine.connect() as watcher:
+        for _ in range(200):
+            assert not task.done(), "the change finished without waiting for the row lock"
+            waiting = await watcher.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            if waiting:
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError("nothing waited for the row lock")
