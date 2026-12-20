@@ -76,6 +76,24 @@ describe('importedPackages', () => {
     ].join('\n')
     expect([...importedPackages(text)].sort()).toEqual(['@scope/beta', 'alpha', 'delta', 'epsilon', 'gamma', 'zeta'])
   })
+
+  // A comment that names a package must not keep an unused dependency declared.
+  it('ignores imports inside comments, but not code next to comment-like strings', () => {
+    const text = [
+      "// import x from 'line-comment'",
+      "const note = 1 // copied from 'trailing-comment'",
+      "/* const y = require('block-comment') */",
+      '/**',
+      " * import z from 'doc-comment'",
+      ' */',
+      "<div>{/* import w from 'jsx-comment' */}</div>",
+      '<input accept="image/*" />',
+      "import real from 'after-glob'",
+      "const url = 'https://cdn.example/a.js'; import kept from 'after-url'",
+      "import last from 'end' // trailing note",
+    ].join('\n')
+    expect([...importedPackages(text)].sort()).toEqual(['after-glob', 'after-url', 'end'])
+  })
 })
 
 describe.each(['app', 'backend'])('%s declares only dependencies it uses', (project) => {
