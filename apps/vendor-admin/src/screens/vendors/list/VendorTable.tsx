@@ -8,7 +8,7 @@ import type * as M from '../../../api/model'
 import { modulePaths } from '../../../app/routes'
 import { aboveStretch, stretchSx } from '../../../components/CardList'
 import { linkRowSx, onRowClick, RowChevron } from '../../../components/rows'
-import { sellsLabel, vendorsCopy } from '../../../copy/vendors'
+import { sellsText, vendorsCopy } from '../../../copy/vendors'
 import { srOnly } from '../../../lib/a11y'
 import { formatCount, formatDate } from '../../../lib/format'
 import { vendorPillOf } from '../../../lib/status'
@@ -117,7 +117,7 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
         header: copy.sells,
         cell: ({ row }) => (
           <Typography variant="body2" component="span" sx={{ whiteSpace: 'nowrap' }}>
-            {sellsLabel[row.original.sells]}
+            {sellsText(row.original.sells)}
           </Typography>
         ),
       },

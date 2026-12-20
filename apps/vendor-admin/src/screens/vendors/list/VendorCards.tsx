@@ -7,7 +7,7 @@ import type * as M from '../../../api/model'
 import { modulePaths } from '../../../app/routes'
 import { aboveStretch, CardList, ListCard, stretchSx } from '../../../components/CardList'
 import { RowChevron } from '../../../components/rows'
-import { sellsLabel, vendorsCopy } from '../../../copy/vendors'
+import { sellsText, vendorsCopy } from '../../../copy/vendors'
 import { formatCount, formatDate } from '../../../lib/format'
 import { vendorPillOf } from '../../../lib/status'
 import { CommissionValue } from './CommissionValue'
@@ -74,7 +74,7 @@ function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLE
         </Typography>
       </Typography>
       <Box component="dl" sx={{ m: 0, mt: 1.25, pt: 1.25, borderTop: `1px solid ${neutral.line}`, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto auto', gap: 1.5 }}>
-        <Fact term={copy.sells}>{sellsLabel[vendor.sells]}</Fact>
+        <Fact term={copy.sells}>{sellsText(vendor.sells)}</Fact>
         <Fact term={copy.liveProducts}>
           <Box component="span" sx={tabular}>
             {formatCount(vendor.live_products)}
