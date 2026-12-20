@@ -180,19 +180,21 @@ function useTrail() {
   return pageCrumb ? [...crumbs, { label: pageCrumb }] : crumbs
 }
 
-// Crumbs stay on one line; a long one ends in an ellipsis instead of pushing the page sideways.
-function Crumbs({ lastOnly }: { lastOnly: boolean }) {
-  const full = useTrail()
-  const trail = lastOnly ? full.slice(-1) : full
+// Crumbs stay on one line; a long last one ends in an ellipsis instead of pushing the page sideways,
+// and the links before it keep their full width. Phones show the whole trail too, so inside a module
+// its title ("Vendors") is always one tap from the module's home page (the bare base path opens it);
+// there the link is a 44 px target.
+function Crumbs({ touch }: { touch: boolean }) {
+  const trail = useTrail()
   return (
     <Breadcrumbs
       aria-label="Breadcrumb"
       separator="›"
-      sx={{ minWidth: 0, '& .MuiBreadcrumbs-ol': { flexWrap: 'nowrap' }, '& .MuiBreadcrumbs-li': { minWidth: 0 }, '& .MuiBreadcrumbs-separator': { flexShrink: 0 } }}
+      sx={{ minWidth: 0, '& .MuiBreadcrumbs-ol': { flexWrap: 'nowrap' }, '& .MuiBreadcrumbs-li': { minWidth: 0 }, '& .MuiBreadcrumbs-li:has(> a)': { flexShrink: 0 }, '& .MuiBreadcrumbs-separator': { flexShrink: 0 } }}
     >
       {trail.map((c, i) =>
         i < trail.length - 1 && 'to' in c && c.to ? (
-          <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2" noWrap sx={{ display: 'block' }}>{c.label}</Link>
+          <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2" noWrap sx={touch ? { display: 'flex', alignItems: 'center', minHeight: 44 } : { display: 'block' }}>{c.label}</Link>
         ) : (
           <Typography key={c.label} variant="body2" noWrap aria-current={i === trail.length - 1 ? 'page' : undefined} sx={{ fontFamily: fontFamily.display }}>{c.label}</Typography>
         ),
@@ -207,14 +209,14 @@ function TopBar({ module }: { module?: ResolvedModule }) {
   return (
     <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: 5, bgcolor: 'background.paper' }}>
       <Stack direction="row" sx={{ alignItems: 'center', height: TOP, px: 5, ...(module ? {} : { borderBottom: '1px solid', borderColor: 'divider' }) }}>
-        <Crumbs lastOnly={false} />
+        <Crumbs touch={false} />
       </Stack>
       {module && <ModuleNav module={module} phone={false} />}
     </Box>
   )
 }
 
-// Below 900 px: a navy bar with the menu button and brand mark, the current crumb under it, inside a
+// Below 900 px: a navy bar with the menu button and brand mark, the crumbs under it, inside a
 // module a scrolling row with its pages, and the sidebar's navigation in a temporary drawer.
 function PhoneBar({ module }: { module?: ResolvedModule }) {
   const location = useLocation()
@@ -236,7 +238,7 @@ function PhoneBar({ module }: { module?: ResolvedModule }) {
           </Link>
         </Stack>
         <Stack direction="row" sx={{ alignItems: 'center', height: PHONE_CRUMBS, px: { xs: 2, sm: 3 }, bgcolor: 'background.paper', ...(module ? {} : { borderBottom: '1px solid', borderColor: 'divider' }) }}>
-          <Crumbs lastOnly />
+          <Crumbs touch />
         </Stack>
         {module && <ModuleNav module={module} phone />}
       </Box>
