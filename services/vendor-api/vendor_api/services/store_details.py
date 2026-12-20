@@ -8,7 +8,8 @@ upper-case IFSC, PIN without spaces...).
 
 Payout numbers are sealed (`PayoutCipher`) before they are stored; the views only ever carry the
 masked parts. Every save is audited in `vendor_change_events`; the payout's audit row holds only
-the masked parts.
+the masked parts. Changing the payout also needs the owner's current password (checked by the
+route) and emails the vendor's address the masked new destination (#381).
 """
 
 import re
@@ -18,6 +19,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +34,7 @@ from vendor_api.db.models import (
     VendorChangeEvent,
 )
 from vendor_api.services import indian_formats as fmt
+from vendor_api.services.email import EmailTemplate, OutgoingEmail
 from vendor_api.services.ifsc_directory import lookup_ifsc
 from vendor_api.services.payout_cipher import PayoutCipher
 
@@ -113,6 +116,10 @@ class PayoutIn(_Body):
     account_number: Code | None = None
     ifsc: Code | None = None
     upi_id: Short | None = None
+    # The owner's current password, asked again because this decides where the money goes: a
+    # stolen access token alone cannot redirect payouts (#381). Checked by the route, used as
+    # typed (never trimmed), never stored, audited or shown.
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH, repr=False)
 
 
 class BusinessIn(_Body):
@@ -361,6 +368,29 @@ def view_of(vendor: Vendor, row: StoreDetails | None) -> StoreDetailsView:
         missing=missing,
         complete=not missing,
         updated_at=row.updated_at,
+    )
+
+
+def payout_destination(payout: dict[str, Any]) -> str:
+    """Where a saved payout goes, in words, from its masked view only: the bank, the last four
+    digits and the IFSC, or the masked UPI ID. Never the number itself."""
+    if payout["method"] == "upi":
+        return f"the UPI ID {payout['upi_id']}"
+    bank = payout.get("bank_name")
+    where = f"{bank}, IFSC {payout['ifsc']}" if bank else f"IFSC {payout['ifsc']}"
+    return f"the bank account ending {payout['account_last4']} ({where})"
+
+
+def payout_changed_email(vendor: Vendor, view: StoreDetailsView) -> OutgoingEmail | None:
+    """The email to the vendor's own address after its payout changed, naming the new destination
+    masked. The vendor's address cannot be changed by a vendor user, so whoever changed the
+    payout cannot keep the owner from hearing about it."""
+    if view.payout is None:
+        return None
+    return OutgoingEmail(
+        to=vendor.email,
+        template=EmailTemplate.PAYOUT_CHANGED,
+        context={"vendor_name": vendor.name, "destination": payout_destination(view.payout)},
     )
 
 

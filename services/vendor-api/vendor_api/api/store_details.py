@@ -3,16 +3,27 @@
 Vendor tokens only. Everyone on the team reads them and saves the everyday sections; only the
 owner changes where the money goes (`payout`) and the business details (`business`). Payout
 numbers never come back: only the bank's name, the last four digits and a masked UPI ID.
+
+A payout change also needs the owner's current password, so a stolen access token alone cannot
+redirect the money, and it emails the vendor's address the masked new destination (#381).
 """
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from shazlo_security.rate_limit import Check
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api.api.common import no_store
-from vendor_api.api.deps import FORBIDDEN, CurrentVendorUser, current_vendor_user
+from vendor_api.api.common import Emails, no_store
+from vendor_api.api.deps import (
+    FORBIDDEN,
+    CurrentVendorUser,
+    Limits,
+    Sessions,
+    current_vendor_user,
+)
 from vendor_api.api.views import StoreDetailsOut, store_details_out
+from vendor_api.core.settings import Settings
 from vendor_api.db.models import VendorUserRole
 from vendor_api.db.session import get_session
 from vendor_api.services.store_details import (
@@ -27,6 +38,7 @@ from vendor_api.services.store_details import (
     Section,
     SectionBody,
     StoreDetailsService,
+    payout_changed_email,
 )
 
 router = APIRouter(prefix="/vendor/store-details", tags=["store-details"])
@@ -40,6 +52,11 @@ def get_store_details(request: Request) -> StoreDetailsService:
 
 
 Service = Annotated[StoreDetailsService, Depends(get_store_details)]
+
+# The counter of wrong current passwords per user. The payout shares change-password's: both
+# check the same password, so splitting guesses between them gains nothing, and it fails closed
+# (503) when Redis is down, as change-password does by default.
+CURRENT_PASSWORD_LIMIT = "change_password"  # noqa: S105 - a rate-limit name, not a secret
 
 
 @router.get("")
@@ -113,13 +130,39 @@ async def save_payment(
 
 @router.put("/payout")
 async def save_payout(
-    body: PayoutIn, response: Response, db: Db, service: Service, current: Current
+    body: PayoutIn,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+    db: Db,
+    service: Service,
+    current: Current,
+    sessions: Sessions,
+    limits: Limits,
+    emails: Emails,
 ) -> StoreDetailsOut:
     """Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,
     `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never
     returned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last
-    four digits, or the masked UPI ID. Every change is audited."""
-    return await _save("payout", body, response, db, service, current)
+    four digits, or the masked UPI ID. Every change is audited.
+
+    `current_password` is the owner's own: a wrong one is `400 invalid_current_password` and
+    changes nothing. Wrong ones are limited per user together with change-password's
+    (`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter is down). Each change
+    emails the vendor's address the new destination, masked."""
+    no_store(response)
+    if current.role != VendorUserRole.OWNER:
+        raise FORBIDDEN
+    # Counted before the password is checked and cleared once it verifies, like change-password.
+    subject = str(current.user.id)
+    rule = cast(Settings, request.app.state.settings).rate_limit_change_password_user
+    await limits.check(CURRENT_PASSWORD_LIMIT, [Check("user", subject, rule)])
+    await sessions.check_current_password(current.user, body.current_password)
+    await limits.reset(CURRENT_PASSWORD_LIMIT, "user", subject)
+    view = await service.save(db, current.vendor, current.user.id, "payout", body)
+    # Queued after the commit (`save` commits), so a change that was rolled back sends nothing.
+    emails.queue(background, payout_changed_email(current.vendor, view))
+    return store_details_out(view)
 
 
 @router.put("/business")

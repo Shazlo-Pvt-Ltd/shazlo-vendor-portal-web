@@ -85,6 +85,8 @@ test('a seller fixes a sent-back product and resubmits it', async ({ page }, tes
   await page.getByRole('region', { name: 'Payouts' }).getByRole('link', { name: 'Change Payouts' }).click()
   await page.getByRole('radio', { name: 'UPI ID' }).check()
   await page.getByRole('textbox', { name: 'UPI ID' }).fill('kiran@okhdfcbank')
+  // Changing where the money goes asks for the password again (vendor-api issue 381).
+  await page.getByLabel('Your Shazlo password').fill(DEMO.password)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Your store details are complete. You can send products for review.')).toBeVisible()
 
