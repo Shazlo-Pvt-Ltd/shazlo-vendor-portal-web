@@ -14,9 +14,10 @@ import pytest
 from conftest import Tenant, Tenants
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from support import set_vendor_status
+from support import PASSWORD, RecordingSender, record_emails, set_vendor_status
 
 from vendor_api.db.models import StoreDetails, VendorChangeEvent
+from vendor_api.services.email import EmailTemplate, render
 
 PATH = "/v1/vendor/store-details"
 ACCOUNT = "50100123454821"
@@ -68,8 +69,17 @@ async def get(tenants: Tenants, tenant: Tenant, token: str | None = None) -> htt
 
 
 async def put(
-    tenants: Tenants, tenant: Tenant, section: str, body: Any, token: str | None = None
+    tenants: Tenants,
+    tenant: Tenant,
+    section: str,
+    body: Any,
+    token: str | None = None,
+    password: str | None = PASSWORD,
 ) -> httpx.Response:
+    """A section saved as the portal saves it: a payout carries the owner's current password
+    (`password=None` leaves it out)."""
+    if section == "payout" and password is not None and isinstance(body, dict):
+        body = {**body, "current_password": password}
     return await tenants.api.http.put(
         f"{PATH}/{section}", json=body, headers=bearer(token or tenant.owner_token)
     )
@@ -352,6 +362,113 @@ async def test_the_audit_is_append_only(tenants: Tenants, session: AsyncSession)
     await put(tenants, tenants.a, "payout", BANK)
     with pytest.raises(Exception, match="append-only"):
         await session.execute(text("UPDATE vendor_change_events SET detail = '{}'::jsonb"))
+
+
+# --- changing the payout needs the password and tells the vendor (#381) ---------------------
+
+WRONG_PASSWORD = "not the owner's password"  # noqa: S105
+
+
+async def stored_payout(tenants: Tenants, tenant: Tenant) -> Any:
+    return (await get(tenants, tenant)).json()["payout"]
+
+
+async def payout_events(session: AsyncSession, tenant: Tenant) -> list[Any]:
+    events = await session.scalars(
+        select(VendorChangeEvent)
+        .where(VendorChangeEvent.vendor_id == tenant.vendor.id)
+        .where(VendorChangeEvent.subject == "payout")
+        .order_by(VendorChangeEvent.id)
+    )
+    return [e.detail for e in events]
+
+
+def rendered(sender: RecordingSender) -> str:
+    """Every email the app sent, as the vendor would read it (subject, text and HTML)."""
+    parts: list[str] = []
+    for _, template, context in sender.sent:
+        mail = render(template, context, base_url="https://vendors.test")
+        parts += [mail.subject, mail.text, mail.html]
+    return "\n".join(parts)
+
+
+async def test_a_payout_change_without_the_password_is_refused(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", BANK, password=None)
+    assert "current_password" in fields(response)
+    assert await stored_payout(tenants, tenants.a) is None
+    assert await payout_events(session, tenants.a) == []
+    assert sender.sent == []
+
+
+@pytest.mark.parametrize("password", ["", "x" * 5000])
+async def test_an_empty_or_huge_password_is_refused_without_echoing_it(
+    tenants: Tenants, password: str
+) -> None:
+    response = await put(tenants, tenants.a, "payout", BANK, password=password)
+    assert "current_password" in fields(response)
+    if password:
+        assert password not in response.text
+
+
+async def test_a_wrong_password_changes_nothing_and_sends_nothing(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    assert (await put(tenants, tenants.a, "payout", BANK)).status_code == 200
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", UPI, password=WRONG_PASSWORD)
+    assert response.status_code == 400, response.json()
+    assert response.json()["error"]["code"] == "invalid_current_password"
+    assert WRONG_PASSWORD not in response.text
+    assert (await stored_payout(tenants, tenants.a))["method"] == "bank"
+    assert len(await payout_events(session, tenants.a)) == 1  # only the first change
+    assert sender.sent == []
+
+
+async def test_staff_cannot_change_the_payout_even_with_their_password(tenants: Tenants) -> None:
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", BANK, token=tenants.a.staff_token)
+    assert response.status_code == 403
+    assert await stored_payout(tenants, tenants.a) is None
+    assert sender.sent == []
+
+
+async def test_each_payout_change_emails_the_vendor_the_masked_destination(
+    tenants: Tenants,
+) -> None:
+    sender = record_emails(tenants.api)
+    assert (await put(tenants, tenants.a, "payout", BANK)).status_code == 200
+    assert (await put(tenants, tenants.a, "payout", UPI)).status_code == 200
+    assert [(to, template) for to, template, _ in sender.sent] == [
+        (tenants.a.vendor.email, EmailTemplate.PAYOUT_CHANGED),
+        (tenants.a.vendor.email, EmailTemplate.PAYOUT_CHANGED),
+    ]
+    bank, upi = (context for _, _, context in sender.sent)
+    assert bank["vendor_name"] == tenants.a.vendor.name
+    assert "4821" in str(bank["destination"]) and "HDFC0001234" in str(bank["destination"])
+    assert "ka•••@okhdfcbank" in str(upi["destination"])
+    text = rendered(sender)
+    # Only the masked parts: never the account number, the UPI ID or the password.
+    for secret in (ACCOUNT, ACCOUNT[:-4], "kalki.studio", PASSWORD):
+        assert secret not in text
+        assert secret not in str(sender.sent)
+
+
+async def test_a_refused_payout_sends_no_email(tenants: Tenants) -> None:
+    sender = record_emails(tenants.api)
+    response = await put(tenants, tenants.a, "payout", {**BANK, "ifsc": "HDFC1001234"})
+    assert "ifsc" in fields(response)
+    assert sender.sent == []
+
+
+async def test_the_other_sections_send_no_email_and_take_no_password(tenants: Tenants) -> None:
+    sender = record_emails(tenants.api)
+    assert (await put(tenants, tenants.a, "business", BUSINESS)).status_code == 200
+    response = await put(tenants, tenants.a, "business", {**BUSINESS, "current_password": PASSWORD})
+    assert "current_password" in fields(response)  # an unknown field there
+    assert sender.sent == []
 
 
 # --- isolation and vendor status -------------------------------------------------------------
