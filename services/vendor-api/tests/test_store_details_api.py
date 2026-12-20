@@ -463,6 +463,20 @@ async def test_a_refused_payout_sends_no_email(tenants: Tenants) -> None:
     assert sender.sent == []
 
 
+async def test_a_payout_the_rules_refuse_never_confirms_the_password(tenants: Tenants) -> None:
+    """The password is checked only for a payout that would be saved, so a right password always
+    ends in a change and an email: a stolen token cannot try guesses on a payout that is refused
+    anyway (a bad IFSC) and learn the password without the vendor hearing of it."""
+    sender = record_emails(tenants.api)
+    bad = {**BANK, "ifsc": "HDFC1001234"}
+    right = await put(tenants, tenants.a, "payout", bad)
+    wrong = await put(tenants, tenants.a, "payout", bad, password=WRONG_PASSWORD)
+    assert fields(right) == fields(wrong)
+    assert right.json()["error"]["code"] == wrong.json()["error"]["code"] == "validation_error"
+    assert await stored_payout(tenants, tenants.a) is None
+    assert sender.sent == []
+
+
 async def test_the_other_sections_send_no_email_and_take_no_password(tenants: Tenants) -> None:
     sender = record_emails(tenants.api)
     assert (await put(tenants, tenants.a, "business", BUSINESS)).status_code == 200

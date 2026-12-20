@@ -560,6 +560,38 @@ async def test_the_payout_and_change_password_count_guesses_together(
     assert (first.status_code, second.status_code, blocked.status_code) == (400, 400, 429)
 
 
+async def test_a_payout_the_rules_refuse_is_not_a_password_guess(
+    base_settings: Settings,
+    override: Any,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    account: Account,
+) -> None:
+    """A refused payout never reaches the password, so it neither counts nor clears the count:
+    the right password sent with a bad IFSC does not reset an attacker's guesses."""
+    async with serve(
+        base_settings, override, session, redis, rate_limit_change_password_user="2/60"
+    ) as api:
+        access = owner_token(api, account)
+        bad = {"method": "upi", "upi_id": "not a upi id"}
+        headers = {"Authorization": f"Bearer {access}", "X-Forwarded-For": IP_A}
+        first = await change_payout(api, access, "not mine")
+        refused = [
+            (
+                await api.http.put(
+                    "/v1/vendor/store-details/payout",
+                    json={**bad, "current_password": password},
+                    headers=headers,
+                )
+            ).status_code
+            for password in (PASSWORD, "not mine", "not mine")
+        ]
+        second = await change_payout(api, access, "not mine")
+        blocked = await change_payout(api, access, PASSWORD)
+    assert (first.status_code, refused, second.status_code) == (400, [422] * 3, 400)
+    assert blocked.status_code == 429
+
+
 async def test_the_right_password_clears_the_payout_counter(
     base_settings: Settings,
     override: Any,
