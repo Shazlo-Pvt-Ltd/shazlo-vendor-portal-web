@@ -267,18 +267,20 @@ describe('break-it: statuses the admin does not know', () => {
       return HttpResponse.json(body as never, { status: real!.status })
     })
   const NEW_STATUS = 'on_hold'
+  const NEW_SELLS = 'kids'
   // A page that throws shows the route's error page instead of the screen.
   const noErrorPage = () => expect(screen.queryByRole('heading', { name: 'This page did not load' })).toBeNull()
 
-  it('lists a vendor in a status it does not know, with that status as sent and only Open in its menu', async () => {
-    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string }[] }) => {
-      for (const v of page.items) if (v.id === VENDOR_IDS.kalki) v.status = NEW_STATUS
+  it('lists a vendor in a status it does not know, with that status and what it sells as sent and only Open in its menu', async () => {
+    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
+      for (const v of page.items) if (v.id === VENDOR_IDS.kalki) Object.assign(v, { status: NEW_STATUS, sells: NEW_SELLS })
     }))
     const { user } = renderModule({ route: '/vendors' })
     const table = await screen.findByRole('table', { name: 'Vendors' }, { timeout: 10_000 })
     const link = await within(table).findByRole('link', { name: 'Kalki Studio' }, { timeout: 10_000 })
     const row = link.closest('tr')!
     expect(within(row).getByText(NEW_STATUS)).toBeInTheDocument()
+    expect(within(row).getByText(NEW_SELLS)).toBeInTheDocument()
     expect(within(table).getByRole('link', { name: 'Nila Handloom' })).toBeInTheDocument()
     await user.click(within(row).getByRole('button', { name: 'Actions for Kalki Studio' }))
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open'])
@@ -345,15 +347,16 @@ describe('break-it: statuses the admin does not know', () => {
       return list
     }
 
-    it('shows a vendor card in a status it does not know, with that status as sent and only Open in its menu', async () => {
+    it('shows a vendor card in a status it does not know, with that status and what it sells as sent and only Open in its menu', async () => {
       setViewport(390)
-      server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string }[] }) => {
-        for (const v of page.items) if (v.id === VENDOR_IDS.kalki) v.status = NEW_STATUS
+      server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
+        for (const v of page.items) if (v.id === VENDOR_IDS.kalki) Object.assign(v, { status: NEW_STATUS, sells: NEW_SELLS })
       }))
       const { user } = renderModule({ route: '/vendors' })
       const list = await cards('Vendors')
       const card = (await within(list).findByRole('link', { name: 'Kalki Studio' }, { timeout: 10_000 })).closest('li')!
       expect(within(card).getByText(NEW_STATUS)).toBeInTheDocument()
+      expect(within(card).getByText(NEW_SELLS)).toBeInTheDocument()
       expect(within(list).getByRole('link', { name: 'Nila Handloom' })).toBeInTheDocument()
       await user.click(within(card).getByRole('button', { name: 'Actions for Kalki Studio' }))
       expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open'])
