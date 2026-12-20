@@ -167,6 +167,8 @@ describe('the mock API against the contract', () => {
     // A payout change without the owner's password, or with a wrong one, is refused (#381).
     expect((await send('put', '/v1/vendor/store-details/payout', { body: { method: 'upi', upi_id: 'kalki@okhdfcbank' } })).status).toBe(422)
     expect((await send('put', '/v1/vendor/store-details/payout', { body: { method: 'upi', upi_id: 'kalki@okhdfcbank', current_password: 'not-the-password' } })).status).toBe(400)
+    // A payout the rules refuse is a 422 whatever the password: vendor-api checks the password only for a payout it would save.
+    expect((await send('put', '/v1/vendor/store-details/payout', { body: { method: 'upi', upi_id: 'not a upi id', current_password: 'not-the-password' } })).status).toBe(422)
     ok((await send('put', '/v1/vendor/store-details/business', { body: { legal_name: 'Kalki Studio LLP', gstin: null } })).status)
     ok((await send('get', '/v1/vendor/commission')).status)
     ok((await send('post', '/v1/vendor/commission/proposal', { body: { rate_bps: 1000 } })).status)

@@ -23,6 +23,7 @@ from vendor_api.api.deps import (
     current_vendor_user,
 )
 from vendor_api.api.views import StoreDetailsOut, store_details_out
+from vendor_api.core.errors import FieldProblems
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import VendorUserRole
 from vendor_api.db.session import get_session
@@ -38,6 +39,7 @@ from vendor_api.services.store_details import (
     Section,
     SectionBody,
     StoreDetailsService,
+    check_payout,
     payout_changed_email,
 )
 
@@ -146,13 +148,20 @@ async def save_payout(
     returned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last
     four digits, or the masked UPI ID. Every change is audited.
 
-    `current_password` is the owner's own: a wrong one is `400 invalid_current_password` and
-    changes nothing. Wrong ones are limited per user together with change-password's
-    (`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter is down). Each change
-    emails the vendor's address the new destination, masked."""
+    `current_password` is the owner's own, checked only once the payout itself passes its rules
+    (a refused payout is a 422 whatever the password): a wrong one is
+    `400 invalid_current_password` and changes nothing. Wrong ones are limited per user together
+    with change-password's (`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter
+    is down). Each change emails the vendor's address the new destination, masked."""
     no_store(response)
     if current.role != VendorUserRole.OWNER:
         raise FORBIDDEN
+    # The payout's own rules first: the password is checked only for a payout that would be
+    # saved, so a right password always ends in a change and an email. Otherwise a stolen token
+    # could try guesses on a payout refused anyway and learn the password unnoticed.
+    problems = check_payout(body)
+    if problems:
+        raise FieldProblems(problems)
     # Counted before the password is checked and cleared once it verifies, like change-password.
     subject = str(current.user.id)
     rule = cast(Settings, request.app.state.settings).rate_limit_change_password_user

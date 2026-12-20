@@ -656,9 +656,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
   /**
    * One `PUT /v1/vendor/store-details/{section}`, as vendor-api does it: payout and business are the
    * owner's; the body's shape first (pydantic: types, unknown fields, length caps, hidden or
-   * blank-looking text), then, for the payout, the owner's password (issue 381: a wrong one is 400
-   * `invalid_current_password`), then the section's rules, then the normal form is saved (never the
-   * password). vendor-api also limits wrong passwords and emails the vendor; the mock does neither.
+   * blank-looking text), then the section's rules, then, for the payout, the owner's password (issue
+   * 381: checked only for a payout that would be saved; a wrong one is 400 `invalid_current_password`),
+   * then the normal form is saved (never the password). vendor-api also limits wrong passwords and emails the vendor; the mock does neither.
    */
   const section = (name: string, save: (store: StoreRecord, body: Record<string, unknown>) => void, { owner = false, currentPassword = false }: { owner?: boolean; currentPassword?: boolean } = {}) =>
     http.put(at(`/v1/vendor/store-details/${name}`), authed(async ({ db, request, user, vendor }) => {
@@ -666,9 +666,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (!read.ok) return badJson(db)
       const shape = readSection(name, read.body, { currentPassword })
       if (shape.length > 0) return fail(db, 422, 'validation_error', 'Request validation failed', shape)
-      if (currentPassword && read.body.current_password !== user.password) return fail(db, 400, 'invalid_current_password', 'The current password is wrong')
       const problems = checkSection(name, read.body)
       if (hasErrors(problems)) return invalid(db, problems, { type: 'invalid' })
+      if (currentPassword && read.body.current_password !== user.password) return fail(db, 400, 'invalid_current_password', 'The current password is wrong')
       const store = storeOf(db, vendor.id)
       save(store, read.body)
       store.updated_at = iso()

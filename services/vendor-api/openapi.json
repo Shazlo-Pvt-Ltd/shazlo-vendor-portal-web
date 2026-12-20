@@ -4831,7 +4831,7 @@
     },
     "/v1/vendor/store-details/payout": {
       "put": {
-        "description": "Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,\n`account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never\nreturned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last\nfour digits, or the masked UPI ID. Every change is audited.\n\n`current_password` is the owner's own: a wrong one is `400 invalid_current_password` and\nchanges nothing. Wrong ones are limited per user together with change-password's\n(`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter is down). Each change\nemails the vendor's address the new destination, masked.",
+        "description": "Owner only. Where Shazlo pays the brand: a bank account (`holder_name`,\n`account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never\nreturned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last\nfour digits, or the masked UPI ID. Every change is audited.\n\n`current_password` is the owner's own, checked only once the payout itself passes its rules\n(a refused payout is a 422 whatever the password): a wrong one is\n`400 invalid_current_password` and changes nothing. Wrong ones are limited per user together\nwith change-password's (`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter\nis down). Each change emails the vendor's address the new destination, masked.",
         "operationId": "save_payout_v1_vendor_store_details_payout_put",
         "requestBody": {
           "content": {
