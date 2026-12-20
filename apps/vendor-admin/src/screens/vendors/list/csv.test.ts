@@ -16,7 +16,9 @@ const vendor: M.VendorSummary = {
   commission_bps: 1200,
   commission: { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null },
 }
-const statusColumn = (csv: string) => csv.split('\r\n')[1]!.split(',')[6]
+const column = (n: number) => (csv: string) => csv.split('\r\n')[1]!.split(',')[n]
+const sellsColumn = column(5)
+const statusColumn = column(6)
 
 describe('the vendor list as CSV', () => {
   it('writes each vendor’s status as the list shows it', () => {
@@ -25,5 +27,11 @@ describe('the vendor list as CSV', () => {
 
   it('writes a status the module does not know as it was sent, instead of failing the export', () => {
     expect(statusColumn(vendorsCsv([{ ...vendor, status: 'on_hold' as M.VendorStatus }]))).toBe('on_hold')
+  })
+
+  it('writes what a vendor sells, and a value the module does not know as it was sent, never "undefined"', () => {
+    expect(sellsColumn(vendorsCsv([vendor]))).toBe('Women')
+    expect(sellsColumn(vendorsCsv([{ ...vendor, sells: 'kids' as M.Sells }]))).toBe('kids')
+    expect(sellsColumn(vendorsCsv([{ ...vendor, sells: 'toString' as M.Sells }]))).toBe('toString')
   })
 })
