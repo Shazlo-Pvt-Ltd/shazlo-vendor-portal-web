@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, type MockDb, type StoreRecord } from '../../mocks/db'
+import { clearSensitiveState } from '../../security/sensitiveState'
 import { renderApp, type Viewport } from '../../test/render'
 import { server, setupMockApi } from '../../test/server'
 
@@ -176,6 +177,14 @@ describe('Store details: changing one topic', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(router.state.location.pathname).toBe('/store/details/payout')
     expect(store().payout).toBeNull()
+  })
+
+  it('drops a typed password when the session ends (#381)', async () => {
+    const { user } = await openSection('payout')
+    await typePassword(user)
+    expect(passwordField()).toHaveValue(DEMO_LOGIN.password)
+    act(() => clearSensitiveState())
+    await waitFor(() => expect(passwordField()).toHaveValue(''))
   })
 
   it('asks no password for the other topics', async () => {
