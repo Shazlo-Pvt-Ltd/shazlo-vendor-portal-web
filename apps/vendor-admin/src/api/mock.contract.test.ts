@@ -23,9 +23,23 @@ type Info = { method: string; path: string }
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const REAL_REF = '../../../services/vendor-api/openapi.admin.json#'
+// vendor-api answers with its response models' fields and nothing else (FastAPI drops the rest), but
+// its spec leaves every object open. The routes it serves are checked against a closed copy, so a field
+// only the mock sends fails: a screen reading it would work on the mock and break on the real service.
+// A map (`additionalProperties` set) keeps its own rule. proposed.yaml builds on the open schemas, so
+// an `x-extends` (the real schema plus new fields) still validates.
+const OPEN_REAL = 'openapi.admin.open.json'
+function closed<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map(closed) as T
+  if (!schema || typeof schema !== 'object') return schema
+  const copy = Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, closed(value)]))
+  if ('properties' in copy && !('additionalProperties' in copy)) copy.additionalProperties = false
+  return copy as T
+}
+const real = JSON.parse(read('../../../../services/vendor-api/openapi.admin.json')) as Doc
 const docs: Record<Name, Doc> = {
-  'proposed.yaml': parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join('openapi.admin.json#')) as Doc,
-  'openapi.admin.json': JSON.parse(read('../../../../services/vendor-api/openapi.admin.json')) as Doc,
+  'proposed.yaml': parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join(`${OPEN_REAL}#`)) as Doc,
+  'openapi.admin.json': closed(real),
   'vendor-admin.yaml': parseYaml(read('../../openapi/vendor-admin.yaml')) as Doc,
 }
 const ORDER: Name[] = ['proposed.yaml', 'openapi.admin.json', 'vendor-admin.yaml']
@@ -39,6 +53,7 @@ ajv.addFormat('uuid', true)
 // A well-formed vendor id that no seed vendor has: the real service answers 404 for it (422 for a non-UUID).
 const UNKNOWN_VENDOR = '5a2e0000-0000-4000-8000-00000000ffff'
 for (const name of ORDER) ajv.addSchema({ ...docs[name], $id: name })
+ajv.addSchema({ ...real, $id: OPEN_REAL })
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch']
 const templateRegex = (template: string) => new RegExp(`^${template.replace(/\{[^}]+\}/g, '[^/]+')}$`)
