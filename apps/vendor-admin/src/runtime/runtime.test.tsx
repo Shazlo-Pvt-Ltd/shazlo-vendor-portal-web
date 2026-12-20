@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fakeShell, renderModule, SHELL_ORIGIN, shellMessage, VENDOR_API_URL } from '../test/render'
 import { server } from '../test/server'
 
@@ -156,6 +156,76 @@ describe('module runtime (ADR 0001, module side)', () => {
       expect(sessionStorage.length).toBe(0)
       expect(document.cookie).toBe('')
       expect(window.location.href).not.toContain(token)
+    })
+
+    it('sends the shell’s token only as a bearer header, and no cookie, to vendor-api', async () => {
+      // The requests as the module hands them to fetch (MSW's own events rebuild the request and lose
+      // its `credentials`). The API client takes fetch when it is created, so spy before rendering.
+      const send = vi.spyOn(globalThis, 'fetch')
+      renderModule({ route: '/queue' })
+      // The queue's page loads lazily; a cold first render can take more than findByRole's second.
+      await screen.findByRole('heading', { level: 1, name: 'Review queue' }, { timeout: 10_000 })
+      const seen = send.mock.calls.map(([input, init]) => new Request(input, init)).filter((request) => request.url.startsWith(VENDOR_API_URL))
+      expect(seen.length).toBeGreaterThan(0)
+      for (const request of seen) {
+        // vendor-api is another origin, so `same-origin` sends no cookie to it.
+        expect(request.credentials).toBe('same-origin')
+        const authorization = request.headers.get('authorization')
+        expect(authorization).toMatch(/^Bearer mock\.vendor-api\./)
+        // Never in the address: neither the token itself nor a parameter that carries one.
+        const token = authorization!.slice('Bearer '.length)
+        expect(request.url).not.toContain(token)
+        expect(request.url).not.toContain(encodeURIComponent(token))
+        expect([...new URL(request.url).searchParams.keys()].filter((key) => /token|auth|jwt|bearer/i.test(key))).toEqual([])
+      }
+    })
+
+    it('opened directly, says hello to no one, calls nothing and takes no auth', async () => {
+      const shell = fakeShell({ framed: false })
+      const calls: string[] = []
+      const record = ({ request }: { request: Request }) => void calls.push(request.url)
+      server.events.on('request:start', record)
+      try {
+        renderModule({ shell })
+        shell.deliver(shell.auth())
+        await new Promise((r) => setTimeout(r, 300))
+      } finally {
+        server.events.removeListener('request:start', record)
+      }
+      expect(shell.sent).toEqual([])
+      expect(calls.filter((url) => url.startsWith(VENDOR_API_URL))).toEqual([])
+      expect(screen.getByRole('heading', { name: 'Open this in Shazlo One' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { level: 1, name: 'Review queue' })).not.toBeInTheDocument()
+    })
+
+    // The browser refuses this framing (frame-ancestors); if it ever did not, the module would still
+    // speak only to the shell's exact origin and accept nothing from the page that framed it.
+    it('framed by a page on another origin, posts only to the shell’s origin and ignores that page', async () => {
+      const targets: string[] = []
+      const framer = { postMessage: (_data: unknown, targetOrigin: string) => void targets.push(targetOrigin) }
+      const moduleWindow = Object.assign(new EventTarget(), { parent: framer })
+      const shell = fakeShell({ autoAuth: false })
+      const calls: string[] = []
+      const record = ({ request }: { request: Request }) => void calls.push(request.url)
+      server.events.on('request:start', record)
+      try {
+        renderModule({ shell: { ...shell, host: { framed: true, shellOrigin: SHELL_ORIGIN, window: moduleWindow as unknown as Window } } })
+        const auth = shell.auth()
+        for (const origin of ['https://evil.example', SHELL_ORIGIN]) {
+          // From the framing page: another origin, or the shell's origin claimed by another window.
+          const event = new MessageEvent('message', { data: auth })
+          Object.defineProperty(event, 'origin', { value: origin })
+          Object.defineProperty(event, 'source', { value: origin === SHELL_ORIGIN ? {} : framer })
+          act(() => void moduleWindow.dispatchEvent(event))
+        }
+        await new Promise((r) => setTimeout(r, 300))
+      } finally {
+        server.events.removeListener('request:start', record)
+      }
+      expect(targets.length).toBeGreaterThan(0)
+      expect(new Set(targets)).toEqual(new Set([SHELL_ORIGIN]))
+      expect(calls.filter((url) => url.startsWith(VENDOR_API_URL))).toEqual([])
+      expect(screen.getByRole('status', { name: 'Connecting to Shazlo One' })).toBeInTheDocument()
     })
 
     it('never reaches for web storage or cookies in its own code', () => {
