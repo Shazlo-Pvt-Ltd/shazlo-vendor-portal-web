@@ -9,8 +9,10 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, cast
 
+import jwt
 import pytest
 from fakeredis import FakeAsyncRedis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from shazlo_security.keys import load_keyring
 from shazlo_security.passwords import PasswordCheck, PasswordService
 from shazlo_security.refresh_tokens import (
@@ -284,3 +286,107 @@ async def test_concurrent_refreshes_return_a_conflict_not_a_revocation(
     assert len(winners) == 1
     assert [(e.status_code, e.code) for e in errors] == [(409, "refresh_conflict")]
     assert await auth.refresh(database.session(), winners[0].refresh.token)
+
+
+# --- refreshes racing a password change (#377) -------------------------------------------------
+#
+# A thief who holds a refresh cookie (or the old password, and so a family of their own) refreshes
+# at the moment the admin changes their password. Whatever that refresh gets must not be a session
+# of the new `session_version`: that token would outlive the change it raced.
+
+
+def token_version(session: AuthSession) -> int:
+    version: int = jwt.decode(session.access.token, options={"verify_signature": False})[
+        "session_version"
+    ]
+    return version
+
+
+def assert_not_a_current_session(outcome: object, database: FakeDatabase) -> None:
+    if isinstance(outcome, AuthSession):
+        assert token_version(outcome) != database.row["session_version"]
+    else:
+        assert isinstance(outcome, ApiError), outcome
+        assert outcome.code == "invalid_refresh_token"
+
+
+async def outcome_of(refresh: Any) -> object:
+    try:
+        return await refresh
+    except ApiError as error:
+        return error
+
+
+@pytest.mark.parametrize("interleaved", ["password change", "deactivation and reactivation"])
+async def test_a_refresh_that_rotated_before_a_change_gets_no_token_of_the_new_version(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+    interleaved: str,
+) -> None:
+    """The thief's token rotates while its family is still alive; the change (sessions ended,
+    version moved on) completes before the refresh reads the admin row."""
+    thief = await auth.login(database.session(), EMAIL, PASSWORD)
+    rotate = store.rotate
+
+    async def rotate_then_change(token: str) -> Any:
+        rotation = await rotate(token)
+        if interleaved == "password change":
+            await change_password(auth, database)
+        else:  # what AdminService does: commit the version, end the families; then reactivate
+            database.row["session_version"] += 1
+            await store.revoke_all(ADMIN_ID)
+        return rotation
+
+    monkeypatch.setattr(store, "rotate", rotate_then_change)
+    outcome = await outcome_of(auth.refresh(database.session(), thief.refresh.token))
+    assert database.row["session_version"] == 1
+    assert_not_a_current_session(outcome, database)
+
+
+async def test_a_refresh_during_a_password_change_gets_no_token_of_the_new_version(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The thief's refresh runs while the change ends the families: after the change's checks,
+    before its families are gone."""
+    thief = await auth.login(database.session(), EMAIL, PASSWORD)
+    revoke_all = store.revoke_all
+    outcomes: list[object] = []
+
+    async def refresh_first(subject_id: uuid.UUID) -> int:
+        if not outcomes:
+            outcomes.append(await outcome_of(auth.refresh(database.session(), thief.refresh.token)))
+        return await revoke_all(subject_id)
+
+    monkeypatch.setattr(store, "revoke_all", refresh_first)
+    changed = await change_password(auth, database)
+    assert token_version(changed) == database.row["session_version"] == 1
+    assert_not_a_current_session(outcomes[0], database)
+
+
+async def test_a_password_change_that_cannot_end_the_sessions_changes_nothing(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Redis fails while the change ends the families. Had the new password been committed, the
+    old families would live on and refresh into tokens of the new version; the admin gets an
+    error and nothing changed, so they try again."""
+    thief = await auth.login(database.session(), EMAIL, PASSWORD)
+
+    async def redis_down(_subject_id: uuid.UUID) -> int:
+        raise RedisConnectionError("Redis is down")
+
+    monkeypatch.setattr(store, "revoke_all", redis_down)
+    before = dict(database.row)
+    with pytest.raises(RedisConnectionError):
+        await change_password(auth, database)
+    assert database.row == before
+    monkeypatch.undo()
+    refreshed = await auth.refresh(database.session(), thief.refresh.token)
+    assert token_version(refreshed) == 0
