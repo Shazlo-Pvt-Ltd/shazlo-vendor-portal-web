@@ -56,7 +56,10 @@ describe("Dependabot's pip updates", () => {
 describe('each README says how to update the lock', () => {
   it.each(projects)('$dir/README.md', ({ dir }) => {
     const readme = read(`${dir}/README.md`)
-    expect(readme, 'the command that regenerates the lock').toContain('bash .github/scripts/lock-python.sh')
-    expect(readme, 'what is locked').toContain('requirements-dev.txt')
+    // With uv, which the script needs and the install steps above it do not bring.
+    expect(readme, 'the command that regenerates the lock').toContain('pip install uv && bash .github/scripts/lock-python.sh')
+    // Every README already named requirements-dev.txt in its install steps; the update paragraph
+    // also says where the ranges stay.
+    expect(readme, 'where the ranges stay').toMatch(/`pyproject\.toml` keeps the ranges/)
   })
 })
