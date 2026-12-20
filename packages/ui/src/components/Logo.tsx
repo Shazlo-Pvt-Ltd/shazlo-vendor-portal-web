@@ -12,11 +12,19 @@ const toneColour: Record<LogoTone, string> = { navy: brand.navy, amber: brand.am
 const WORDMARK = { w: 312, h: 93 }
 const MONOGRAM = { w: 126, h: 159 }
 
+// The bundler's asset URL goes into CSS as a quoted string. Unquoted, a ' ( ) or space in it (a dev
+// server serves files outside the app as /@fs/<absolute path>, e.g. C:/Users/O'Neil PC/...) makes
+// the browser drop the whole declaration, so the mask vanished and only the fill colour showed.
+// Inside the quotes only " \ and line breaks still need escaping, as CSS hex escapes.
+export function cssUrl(src: string): string {
+  return `url("${src.replace(/["\\\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)}")`
+}
+
 function maskStyle(src: string, colour: string) {
   return {
     backgroundColor: colour,
-    maskImage: `url(${src})`,
-    WebkitMaskImage: `url(${src})`,
+    maskImage: cssUrl(src),
+    WebkitMaskImage: cssUrl(src),
     maskSize: 'contain',
     WebkitMaskSize: 'contain',
     maskRepeat: 'no-repeat',
