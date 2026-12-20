@@ -58,16 +58,16 @@ describe('phone shell: top bar and menu drawer', () => {
     expect(logo).toHaveAttribute('data-tone', 'amber')
   })
 
-  it('gives the drawer the same icons, nesting and amber logo as the sidebar', async () => {
+  it('gives the drawer the same icons, one row per module and amber logo as the sidebar', async () => {
     const { user } = await renderShell({ route: '/catalogue/queue' })
     await screen.findByTitle('Catalogue')
     await user.click(menuButton())
     const nav = await screen.findByRole('navigation', { name: 'Shazlo One sections' })
-    await within(nav).findByRole('link', { name: 'Review queue' })
-    for (const name of ['Home', /^Catalogue/, 'Review queue', 'All sellers', 'Publishing', 'Admins & roles']) expect(within(nav).getByRole('link', { name }).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
-    const pages = within(nav).getByRole('link', { name: 'Review queue' }).closest('ul')!
-    expect(pages.closest('li')).toContainElement(within(nav).getByRole('link', { name: /^Catalogue/ }))
-    expect(within(nav).getByRole('link', { name: 'Review queue' })).toHaveAttribute('aria-current', 'page')
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('href', '/catalogue/dashboard'))
+    for (const name of ['Home', /^Catalogue/, 'Admins & roles']) expect(within(nav).getByRole('link', { name }).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    // The module's pages are in the row under the crumb, not in the drawer.
+    for (const name of ['Review queue', 'All sellers', 'Publishing']) expect(within(nav).queryByRole('link', { name })).toBeNull()
+    expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('aria-current', 'true')
     const drawer = screen.getByRole('dialog', { name: 'Menu' })
     expect(within(drawer).getByRole('img', { name: 'Shazlo' })).toHaveAttribute('data-tone', 'amber')
   })

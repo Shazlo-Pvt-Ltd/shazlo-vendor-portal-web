@@ -76,13 +76,15 @@ export function moduleQueueAnswer(page: Page, accept: (token: string) => boolean
 }
 
 /**
- * Opens the Vendors module's review queue from the shell's navigation and waits until the module has
+ * Opens the Vendors module's review queue from the shell's navigation (the sidebar's Vendors row, then
+ * the module's pages in the top bar: the sidebar lists no module pages) and waits until the module has
  * its session and has used it: the module renders nothing that could call its API before the shell's
  * `auth` arrives (apps/vendor-admin/src/app/App.tsx, Gate).
  */
 export async function openReviewQueue(page: Page): Promise<string> {
   const answered = moduleQueueAnswer(page)
-  await sidebar(page).getByRole('link', { name: 'Review queue' }).click()
+  await sidebar(page).getByRole('link', { name: /^Vendors/ }).click()
+  await page.getByRole('navigation', { name: 'Vendors pages' }).getByRole('link', { name: 'Review queue' }).click()
   await expect(page).toHaveURL(new RegExp(`${VENDORS.basePath}/queue$`))
   await expect(moduleFrame(page).getByRole('heading', { level: 1, name: 'Review queue' })).toBeVisible()
   const token = bearerOf((await answered).request())

@@ -1,7 +1,7 @@
 import { Avatar, Box, Breadcrumbs, Divider, Drawer, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
 import { brand, emphasis, fontFamily, Logo, radius } from '@shazlo/ui'
 import { House, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
-import { Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Suspense, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate } from 'react-router'
 import type { RegistryEntry } from '@shazlo/shell-protocol'
 import { useModuleBadge, useModuleManifest } from '../api/modules'
@@ -20,8 +20,6 @@ const SIDEBAR = 256
 const NAVY_TEXT = 'rgba(255, 252, 227, 0.78)'
 const NAVY_LINE = 'rgba(255, 252, 227, 0.14)'
 const NAVY_HOVER = 'rgba(255, 252, 227, 0.12)'
-// The guide line that ties a module's pages to it.
-const NAVY_GUIDE = 'rgba(255, 252, 227, 0.24)'
 const amberRing = { outline: `2px solid ${brand.amber}`, outlineOffset: 2 } as const
 const onNavy = {
   color: NAVY_TEXT,
@@ -29,55 +27,51 @@ const onNavy = {
   '@media (hover: hover)': { '&:hover': { bgcolor: NAVY_HOVER } },
 } as const
 
-// Rows: a 12 px gutter, then an 18 px icon in a 32 px column, then the label. A module's pages sit on
-// a guide line through the centre of the module's icon, with their icons in line with its label.
+// Rows: a 12 px gutter, then an 18 px icon in a 32 px column, then the label.
 const ROW_PL = 12
 const ICON = 18
 const ICON_COLUMN = 32
-const GUIDE_X = ROW_PL + ICON / 2 - 1
-const NESTED_PL = ICON_COLUMN - (GUIDE_X + 1)
 
 type NavLinkProps = {
   to: string
   label: string
   icon: LucideIcon
   active: boolean
-  // In this module, on one of its pages: the label is set in semibold, but the page itself is current.
-  parent?: boolean
+  // What aria-current says when the row is active: 'page' when the row's own page is open, 'true' when
+  // one of its pages is (a module row, while the top bar marks the page itself).
+  current?: 'page' | 'true'
   count?: number
   countLabel?: string
-  nested?: boolean
   touch: boolean
   onNavigate?: () => void
-  children?: ReactNode
 }
 
-function NavLink({ to, label, icon: Icon, active, parent = false, count, countLabel, nested = false, touch, onNavigate, children }: NavLinkProps) {
+function NavLink({ to, label, icon: Icon, active, current = 'page', count, countLabel, touch, onNavigate }: NavLinkProps) {
   return (
     <Box component="li" sx={{ listStyle: 'none' }}>
       <ListItemButton
         component={RouterLink}
         to={to}
         onClick={onNavigate}
-        aria-current={active ? 'page' : undefined}
+        aria-current={active ? current : undefined}
         sx={{
           borderRadius: `${radius.control}px`,
           // Touch screens get 44 px rows; the desktop sidebar keeps its tighter rhythm.
-          minHeight: touch ? (nested ? 44 : 48) : nested ? 36 : 40,
+          minHeight: touch ? 48 : 40,
           pl: `${ROW_PL}px`,
           pr: 1.5,
           mb: 0.25,
-          color: active ? brand.navy : parent ? brand.offWhite : NAVY_TEXT,
+          color: active ? brand.navy : NAVY_TEXT,
           bgcolor: active ? brand.amber : 'transparent',
           '&.Mui-focusVisible': { bgcolor: active ? brand.amber : NAVY_HOVER },
           '&:focus-visible': amberRing,
           '@media (hover: hover)': { '&:hover': { bgcolor: active ? brand.amber : NAVY_HOVER, color: active ? brand.navy : brand.offWhite } },
         }}
       >
-        <ListItemIcon sx={{ minWidth: nested ? ICON_COLUMN - 4 : ICON_COLUMN, color: 'inherit' }}>
+        <ListItemIcon sx={{ minWidth: ICON_COLUMN, color: 'inherit' }}>
           <Icon size={ICON} strokeWidth={1.75} aria-hidden="true" />
         </ListItemIcon>
-        <ListItemText primary={label} slotProps={{ primary: { variant: nested ? 'body2' : 'body1', sx: active || parent ? emphasis.semibold : undefined } }} />
+        <ListItemText primary={label} slotProps={{ primary: { variant: 'body1', sx: active ? emphasis.semibold : undefined } }} />
         {count != null && count > 0 && (
           <>
             <Box component="span" sx={srOnly}>{`, ${countLabel ?? count}`}</Box>
@@ -87,7 +81,6 @@ function NavLink({ to, label, icon: Icon, active, parent = false, count, countLa
           </>
         )}
       </ListItemButton>
-      {children}
     </Box>
   )
 }
@@ -100,28 +93,18 @@ function SectionLabel({ children }: { children: string }) {
   )
 }
 
-// One module's row: its title, icon and pages from its manifest, its badge from its summary. Until the
-// manifest arrives (or if it never does), the row shows the registry's title with no pages. The row
-// opens the module's home page and is the current page there; on one of its other pages it is the
-// parent, and that page is current (the top bar agrees).
+// One module's row: its title and icon (from its manifest, or the registry's title until the manifest
+// arrives) and its badge from its summary. Its pages are not listed here: the top bar lists them inside
+// the module (ModuleNav). The row opens the module's home page and is highlighted on every page of the
+// module; it is the current page on the home page, and on another page the top bar marks that page.
 function ModuleRow({ entry, touch, onNavigate }: { entry: RegistryEntry; touch: boolean; onNavigate?: () => void }) {
   const { pathname } = useLocation()
   const module = resolveModule(entry, useModuleManifest(entry).data)
   const badge = useModuleBadge(entry)
   const inModule = moduleFor(pathname)?.id === entry.id
-  const current = inModule ? currentLink(module, pathname) : undefined
-  const home = inModule && current === undefined && isModuleHome(module, pathname)
-  const link = { touch, onNavigate }
+  const home = inModule && currentLink(module, pathname) === undefined && isModuleHome(module, pathname)
   return (
-    <NavLink {...link} to={module.basePath + module.home.path} label={module.title} icon={module.icon} active={home} parent={inModule} count={badge?.count} countLabel={badge?.label}>
-      {module.links.length > 0 && (
-        <Box component="ul" sx={{ listStyle: 'none', m: 0, mb: 0.5, p: 0, ml: `${GUIDE_X}px`, pl: `${NESTED_PL}px`, borderLeft: `1px solid ${NAVY_GUIDE}` }}>
-          {module.links.map((l) => (
-            <NavLink {...link} key={l.path} nested to={module.basePath + l.path} label={l.label} icon={l.icon} active={l === current} />
-          ))}
-        </Box>
-      )}
-    </NavLink>
+    <NavLink touch={touch} onNavigate={onNavigate} to={module.basePath + module.home.path} label={module.title} icon={module.icon} active={inModule} current={home ? 'page' : 'true'} count={badge?.count} countLabel={badge?.label} />
   )
 }
 
