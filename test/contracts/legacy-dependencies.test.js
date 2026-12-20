@@ -34,8 +34,17 @@ function sourceFiles(dir) {
 
 const builtins = new Set(builtinModules)
 
+// Comments start after whitespace, a bracket or a separator (or at a line start), so `https://...`
+// and `accept="image/*"` stay code. A comment that names a package does not keep it declared.
+function withoutComments(text) {
+  return text
+    .replace(/(^|[\s{}();,])\/\*[\s\S]*?\*\//g, '$1')
+    .replace(/(^|[\s{}();,])\/\/.*$/gm, '$1')
+}
+
 // `import x from 'p'`, `export * from 'p'`, `import 'p'`, `import('p')` and `require('p')`.
-function importedPackages(text) {
+function importedPackages(source) {
+  const text = withoutComments(source)
   const specifiers = [
     ...text.matchAll(/\bfrom\s*['"]([^'"\n]+)['"]/g),
     ...text.matchAll(/\bimport\s*['"]([^'"\n]+)['"]/g),
