@@ -4,6 +4,7 @@ import { getResponse, http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeShell, renderModule, VENDOR_API_URL } from '../test/render'
 import { server, vendorDb } from '../test/server'
+import { setViewport } from '../test/viewport'
 import { ApiError, createApi } from './http'
 
 // What the admin does when vendor-api, or the token it was given, misbehaves. Each case runs through
@@ -320,5 +321,53 @@ describe('break-it: statuses the admin does not know', () => {
     const item = within(list).getAllByText(title)[0]!.closest('li')!
     expect(within(item).getByText('escalated')).toBeInTheDocument()
     noErrorPage()
+  })
+
+  // The same values where the page draws them elsewhere: an event's details, and the phone's cards.
+  const outboxWith = (id: string) =>
+    altered(`${VENDOR_API_URL}/api/v1/admin/outbox`, (page: { items: { id: string; status: string }[] }) => {
+      for (const e of page.items) if (e.id === id) e.status = NEW_STATUS
+    })
+
+  it('opens the details of an outbox event in a status it does not know, with that status as sent', async () => {
+    server.use(outboxWith('evt_0001'))
+    renderModule({ route: '/publishing?event=evt_0001' })
+    const details = await screen.findByRole('region', { name: 'Event details' }, { timeout: 10_000 })
+    expect(within(details).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
+    expect(within(details).getByText(NEW_STATUS)).toBeInTheDocument()
+    noErrorPage()
+  })
+
+  describe('on a phone', () => {
+    const cards = async (name: string) => {
+      const list = await screen.findByRole('list', { name }, { timeout: 10_000 })
+      await waitFor(() => expect(list).not.toHaveAttribute('aria-busy', 'true'), { timeout: 10_000 })
+      return list
+    }
+
+    it('shows a vendor card in a status it does not know, with that status as sent and only Open in its menu', async () => {
+      setViewport(390)
+      server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string }[] }) => {
+        for (const v of page.items) if (v.id === VENDOR_IDS.kalki) v.status = NEW_STATUS
+      }))
+      const { user } = renderModule({ route: '/vendors' })
+      const list = await cards('Vendors')
+      const card = (await within(list).findByRole('link', { name: 'Kalki Studio' }, { timeout: 10_000 })).closest('li')!
+      expect(within(card).getByText(NEW_STATUS)).toBeInTheDocument()
+      expect(within(list).getByRole('link', { name: 'Nila Handloom' })).toBeInTheDocument()
+      await user.click(within(card).getByRole('button', { name: 'Actions for Kalki Studio' }))
+      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open'])
+      noErrorPage()
+    })
+
+    it('shows an outbox event card in a status it does not know, with that status as sent', async () => {
+      setViewport(390)
+      server.use(outboxWith('evt_0001'))
+      renderModule({ route: '/publishing' })
+      const list = await cards('Outbox events')
+      const card = (await within(list).findByRole('button', { name: 'Phulkari Dupatta — Mustard' }, { timeout: 10_000 })).closest('li')!
+      expect(within(card).getByText(NEW_STATUS)).toBeInTheDocument()
+      noErrorPage()
+    })
   })
 })
