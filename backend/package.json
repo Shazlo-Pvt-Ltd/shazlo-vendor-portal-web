@@ -1,7 +1,7 @@
 {
   "name": "shazlo-backend",
   "version": "1.0.0",
-  "description": "Backend for Shazlo pre-registration system",
+  "description": "Legacy backend for the Shazlo waitlist and brand registration",
   "main": "server.js",
   "type": "module",
   "scripts": {
@@ -28,8 +28,7 @@
   "keywords": [
     "express",
     "mongodb",
-    "nodejs",
-    "preregistration"
+    "nodejs"
   ],
   "author": "Shazlo Team",
   "license": "UNLICENSED",

@@ -164,6 +164,5 @@ describe('Axios client base URL', () => {
     const { default: api } = await import('../src/services/api')
     expect(api.defaults.baseURL).toBe(baseURL)
     expect(api.getUri({ url: '/health' })).toBe(`${baseURL}/health`)
-    expect(api.getUri({ url: '/preregister/register' })).toBe(`${baseURL}/preregister/register`)
   })
 })
