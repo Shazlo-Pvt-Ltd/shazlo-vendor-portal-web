@@ -1,11 +1,12 @@
 import React from 'react';
 import styled from 'styled-components';
+import { PLAY_STORE_URL } from '../storeLinks';
 
 const Button = () => {
   return (
     <StyledWrapper>
       <button type="button" className="button">
-        <a href="/app-release.apk" download style={{ textDecoration: 'none', color: 'inherit', width: '100%' }}>
+        <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none', color: 'inherit', width: '100%' }}>
         <span className="fold" />
         <div className="points_wrapper">
           <i className="point" />
