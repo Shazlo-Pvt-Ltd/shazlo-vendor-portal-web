@@ -1,5 +1,6 @@
 import { once } from 'node:events'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -13,15 +14,18 @@ import { rateLimitOptions } from '../lib/rateLimits.js'
 const backend = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const SOURCE_DIRS = ['controllers', 'lib', 'models', 'routes']
 
-function sourceFiles() {
-  const files = ['app.js', 'server.js'].map((file) => path.join(backend, file))
+function sourceFiles(root = backend) {
+  const files = ['app.js', 'server.js'].map((file) => path.join(root, file))
   for (const dir of SOURCE_DIRS) {
-    for (const entry of readdirSync(path.join(backend, dir), { recursive: true, withFileTypes: true })) {
+    if (!existsSync(path.join(root, dir))) continue
+    for (const entry of readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
       if (entry.isFile() && entry.name.endsWith('.js')) files.push(path.join(entry.parentPath, entry.name))
     }
   }
   return files
 }
+
+const relative = (root, files) => files.map((file) => path.relative(root, file).replaceAll('\\', '/')).sort()
 
 const PATHS = [
   ['POST', '/api/preregister/register'],
@@ -58,6 +62,32 @@ describe('pre-registration router removed (#385)', () => {
     )
     const offenders = files.filter((file) => /pre-?regist/i.test(readFileSync(file, 'utf8')))
     expect(offenders.map((file) => path.relative(backend, file))).toEqual([])
+  })
+
+  it('the scan reaches every source file, in any folder and with any module extension', () => {
+    // A copy of the router restored into a new folder (services/, middleware/) or as .mjs/.cjs
+    // would otherwise slip past the scan above.
+    const root = mkdtempSync(path.join(tmpdir(), 'preregister-scan-'))
+    try {
+      const sources = ['app.js', 'server.js', 'routes/brand.js', 'services/signup.js', 'middleware/deep/pre.js',
+        'models/Signup.mjs', 'lib/old.cjs']
+      const ignored = ['node_modules/pkg/index.js', 'test/app.test.js', 'coverage/lcov-report/prettify.js', 'README.md']
+      for (const file of [...sources, ...ignored]) {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+        writeFileSync(path.join(root, file), '')
+      }
+      expect(relative(root, sourceFiles(root))).toEqual([...sources].sort())
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('no longer depends on express-validator, which only that router used', () => {
+    const manifest = JSON.parse(readFileSync(path.join(backend, 'package.json'), 'utf8'))
+    const lock = JSON.parse(readFileSync(path.join(backend, 'package-lock.json'), 'utf8'))
+    expect({ ...manifest.dependencies, ...manifest.devDependencies }).not.toHaveProperty('express-validator')
+    expect(lock.packages['']).not.toHaveProperty(['dependencies', 'express-validator'])
+    expect(Object.keys(lock.packages).filter((name) => /(^|\/)(express-)?validator$/.test(name))).toEqual([])
   })
 
   it.each(['preRegistration', 'lookup'])('has no %s rate-limit class, which only that router used', (kind) => {
