@@ -222,6 +222,16 @@ describe('the mock vendor-api against the contract', () => {
         found: 'GET /v1/admin/queue 200 (openapi.admin.json): data/total must be integer',
       },
       {
+        what: 'a real route sends a field its spec does not have, in a list item',
+        drift: changed('get', '*/v1/admin/queue', onSuccess((a) => (a.body.items[0].mock_only = 'x'))),
+        found: 'GET /v1/admin/queue 200 (openapi.admin.json): data/items/0 must NOT have additional properties',
+      },
+      {
+        what: 'a real route sends a field its spec does not have, at the top',
+        drift: changed('get', '*/v1/admin/vendors/:id/store-details', onSuccess((a) => (a.body.mock_only = 1))),
+        found: '(openapi.admin.json): data must NOT have additional properties',
+      },
+      {
         what: 'a real route leaves out a required field',
         drift: changed('get', '*/v1/admin/vendors/:id/store-details', onSuccess((a) => delete a.body.complete)),
         found: "(openapi.admin.json): data must have required property 'complete'",
