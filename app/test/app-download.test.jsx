@@ -47,13 +47,19 @@ describe('store links', () => {
 
 describe('no sideloaded app', () => {
   it('serves no .apk or .aab from app/public', () => {
-    expect(publicFiles.length).toBeGreaterThan(0)
+    // Vite copies dot directories too (.well-known is served), so the scan must reach them.
+    expect(publicFiles).toContain('../public/.well-known/assetlinks.json')
     expect(publicFiles.filter((path) => /\.(apk|aab)$/i.test(path))).toEqual([])
   })
 
   it('links to no .apk anywhere in the app source, public files or hosting config', () => {
     expect(Object.keys(sources)).toEqual(
-      expect.arrayContaining(['../index.html', '../vercel.json', '../src/components/Button.jsx']),
+      expect.arrayContaining([
+        '../index.html',
+        '../vercel.json',
+        '../src/components/Button.jsx',
+        '../public/.well-known/assetlinks.json',
+      ]),
     )
     const offenders = Object.entries(sources)
       .filter(([, text]) => /\.apk\b/i.test(text))
