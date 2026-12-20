@@ -12,14 +12,21 @@ import { rateLimitOptions } from '../lib/rateLimits.js'
 // /check/:email told anyone who had registered. It was removed (#385); these tests keep it gone.
 
 const backend = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const SOURCE_DIRS = ['controllers', 'lib', 'models', 'routes']
+// Top-level folders that hold no application code: the tests themselves and coverage output.
+// Dependencies (node_modules) and hidden folders are skipped at any depth.
+const NOT_SOURCE = new Set(['test', 'coverage'])
+const SOURCE_FILE = /\.[cm]?js$/
 
-function sourceFiles(root = backend) {
-  const files = ['app.js', 'server.js'].map((file) => path.join(root, file))
-  for (const dir of SOURCE_DIRS) {
-    if (!existsSync(path.join(root, dir))) continue
-    for (const entry of readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.js')) files.push(path.join(entry.parentPath, entry.name))
+// Every module of the backend, in any folder, so a copy restored somewhere new is still seen.
+function sourceFiles(root = backend, top = true) {
+  const files = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const file = path.join(root, entry.name)
+    if (entry.isDirectory()) {
+      const skip = entry.name === 'node_modules' || entry.name.startsWith('.') || (top && NOT_SOURCE.has(entry.name))
+      if (!skip) files.push(...sourceFiles(file, false))
+    } else if (entry.isFile() && SOURCE_FILE.test(entry.name)) {
+      files.push(file)
     }
   }
   return files
@@ -57,11 +64,11 @@ describe('pre-registration router removed (#385)', () => {
   it('no backend source file refers to pre-registration', () => {
     const files = sourceFiles()
     // The scan must see the real routes; an empty list would pass for the wrong reason.
-    expect(files.map((file) => path.relative(backend, file).replaceAll('\\', '/'))).toEqual(
+    expect(relative(backend, files)).toEqual(
       expect.arrayContaining(['app.js', 'routes/waitlist.js', 'routes/brand.js', 'lib/rateLimits.js']),
     )
     const offenders = files.filter((file) => /pre-?regist/i.test(readFileSync(file, 'utf8')))
-    expect(offenders.map((file) => path.relative(backend, file))).toEqual([])
+    expect(relative(backend, offenders)).toEqual([])
   })
 
   it('the scan reaches every source file, in any folder and with any module extension', () => {
@@ -69,9 +76,10 @@ describe('pre-registration router removed (#385)', () => {
     // would otherwise slip past the scan above.
     const root = mkdtempSync(path.join(tmpdir(), 'preregister-scan-'))
     try {
-      const sources = ['app.js', 'server.js', 'routes/brand.js', 'services/signup.js', 'middleware/deep/pre.js',
+      const sources = ['app.js', 'server.js', 'routes/brand.js', 'services/signup.js', 'middleware/test/pre.js',
         'models/Signup.mjs', 'lib/old.cjs']
-      const ignored = ['node_modules/pkg/index.js', 'test/app.test.js', 'coverage/lcov-report/prettify.js', 'README.md']
+      const ignored = ['node_modules/pkg/index.js', 'lib/node_modules/pkg/index.js', 'test/app.test.js',
+        'coverage/lcov-report/prettify.js', '.cache/x.js', 'README.md']
       for (const file of [...sources, ...ignored]) {
         mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
         writeFileSync(path.join(root, file), '')
