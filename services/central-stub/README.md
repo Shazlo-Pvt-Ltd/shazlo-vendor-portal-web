@@ -8,7 +8,7 @@ A stand-in for the central app's ingest API ([ADR 0003](../../docs/adr/0003-cent
 docker compose --profile central up -d --build central-stub     # http://localhost:8003
 ```
 
-or without Docker, from this directory: `pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -r requirements-shared.txt && pip install --no-deps -e . && uvicorn central_stub.main:app --port 8003`.
+or without Docker, from this directory: `pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -r requirements-shared.txt && pip install --no-deps -e . && uvicorn central_stub.main:app --port 8003 --no-proxy-headers`.
 
 Open <http://localhost:8003> to see what it holds (brand pages, products, vendors, with the version and the latest payload of each): approve something and watch it arrive.
 
