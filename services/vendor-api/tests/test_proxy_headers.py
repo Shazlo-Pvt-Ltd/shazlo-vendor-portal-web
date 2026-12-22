@@ -20,6 +20,7 @@ from fastapi import FastAPI, Request
 from uvicorn.main import main as uvicorn_cli
 
 from vendor_api.admin_app import create_admin_app
+from vendor_api.api.deps import get_client_ip
 from vendor_api.app import create_seller_app
 from vendor_api.core.settings import Settings
 
@@ -122,3 +123,29 @@ async def test_a_forged_forwarded_header_from_a_loopback_peer_is_ignored(
     assert await client_seen(build(), proxy_headers=proxy_headers(command)) == "127.0.0.1"
     # With uvicorn's default the header is believed, so the check above can fail.
     assert await client_seen(build(), proxy_headers=True) == "203.0.113.9"
+
+
+async def test_a_trusted_proxys_forwarded_header_is_still_read_from_the_right(
+    settings: Settings, override: Callable[..., Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag must not turn `TRUSTED_PROXIES` off. The proxy appends the address it saw; what
+    the client wrote left of it is not believed (uvicorn's own handling, with `*`, would)."""
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    trusting = override(settings, trusted_proxies=["127.0.0.1/32"])
+    app = create_seller_app(trusting, readiness_checks={}, redis=FakeAsyncRedis())
+
+    @app.get("/test-rate-limit-ip")
+    async def test_rate_limit_ip(request: Request) -> str:
+        return get_client_ip(request)
+
+    flag = proxy_headers(
+        next(command for command in start_commands() if command[1] == "vendor_api.main:app")
+    )
+    async with (
+        running(app, proxy_headers=flag) as url,
+        httpx.AsyncClient(base_url=url, trust_env=False) as http,
+    ):
+        response = await http.get(
+            "/test-rate-limit-ip", headers={"X-Forwarded-For": "198.51.100.1, 203.0.113.9"}
+        )
+    assert response.json() == "203.0.113.9"
