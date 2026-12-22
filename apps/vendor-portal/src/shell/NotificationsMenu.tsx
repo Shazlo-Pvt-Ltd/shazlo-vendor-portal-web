@@ -8,7 +8,7 @@ import { useReviews } from '../api/queries'
 import { paths } from '../app/paths'
 import { shellCopy as copy } from '../copy/shell'
 import { formatRelative } from '../lib/format'
-import { decisionLabel } from '../screens/review/rules'
+import { decisionLabel, isSuperseded } from '../screens/review/rules'
 import { useSession } from '../session/AuthProvider'
 import { markNotificationsSeen, notificationsSeenAt } from './memory'
 
@@ -21,7 +21,7 @@ function hrefFor(item: ReviewItem) {
 }
 
 // Bell in the top bar (options board pick): the latest review decisions, newest first.
-// The dot is only for what needs the seller: sent-back items they have not seen yet. Approvals
+// The dot is only for what needs the seller: sent-back items they have not seen or sent again. Approvals
 // are listed but never light the bell (calm rules, spec §8). "Seen" lasts for the session (./memory.ts).
 export function NotificationsMenu() {
   const navigate = useNavigate()
@@ -35,7 +35,7 @@ export function NotificationsMenu() {
 
   const lastSeen = seenAt ?? (vendorId ? notificationsSeenAt(vendorId) : 0)
   const since = Math.max(lastSeen, mountedAt - WEEK)
-  const fresh = decided.filter((r) => r.state === 'rejected' && Date.parse(r.decided_at!) > since).length
+  const fresh = decided.filter((r) => r.state === 'rejected' && Date.parse(r.decided_at!) > since && !isSuperseded(r, all)).length
 
   const open = (el: HTMLElement) => {
     setAnchor(el)

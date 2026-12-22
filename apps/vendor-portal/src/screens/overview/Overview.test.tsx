@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextId } from '../../mocks/db'
 import { decide } from '../../mocks/handlers'
+import { clearSensitiveState } from '../../security/sensitiveState'
 import { renderApp } from '../../test/render'
 import { server, setupMockApi } from '../../test/server'
 import { addNewSeller, kalkiOf, NEW_SELLER } from './testing'
@@ -209,10 +210,21 @@ describe('V-04 Overview: a rejection already answered', () => {
     expect(within(row).getByText('Sent back')).toBeInTheDocument()
     expect(within(row).queryByText('Needs changes')).toBeNull()
 
+    // Nothing needs changes any more, so the bell must not say that something does.
+    expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications')
+
     await user.click(screen.getByRole('button', { name: /^Notifications/ }))
     const entry = await screen.findByRole('menuitem', { name: /Ajrakh Block-Print Kurta was sent back/ })
     expect(within(entry).getByText('Sent back')).toBeInTheDocument()
     expect(within(entry).queryByText('Needs changes')).toBeNull()
+  })
+
+  it('leaves the bell lit for a rejection that has not been answered', async () => {
+    // Opening the bell is remembered for the tab, and the test above opened it.
+    clearSensitiveState()
+    await renderApp()
+    await screen.findByRole('link', { name: 'Ajrakh Block-Print Kurta' })
+    expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications, 1 needs changes')
   })
 })
 
