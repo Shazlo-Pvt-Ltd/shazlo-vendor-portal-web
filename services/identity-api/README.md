@@ -115,7 +115,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 |---|---|---|
 | `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
-| `ENV` | `dev` | `dev`, `test` or `prod`; `prod` turns off `/docs` |
+| `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (always host-only: no `Domain` attribute) |

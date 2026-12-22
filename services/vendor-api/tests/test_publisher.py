@@ -1016,6 +1016,7 @@ def test_a_bad_setting_stops_the_worker_without_printing_the_value(tmp_path: Pat
         if not name.startswith(("DATABASE_", "REDIS_", "CENTRAL_", "JWT_", "OUTBOX_"))
     }
     env.update(
+        ENV="test",
         DATABASE_URL=f"postgres://shazlo:{password}@db.internal:5432/vendor",  # not postgresql://
         REDIS_URL="redis://localhost:6379/0",
         CENTRAL_API_URL=f"https://shazlo:{password}@central.example",
