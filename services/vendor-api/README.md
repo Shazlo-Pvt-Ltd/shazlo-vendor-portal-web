@@ -174,7 +174,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 |---|---|---|
 | `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
-| `ENV` | `dev` | `dev`, `test` or `prod`; `prod` turns off `/docs` |
+| `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5174` | the seller app's: comma separated; credentials allowed for these only; no wildcard. The portal only |
 | `ADMIN_CORS_ALLOWED_ORIGINS` | `http://localhost:5193,http://localhost:5192` | the admin app's (ADR 0011): the Vendors module and the Shazlo One shell (which reads `/v1/admin/module-summary` for its Home and badge). Exact origins (no path, no wildcard); bearer tokens only, no credentials; the admin app refuses plain `http` ones in prod. `docker-compose.yml` adds the preview ports (4193, 4192) |
