@@ -24,6 +24,7 @@ from vendor_api.api.views import (
     commission_out,
     store_details_of_vendor,
 )
+from vendor_api.core.validation import DatabaseText, MultilineText, VisibleText
 from vendor_api.db.models import (
     COMMISSION_MAX_BPS,
     CommissionState,
@@ -72,7 +73,7 @@ class ReasonRequest(AdminRequest):
         json_schema_extra={"examples": [{"reason": "Repeated chargebacks: contact support."}]}
     )
 
-    reason: str = Field(min_length=1, max_length=2000)
+    reason: DatabaseText = Field(min_length=1, max_length=2000)
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -98,11 +99,11 @@ class ApproveVendorRequest(AdminRequest):
         }
     )
 
-    reason: str | None = Field(default=None, max_length=2000)
+    reason: DatabaseText | None = Field(default=None, max_length=2000)
     # Set as the agreed rate in the same transaction as the approval.
     commission_bps: StrictInt | None = Field(default=None, ge=0, le=COMMISSION_MAX_BPS)
     # Kept in the commission change's audit detail, so it needs `commission_bps`.
-    agreement_ref: str | None = Field(default=None, max_length=100)
+    agreement_ref: VisibleText | None = Field(default=None, max_length=100)
     # Must be the email the vendor signed up with: changing the login email is not built.
     owner_email: str | None = Field(default=None, max_length=320)
     # The status the reviewer saw: `409 invalid_status_transition` if it is another now.
@@ -128,7 +129,7 @@ class RequestInfoRequest(AdminRequest):
         json_schema_extra={"examples": [{"message": "Which pieces do you make yourselves?"}]}
     )
 
-    message: str = Field(min_length=1, max_length=2000)
+    message: MultilineText = Field(min_length=1, max_length=2000)
 
     @field_validator("message", mode="before")
     @classmethod
@@ -326,11 +327,11 @@ async def list_vendors(
         ),
     ] = "pending",
     q: Annotated[
-        str | None,
+        DatabaseText | None,
         Query(max_length=100, description="Part of the name, slug, email, contact name or phone"),
     ] = None,
     city: Annotated[
-        str | None, Query(max_length=200, description="Ships from exactly this city")
+        DatabaseText | None, Query(max_length=200, description="Ships from exactly this city")
     ] = None,
     sort: Annotated[
         VendorSort | None,

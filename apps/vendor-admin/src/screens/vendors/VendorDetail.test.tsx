@@ -410,4 +410,13 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(screen.getByRole('link', { name: 'Back to Vendors' })).toHaveAttribute('href', '/vendors')
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors/5a2e0000-0000-4000-8000-0000000000ff', title: 'Vendor not found' }))
   })
+
+  it('shows not found, not an error to retry, for a mistyped link vendor-api cannot read', async () => {
+    // vendor-api answers 422, not 404, for an id that is no UUID.
+    const unreadable = () => HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: 'r', details: [{ loc: ['path', 'vendor_id'], msg: 'Input should be a valid UUID', type: 'uuid_parsing' }] } }, { status: 422 })
+    server.use(http.get('*/v1/admin/vendors/:id', unreadable), http.get('*/v1/admin/vendors/:id/store-details', unreadable), http.get('*/v1/admin/vendors/:id/products', unreadable))
+    renderModule({ route: '/vendors/kalki-studio' })
+    expect(await screen.findByRole('heading', { name: 'We could not find that vendor' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
 })

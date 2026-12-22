@@ -68,6 +68,12 @@ describe('vendor adapters', () => {
     expect(toCheck({ code: 'gst_format', ok: false, compared: null, value: '07AAA' })).toMatchObject({ ok: false, note: expect.stringContaining('07AAA is not a GST number') })
   })
 
+  it('shows a check it does not know as sent, never as the duplicate check', () => {
+    const later = (ok: boolean, value: string | null) => toCheck({ code: 'blocked_sellers' as 'gst_format', ok, compared: null, value })
+    expect(later(false, null)).toEqual({ label: 'blocked_sellers', ok: false, note: '' })
+    expect(later(true, 'No match')).toEqual({ label: 'blocked_sellers', ok: true, note: 'No match' })
+  })
+
   it('joins the status and commission histories, newest first, an approval above its rate', () => {
     const event = (from_status: string | null, to_status: string, created_at: string, reason: string | null = null, actor_type = 'admin') => ({ from_status, to_status, created_at, reason, actor_type, actor_id: 'a1' })
     const history = toHistory(

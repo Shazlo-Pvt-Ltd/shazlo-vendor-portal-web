@@ -281,7 +281,9 @@ export default function VendorDetail() {
   const query = useVendor(id)
 
   if (query.data) return <VendorView key={query.data.id} vendor={query.data} />
-  if (query.isError && query.error instanceof ApiError && query.error.status === 404) return <NotFound />
+  // An id that is no UUID (a mistyped link) is a 422 on the path, not a 404.
+  const error = query.error
+  if (query.isError && error instanceof ApiError && (error.status === 404 || (error.status === 422 && 'vendor_id' in error.fields))) return <NotFound />
   if (query.isError) {
     return (
       <>

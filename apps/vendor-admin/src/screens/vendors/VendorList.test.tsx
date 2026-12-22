@@ -200,6 +200,22 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     await waitFor(() => expect(brands(t).slice(0, 3)).toEqual(['Kesariya Prints', 'Nila Handloom', 'Rangrez Studio']))
   })
 
+  // vendor-api takes 100 characters. Cutting in the middle of an emoji leaves half of it, which
+  // cannot be put in an address at all.
+  it('sends a long search cut at a whole character', async () => {
+    const asked: (string | null)[] = []
+    server.use(
+      http.get(LIST, ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get('q'))
+        return HttpResponse.json({ items: [], total: 0, limit: 100, offset: 0, counts: { all: 0, applied: 0, under_review: 0, approved: 0, rejected: 0, suspended: 0, rate_to_review: 0 }, cities: [] })
+      }),
+    )
+    const before = 'a'.repeat(99)
+    renderModule({ route: `/vendors?q=${encodeURIComponent(`${before}\u{1FAA1}tail`)}` })
+    expect(await screen.findByRole('heading', { name: 'No vendors match' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(asked).toEqual([`${before}\u{1FAA1}`])
+  })
+
   it('reads its filters from the URL on load', async () => {
     renderModule({ route: '/vendors?status=approved&city=Jaipur%2C+Rajasthan&sort=newest' })
     await waitForBrands(['Mor Pankh Clothing', 'Kesariya Prints'])

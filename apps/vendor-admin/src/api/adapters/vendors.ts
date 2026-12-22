@@ -107,7 +107,11 @@ export function toCheck(check: DetailOut['checks'][number]): M.VendorDetail['che
     const value = check.value ?? ''
     return { label: copy.gst.label, ok: check.ok, note: check.ok ? copy.gst.ok(value) : copy.gst.bad(value) }
   }
-  return { label: copy.duplicate.label, ok: check.ok, note: check.ok ? copy.duplicate.ok(check.compared ?? 0) : copy.duplicate.bad }
+  if (check.code === 'duplicate_contact') {
+    return { label: copy.duplicate.label, ok: check.ok, note: check.ok ? copy.duplicate.ok(check.compared ?? 0) : copy.duplicate.bad }
+  }
+  // A check vendor-api added after this build is shown as sent, never worded as another one.
+  return { label: check.code, ok: check.ok, note: check.value ?? '' }
 }
 
 type Entry = M.History[number]

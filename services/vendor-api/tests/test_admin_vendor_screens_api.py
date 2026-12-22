@@ -344,3 +344,44 @@ async def test_a_vendor_with_500_products_is_read_a_page_at_a_time(
         assert body["total"] == 500
         seen += [p["id"] for p in body["items"]]
     assert len(set(seen)) == 500
+
+
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [
+        ("request-info", {"message": "Which\x00 pieces?"}),
+        ("request-info", {"message": "Which \u202epieces?"}),
+        ("request-info", {"message": "\u200b\u200b"}),
+        ("approve", {"commission_bps": 1200, "agreement_ref": "signed\x00offline"}),
+        ("approve", {"reason": "Checked\x00"}),
+        ("reject", {"reason": "Not their\x00 own work."}),
+    ],
+)
+async def test_action_text_that_cannot_be_kept_is_refused(
+    tenants: Tenants,
+    session: AsyncSession,
+    emails: RecordingSender,
+    action: str,
+    body: dict[str, Any],
+) -> None:
+    vendor = await applicant(session, "indigo")
+    response = await call(tenants, "POST", f"/{vendor}/{action}", body)
+    assert response.status_code == 422, response.text
+    assert (await call(tenants, "GET", f"/{vendor}")).json()["status"] == "pending"
+    assert emails.sent == []
+
+
+async def test_a_question_keeps_its_lines(
+    tenants: Tenants, session: AsyncSession, emails: RecordingSender
+) -> None:
+    vendor = await applicant(session, "indigo")
+    question = "Two things:\n1. Which do you make?\n2. Your GST number?"
+    response = await call(tenants, "POST", f"/{vendor}/request-info", {"message": question})
+    assert response.status_code == 200, response.text
+    assert response.json()["events"][-1]["reason"] == question
+
+
+@pytest.mark.parametrize("query", ["city=%00", "q=%00", "q=in%00digo"])
+async def test_a_list_search_with_a_nul_is_refused(tenants: Tenants, query: str) -> None:
+    response = await call(tenants, "GET", f"?status=all&{query}")
+    assert response.status_code == 422, response.text

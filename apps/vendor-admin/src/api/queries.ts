@@ -166,7 +166,7 @@ const VENDOR_PAGE_SIZE = 100
 
 // The vendor list shows every match at once (and exports it), so every page is fetched.
 async function fetchVendors(api: Api<ApiPaths>, { q, ...filters }: VendorFilters): Promise<M.VendorPage> {
-  const query = { ...filters, status: filters.status ?? ('all' as const), q: q?.slice(0, 100), limit: VENDOR_PAGE_SIZE }
+  const query = { ...filters, status: filters.status ?? ('all' as const), q: q && Array.from(q).slice(0, 100).join(''), limit: VENDOR_PAGE_SIZE }
   const pages = []
   let offset = 0
   let total: number
