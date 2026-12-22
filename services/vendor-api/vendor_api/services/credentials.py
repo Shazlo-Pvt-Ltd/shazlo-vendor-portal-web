@@ -162,9 +162,11 @@ class CredentialService:
     ) -> uuid.UUID:
         """Accepting a staff invite is when the user is created (#378). The invite is deleted in
         the same transaction, so the link works once. An address that has been registered since
-        (by anyone) is the generic invalid-token error, the same as an expired link."""
+        (by anyone) is the generic invalid-token error, the same as an expired link. So is a
+        link the owner disabled or renewed while the password was being hashed."""
         now = self._clock()
         invite_id, vendor_id, email = invite.id, invite.vendor_id, invite.email
+        token_hash = invite.token_hash
         if await email_in_use(db, email):
             await db.rollback()
             raise INVALID_TOKEN
@@ -174,11 +176,19 @@ class CredentialService:
             raise ApiError(422, "weak_password", str(error)) from error
         password_hash = await self._passwords.hash(password)
         try:
+            # The link must still be the live one: disabling and renewing replace the hash.
             spent = await db.scalar(
-                delete(StaffInvite).where(StaffInvite.id == invite_id).returning(StaffInvite.id)
+                delete(StaffInvite)
+                .where(
+                    StaffInvite.id == invite_id,
+                    StaffInvite.token_hash == token_hash,
+                    StaffInvite.expires_at > now,
+                    StaffInvite.disabled_at.is_(None),
+                )
+                .returning(StaffInvite.id)
             )
             if spent is None:
-                raise INVALID_TOKEN  # another request used it between the check and now
+                raise INVALID_TOKEN  # used, disabled or renewed between the check and now
             user = VendorUser(
                 vendor_id=vendor_id,
                 email=email,

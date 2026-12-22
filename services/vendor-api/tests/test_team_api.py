@@ -488,6 +488,46 @@ async def test_an_invite_for_a_registered_address_cannot_be_accepted(
     assert await users_with(session, "late@atelier.test") == 1  # the existing one, untouched
 
 
+@pytest.mark.parametrize("change", ["disable", "renew"])
+async def test_an_invite_disabled_or_renewed_while_it_is_being_accepted_is_refused(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """Hashing the password takes a while: the owner's change in that window must hold."""
+    _, token = await invited_staff(api, sender, session)
+    passwords = api.app.state.credentials._passwords
+    real_hash = passwords.hash
+
+    async def hash_after_the_owner_acts(password: str) -> str:
+        values: dict[str, Any] = {"token_hash": "cd" * 32}
+        if change == "disable":
+            values["disabled_at"] = datetime.now(UTC)
+        await session.execute(update(StaffInvite).values(**values))
+        await session.commit()
+        return str(await real_hash(password))
+
+    monkeypatch.setattr(passwords, "hash", hash_after_the_owner_acts)
+    response = await set_password(api, token)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_token"
+    assert await users_with(session, "staff@atelier.test") == 0
+
+
+async def test_inviting_a_user_of_your_own_vendor_adds_no_entry(
+    api: Api, account: Account, sender: RecordingSender, session: AsyncSession
+) -> None:
+    """The owner already sees their users, so a pending line beside one would only confuse."""
+    access = await access_token(api)
+    assert (await invite(api, access, EMAIL)).status_code == 202
+    listed = (await api.http.get("/v1/vendor/users", headers=bearer(access))).json()
+    assert [entry["email"] for entry in listed] == [EMAIL]
+    assert sender.sent == []
+
+
 # --- An invite does not reserve the address (#378) --------------------------------------
 
 

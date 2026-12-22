@@ -327,7 +327,8 @@ def test_the_staff_invite_migration_moves_pending_staff_out_of_vendor_users(
     alembic_config: Config, migrated_db: str
 ) -> None:
     """#378: `invited` staff rows (which reserved their addresses) become pending invites, with
-    their unused link; owners and staff who set a password stay users."""
+    their unused link; owners and staff who set a password stay users. The downgrade puts them
+    back."""
     engine = create_engine(sync_url(migrated_db))
     token_hash = "ab" * 32
     try:
@@ -372,10 +373,23 @@ def test_the_staff_invite_migration_moves_pending_staff_out_of_vendor_users(
         assert [tuple(row) for row in invites] == [(invited, "invited@mig.test", token_hash)]
         assert "invited@mig.test" not in emails
         assert "owner@mig.test" in emails
+
+        # Back down: the invite is an `invited` user again and its link still works.
+        command.downgrade(alembic_config, "0015")
+        with engine.connect() as connection:
+            restored = connection.execute(
+                text(
+                    "SELECT u.id, u.status, t.token_hash FROM vendor_users u "
+                    "JOIN auth_tokens t ON t.vendor_user_id = u.id "
+                    "WHERE u.email = 'invited@mig.test' AND t.used_at IS NULL"
+                )
+            ).all()
+        assert [tuple(row) for row in restored] == [(invited, "invited", token_hash)]
     finally:
         command.upgrade(alembic_config, "head")
         with engine.begin() as connection:
             connection.execute(text("DELETE FROM staff_invites"))
+            # auth_tokens go with their user (ON DELETE CASCADE).
             connection.execute(text("DELETE FROM vendor_users WHERE email LIKE '%@mig.test'"))
             connection.execute(text("DELETE FROM vendors WHERE slug = 'mig-v'"))
         engine.dispose()

@@ -148,6 +148,9 @@ def test_the_invite_subject_carries_no_vendor_chosen_text() -> None:
         "mail attacker@evil.example",
         "ftp://evil.example",
         "Log in at ｗｗｗ．evil．example",  # full-width forms
+        "Log in at evil\u3002example",  # ideographic full stop
+        "Log in at evil.\u200cexample",  # a joiner inside the host name
+        "evil.co\u200d/login",
     ],
 )
 def test_a_vendor_name_in_the_invite_body_has_no_link_or_address(name: str) -> None:
@@ -159,6 +162,14 @@ def test_a_vendor_name_in_the_invite_body_has_no_link_or_address(name: str) -> N
     # The only link in the email is the real one.
     assert mail.html.count("href=") == 1
     assert BASE in mail.link
+
+
+@pytest.mark.parametrize("link", ["उदाहरण.भारत", "8.8.8.8", "8.8.8.8/pay"])
+def test_an_indic_domain_and_an_ip_address_are_removed_too(link: str) -> None:
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": f"Go {link}"}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    assert link not in mail.text and link not in mail.html
+    assert "join Go on Shazlo" in mail.text
 
 
 def test_a_vendor_name_in_the_invite_body_has_no_bidi_or_format_characters() -> None:
@@ -173,7 +184,13 @@ def test_a_vendor_name_in_the_invite_body_has_no_bidi_or_format_characters() -> 
 
 
 def test_an_ordinary_brand_name_survives_in_the_invite_body() -> None:
-    for name in ("Atelier Rouge", "Raj & Sons", "Jaipur Prints (India)", "नमस्ते कला"):
+    for name in (
+        "Atelier Rouge",
+        "Raj & Sons",
+        "Jaipur Prints (India)",
+        "नमस्ते कला",
+        "M.K. Textiles Co.",
+    ):
         context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
         mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
         assert name.replace("&", "&amp;") in mail.html

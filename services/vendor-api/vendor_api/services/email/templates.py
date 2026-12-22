@@ -78,10 +78,25 @@ def _one_line(value: object) -> str:
 # address or text that reads backwards. Zero-width (non-)joiners stay: Indic scripts need them.
 _NAME_REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 _NAME_KEPT = frozenset({"‌", "‍"})
-# A word that is a URL or an address: has a scheme, starts with www, contains `@`, or is a dotted
-# host name (`evil.example`, `evil.example/login`).
-_LINKISH = re.compile(r"://|^www\.|@|\w\.\w{2,}", re.IGNORECASE)
+# A word that is a URL or an address: has a scheme, starts with www, contains `@`, is an IPv4
+# address, or is a dotted host name (`evil.example`, `evil.example/login`, see `_is_linkish`).
+_LINKISH = re.compile(r"://|^www\.|@|\d{1,3}(\.\d{1,3}){3}", re.IGNORECASE)
 DEFAULT_INVITER = "a Shazlo vendor"
+
+
+def _is_linkish(word: str) -> bool:
+    """Whether a mail client could make a link of the word. A host name is a dot followed by two
+    or more letters, digits or marks, in any script (`\\w` would miss the vowel signs of an Indic
+    domain). Joiners are ignored here, as they are by the IDNA mapping."""
+    plain = "".join(char for char in word if char not in _NAME_KEPT)
+    plain = plain.replace("\u3002", ".")  # browsers read the ideographic full stop as a dot
+    if _LINKISH.search(plain):
+        return True
+    labels = plain.split(".")
+    return any(
+        left and len(right) >= 2 and all(unicodedata.category(c)[0] in "LMN" for c in right[:2])
+        for left, right in zip(labels, labels[1:], strict=False)
+    )
 
 
 def _invite_name(value: object) -> str:
@@ -94,7 +109,7 @@ def _invite_name(value: object) -> str:
         for char in text
         if char in _NAME_KEPT or char.isspace() or unicodedata.category(char) not in _NAME_REFUSED
     )
-    words = [word for word in text.split() if not _LINKISH.search(word)]
+    words = [word for word in text.split() if not _is_linkish(word)]
     return " ".join(words)[:MAX_NAME_LENGTH].strip() or DEFAULT_INVITER
 
 

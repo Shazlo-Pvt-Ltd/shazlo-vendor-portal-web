@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
@@ -90,11 +91,19 @@ class TeamService:
         list shows a pending invite the same way for any address. An address that is already used
         anywhere (any vendor, any role) is recorded just the same but gets no email, and cannot
         be accepted later (`CredentialService.set_password`): the owner cannot tell either way.
-        Inviting the same address again renews the link instead of adding a second row.
+        Inviting the same address again renews the link instead of adding a second row. The
+        address of one of this vendor's own users records nothing: the owner already sees it.
         """
         email = email.strip().lower()
         now = self._clock()
         token, token_hash = new_token()
+        own = await db.scalar(
+            select(VendorUser.id).where(
+                VendorUser.vendor_id == vendor.id, VendorUser.email == email
+            )
+        )
+        if own is not None:
+            return None
         try:
             invite = await db.scalar(
                 select(StaffInvite)
@@ -116,9 +125,9 @@ class TeamService:
                 invite.disabled_at = None
             in_use = await email_in_use(db, email)
             await db.commit()
-        except IntegrityError:
+        except (IntegrityError, StaleDataError):
             await db.rollback()
-            return None  # a concurrent invite for the same address won
+            return None  # a concurrent invite, or an accept, of the same address won
         except Exception:
             await db.rollback()
             raise
@@ -314,6 +323,9 @@ class TeamService:
             invite.expires_at = now + self._invite_ttl
             in_use = await email_in_use(db, email)
             await db.commit()
+        except StaleDataError as error:
+            await db.rollback()
+            raise USER_NOT_FOUND from error  # accepted meanwhile: the invite is gone
         except Exception:
             await db.rollback()
             raise
@@ -329,6 +341,9 @@ class TeamService:
             elif not disabled:
                 invite.disabled_at = None
             await db.commit()
+        except StaleDataError as error:
+            await db.rollback()
+            raise USER_NOT_FOUND from error  # accepted meanwhile: the invite is gone
         except Exception:
             await db.rollback()
             raise

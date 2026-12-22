@@ -89,7 +89,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Pending invites go back to `invited` users (an address already in use is skipped).
+    # Pending invites go back to `invited` users with their link (an address already in use is
+    # skipped; of two vendors' invites for one address, the older one is kept).
     op.execute(
         """
         INSERT INTO vendor_users (id, vendor_id, email, role, status, created_at)
@@ -97,7 +98,17 @@ def downgrade() -> None:
                CASE WHEN i.disabled_at IS NULL THEN 'invited' ELSE 'disabled' END, i.created_at
         FROM staff_invites i
         WHERE NOT EXISTS (SELECT 1 FROM vendor_users u WHERE u.email = i.email)
+        ORDER BY i.created_at, i.id
         ON CONFLICT DO NOTHING
+        """
+    )
+    op.execute(
+        """
+        INSERT INTO auth_tokens (vendor_user_id, purpose, token_hash, expires_at)
+        SELECT i.id, 'invite', i.token_hash, i.expires_at
+        FROM staff_invites i
+        JOIN vendor_users u ON u.id = i.id
+        WHERE i.disabled_at IS NULL
         """
     )
     op.drop_table("staff_invites")

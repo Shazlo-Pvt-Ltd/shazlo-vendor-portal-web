@@ -127,6 +127,27 @@ async def test_another_vendors_id_and_an_id_that_does_not_exist_look_exactly_ali
         assert foreign.headers.get("cache-control") == unknown.headers.get("cache-control")
 
 
+@pytest.mark.parametrize("action", ACTIONS, ids=[a[0] for a in ACTIONS])
+async def test_another_vendors_pending_invite_is_a_404_and_stays_untouched(
+    tenants: Tenants, session: AsyncSession, action: tuple[str, str, str, Any]
+) -> None:
+    response = await tenants.api.http.post(
+        "/v1/vendor/users",
+        json={"email": "pending@b.test"},
+        headers=bearer(tenants.b.owner_token),
+    )
+    assert response.status_code == 202
+    query = select(StaffInvite).execution_options(populate_existing=True)
+    invite = (await session.scalars(query)).one()
+    before = (invite.id, invite.token_hash, invite.expires_at, invite.disabled_at)
+
+    response = await act(tenants, tenants.a.owner_token, action, invite.id)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "user_not_found"
+    invite = (await session.scalars(query)).one()
+    assert (invite.id, invite.token_hash, invite.expires_at, invite.disabled_at) == before
+
+
 # --- Guessing ----------------------------------------------------------------------------
 
 
