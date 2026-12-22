@@ -48,7 +48,7 @@ Each request carries `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp` (Unix seconds) and 
 - verifies the signature over the request as received (method, path, query and raw bytes) with a constant-time comparison **before** parsing the JSON;
 - de-duplicates on `event_id`, which is stored for at least 30 days.
 
-A replayed event inside the 60-second window is harmless because of the de-duplication, and no captured signature can be moved to another method, path or query.
+A replayed event inside the 60-second window is harmless because of the de-duplication, and no captured `v2=` signature can be moved to another method, path or query.
 
 *Update (issue #382):* the first draft signed only `timestamp + "." + raw_body` (`v1=`), so the headers of any `GET` were valid for every `GET` for 60 seconds. Producers now send `v2=`; the receiver also accepts `v1=` until they all do, and then turns it off ([migration](0003-contract/README.md#migration-from-v1)). The central-app team needs to implement this. The key id allows two keys to be active during rotation. A test vector is in the contract so both sides can check their implementation.
 

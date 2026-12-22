@@ -53,4 +53,4 @@ The central app answers `401` with one of these codes; none of them says whether
 | `unknown_key` | the key id is not (or no longer) configured at the central app | add it, or point vendor-api at an id the central app knows |
 | `bad_signature` | wrong secret, or the body, path or query changed after signing | check both sides hold the same secret; a proxy must not rewrite the body, the path or the query |
 | `stale_timestamp` | clocks differ by more than 60 seconds | fix NTP on the host |
-| `malformed_signature` | a header is missing or not in the `v2=<64 hex>` form (or is `v1=` after the receiver stopped accepting it) | something stripped or rewrote the headers |
+| `malformed_signature` | a header is missing or not in the `v2=<64 hex>` form (or is `v1=` after the receiver stopped accepting it) | something stripped or rewrote the headers, or the central app does not accept `v2=` yet (it must be deployed before vendor-api) |
