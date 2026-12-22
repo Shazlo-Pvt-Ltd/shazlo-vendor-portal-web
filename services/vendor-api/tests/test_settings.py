@@ -600,10 +600,10 @@ def test_the_signer_is_built_from_the_settings() -> None:
     assert central_request_signer(make()) is None
     signer = central_request_signer(make(**CENTRAL), lambda: 1792750800)
     assert signer is not None
-    headers = signer.headers(b"{}")
+    headers = signer.headers("POST", b"/internal/v1/events", b"{}")
     assert headers["X-Shazlo-Key-Id"] == "k1"
     assert headers["X-Shazlo-Timestamp"] == "1792750800"
-    assert headers["X-Shazlo-Signature"].startswith("v1=")
+    assert headers["X-Shazlo-Signature"].startswith("v2=")
 
 
 def test_outbox_events_are_on_by_default_and_cannot_be_off_while_sending_is_on() -> None:
