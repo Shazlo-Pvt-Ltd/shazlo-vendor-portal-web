@@ -45,6 +45,8 @@ test.describe('accessibility (axe)', () => {
 
     await page.getByRole('button', { name: 'Invite admin' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
+    // axe reads colours as painted: wait for the dialog to finish fading in.
+    await expect(page.locator('.MuiDialog-container')).toHaveCSS('opacity', '1')
     await expectNoSeriousViolations(page, testInfo, 'Invite admin dialog')
   })
 
