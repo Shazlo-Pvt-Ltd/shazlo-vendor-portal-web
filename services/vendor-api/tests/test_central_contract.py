@@ -13,7 +13,7 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
-from shazlo_security.signing import sign
+from shazlo_security.signing import sign_v1, sign_v2
 
 CONTRACT = Path(__file__).resolve().parents[3] / "docs" / "adr" / "0003-contract"
 SCHEMAS = CONTRACT / "schemas"
@@ -250,7 +250,7 @@ def vector() -> tuple[bytes, int, bytes, str]:
     secret = re.search(r"^secret:\s+(\S+)$", block, re.MULTILINE)
     timestamp = re.search(r"^timestamp:\s+(\d+)$", block, re.MULTILINE)
     body = re.search(r"^body \((\d+) bytes, exactly\):\n(\{.*\})$", block, re.MULTILINE)
-    signature = re.search(r"^signature:\s+(v1=[0-9a-f]{64})$", block, re.MULTILINE)
+    signature = re.search(r"^signature:\s+(v2=[0-9a-f]{64})$", block, re.MULTILINE)
     assert secret and timestamp and body and signature
     raw = body.group(2).encode()
     assert len(raw) == int(body.group(1))
@@ -259,7 +259,21 @@ def vector() -> tuple[bytes, int, bytes, str]:
 
 def test_the_readmes_test_vector_is_reproduced_by_the_signing_code() -> None:
     secret, timestamp, body, signature = vector()
-    assert sign(secret, timestamp, body) == signature
+    assert sign_v2(secret, timestamp, "POST", b"/internal/v1/events", body) == signature
+    v1 = re.search(r"^signature \(v1\): (v1=[0-9a-f]{64})$", README, re.MULTILINE)
+    assert v1 and sign_v1(secret, timestamp, body) == v1.group(1)
+
+
+def test_the_readmes_get_vector_is_reproduced_by_the_signing_code() -> None:
+    secret, timestamp, _, _ = vector()
+    found = re.search(
+        r"^request:\s+GET (\S+)\nsigning string: .*\nsignature:\s+(v2=[0-9a-f]{64})$",
+        README,
+        re.MULTILINE,
+    )
+    assert found
+    target, signature = found.group(1).encode(), found.group(2)
+    assert sign_v2(secret, timestamp, "GET", target, b"") == signature
 
 
 def test_the_readmes_test_vector_body_is_a_valid_event() -> None:

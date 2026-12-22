@@ -39,7 +39,7 @@ import json
 import logging
 import random
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -234,6 +234,22 @@ class _NoCookies(http.cookiejar.CookiePolicy):
         return False
 
 
+class _Signed(httpx.Auth):
+    """Signs each request as built, so what is signed is the method, path, query and body that
+    are sent."""
+
+    requires_request_body = True
+
+    def __init__(self, signer: RequestSigner) -> None:
+        self._signer = signer
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        request.headers.update(
+            self._signer.headers(request.method, request.url.raw_path, request.content)
+        )
+        yield request
+
+
 class CentralClient:
     """Sends one signed event. No redirects, no cookies, no proxy or `.netrc` credentials, and no
     credential of any kind except the signature."""
@@ -248,12 +264,12 @@ class CentralClient:
     ) -> None:
         self._url = base_url.rstrip("/") + EVENTS_PATH
         self._versions_url = base_url.rstrip("/") + VERSIONS_PATH
-        self._signer = signer
         self._clock = clock
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(REQUEST_TIMEOUT),
             follow_redirects=False,
             trust_env=False,
+            auth=_Signed(signer),
             transport=transport,
         )
         self._http.cookies.jar.set_policy(_NoCookies())
@@ -275,7 +291,7 @@ class CentralClient:
                 # never ends must not hold the reconciliation (and its advisory lock) forever.
                 async with asyncio.timeout(SEND_DEADLINE):
                     async with self._http.stream(
-                        "GET", self._versions_url, params=params, headers=self._signer.headers(b"")
+                        "GET", self._versions_url, params=params
                     ) as response:
                         status = response.status_code
                         raw = await _read_capped(response, MAX_VERSIONS_BYTES)
@@ -307,7 +323,6 @@ class CentralClient:
     async def send(self, event: Claimed) -> Answer:
         body = envelope_bytes(event)
         headers = {
-            **self._signer.headers(body),
             "Content-Type": "application/json",
             "Idempotency-Key": str(event.id),
         }
