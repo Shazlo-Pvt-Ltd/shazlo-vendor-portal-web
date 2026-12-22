@@ -165,6 +165,7 @@ class AdminService:
         # latest value.
         await db.refresh(admin, with_for_update=True)
         deactivating = is_active is False and admin.is_active
+        reactivating = is_active is True and not admin.is_active
         if deactivating and admin.id == actor_id:
             raise CANNOT_DEACTIVATE_SELF
         loses_super_admin = role_rows is not None and SUPER_ADMIN not in {
@@ -187,8 +188,15 @@ class AdminService:
         if deactivating:
             # Ends their access tokens for good: reactivating later does not revive them.
             admin.session_version += 1
+        if reactivating:
+            # A deactivation commits before it ends the refresh families, so that it takes effect
+            # with Redis down. Had Redis failed then, they would work again from here on: end them
+            # first, and reactivate nobody while that is not possible.
+            await self._refresh_tokens.revoke_all(admin.id)
         await db.commit()
-        if deactivating:
+        # Also when they were inactive already, so that repeating a deactivation whose families
+        # could not be ended finishes the job.
+        if is_active is False:
             await self._refresh_tokens.revoke_all(admin.id)
         return admin
 

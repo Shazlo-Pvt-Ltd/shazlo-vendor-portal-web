@@ -18,6 +18,7 @@ import httpx
 import jwt
 import pytest
 from fakeredis import FakeAsyncRedis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from shazlo_auth import AccessClaims
 from shazlo_security.passwords import PasswordService
 from shazlo_security.tokens import TokenIssuer
@@ -299,6 +300,92 @@ async def test_renaming_or_changing_roles_keeps_access_tokens(
     )
     assert response.status_code == 200
     await assert_accepted(client, token)
+
+
+# --- Redis fails while a deactivation ends the refresh families ------------------------------
+#
+# The deactivation itself is committed (it must take effect with Redis down), so the families
+# are left behind. They must not become usable again when the admin is reactivated.
+
+
+def break_revoke_all(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def redis_down(_subject_id: uuid.UUID) -> int:
+        raise RedisConnectionError("Redis is down")
+
+    # One store, shared by the sessions and the admin service.
+    store = client.app.state.admins._refresh_tokens  # type: ignore[attr-defined]
+    monkeypatch.setattr(store, "revoke_all", redis_down)
+
+
+async def set_active(
+    client: httpx.AsyncClient, boss: str, admin_id: uuid.UUID, active: bool
+) -> httpx.Response:
+    return await client.patch(
+        f"/v1/admins/{admin_id}", headers=auth(boss), json={"is_active": active}
+    )
+
+
+async def test_reactivation_does_not_revive_sessions_a_deactivation_failed_to_end(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    await sign_in(client, REVIEWER)
+    stolen_cookie = client.cookies["identity_refresh"]
+
+    break_revoke_all(client, monkeypatch)
+    with pytest.raises(RedisConnectionError):
+        await set_active(client, boss, admin.id, False)
+    monkeypatch.undo()
+    assert (await set_active(client, boss, admin.id, True)).status_code == 200
+
+    client.cookies.clear()
+    client.cookies.set("identity_refresh", stolen_cookie)
+    refreshed = await client.post("/v1/auth/refresh")
+    assert refreshed.status_code == 401, refreshed.text
+    assert refreshed.json()["error"]["code"] == "invalid_refresh_token"
+
+
+async def test_repeating_a_deactivation_ends_the_sessions_it_failed_to_end(
+    client: httpx.AsyncClient,
+    make_admin: MakeAdmin,
+    redis: FakeAsyncRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    await sign_in(client, REVIEWER)
+
+    break_revoke_all(client, monkeypatch)
+    with pytest.raises(RedisConnectionError):
+        await set_active(client, boss, admin.id, False)
+    monkeypatch.undo()
+    assert await redis.smembers(f"identity:ra:{admin.id}")
+
+    assert (await set_active(client, boss, admin.id, False)).status_code == 200
+    assert not await redis.smembers(f"identity:ra:{admin.id}")
+
+
+async def test_a_reactivation_that_cannot_end_the_old_sessions_changes_nothing(
+    client: httpx.AsyncClient,
+    make_admin: MakeAdmin,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    assert (await set_active(client, boss, admin.id, False)).status_code == 200
+
+    break_revoke_all(client, monkeypatch)
+    with pytest.raises(RedisConnectionError):
+        await set_active(client, boss, admin.id, True)
+    # What closing the request's own session does (the test's session outlives the request).
+    await session.rollback()
+    await session.refresh(admin)
+    assert admin.is_active is False
 
 
 # --- the claim itself ------------------------------------------------------------------------
