@@ -121,7 +121,7 @@ services:
     build:
       context: .
       dockerfile: services/vendor-api/Dockerfile
-    command: ["uvicorn", "vendor_api.admin_main:app", "--host", "0.0.0.0", "--port", "8004"]
+    command: ["uvicorn", "vendor_api.admin_main:app", "--host", "0.0.0.0", "--port", "8004", "--no-proxy-headers"]
     restart: unless-stopped
     # The image's healthcheck asks port 8002, which this app does not use.
     healthcheck:

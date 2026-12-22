@@ -36,4 +36,6 @@ USER app
 EXPOSE 8001
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"
-CMD ["uvicorn", "identity_api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+# --no-proxy-headers: uvicorn must not rewrite the client address from X-Forwarded-For on its own;
+# TRUSTED_PROXIES is the only trust decision (#379). Keep it in every command that replaces this one.
+CMD ["uvicorn", "identity_api.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-proxy-headers"]

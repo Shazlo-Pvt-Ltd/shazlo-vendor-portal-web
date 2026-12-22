@@ -67,8 +67,8 @@ cp .env.example .env                       # put the same POSTGRES_PASSWORD into
 python -m vendor_api.cli generate-key      # writes ./.keys/<kid>.pem; JWT_KEYS_DIR in .env points there
 alembic upgrade head
 python -m vendor_api.cli seed-dev          # a demo vendor, its catalog, and two more vendors
-uvicorn vendor_api.main:app --reload --port 8002          # the seller app
-uvicorn vendor_api.admin_main:app --reload --port 8004    # the admin app (needs IDENTITY_* in .env)
+uvicorn vendor_api.main:app --reload --port 8002 --no-proxy-headers          # the seller app
+uvicorn vendor_api.admin_main:app --reload --port 8004 --no-proxy-headers    # the admin app (needs IDENTITY_* in .env)
 ```
 
 Then, in another terminal:
@@ -512,7 +512,7 @@ Three cases end with "someone gets an email and sets a password": an owner invit
 
 Vendor auth is open to the internet, so every auth endpoint is limited, with the shared limiter from `packages/py-security` (ADR 0010): Redis fixed-window counters whose subjects (emails, IPs, families) are **HMAC-hashed**, so a Redis dump reveals no email or IP. Over a limit the answer is `429 rate_limited` with `Retry-After` (the seconds until the window resets, from the key's TTL) and `Cache-Control: no-store`; a rate-limited refresh keeps its cookie and its token.
 
-Keys are `vendor:rl:<endpoint>:<scope>:<hash>`: the prefix and the `RATE_LIMIT_HMAC_KEY` are vendor-api's own, so counters never mix with identity-api's. The client IP is the TCP peer, or, when the peer is in `TRUSTED_PROXIES`, the first address from the right of `X-Forwarded-For` that is not a trusted proxy (so a client cannot choose its own IP by sending the header).
+Keys are `vendor:rl:<endpoint>:<scope>:<hash>`: the prefix and the `RATE_LIMIT_HMAC_KEY` are vendor-api's own, so counters never mix with identity-api's. The client IP is the TCP peer, or, when the peer is in `TRUSTED_PROXIES`, the first address from the right of `X-Forwarded-For` that is not a trusted proxy (so a client cannot choose its own IP by sending the header). Start uvicorn with `--no-proxy-headers`, as the image and the commands here do: by default it rewrites the client address from `X-Forwarded-For` itself for a loopback peer (or any peer in `FORWARDED_ALLOW_IPS`), before this rule applies. The flag also makes uvicorn ignore `X-Forwarded-Proto`, so the request scheme is that of the connection from the proxy. Cookie `Secure` and the links the service sends come from settings, not from it.
 
 | Endpoint | Counted per | Default |
 |---|---|---|
