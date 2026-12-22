@@ -400,7 +400,8 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     fromModule(moduleMessage('title', { path: '/dashboard', title: 'Dashboard' }))
     await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigate', payload: { path: '/queue' } }), MODULE_ORIGIN))
     expect(router.state.location.pathname).toBe('/catalogue/queue')
-    expect(document.title).toBe('')
+    // Still the module route's own title: not the stale page's.
+    expect(document.title).toBe('Catalogue · Shazlo One')
     expect(within(topNav()!).getByRole('link', { name: 'Review queue' })).toHaveAttribute('aria-current', 'page')
     // The module arrives and names its page; the shell URL already matches, so nothing else moves.
     fromModule(moduleMessage('title', { path: '/queue', title: 'Review queue' }))
@@ -473,6 +474,26 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     expect(shellTop()).toBe('56px')
   })
 
+  it('gives another module a frame of its own when the admin moves straight from one to the other', async () => {
+    const { router } = await renderShell({ route: '/catalogue/queue' })
+    const first = await screen.findByTitle('Catalogue')
+    const firstWindow = (first as HTMLIFrameElement).contentWindow
+    ready()
+    fromModule(moduleMessage('title', { path: '/queue', title: 'Review queue' }))
+    await waitFor(() => expect(document.title).toBe('Review queue · Catalogue · Shazlo One'))
+    await act(() => router.navigate('/campaigns/drafts'))
+    const second = await screen.findByTitle('Campaigns')
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('src')).toBe('https://campaigns.test/drafts')
+    expect(screen.queryByTitle('Catalogue')).toBeNull()
+    expect(document.querySelectorAll('iframe')).toHaveLength(1)
+    // A late title from the Catalogue's window moves nothing: its channel went with its frame.
+    postFromFrame(second as HTMLIFrameElement, moduleMessage('title', { path: '/sellers/s_kalki', title: 'Kalki Studio' }), { origin: MODULE_ORIGIN, source: firstWindow })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(router.state.location.pathname).toBe('/campaigns/drafts')
+    expect(document.title).not.toContain('Kalki Studio')
+  })
+
   it('makes the header taller inside a module, so the iframe still fills the screen exactly', async () => {
     const { router } = await renderShell({ route: '/catalogue/queue' })
     await screen.findByTitle('Catalogue')
@@ -482,5 +503,63 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     await screen.findByRole('heading', { level: 1 })
     expect(topNav()).toBeNull()
     expect(shellTop()).toBe('56px')
+  })
+})
+
+// WCAG 2.4.2: every page has its own tab title, and a module page's (which may name a seller) never
+// stays behind on Home, Admins & roles or the sign-in page of a shared screen.
+describe('the tab title', () => {
+  async function onModulePage() {
+    document.title = ''
+    const shell = await renderShell({ route: '/catalogue/sellers/s_kalki' })
+    await screen.findByTitle('Catalogue')
+    ready()
+    fromModule(moduleMessage('title', { path: '/sellers/s_kalki', title: 'Kalki Studio' }))
+    await waitFor(() => expect(document.title).toBe('Kalki Studio · Catalogue · Shazlo One'))
+    return shell
+  }
+
+  it('names each shell page, and leaves no module page’s title behind', async () => {
+    const { user, router } = await onModulePage()
+    await user.click(within(sidebar()).getByRole('link', { name: 'Home' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    await waitFor(() => expect(document.title).toBe('Home · Shazlo One'))
+    await user.click(within(sidebar()).getByRole('link', { name: 'Admins & roles' }))
+    await waitFor(() => expect(document.title).toBe('Admins & roles · Shazlo One'))
+    await act(() => router.navigate('/nowhere'))
+    await waitFor(() => expect(document.title).toBe('Not found · Shazlo One'))
+  })
+
+  it('is the sign-in page’s own after signing out from a module page', async () => {
+    const { user, router } = await onModulePage()
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
+    await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })
+    expect(document.title).toBe('Sign in · Shazlo One')
+  })
+
+  it.each([
+    ['the module signs the admin out', () => fromModule(moduleMessage('logout', {}))],
+    ['the session runs out', (context: Awaited<ReturnType<typeof renderShell>>['context']) => act(() => context.session.expire())],
+  ])('is the sign-in page’s own when %s on a module page', async (_name, end) => {
+    const { router, context } = await onModulePage()
+    end(context)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
+    await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })
+    expect(document.title).toBe('Sign in · Shazlo One')
+  })
+
+  it('names the module, not the page it last showed, while a new load of it starts', async () => {
+    const { user } = await onModulePage()
+    fromModule(moduleMessage('error', { code: 'boom', message: 'Broken', fatal: true }))
+    await user.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(document.title).toBe('Catalogue · Shazlo One'))
+  })
+
+  it('names the password change page', async () => {
+    document.title = ''
+    await renderShell({ route: '/change-password', as: 'sneha' })
+    await screen.findByRole('heading', { level: 1, name: 'Choose your own password' })
+    expect(document.title).toBe('Change password · Shazlo One')
   })
 })

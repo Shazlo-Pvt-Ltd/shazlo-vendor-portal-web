@@ -1,7 +1,7 @@
 import { Box, Card, LinearProgress, Skeleton, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { brand, emphasis, neutral, StatusPill } from '@shazlo/ui'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
+import { tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
 import { useMemo, type KeyboardEvent } from 'react'
 import type * as M from '../../../api/model'
 import { focusRing, RowChevron } from '../../../components/rows'
@@ -12,6 +12,9 @@ import { formatUntil } from './when'
 
 const copy = publishingCopy.table
 type OutboxEvent = M.OutboxEvent
+
+// Core rows and columns only: no table-side sorting, filtering or selection.
+const features = tableFeatures({})
 
 const DASH = '—'
 const SKELETON_ROWS = 8
@@ -63,7 +66,7 @@ type Props = {
 }
 
 export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
-  const columns = useMemo<ColumnDef<OutboxEvent>[]>(
+  const columns = useMemo<ColumnDef<typeof features, OutboxEvent>[]>(
     () => [
       {
         id: 'event',
@@ -109,10 +112,8 @@ export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
   )
 
   const data = useMemo(() => items ?? [], [items])
-  // TanStack Table is the picked table engine (docs/ui-plan). Its instance stays inside this
-  // component, so the compiler skipping memoisation here is expected.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id })
+  // TanStack Table is the picked table engine (docs/ui-plan); its instance stays inside this component.
+  const table = useTable({ features, data, columns, getRowId: (row) => row.id })
 
   const loading = items === undefined
   const selectedBg = alpha(brand.cream, 0.55)
@@ -136,7 +137,7 @@ export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
                   const { align, width } = layout[header.column.id] ?? {}
                   return (
                     <TableCell key={header.id} align={align} aria-hidden={decorative(header.column.id) || undefined} sx={{ ...cellSx, width, typography: 'subtitle2', color: neutral.ink, whiteSpace: 'nowrap' }}>
-                      {flexRender(header.column.columnDef.header, header.getContext())}
+                      <table.FlexRender header={header} />
                     </TableCell>
                   )
                 })}
@@ -167,7 +168,7 @@ export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
                       '&:last-of-type td': { borderBottom: 0 },
                     }}
                   >
-                    {row.getVisibleCells().map((cell) => {
+                    {row.getAllCells().map((cell) => {
                       const { align } = layout[cell.column.id] ?? {}
                       return (
                         <TableCell
@@ -176,7 +177,7 @@ export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
                           aria-hidden={decorative(cell.column.id) || undefined}
                           sx={{ ...cellSx, ...(align === 'right' ? tabular : null), ...(decorative(cell.column.id) ? { pl: 0, textAlign: 'right' } : null) }}
                         >
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          <table.FlexRender cell={cell} />
                         </TableCell>
                       )
                     })}

@@ -354,6 +354,48 @@ async def test_login_fails_closed_when_redis_is_down(
     assert refresh_cookie(response) is None
 
 
+async def test_a_nul_in_the_email_is_refused_before_the_login_limits_count(
+    api_settings: Settings,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    admin: Admin,
+    override: Callable[..., Settings],
+) -> None:
+    """Like any malformed body, a 422 before the endpoint runs: no password is tried, so the
+    counters are left as they are (and nothing reaches Postgres, which failed on the NUL)."""
+    strict = override(api_settings, rate_limit_login_ip="2/60", rate_limit_login_email="2/60")
+    async with serve(strict, session, redis) as http:
+        for _ in range(3):
+            assert (await sign_in(http, email=f"{EMAIL}\x00")).status_code == 422
+        assert (await sign_in(http)).status_code == 200
+
+
+async def test_refresh_and_logout_answer_503_when_redis_is_down(
+    api_settings: Settings, session: AsyncSession, admin: Admin
+) -> None:
+    """Sessions live in Redis. Refresh skips its rate limit (fail open) but cannot rotate, and
+    logout cannot revoke: both were unhandled 500s, and logout left the cookie in place."""
+    server = FakeServer()
+    redis = FakeAsyncRedis(server=server)
+    async with serve(api_settings, session, redis) as http:
+        token = refresh_cookie(await sign_in(http))
+        assert token
+        server.connected = False
+        http.cookies.clear()
+        cookie = {"Cookie": f"identity_refresh={token}"}
+        refreshed = await http.post("/v1/auth/refresh", headers=cookie)
+        logged_out = await http.post("/v1/auth/logout", headers=cookie)
+        server.connected = True
+        # Nothing was revoked or rotated while Redis was down: the cookie still works.
+        assert (await http.post("/v1/auth/refresh", headers=cookie)).status_code == 200
+    assert refreshed.status_code == 503
+    assert refreshed.json()["error"]["code"] == "service_unavailable"
+    assert not refreshed.headers.get_list("set-cookie")
+    assert logged_out.status_code == 503
+    assert logged_out.json()["error"]["code"] == "service_unavailable"
+    assert refresh_cookie(logged_out) == ""  # cleared
+
+
 async def test_token_exchange_fails_open_when_redis_is_down(
     api_settings: Settings, session: AsyncSession, admin: Admin
 ) -> None:
@@ -366,6 +408,37 @@ async def test_token_exchange_fails_open_when_redis_is_down(
             "/v1/auth/token", headers=headers, json={"audience": "vendor-api"}
         )
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("endpoint", ["refresh", "token"])
+async def test_refresh_and_token_fail_closed_when_configured_to(
+    api_settings: Settings,
+    session: AsyncSession,
+    admin: Admin,
+    override: Callable[..., Settings],
+    endpoint: str,
+) -> None:
+    """Both fail open by default; listed in RATE_LIMIT_FAIL_CLOSED they answer the documented
+    503 rate_limiter_unavailable while Redis is down."""
+    closed = override(api_settings, rate_limit_fail_closed=["login", endpoint])
+    server = FakeServer()
+    redis = FakeAsyncRedis(server=server)
+    async with serve(closed, session, redis) as http:
+        signed_in = await sign_in(http)
+        token = refresh_cookie(signed_in)
+        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
+        server.connected = False
+        http.cookies.clear()
+        if endpoint == "refresh":
+            response = await http.post(
+                "/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"}
+            )
+        else:
+            response = await http.post(
+                "/v1/auth/token", headers=headers, json={"audience": "vendor-api"}
+            )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "rate_limiter_unavailable"
 
 
 async def test_change_password_fails_closed_when_redis_is_down(

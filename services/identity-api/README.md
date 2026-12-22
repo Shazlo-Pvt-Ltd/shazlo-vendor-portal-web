@@ -90,7 +90,7 @@ SEED_ADMIN_EMAIL=admin@example.com SEED_ADMIN_PASSWORD='<at least 12 characters>
 - It creates the `super_admin` and `vendor_reviewer` roles and one admin who **must change the password at the first login**.
 - It is safe to run again: existing roles and an existing admin are left untouched, so a changed `SEED_ADMIN_PASSWORD` never overwrites a password someone has since set.
 - The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12; at most 128; not the email) and is hashed with Argon2id. The password and its hash are never printed.
-- `ARGON2_MEMORY_COST_KIB`, `ARGON2_TIME_COST` and `ARGON2_PARALLELISM` set the hashing cost (OWASP baseline by default). Raising them rehashes existing passwords on the next successful login. Hashing itself is `packages/py-security`.
+- `ARGON2_MEMORY_COST_KIB`, `ARGON2_TIME_COST` and `ARGON2_PARALLELISM` set the hashing cost (OWASP baseline by default; `ENV=prod` refuses a cost below every OWASP setting: at least 47104 KiB for 1 pass, 19456 for 2, 12288 for 3, 9216 for 4, 7168 for 5 or more). A stored hash weaker than the cost is rehashed on the next successful login; a stronger one is kept, so lowering the cost changes new passwords only. Hashing itself is `packages/py-security`.
 
 ## Layout
 
@@ -185,8 +185,8 @@ python -m identity_api.cli export-openapi --check    # fail if it is stale (CI c
 | `GET /health` / `GET /ready` | Liveness; readiness (Postgres and Redis). |
 | `GET /.well-known/jwks.json` | The public keys, `Cache-Control: max-age=600`. |
 | `POST /v1/auth/login` | `{email, password}` returns `{access_token, token_type, expires_in, must_change_password, admin}` and sets the refresh cookie. Unknown email, wrong password and inactive admin all give the same `401 invalid_credentials`. |
-| `POST /v1/auth/refresh` | Reads the cookie, rotates it and returns the same body as login. A token that was already used gets `409 refresh_conflict` within 10 seconds of its first use (nothing is revoked; retry), and revokes its whole family after that. A rejected token is answered with `401` and the cookie is cleared. |
-| `POST /v1/auth/logout` | Revokes the cookie's family and clears the cookie. Always `204`. |
+| `POST /v1/auth/refresh` | Reads the cookie, rotates it and returns the same body as login. A token that was already used gets `409 refresh_conflict` within 10 seconds of its first use (nothing is revoked; retry), and revokes its whole family after that. A rejected token is answered with `401` and the cookie is cleared. With Redis down: `503 service_unavailable`, and the cookie is kept for the retry. |
+| `POST /v1/auth/logout` | Revokes the cookie's family and clears the cookie: `204`. With Redis down the family cannot be revoked (it expires on its own): `503 service_unavailable`, and the cookie is cleared all the same. |
 | `POST /v1/auth/token` | Bearer identity-api token plus `{"audience": "<service>"}`. Returns a 5-minute token for that one service (`{access_token, token_type, expires_in, audience}`), never outliving the asking token, with no refresh token. The token carries only the admin's roles that are listed for that service. `400 audience_not_exchangeable` for `identity-api` itself, `400 unknown_audience` if the service is not in `AUDIENCE_ROLES`, `403 audience_not_allowed` if none of the admin's roles is listed for it. |
 | `GET /v1/me` | The signed-in admin: id, email, display name, roles, `must_change_password`. Never hashes or tokens. |
 | `GET /v1/admins/names` | Any signed-in admin. `?ids=` repeated, 1 to 100 admin ids: `{items: [{id, display_name}]}` and nothing else. Unknown ids are left out; a deactivated admin keeps their name. For showing who made a decision that another service recorded by id. |
@@ -225,11 +225,11 @@ Fixed-window counters in Redis (`identity:rl:<endpoint>:<scope>:<hash>`), so the
 - **No plain subjects in Redis:** emails, IPs, admin IDs and families are hashed with HMAC-SHA256 under `RATE_LIMIT_HMAC_KEY`. The key matters because emails are guessable: a plain hash could be reversed from a Redis dump.
 - **Change-password counter:** counted before the current password is checked (it limits guesses with a stolen access token) and cleared once the current password verifies, so new passwords the policy rejects do not use it up.
 - **Client IP:** the TCP peer, unless it is in `TRUSTED_PROXIES`. Then `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client; what the client wrote further left is ignored. Without `TRUSTED_PROXIES` the header is never read. Behind a load balancer, list its network, or every client shares one IP and one limit. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address. For the limits an IPv6 client is its `/64` (`RATE_LIMIT_IPV6_PREFIX`): one host usually holds a whole /64 and could otherwise take a new address for every request.
-- **Redis down:** endpoints in `RATE_LIMIT_FAIL_CLOSED` (default `login` and `change_password`: password guessing must stay limited) answer `503 rate_limiter_unavailable`. The others (`refresh`, `token`) skip the limit and log a warning, so signed-in admins keep working. Refresh and login need Redis for sessions anyway; token exchange does not.
+- **Redis down:** endpoints in `RATE_LIMIT_FAIL_CLOSED` (default `login` and `change_password`: password guessing must stay limited) answer `503 rate_limiter_unavailable`. The others (`refresh`, `token`) skip the limit and log a warning, so signed-in admins keep working. Refresh and login need Redis for sessions anyway (refresh and logout answer `503 service_unavailable` when they cannot reach it); token exchange does not.
 
 ## Behaviour worth knowing
 
-- `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails.
+- `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails. It needs no sign-in, so the checks run once at a time and their answer is reused for a second: a burst of probes opens one connection, not one each.
 - Every response has an `X-Request-ID` header. A sane incoming value is reused; it is also in every log line.
 - Logs are one JSON object per line on stdout.
 - Errors always look like `{"error": {"code", "message", "request_id", "details"?}}`. Unhandled errors return a generic message; details go to the log only.

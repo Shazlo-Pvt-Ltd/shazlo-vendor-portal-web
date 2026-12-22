@@ -491,6 +491,32 @@ describe('V-06 Products', SLOW, () => {
     expect(within(table).getByRole('checkbox', { name: 'Select all on this page' })).not.toBeChecked()
   })
 
+  it('shows select-all as checked, not half-checked, once every row on the page is picked one by one', async () => {
+    const { user } = await renderApp({ route: '/products?status=draft' })
+    const table = await waitForRows(3)
+    const all = () => within(table).getByRole('checkbox', { name: 'Select all on this page' })
+    for (const r of rows(table)) await user.click(within(r).getByRole('checkbox'))
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent('3 selected')
+    expect(all()).toBeChecked()
+    expect(all()).not.toHaveAttribute('data-indeterminate', 'true')
+    // Unticking it from there clears the page.
+    await user.click(all())
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull()
+    for (const r of rows(table)) expect(within(r).getByRole('checkbox')).not.toBeChecked()
+  })
+
+  it('picks one row per click, even with Shift held', async () => {
+    const { user } = await renderApp({ route: '/products?status=draft' })
+    const table = await waitForRows(3)
+    const [first, middle, last] = rows(table)
+    await user.click(within(first!).getByRole('checkbox'))
+    await user.keyboard('{Shift>}')
+    await user.click(within(last!).getByRole('checkbox'))
+    await user.keyboard('{/Shift}')
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent('2 selected')
+    expect(within(middle!).getByRole('checkbox')).not.toBeChecked()
+  })
+
   it('keeps the current rows on screen while the next ones load', async () => {
     const { user } = await renderApp({ route: '/products' })
     await waitForRows(10)

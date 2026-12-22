@@ -285,6 +285,407 @@ describe('renewal edge cases', () => {
   })
 })
 
+// The shell's guards (apps/shazlo-one/src/session/store.ts), ported: a refresh sent before the session
+// ended must not sign the tab back in when it answers.
+describe('a sign-out while a renewal is under way', () => {
+  type Body = ReturnType<typeof sessionBody>
+
+  /** The first refresh (on load) answers at once; the next waits until the test answers it. */
+  function pendingSecondRefresh() {
+    const pending = { answer: (_value: Body) => {}, fail: (_error: unknown) => {} }
+    let calls = 0
+    const refresh = () => {
+      calls += 1
+      if (calls === 1) return Promise.resolve(sessionBody({ token: 't1' }))
+      return new Promise<Body>((resolve, reject) => {
+        pending.answer = resolve
+        pending.fail = reject
+      })
+    }
+    return { refresh, pending }
+  }
+
+  it('is not undone when the refresh answers afterwards', async () => {
+    const { refresh, pending } = pendingSecondRefresh()
+    const { store } = makeStore({ refresh })
+    await store.start()
+    const renewing = store.renew()
+    await store.logout()
+    pending.answer(sessionBody({ token: 'too-late' }))
+    expect(await renewing).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true, user: null, vendor: null })
+    expect(store.getAccessToken()).toBeNull()
+    store.close()
+  })
+
+  it('is not undone when the retry after a 409 answers afterwards', async () => {
+    let answer: (value: Body) => void = () => {}
+    let calls = 0
+    const refresh = () => {
+      calls += 1
+      if (calls === 1) return Promise.resolve(sessionBody())
+      if (calls === 2) return Promise.reject(apiError(409, 'refresh_conflict'))
+      return new Promise<Body>((resolve) => {
+        answer = resolve
+      })
+    }
+    const { store } = makeStore({ refresh })
+    await store.start()
+    const renewing = store.renew()
+    await vi.waitFor(() => expect(calls).toBe(3))
+    await store.logout()
+    answer(sessionBody({ token: 'too-late' }))
+    expect(await renewing).toBe(false)
+    expect(store.getSnapshot().status).toBe('signedOut')
+    expect(store.getAccessToken()).toBeNull()
+    store.close()
+  })
+
+  it('from another tab wins over this tab’s renewal', async () => {
+    const channel = fakeChannels()
+    const { refresh, pending } = pendingSecondRefresh()
+    const a = makeStore({ channel: channel() }).store
+    const b = makeStore({ channel: channel(), refresh }).store
+    await Promise.all([a.start(), b.start()])
+    const renewing = b.renew()
+    await a.logout()
+    pending.answer(sessionBody({ token: 'too-late' }))
+    expect(await renewing).toBe(false)
+    expect(b.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    expect(b.getAccessToken()).toBeNull()
+    a.close()
+    b.close()
+  })
+
+  it('keeps the seller’s choice when the refresh then fails with a 401', async () => {
+    const onCleared = vi.fn()
+    const { refresh, pending } = pendingSecondRefresh()
+    const { store } = makeStore({ refresh, onCleared })
+    await store.start()
+    const renewing = store.renew()
+    await store.logout()
+    pending.fail(apiError(401, 'unauthorized'))
+    await renewing
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true, expired: false })
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+
+  it('schedules no retry when the refresh then fails on the network', async () => {
+    vi.useFakeTimers()
+    const { refresh, pending } = pendingSecondRefresh()
+    const spy = vi.fn(refresh)
+    const { store } = makeStore({ refresh: spy })
+    await store.start()
+    const renewing = store.renew()
+    await store.logout()
+    pending.fail(new NetworkError('network'))
+    await renewing
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    store.close()
+  })
+
+  it('a vendor blocked meanwhile stays blocked', async () => {
+    const { refresh, pending } = pendingSecondRefresh()
+    const { store } = makeStore({ refresh })
+    await store.start()
+    const renewing = store.renew()
+    // Another call answered 403 vendor_not_allowed while the refresh was on its way.
+    store.markBlocked()
+    pending.answer(sessionBody({ token: 'too-late' }))
+    expect(await renewing).toBe(false)
+    expect(store.getSnapshot().status).toBe('blocked')
+    expect(store.getAccessToken()).toBeNull()
+    store.close()
+  })
+
+  it('still restores this tab when another tab signs in again before the old renewal answers', async () => {
+    const channel = fakeChannels()
+    let answer: (value: Body) => void = () => {}
+    let calls = 0
+    const refresh = () => {
+      calls += 1
+      if (calls === 2) {
+        return new Promise<Body>((resolve) => {
+          answer = resolve
+        })
+      }
+      return Promise.resolve(sessionBody({ token: `t${calls}` }))
+    }
+    const a = makeStore({ channel: channel() }).store
+    const b = makeStore({ channel: channel(), refresh }).store
+    await Promise.all([a.start(), b.start()])
+    const renewing = b.renew()
+    await a.logout()
+    a.signIn(sessionBody({ token: 'a-again' }))
+    // The new refresh waits for the old one, so the two never race for the cookie.
+    expect(calls).toBe(2)
+    answer(sessionBody({ token: 'stale' }))
+    expect(await renewing).toBe(false)
+    await vi.waitFor(() => expect(b.getSnapshot().status).toBe('signedIn'))
+    expect(b.getAccessToken()).toBe('t3')
+    a.close()
+    b.close()
+  })
+
+  it('stays signed out when the other tab signs in and out again while the old renewal is still on its way', async () => {
+    const channel = fakeChannels()
+    let answer: (value: Body) => void = () => {}
+    let calls = 0
+    // The other tab's last sign-out could not reach the server, so the cookie still works.
+    const refresh = vi.fn(() => {
+      calls += 1
+      if (calls === 2) {
+        return new Promise<Body>((resolve) => {
+          answer = resolve
+        })
+      }
+      return Promise.resolve(sessionBody({ token: `t${calls}` }))
+    })
+    const a = makeStore({ channel: channel(), logout: async () => { throw new NetworkError('network') } }).store
+    const b = makeStore({ channel: channel(), refresh }).store
+    await Promise.all([a.start(), b.start()])
+    const renewing = b.renew()
+    await a.logout()
+    a.signIn(sessionBody({ token: 'a-again' }))
+    await a.logout()
+    answer(sessionBody({ token: 'stale' }))
+    expect(await renewing).toBe(false)
+    // Whatever was queued for the sign-in in between belongs to a session that has ended too.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(b.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    expect(b.getAccessToken()).toBeNull()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    a.close()
+    b.close()
+  })
+
+  it('ends in whatever the seller did last, however sign-ins, sign-outs and renewals interleave', async () => {
+    const channel = fakeChannels()
+    const answers: Array<() => void> = []
+    let n = 0
+    // Every refresh waits until the test answers it, so the answers can come in any order.
+    const refresh = () =>
+      new Promise<Body>((resolve) => {
+        const token = `r${(n += 1)}`
+        answers.push(() => resolve(sessionBody({ token })))
+      })
+    const a = makeStore({ channel: channel(), logout: async () => { throw new NetworkError('network') } }).store
+    const b = makeStore({ channel: channel(), refresh }).store
+    a.signIn(sessionBody({ token: 'a1' }))
+    b.signIn(sessionBody({ token: 'b1' }))
+    for (let round = 0; round < 5; round += 1) {
+      void b.renew()
+      await a.logout()
+      a.signIn(sessionBody({ token: `a${round + 2}` }))
+      void b.renew()
+    }
+    await a.logout()
+    // Answer everything, newest first, then oldest first for whatever that queued.
+    while (answers.length > 0) {
+      answers.splice(0).reverse().forEach((go) => go())
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(b.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })
+    expect(b.getAccessToken()).toBeNull()
+    a.close()
+    b.close()
+  })
+})
+
+// The refresh cookie is shared by every tab: another person may have signed in with it since.
+describe('a renewal that brings someone else', () => {
+  function renewingTo(next: Parameters<typeof sessionBody>[0] & { userId?: string; vendorId?: string }) {
+    const onCleared = vi.fn()
+    let n = 0
+    const refresh = async () => {
+      n += 1
+      if (n === 1) return sessionBody({ token: 't1' })
+      const body = sessionBody({ token: 't2', ...next })
+      return { ...body, user: { ...body.user, id: next.userId ?? body.user.id }, vendor: { ...body.vendor, id: next.vendorId ?? body.vendor.id } }
+    }
+    return { onCleared, ...makeStore({ refresh, onCleared }) }
+  }
+
+  it.each([
+    ['another user', { userId: 'u2', email: 'staff@other.test' }],
+    ['another vendor', { vendorId: 'v2', vendorName: 'Other Brand' }],
+    ['another role', { role: 'staff' }],
+  ])('drops the caches, drafts and sensitive forms when it brings %s', async (_name, next) => {
+    const reset = vi.fn()
+    const undo = registerSensitiveReset(reset)
+    const { store, onCleared } = renewingTo(next)
+    await store.start()
+    saveDraft('apply', { brand: 'Kalki' })
+    // The new session is taken, but the renewal says no: whatever asked for it (a request that got a
+    // 401) was made for the previous one and must not be sent again with the new token.
+    expect(await store.renew()).toBe(false)
+    expect(store.getSnapshot().status).toBe('signedIn')
+    expect(store.getAccessToken()).toBe('t2')
+    expect(onCleared).toHaveBeenCalledOnce()
+    expect(reset).toHaveBeenCalledOnce()
+    expect(takeDraft('apply')).toBeUndefined()
+    undo()
+    store.close()
+  })
+
+  it('keeps them when it brings the same user of the same vendor with the same role', async () => {
+    const reset = vi.fn()
+    const undo = registerSensitiveReset(reset)
+    const { store, onCleared } = renewingTo({ vendorName: 'Brand, renamed' })
+    await store.start()
+    saveDraft('apply', { brand: 'Kalki' })
+    expect(await store.renew()).toBe(true)
+    expect(onCleared).not.toHaveBeenCalled()
+    expect(reset).not.toHaveBeenCalled()
+    expect(takeDraft('apply')).toEqual({ brand: 'Kalki' })
+    undo()
+    store.close()
+  })
+
+  it('clears nothing more when a signed-out tab signs in', async () => {
+    const onCleared = vi.fn()
+    const { store } = makeStore({ refresh: async () => { throw apiError(401, 'unauthorized') }, onCleared })
+    await store.start()
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.signIn(sessionBody({ role: 'staff' }))
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+})
+
+// A session that runs out keeps the unsaved forms for the next sign-in: only if that is the same seller.
+describe('a sign-in after the session ran out', () => {
+  function expiredStore() {
+    const onCleared = vi.fn()
+    let n = 0
+    const { store } = makeStore({
+      refresh: async () => {
+        n += 1
+        if (n === 1) return sessionBody({ token: 't1' })
+        throw apiError(401, 'unauthorized')
+      },
+      onCleared,
+    })
+    return { store, onCleared }
+  }
+
+  it('by another seller drops the drafts the first one left', async () => {
+    const { store, onCleared } = expiredStore()
+    await store.start()
+    saveDraft('product:new', { name: 'X kurta' })
+    expect(await store.renew()).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', expired: true })
+    expect(onCleared).toHaveBeenCalledOnce()
+    const other = sessionBody({ token: 'tY', email: 'y@other.test' })
+    store.signIn({ ...other, user: { ...other.user, id: 'uY' }, vendor: { ...other.vendor, id: 'vY' } })
+    expect(takeDraft('product:new')).toBeUndefined()
+    expect(onCleared).toHaveBeenCalledTimes(2)
+    store.close()
+  })
+
+  it('by the same seller keeps them', async () => {
+    const { store, onCleared } = expiredStore()
+    await store.start()
+    saveDraft('product:new', { name: 'X kurta' })
+    await store.renew()
+    store.signIn(sessionBody({ token: 't-again' }))
+    expect(takeDraft('product:new')).toEqual({ name: 'X kurta' })
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+
+  it('after a sign-out clears nothing more: the sign-out already did', async () => {
+    const onCleared = vi.fn()
+    const { store } = makeStore({ onCleared })
+    await store.start()
+    await store.logout()
+    expect(onCleared).toHaveBeenCalledOnce()
+    const other = sessionBody({ token: 'tY' })
+    store.signIn({ ...other, user: { ...other.user, id: 'uY' } })
+    expect(onCleared).toHaveBeenCalledOnce()
+    store.close()
+  })
+})
+
+// A sign-in in this tab starts a session of its own: a renewal from before it belongs to nobody.
+describe('a sign-in here while a renewal is under way', () => {
+  type Body = ReturnType<typeof sessionBody>
+
+  async function renewalFromAnotherTab() {
+    const channel = fakeChannels()
+    const pending = { answer: (_value: Body) => {}, fail: (_error: unknown) => {} }
+    let n = 0
+    const a = makeStore({
+      channel: channel(),
+      refresh: () => {
+        n += 1
+        if (n === 1) return Promise.reject(apiError(401, 'unauthorized'))
+        return new Promise<Body>((resolve, reject) => {
+          pending.answer = resolve
+          pending.fail = reject
+        })
+      },
+    }).store
+    const b = makeStore({ channel: channel() }).store
+    await a.start()
+    // Another tab signs in: this one starts a renewal with the cookie...
+    b.signIn(sessionBody({ token: 'tB' }))
+    // ...and before it answers, the seller signs in here with another account.
+    const mine = sessionBody({ token: 'tA' })
+    a.signIn({ ...mine, user: { ...mine.user, id: 'uA' }, vendor: { ...mine.vendor, id: 'vA' } })
+    return { a, b, pending }
+  }
+
+  it('is not signed out when that renewal is refused', async () => {
+    const { a, b, pending } = await renewalFromAnotherTab()
+    pending.fail(apiError(401, 'unauthorized'))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(a.getSnapshot()).toMatchObject({ status: 'signedIn', user: { id: 'uA' } })
+    expect(a.getAccessToken()).toBe('tA')
+    a.close()
+    b.close()
+  })
+
+  it('keeps its own session when that renewal brings another', async () => {
+    const { a, b, pending } = await renewalFromAnotherTab()
+    pending.answer(sessionBody({ token: 'tB-cookie' }))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(a.getSnapshot()).toMatchObject({ status: 'signedIn', user: { id: 'uA' } })
+    expect(a.getAccessToken()).toBe('tA')
+    a.close()
+    b.close()
+  })
+})
+
+describe('starting again after close (a hot reload runs the provider’s effect again)', () => {
+  it('renews a session that no longer holds a token, instead of staying signed in without one', async () => {
+    let n = 0
+    const { store } = makeStore({ refresh: async () => sessionBody({ token: `t${(n += 1)}` }) })
+    await store.start()
+    store.close()
+    expect(store.getAccessToken()).toBeNull()
+    await store.start()
+    expect(n).toBe(2)
+    expect(store.getSnapshot().status).toBe('signedIn')
+    expect(store.getAccessToken()).toBe('t2')
+    store.close()
+  })
+
+  it('does not refresh twice when it is closed and started again while the first refresh is on its way (StrictMode)', async () => {
+    let n = 0
+    const { store } = makeStore({ refresh: async () => sessionBody({ token: `t${(n += 1)}` }) })
+    const first = store.start()
+    store.close()
+    await Promise.all([first, store.start()])
+    expect(n).toBe(1)
+    expect(store.getAccessToken()).toBe('t1')
+    store.close()
+  })
+})
+
 describe('messages from other tabs', () => {
   it('ignores anything but the two words, and a login while already signed in', async () => {
     const channel = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: () => {}, close: () => {} }

@@ -47,6 +47,27 @@ describe('session restore and renewal', () => {
     expect(context.session.get()).toMatchObject({ status: 'signed_out', reason: 'expired' })
   })
 
+  it('a 401 whose renewal brings another admin does not send the call again with that admin’s token', async () => {
+    const { context, identityDb } = await signedIn()
+    // Another tab signed out and in as Priya, and this one missed it: the cookie is now hers.
+    const other = createAppContext({ identityUrl: IDENTITY_URL, channel: null })
+    other.session.signIn(await other.identity.call((c) => c.POST('/v1/auth/login', { body: { email: 'priya@shazlo.store', password: DEMO_ADMIN.password } })))
+    const sent: Array<string | null> = []
+    server.events.on('request:start', ({ request }) => {
+      if (request.url.endsWith('/v1/me')) sent.push(request.headers.get('Authorization'))
+    })
+    // Naman's token is refused, so his call gets a 401 and the session is renewed with the cookie.
+    const naman = `Bearer ${context.session.accessToken()}`
+    for (const token of [...identityDb.access.keys()]) if (`Bearer ${token}` === naman) identityDb.access.delete(token)
+    await expect(context.identity.call((c) => c.GET('/v1/me'))).rejects.toMatchObject({ status: 401 })
+    expect(sent).toEqual([naman])
+    // The tab now has Priya's session, with nothing of Naman's kept.
+    expect(context.session.get().admin?.email).toBe('priya@shazlo.store')
+    server.events.removeAllListeners()
+    context.session.close()
+    other.session.close()
+  })
+
   it('a call whose token and cookie are both gone fails instead of hanging', async () => {
     const { context, identityDb } = await signedIn()
     identityDb.refresh.clear()

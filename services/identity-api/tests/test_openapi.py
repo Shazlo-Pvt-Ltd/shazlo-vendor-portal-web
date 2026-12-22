@@ -60,8 +60,14 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         "409": {"refresh_conflict"},
         "422": {"validation_error"},
         "429": {"rate_limited"},
+        # rate_limiter_unavailable: when RATE_LIMIT_FAIL_CLOSED lists refresh.
+        "503": {"service_unavailable", "rate_limiter_unavailable"},
     },
-    ("post", "/v1/auth/logout"): {"403": {"origin_not_allowed"}, "422": {"validation_error"}},
+    ("post", "/v1/auth/logout"): {
+        "403": {"origin_not_allowed"},
+        "422": {"validation_error"},
+        "503": {"service_unavailable"},
+    },
     ("post", "/v1/auth/change-password"): {
         "400": {"invalid_current_password"},
         # invalid_credentials: a concurrent password change or deactivation won the race.
@@ -76,6 +82,8 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         "403": {"password_change_required", "audience_not_allowed"},
         "422": {"validation_error"},
         "429": {"rate_limited"},
+        # When RATE_LIMIT_FAIL_CLOSED lists token.
+        "503": {"rate_limiter_unavailable"},
     },
     ("get", "/v1/me"): SIGNED_IN,
     ("get", "/v1/roles"): ADMIN_ONLY,

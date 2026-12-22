@@ -52,6 +52,29 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(screen.getByText('Enter the commission below to approve.')).toBeInTheDocument()
   })
 
+  it('links an Instagram handle given at sign-up to the profile, not to a host named after it', async () => {
+    const { db } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+    db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.application.instagram_or_website = '@rannweaves'
+    await heading('Rann Weaves')
+    const subtitle = screen.getByText(/Applied 2 days ago · Bhuj, Gujarat ·/)
+    expect(within(subtitle).getByRole('link', { name: '@rannweaves (opens in a new tab)' })).toHaveAttribute('href', 'https://www.instagram.com/rannweaves')
+    const app = screen.getByRole('region', { name: 'Application' })
+    expect(within(app).getByRole('link', { name: '@rannweaves (opens in a new tab)' })).toHaveAttribute('href', 'https://www.instagram.com/rannweaves')
+  })
+
+  it('shows an answer that is no https address as plain text, never as a link', async () => {
+    const { db } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+    db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.application.instagram_or_website = 'javascript:alert(1)'
+    await heading('Rann Weaves')
+    const subtitle = screen.getByText(/Applied 2 days ago · Bhuj, Gujarat ·/)
+    expect(within(subtitle).queryByRole('link')).toBeNull()
+    // It still wraps anywhere, as the link did, so a long one cannot push a phone's page sideways.
+    expect(getComputedStyle(within(subtitle).getByText('javascript:alert(1)')).overflowWrap).toBe('anywhere')
+    const app = screen.getByRole('region', { name: 'Application' })
+    expect(within(app).getByText('javascript:alert(1)')).toBeInTheDocument()
+    expect(document.querySelector('a[href^="javascript"], a[href*="alert"]')).toBeNull()
+  })
+
   it('shows everything the brand gave at sign-up: Shazlo delivery and a bank account', async () => {
     renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     await heading('Kalki Studio')

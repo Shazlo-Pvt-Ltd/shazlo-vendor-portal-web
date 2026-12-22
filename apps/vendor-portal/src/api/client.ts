@@ -40,8 +40,9 @@ export interface ApiClientOptions {
   /** The current access token, if any. Read on every request, so a refreshed token is used at once. */
   getAccessToken?: () => string | null | undefined | Promise<string | null | undefined>
   /**
-   * Called on a `401` from any endpoint except `/v1/auth/*`. Return true after renewing the session:
-   * the request is then sent once more with the new token. Concurrent calls should share one renewal.
+   * Called on a `401` from any endpoint except `/v1/auth/*`, while {@link getAccessToken} still gives
+   * a token. Return true after renewing the session: the request is then sent once more with the new
+   * token. Concurrent calls should share one renewal.
    */
   onUnauthorized?: () => Promise<boolean>
   /** Called with every {@link ApiError} before it is thrown (the session watches for blocked vendors). */
@@ -119,7 +120,9 @@ export function createApiClient(options: ApiClientOptions) {
     try {
       return await attempt(input)
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401 && retryCopy && options.onUnauthorized) {
+      // Only a session that still holds a token is renewed: a 401 for a call made without one (an
+      // editor's autosave as it unmounts after a sign-out) must not sign the seller back in.
+      if (error instanceof ApiError && error.status === 401 && retryCopy && options.onUnauthorized && (await options.getAccessToken?.())) {
         if (await options.onUnauthorized()) {
           try {
             return await attempt(retryCopy)

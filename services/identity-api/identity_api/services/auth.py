@@ -13,24 +13,26 @@ from shazlo_security.tokens import IssuedToken, TokenIssuer, TokenWindowClosedEr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity_api.core.errors import ApiError
+from identity_api.core.errors import ApiError, fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin
 
 # The audience of tokens the shell holds for identity-api itself (ADR 0009).
 SELF_AUDIENCE = "identity-api"
 
-INVALID_CREDENTIALS = ApiError(401, "invalid_credentials", "Invalid email or password")
-INVALID_REFRESH_TOKEN = ApiError(401, "invalid_refresh_token", "Invalid or expired refresh token")
-INVALID_CURRENT_PASSWORD = ApiError(
+INVALID_CREDENTIALS = fixed_error(401, "invalid_credentials", "Invalid email or password")
+INVALID_REFRESH_TOKEN = fixed_error(
+    401, "invalid_refresh_token", "Invalid or expired refresh token"
+)
+INVALID_CURRENT_PASSWORD = fixed_error(
     400, "invalid_current_password", "The current password is wrong"
 )
-EXPIRED_ACCESS_TOKEN = ApiError(
+EXPIRED_ACCESS_TOKEN = fixed_error(
     401, "unauthorized", "Missing or invalid access token", headers={"WWW-Authenticate": "Bearer"}
 )
 # Another request (usually a second tab) used the same refresh token a moment ago. The session
 # is intact and the browser already has that request's new cookie, so the client retries.
-REFRESH_CONFLICT = ApiError(
+REFRESH_CONFLICT = fixed_error(
     409, "refresh_conflict", "The refresh token was just used by another request; retry"
 )
 
@@ -107,7 +109,8 @@ class AuthService:
 
         The access tokens already issued stay valid until they expire (at most 15 minutes).
         """
-        check = await self._passwords.verify_login(admin.password_hash, current_password)
+        verified_hash = admin.password_hash
+        check = await self._passwords.verify_login(verified_hash, current_password)
         if not check.ok:
             raise INVALID_CURRENT_PASSWORD
         try:
@@ -120,7 +123,16 @@ class AuthService:
             raise ApiError(
                 422, "weak_password", "The new password must differ from the current one"
             )
-        admin.password_hash = await self._passwords.hash(new_password)
+        new_hash = await self._passwords.hash(new_password)
+        # Re-read the row (locked until the commit below), as login does. A super admin's reset
+        # or a deactivation that committed since the row was loaded wins: without this, the
+        # password checked against the old hash would overwrite the reset's temporary password
+        # and clear its must_change_password.
+        await db.refresh(admin, ["password_hash", "is_active"], with_for_update=True)
+        if admin.password_hash != verified_hash or not admin.is_active:
+            await db.rollback()
+            raise INVALID_CREDENTIALS
+        admin.password_hash = new_hash
         admin.must_change_password = False
         await db.commit()
         # The commit comes first: a login that reads the new generation also sees the new hash.

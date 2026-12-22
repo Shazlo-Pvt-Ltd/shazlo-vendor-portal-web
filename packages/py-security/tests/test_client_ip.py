@@ -41,6 +41,51 @@ def test_no_trusted_proxies_means_the_header_is_never_read() -> None:
 
 
 @pytest.mark.parametrize(
+    ("forwarded", "expected"),
+    [
+        # Some proxies write the client's port, and IPv6 in brackets. The port is not part of
+        # who the client is: without this, every client behind such a proxy was the proxy.
+        (["198.51.100.1:5555"], "198.51.100.1"),
+        (["[2001:db8::1]:443"], "2001:db8::1"),
+        (["[2001:db8::1]"], "2001:db8::1"),
+        (["[::ffff:198.51.100.1]:80"], "198.51.100.1"),
+        # A proxy written with its port is still recognised as a proxy and skipped.
+        (["198.51.100.1, 10.0.0.7:8080"], "198.51.100.1"),
+        (["198.51.100.1:5555, [2001:db8::7]:443"], "2001:db8::7"),
+    ],
+)
+def test_forwarded_entries_with_a_port_or_brackets(forwarded: list[str], expected: str) -> None:
+    assert client_ip("10.0.0.1", forwarded, PROXIES) == expected
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "198.51.100.1:",
+        "198.51.100.1:port",
+        "198.51.100.1:5555:1",
+        "[2001:db8::1",
+        "2001:db8::1]",
+        "[2001:db8::1]:",
+        "[2001:db8::1]443",
+        "[198.51.100.1]",
+        "[garbage]:443",
+        "garbage:443",
+        "[]",
+    ],
+)
+def test_garbled_forwarded_entries_still_fall_back_to_the_proxy(entry: str) -> None:
+    assert client_ip("10.0.0.1", [entry], PROXIES) == "10.0.0.1"
+    assert client_ip("10.0.0.1", [f"6.6.6.6, {entry}"], PROXIES) == "10.0.0.1"
+
+
+@pytest.mark.parametrize("peer", ["10.0.0.1:443", "[10.0.0.1]", "[::1]:443"])
+def test_the_tcp_peer_is_never_read_with_a_port(peer: str) -> None:
+    """The server hands over the peer as a bare address; anything else is not trusted."""
+    assert client_ip(peer, ["198.51.100.1"], PROXIES) == "unknown"
+
+
+@pytest.mark.parametrize(
     ("ip", "prefix", "expected"),
     [
         ("203.0.113.5", 64, "203.0.113.5"),

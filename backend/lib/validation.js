@@ -1,6 +1,6 @@
 // Input checks shared by the routes and models. Every value that reaches a MongoDB query must
-// first be proven to be a string here or in the handler: a JSON or urlencoded body can carry an
-// object such as {"$gt": ""}, which MongoDB would read as an operator and match every record.
+// first be proven to be a string here or in the handler: a JSON body can carry an object such as
+// {"$gt": ""}, which MongoDB would read as an operator and match every record.
 
 // RFC 5321 caps a forward path at 256 octets, which leaves 254 for the address itself.
 const MAX_EMAIL_LENGTH = 254;
@@ -14,6 +14,17 @@ export const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 /** A deliberately permissive address check: one "@", no whitespace, a dotted domain, at most 254 characters. */
 export function isValidEmail(value) {
   return typeof value === "string" && value.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(value);
+}
+
+/**
+ * The first field of `values` whose text, trimmed as the schemas store it, is longer than its
+ * limit in `limits`, as `[field, limit]`; undefined when every one fits. Values that are not
+ * strings are skipped: the handlers refuse those first.
+ */
+export function overLongField(values, limits) {
+  return Object.entries(limits).find(
+    ([field, limit]) => typeof values[field] === "string" && values[field].trim().length > limit
+  );
 }
 
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;

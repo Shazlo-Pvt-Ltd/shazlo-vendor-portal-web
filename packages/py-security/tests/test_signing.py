@@ -1,5 +1,8 @@
 """Request signing: the contract's worked example, and every way a request can fail."""
 
+import re
+from pathlib import Path
+
 import pytest
 
 from shazlo_security.signing import (
@@ -12,7 +15,12 @@ from shazlo_security.signing import (
     SigningKey,
     StaleTimestampError,
     UnknownKeyError,
+    check_key_id,
     sign,
+)
+
+CONTRACT_OPENAPI = (
+    Path(__file__).resolve().parents[3] / "docs" / "adr" / "0003-contract" / "openapi.yaml"
 )
 
 # The worked example in docs/adr/0003-contract/README.md.
@@ -163,10 +171,73 @@ def test_a_weak_secret_is_refused() -> None:
         SigningKey("k1", b"short")
 
 
-@pytest.mark.parametrize("key_id", ["", " k1", "k 1", "-k1", "k" * 65, "k1\n"])
+@pytest.mark.parametrize(
+    "key_id", ["", " k1", "k 1", "-k1", "k" * 33, "k" * 65, "k1\n", "k.1", "k1:x"]
+)
 def test_a_bad_key_id_is_refused(key_id: str) -> None:
     with pytest.raises(ValueError, match="key id"):
         SigningKey(key_id, SECRET)
+
+
+def contract_key_id() -> re.Pattern[str]:
+    """The `X-Shazlo-Key-Id` pattern from the contract's openapi.yaml (read as text: this
+    package does not depend on a YAML parser)."""
+    text = CONTRACT_OPENAPI.read_text(encoding="utf-8")
+    block = text.split("\n    KeyId:\n", 1)[1].split("\n    Timestamp:\n", 1)[0]
+    found = re.search(r"^ +pattern: '\^(.+)\$'$", block, re.MULTILINE)
+    assert found, "no anchored pattern under components.parameters.KeyId"
+    # JSON Schema's `$` is the end of the string; Python's also matches before a final newline,
+    # so the anchors are dropped and the pattern is used with `fullmatch`.
+    return re.compile(found.group(1))
+
+
+def accepted(key_id: str) -> bool:
+    try:
+        check_key_id(key_id)
+    except ValueError:
+        return False
+    return True
+
+
+KEY_ID_EXAMPLES = [
+    "k1",
+    "k2",
+    "e2e",
+    "key-1",
+    "KEY_2026_01",
+    "0",
+    "k" * 32,
+    "k" * 33,
+    "k" * 64,
+    "k.1",
+    "2026.12.09",
+    "-k1",
+    "_k1",
+    "",
+    " k1",
+    "k1 ",
+    "k 1",
+    "k1\n",
+    "k1:x",
+    "ключ",
+]
+
+
+@pytest.mark.parametrize("key_id", KEY_ID_EXAMPLES)
+def test_every_key_id_the_code_accepts_is_one_the_contract_accepts(key_id: str) -> None:
+    """A receiver that checks the contract's pattern refuses the header, so an id accepted here
+    but not there would have every event dead-lettered instead of failing at startup."""
+    if accepted(key_id):
+        assert contract_key_id().fullmatch(key_id)
+
+
+@pytest.mark.parametrize("key_id", KEY_ID_EXAMPLES)
+def test_the_code_and_the_contract_agree_on_key_ids(key_id: str) -> None:
+    # The one difference on purpose: the code also wants a letter or digit first (so `-k1`
+    # never reads as an option), which can only refuse an id at startup, never on the wire.
+    starts_well = key_id[:1].isascii() and key_id[:1].isalnum()
+    contract = bool(contract_key_id().fullmatch(key_id))
+    assert accepted(key_id) == (contract and starts_well)
 
 
 def test_a_key_id_configured_twice_is_refused() -> None:

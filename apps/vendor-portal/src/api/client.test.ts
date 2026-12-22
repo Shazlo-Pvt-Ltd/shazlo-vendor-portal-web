@@ -148,13 +148,49 @@ describe('renewing the session on a 401', () => {
     )
     const onUnauthorized = vi.fn(async () => true)
     const onApiError = vi.fn()
-    const client = createApiClient({ baseUrl: BASE, onUnauthorized, onApiError })
+    const client = createApiClient({ baseUrl: BASE, getAccessToken: () => 'tok', onUnauthorized, onApiError })
     const error = await caught(client.GET('/v1/vendor/me'))
     expect((error as ApiError).code).toBe('vendor_not_allowed')
     expect(calls).toBe(2)
     expect(onUnauthorized).toHaveBeenCalledOnce()
     expect(onApiError).toHaveBeenCalledOnce()
     expect(onApiError).toHaveBeenCalledWith(error)
+  })
+
+  it('does not renew a 401 when no token is held: a stray call after sign-out must not sign the seller back in', async () => {
+    let calls = 0
+    server.use(
+      http.put(`${BASE}/v1/vendor/brand-profile`, () => {
+        calls += 1
+        return HttpResponse.json(errorBody('unauthorized', 'no token'), { status: 401 })
+      }),
+    )
+    const onUnauthorized = vi.fn(async () => true)
+    const onApiError = vi.fn()
+    const client = createApiClient({ baseUrl: BASE, getAccessToken: () => null, onUnauthorized, onApiError })
+    const error = await caught(client.PUT('/v1/vendor/brand-profile', { body: { brand_name: 'Atelier' } as never }))
+    expect((error as ApiError).status).toBe(401)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(calls).toBe(1)
+    expect(onApiError).toHaveBeenCalledWith(error)
+  })
+
+  it('does not renew a 401 that answers after the token was dropped (signed out while it was on its way)', async () => {
+    let token: string | null = 'before-sign-out'
+    const sent: Array<string | null> = []
+    server.use(
+      http.get(`${BASE}/v1/vendor/me`, ({ request }) => {
+        sent.push(request.headers.get('Authorization'))
+        // The seller signs out while the server is answering.
+        token = null
+        return HttpResponse.json(errorBody('unauthorized', 'revoked'), { status: 401 })
+      }),
+    )
+    const onUnauthorized = vi.fn(async () => true)
+    const client = createApiClient({ baseUrl: BASE, getAccessToken: () => token, onUnauthorized })
+    expect(((await caught(client.GET('/v1/vendor/me'))) as ApiError).status).toBe(401)
+    expect(sent).toEqual(['Bearer before-sign-out'])
+    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('does not renew on a 403', async () => {

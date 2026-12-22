@@ -10,7 +10,7 @@ from shazlo_security.client_ip import Network, client_ip, rate_limit_subject
 from shazlo_security.rate_limit import RateLimitGuard
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity_api.core.errors import ApiError
+from identity_api.core.errors import fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin
 from identity_api.db.session import get_session
@@ -18,10 +18,10 @@ from identity_api.services.auth import AuthService
 
 _bearer = HTTPBearer(auto_error=False)
 
-UNAUTHORIZED = ApiError(
+UNAUTHORIZED = fixed_error(
     401, "unauthorized", "Missing or invalid access token", headers={"WWW-Authenticate": "Bearer"}
 )
-PASSWORD_CHANGE_REQUIRED = ApiError(
+PASSWORD_CHANGE_REQUIRED = fixed_error(
     403, "password_change_required", "Change your password before using the API"
 )
 

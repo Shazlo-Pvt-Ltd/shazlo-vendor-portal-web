@@ -50,6 +50,15 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
   regexTarget = "match"
   regexes = ['''^postgresql://shazlo:DbPassw0rd@db\.internal$''']
 
+  # services/identity-api/tests/test_settings.py checks that a mistyped database URL's password is
+  # never echoed in a settings error; the user, password and host are invented.
+  [[rules.allowlists]]
+  description = "identity-api settings test: invented URL with a password"
+  condition = "AND"
+  paths = ['''^services/identity-api/tests/test_settings\.py$''']
+  regexTarget = "match"
+  regexes = ['''^mysql://identity:hunter2-db-password@db$''']
+
   # An early backend/README.md showed the URI shape with a placeholder password.
   [[rules.allowlists]]
   description = "Legacy backend README placeholder password"

@@ -20,7 +20,8 @@ test.describe('the main journey', () => {
 
     // Sign-in, then the forced password change, then Home.
     await signInFirstTime(page, admin)
-    await expect(page).toHaveTitle('Shazlo One')
+    // Every shell page names itself in the tab title (src/app/title.ts).
+    await expect(page).toHaveTitle('Home · Shazlo One')
     // Home reads the module's summary from vendor-admin-api with a module token of its own (ADR 0011).
     await expect(page.getByRole('group', { name: 'Vendors' })).toBeVisible()
     await expect(page.getByText('Vendors figures did not load')).toHaveCount(0)
@@ -50,6 +51,8 @@ test.describe('the main journey', () => {
     await signOutFromSidebar(page)
     await expect(page.getByRole('heading', { level: 1, name: SIGN_IN_HEADING })).toBeVisible()
     await expect(page.locator('iframe')).toHaveCount(0)
+    // The module page's title (it may name a seller) does not stay behind on the sign-in page.
+    await expect(page).toHaveTitle('Sign in · Shazlo One')
   })
 
   test('the shell holds a new admin at the password change until they choose one', async ({ page, request }) => {

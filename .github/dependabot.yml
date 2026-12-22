@@ -23,6 +23,14 @@ updates:
         update-types: [major, minor, patch]
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # From 8.73, typescript-eslint's typescript-estree declares a TypeScript 7.1 dev or beta build
+      # as a peer (@typescript/native), which clashes with the repo's @typescript/native ^7.0.2: npm ci
+      # then fails on a lockfile without that nightly compiler. Lift this once TypeScript 7.1 is released.
+      - dependency-name: "typescript-eslint"
+        versions: [">=8.73.0"]
+      - dependency-name: "@typescript-eslint/*"
+        versions: [">=8.73.0"]
 
   # Each Python project's hash-locked requirements.txt / requirements-dev.txt (.github/scripts/
   # lock-python.sh) is updated pin by pin, with hashes. Dependabot does not re-resolve the other pins,
@@ -47,6 +55,11 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+    groups:
+      # CodeQL refuses to analyze when init and analyze come from different releases, so its
+      # actions (init, analyze, upload-sarif) move together in one PR.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
 
   # The services' base images. The Python version is chosen together with services-ci's
   # python-version and ruff's target-version, so a new Python minor is a deliberate change, not

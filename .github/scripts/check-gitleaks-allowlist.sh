@@ -17,6 +17,7 @@ trap 'rm -rf "$work"' EXIT
 # file holds no secret for the repository's own scan to find.
 j() { printf '%s%s' "$1" "$2"; }
 pg=postgresql
+my=mysql
 mg=mongodb
 rd=redis
 mq=amqp
@@ -68,6 +69,7 @@ check allow .github/workflows/services-ci.yml "      DATABASE_URL: ${pg}://shazl
 check allow services/identity-api/.env.example "DATABASE_URL=${pg}+asyncpg://shazlo:change-me@localhost:5432/identity"
 check allow services/vendor-api/.env.example "DATABASE_URL=${pg}+asyncpg://shazlo:change-me@localhost:5432/vendor"
 check allow services/vendor-api/tests/test_settings.py "            database_url=\"${pg}://shazlo:DbPassw0rd@db.internal/vendor\","
+check allow services/identity-api/tests/test_settings.py "        {\"database_url\": \"${my}://identity:$(j hunter2-db- password)@db/identity\"},"
 check allow backend/README.md "MONGODB_URI=${mg}+srv://admin:YOUR_PASSWORD@cluster0.example.mongodb.net/shazlo"
 
 # The same values in any other file: reported.
@@ -75,11 +77,13 @@ check report $uri app/src/config.js "const url = \"${pg}://shazlo:shazlo@localho
 check report $uri services/vendor-api/vendor_api/settings.py "DEFAULT = \"${pg}+asyncpg://shazlo:change-me@localhost:5432/vendor\""
 check report $uri services/vendor-api/vendor_api/settings.py "DEFAULT = \"${pg}://shazlo:DbPassw0rd@db.internal/vendor\""
 check report $uri docs/setup.md "MONGODB_URI=${mg}+srv://admin:YOUR_PASSWORD@cluster0.example.mongodb.net/shazlo"
+check report $uri services/identity-api/identity_api/core/settings.py "DEFAULT = \"${my}://identity:$(j hunter2-db- password)@db/identity\""
 
 # Another password in those files, even for the same host: reported.
 check report $uri .github/workflows/services-ci.yml "      DATABASE_URL: ${pg}://shazlo:Real-Value-7731@localhost:5432/test"
 check report $uri services/vendor-api/.env.example "DATABASE_URL=${pg}+asyncpg://shazlo:Real-Value-7731@localhost:5432/vendor"
 check report $uri services/vendor-api/tests/test_settings.py "            database_url=\"${pg}://shazlo:Real-Value-7731@db.internal/vendor\","
+check report $uri services/identity-api/tests/test_settings.py "        {\"database_url\": \"${my}://identity:Real-Value-7731@db/identity\"},"
 
 # Hosts that look local or reserved, in any file: reported (a real password can point at them too).
 check report $uri backend/.env "MONGODB_URI=${mg}://admin:Real-Value-7731@localhost:27017/shazlo"
@@ -124,6 +128,7 @@ for path in \
   services/vendor-api/tests/test_e2e_publishing.py \
   services/vendor-api/tests/test_publisher.py \
   services/vendor-api/tests/test_settings.py \
+  services/identity-api/tests/test_settings.py \
   services/vendor-api/tests/test_email_service.py \
   docs/adr/0003-contract/README.md \
   apps/shazlo-one/src/mocks/identity.ts \

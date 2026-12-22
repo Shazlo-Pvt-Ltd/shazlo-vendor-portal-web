@@ -27,7 +27,12 @@ export function currentAccessToken(): string | null | undefined {
   return hooks.getAccessToken?.()
 }
 
+/**
+ * A 401: renews the session and resolves true if the request may be sent again. Only a session that
+ * still holds a token is renewed, so a call made after a sign-out cannot sign the seller back in.
+ */
 export function handleUnauthorized(): Promise<boolean> {
+  if (!hooks.getAccessToken?.()) return Promise.resolve(false)
   return hooks.onUnauthorized?.() ?? Promise.resolve(false)
 }
 

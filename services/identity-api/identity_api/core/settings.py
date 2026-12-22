@@ -13,6 +13,10 @@ from identity_api.db.session import POSTGRES_SCHEMES
 RATE_LIMITED_ENDPOINTS = frozenset({"login", "refresh", "token", "change_password"})
 # HMAC-SHA256 keys shorter than this are guessable enough to reverse the hashed emails in Redis.
 MIN_HMAC_KEY_LENGTH = 32
+# OWASP's equally strong Argon2id settings (1 lane), as the least memory in KiB for a number of
+# passes: fewer passes need more memory. Prod refuses anything below all of them; more passes
+# than five do not lower the memory further.
+OWASP_ARGON2_MIN_MEMORY_KIB = {1: 47_104, 2: 19_456, 3: 12_288, 4: 9_216, 5: 7_168}
 # Hosts a production JWT_ISSUER must not name.
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noqa: S104
 
@@ -37,7 +41,9 @@ class Settings(BaseSettings):
     Settings that carry credentials have no default, so the app refuses to start without them.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: the error is printed when the service fails to start, and the value
+    # of a mistyped setting can be a password in a URL, a key or (for a model check) all of them.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     env: Literal["dev", "test", "prod"] = "dev"
     log_level: str = "INFO"
@@ -89,11 +95,13 @@ class Settings(BaseSettings):
     # 0 disables the window (any reuse revokes the family at once).
     refresh_reuse_grace_seconds: int = Field(default=10, ge=0, le=60)
 
-    # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Raising any of these makes
-    # existing hashes rehash on the next successful login.
-    argon2_memory_cost_kib: int = 19_456
-    argon2_time_cost: int = 2
-    argon2_parallelism: int = 1
+    # Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). A stored hash weaker than this
+    # is rehashed at the next successful login; a stronger one is kept, so lowering the cost
+    # changes new passwords only. Prod refuses a cost weaker than every OWASP setting (a dropped
+    # digit would make every new hash weak); elsewhere the tests use tiny costs to stay fast.
+    argon2_memory_cost_kib: int = Field(default=19_456, ge=8)
+    argon2_time_cost: int = Field(default=2, ge=1)
+    argon2_parallelism: int = Field(default=1, ge=1)
 
     password_min_length: int = 12
 
@@ -211,6 +219,19 @@ class Settings(BaseSettings):
             raise ValueError("cookie_samesite='none' requires cookie_secure=true")
         if self.env == "prod" and not self.cookie_secure:
             raise ValueError("COOKIE_SECURE=false is not allowed in prod")
+        return self
+
+    @model_validator(mode="after")
+    def _check_argon2_cost(self) -> "Settings":
+        if self.argon2_memory_cost_kib < 8 * self.argon2_parallelism:
+            raise ValueError("ARGON2_MEMORY_COST_KIB must be at least 8 per lane")
+        passes = min(self.argon2_time_cost, max(OWASP_ARGON2_MIN_MEMORY_KIB))
+        least_memory = OWASP_ARGON2_MIN_MEMORY_KIB[passes]
+        if self.env == "prod" and self.argon2_memory_cost_kib < least_memory:
+            raise ValueError(
+                f"Argon2 cost below OWASP's in prod: with ARGON2_TIME_COST="
+                f"{self.argon2_time_cost}, ARGON2_MEMORY_COST_KIB must be at least {least_memory}"
+            )
         return self
 
     @model_validator(mode="after")
