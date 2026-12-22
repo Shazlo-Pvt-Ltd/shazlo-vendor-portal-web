@@ -6,6 +6,12 @@ from identity_api.core.settings import Settings
 PROD = {"env": "prod", "jwt_issuer": "https://identity.shazlo.example"}
 
 
+@pytest.fixture(autouse=True)
+def dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ENV has no default: these tests run as dev unless they say otherwise."""
+    monkeypatch.setenv("ENV", "dev")
+
+
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "database_url": "postgresql://u:p@localhost/db",
@@ -22,6 +28,14 @@ def test_missing_required_settings_fail_fast(monkeypatch: pytest.MonkeyPatch) ->
         Settings(_env_file=None)
     missing = {error["loc"][0] for error in exc.value.errors()}
     assert missing == {"database_url", "redis_url"}
+
+
+def test_env_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy that forgets ENV refuses to start instead of running as dev."""
+    monkeypatch.delenv("ENV")
+    with pytest.raises(ValidationError) as exc:
+        make()
+    assert [(e["loc"], e["type"]) for e in exc.value.errors()] == [(("env",), "missing")]
 
 
 def test_defaults() -> None:

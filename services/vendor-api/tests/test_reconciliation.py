@@ -23,7 +23,7 @@ from shazlo_security.signing import (
     TIMESTAMP_HEADER,
     RequestSigner,
     SigningKey,
-    sign,
+    sign_v2,
 )
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -224,7 +224,11 @@ async def test_the_versions_are_read_page_by_page_with_a_signed_empty_body() -> 
     assert request.content == b""
     assert request.headers[KEY_ID_HEADER] == "k1"
     assert request.headers[TIMESTAMP_HEADER] == "1700000000"
-    assert request.headers[SIGNATURE_HEADER] == sign(b"s" * 32, 1_700_000_000, b"")
+    # The query that was sent is signed, not just the path.
+    assert request.url.query
+    assert request.headers[SIGNATURE_HEADER] == sign_v2(
+        b"s" * 32, 1_700_000_000, "GET", request.url.raw_path, b""
+    )
 
 
 @pytest.mark.parametrize(
