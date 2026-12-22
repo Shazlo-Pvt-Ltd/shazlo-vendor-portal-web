@@ -1,6 +1,6 @@
 # Runbook: rotate the central-app signing key (vendor-api)
 
-vendor-api signs every request it sends to the central app (`POST /internal/v1/events`, `GET /internal/v1/versions`) with a shared secret: `X-Shazlo-Signature: v1=HMAC_SHA256(secret, timestamp + "." + body)` ([ADR 0003](../adr/0003-central-app-publishing-contract.md), contract in [`docs/adr/0003-contract/`](../adr/0003-contract/README.md)). The signing code is `packages/py-security/shazlo_security/signing.py`.
+vendor-api signs every request it sends to the central app (`POST /internal/v1/events`, `GET /internal/v1/versions`) with a shared secret: `X-Shazlo-Signature: v2=HMAC_SHA256(secret, signing string over timestamp, method, path, query and body)` ([ADR 0003](../adr/0003-central-app-publishing-contract.md), contract in [`docs/adr/0003-contract/`](../adr/0003-contract/README.md)). The signing code is `packages/py-security/shazlo_security/signing.py`.
 
 The central app accepts **two keys at once**, each known by a key id (`X-Shazlo-Key-Id`), so a rotation never drops an event. vendor-api sends one key at a time.
 
@@ -51,6 +51,6 @@ The central app answers `401` with one of these codes; none of them says whether
 | Code | Cause | Fix |
 |---|---|---|
 | `unknown_key` | the key id is not (or no longer) configured at the central app | add it, or point vendor-api at an id the central app knows |
-| `bad_signature` | wrong secret, or the body changed after signing | check both sides hold the same secret; a proxy must not rewrite the body |
+| `bad_signature` | wrong secret, or the body, path or query changed after signing | check both sides hold the same secret; a proxy must not rewrite the body, the path or the query |
 | `stale_timestamp` | clocks differ by more than 60 seconds | fix NTP on the host |
-| `malformed_signature` | a header is missing or not in the `v1=<64 hex>` form | something stripped or rewrote the headers |
+| `malformed_signature` | a header is missing or not in the `v2=<64 hex>` form (or is `v1=` after the receiver stopped accepting it) | something stripped or rewrote the headers, or the central app does not accept `v2=` yet (it must be deployed before vendor-api) |
