@@ -97,19 +97,21 @@ class TeamService:
         email = email.strip().lower()
         now = self._clock()
         token, token_hash = new_token()
-        own = await db.scalar(
-            select(VendorUser.id).where(
-                VendorUser.vendor_id == vendor.id, VendorUser.email == email
-            )
-        )
-        if own is not None:
-            return None
         try:
             invite = await db.scalar(
                 select(StaffInvite)
                 .where(StaffInvite.vendor_id == vendor.id, StaffInvite.email == email)
                 .execution_options(populate_existing=True)
             )
+            # Read after the invite, so an accept that lands in between is seen here instead of
+            # becoming a second, dead line beside the new user.
+            own = await db.scalar(
+                select(VendorUser.id).where(
+                    VendorUser.vendor_id == vendor.id, VendorUser.email == email
+                )
+            )
+            if own is not None:
+                return None
             if invite is None:
                 db.add(
                     StaffInvite(

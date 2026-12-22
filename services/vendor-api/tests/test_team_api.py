@@ -11,7 +11,7 @@ import pytest
 from conftest import Tenants
 from fakeredis import FakeAsyncRedis
 from shazlo_security.passwords import PasswordService
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import (
     EMAIL,
@@ -574,6 +574,46 @@ async def test_inviting_the_same_address_again_renews_the_link_not_the_row(
     assert (await session.scalar(select(func.count()).select_from(StaffInvite))) == 1
     assert (await set_password(api, old)).status_code == 400
     assert (await set_password(api, new)).status_code == 204
+
+
+async def test_an_accept_in_the_middle_of_inviting_again_leaves_one_line(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The invitee accepts while the owner is inviting them again. The owner must end up with
+    the user alone, not with a second, pending line that can never be accepted or removed."""
+    await invited_staff(api, sender, session)
+    vendor = account.vendor
+    real_scalar = session.scalar
+    accepted = False
+
+    async def scalar_then_the_invitee_accepts(*args: Any, **kwargs: Any) -> Any:
+        nonlocal accepted
+        result = await real_scalar(*args, **kwargs)
+        if not accepted:  # after the first read, whichever it is
+            accepted = True
+            await session.execute(delete(StaffInvite))
+            session.add(
+                VendorUser(
+                    vendor_id=vendor.id,
+                    email="staff@atelier.test",
+                    role="staff",
+                    status="active",
+                    password_hash="accepted",  # noqa: S106 - never verified here
+                )
+            )
+            await session.commit()
+        return result
+
+    monkeypatch.setattr(session, "scalar", scalar_then_the_invitee_accepts)
+    email = await api.app.state.team.invite_staff(session, vendor, "staff@atelier.test")
+
+    assert email is None
+    members = await api.app.state.team.list_users(session, vendor.id)
+    assert [m.status for m in members if m.email == "staff@atelier.test"] == ["active"]
 
 
 # --- Listing and disabling ---------------------------------------------------------------
