@@ -25,6 +25,12 @@ PROD_IDENTITY = {
 }
 
 
+@pytest.fixture(autouse=True)
+def dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ENV has no default: these tests run as dev unless they say otherwise."""
+    monkeypatch.setenv("ENV", "dev")
+
+
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "database_url": "postgresql://u:p@localhost/db",
@@ -41,6 +47,14 @@ def test_missing_required_settings_fail_fast(monkeypatch: pytest.MonkeyPatch) ->
         Settings(_env_file=None)
     missing = {error["loc"][0] for error in exc.value.errors()}
     assert missing == {"database_url", "redis_url"}
+
+
+def test_env_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy that forgets ENV refuses to start instead of running as dev."""
+    monkeypatch.delenv("ENV")
+    with pytest.raises(ValidationError) as exc:
+        make()
+    assert [(e["loc"], e["type"]) for e in exc.value.errors()] == [(("env",), "missing")]
 
 
 def test_defaults() -> None:
@@ -600,10 +614,10 @@ def test_the_signer_is_built_from_the_settings() -> None:
     assert central_request_signer(make()) is None
     signer = central_request_signer(make(**CENTRAL), lambda: 1792750800)
     assert signer is not None
-    headers = signer.headers(b"{}")
+    headers = signer.headers("POST", b"/internal/v1/events", b"{}")
     assert headers["X-Shazlo-Key-Id"] == "k1"
     assert headers["X-Shazlo-Timestamp"] == "1792750800"
-    assert headers["X-Shazlo-Signature"].startswith("v1=")
+    assert headers["X-Shazlo-Signature"].startswith("v2=")
 
 
 def test_outbox_events_are_on_by_default_and_cannot_be_off_while_sending_is_on() -> None:

@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # `key-id:secret` pairs separated by commas; two may be active during a rotation. The default
     # is a development secret only: this service is never deployed.
     stub_signing_keys: str = "k1:central-stub-dev-secret-change-me-0123456789"
+    # Whether the old `v1=` signature (which does not cover the method, path or query) is still
+    # accepted. On only while producers migrate to `v2=`.
+    stub_accept_v1: bool = True
     contract_dir: Path = DEFAULT_CONTRACT_DIR
     # What the stub does with /internal/v1/*: ok, error_500, rate_limited, unauthorized, timeout.
     stub_mode: str = "ok"
