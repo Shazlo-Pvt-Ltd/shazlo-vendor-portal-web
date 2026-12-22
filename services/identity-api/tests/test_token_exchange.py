@@ -303,6 +303,7 @@ def test_audience_roles_come_from_the_environment(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("AUDIENCE_ROLES", json.dumps(AUDIENCE_ROLES))
     parsed = Settings(
         _env_file=None,
+        env="test",
         database_url="postgresql://u:p@localhost/db",
         redis_url="redis://localhost:6379/0",
     )
@@ -322,6 +323,7 @@ def test_invalid_audience_maps_are_rejected(value: dict[str, list[str]]) -> None
     with pytest.raises(ValidationError):
         Settings(
             _env_file=None,
+            env="test",
             database_url="postgresql://u:p@localhost/db",
             redis_url="redis://localhost:6379/0",
             audience_roles=value,
