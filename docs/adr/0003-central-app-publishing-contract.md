@@ -42,13 +42,15 @@ Events carry the **full state** of the aggregate, not a change. A missed or skip
 
 ### 2. HMAC signing and replay protection
 
-Each request carries `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp` (Unix seconds) and `X-Shazlo-Signature: v1=<hex>`, where the hex value is `HMAC_SHA256(secret, timestamp + "." + raw_body)`. The receiver:
+Each request carries `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp` (Unix seconds) and `X-Shazlo-Signature: v2=<hex>`, where the hex value is `HMAC_SHA256(secret, signing_string)` over the timestamp, method, path, sorted query and raw body (exact rules in the [contract](0003-contract/README.md#2-transport-and-signing)). The receiver:
 
 - rejects a timestamp more than **60 seconds** away from its clock;
-- verifies the signature over the raw bytes with a constant-time comparison **before** parsing the JSON;
+- verifies the signature over the request as received (method, path, query and raw bytes) with a constant-time comparison **before** parsing the JSON;
 - de-duplicates on `event_id`, which is stored for at least 30 days.
 
-A replay inside the 60-second window is harmless because of the de-duplication. The key id allows two keys to be active during rotation. A test vector is in the contract so both sides can check their implementation.
+A replayed event inside the 60-second window is harmless because of the de-duplication, and no captured signature can be moved to another method, path or query.
+
+*Update (issue #382):* the first draft signed only `timestamp + "." + raw_body` (`v1=`), so the headers of any `GET` were valid for every `GET` for 60 seconds. Producers now send `v2=`; the receiver also accepts `v1=` until they all do, and then turns it off ([migration](0003-contract/README.md#migration-from-v1)). The central-app team needs to implement this. The key id allows two keys to be active during rotation. A test vector is in the contract so both sides can check their implementation.
 
 ### 3. Idempotency, ordering and versions
 
