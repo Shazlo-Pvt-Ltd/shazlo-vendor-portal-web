@@ -21,6 +21,13 @@ const sellsColumn = column(5)
 const statusColumn = column(6)
 
 describe('the vendor list as CSV', () => {
+  // A spreadsheet runs a field that starts like a formula, also behind a tab or a line break.
+  it.each(['=', '+', '-', '@', '\t=', '\r=', '\n='])('keeps a brand name starting %j as text', (start) => {
+    const csv = vendorsCsv([{ ...vendor, brand_name: `${start}HYPERLINK(1)` }])
+    const row = csv.slice(csv.indexOf('\r\n') + 2)
+    expect(row.startsWith(`'${start}`) || row.startsWith(`"'${start}`)).toBe(true)
+  })
+
   it('writes each vendor’s status as the list shows it', () => {
     expect(statusColumn(vendorsCsv([vendor]))).toBe('Approved')
   })
