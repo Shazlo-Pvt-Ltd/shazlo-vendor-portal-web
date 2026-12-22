@@ -43,7 +43,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
     app = FastAPI(title="Shazlo central-app stub", docs_url="/docs", redoc_url=None)
     store = Store()
     contract = Contract(settings.contract_dir)
-    verifier = RequestVerifier(settings.keys(), clock)
+    verifier = RequestVerifier(settings.keys(), clock, accept_v1=settings.stub_accept_v1)
     # The misbehaviour switch: `remaining` answers are bad, then it goes back to `ok` (None: stays).
     behaviour: dict[str, Any] = {"mode": settings.stub_mode, "remaining": None}
     app.state.store = store
@@ -90,8 +90,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             if len(buffer) > MAX_BODY_BYTES:
                 return error(413, "The body is larger than 256 KB", "payload_too_large"), b""
         raw = bytes(buffer)
+        # The path and query as received, still percent-encoded: what the sender signed.
+        target = request.scope["raw_path"].partition(b"?")[0]
+        target += b"?" + request.scope["query_string"]
         try:
-            verifier.verify(request.headers, raw)
+            verifier.verify(request.headers, raw, method=request.method, target=target)
         except SignatureError as exc:
             message = SIGNATURE_MESSAGES.get(exc.code, "The signature was refused")
             return error(401, message, exc.code), b""
