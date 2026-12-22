@@ -87,6 +87,10 @@ test.describe('admin management', () => {
     await deactivate.getByRole('button', { name: 'Deactivate' }).click()
     await expect(deactivate).toBeHidden()
     await expect(row).toHaveCount(0)
+    // No row is also what a list still loading looks like: the Deactivated filter must show them.
+    await page.getByRole('combobox', { name: 'Status' }).click()
+    await page.getByRole('option', { name: 'Deactivated' }).click()
+    await expect(row).toContainText('Deactivated')
     await invited.goto('/sign-in')
     await submitSignIn(invited, email, CHOSEN_AFTER_RESET)
     await expect(invited.getByRole('alert')).toBeVisible()
