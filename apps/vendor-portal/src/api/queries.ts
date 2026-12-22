@@ -15,6 +15,7 @@ import {
   moveImage,
   productFromApi,
   removeImage,
+  swapImages,
   submitErrors,
   summaryFromApi,
   summaryFromProduct,
@@ -850,6 +851,14 @@ export function useMoveProductImage(id: string) {
   const qc = useQueryClient()
   return useProductWrite(({ imageId, angle }: { imageId: string; angle: Schemas['PhotoAngle'] }) =>
     putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw, newProductCode), imageId, angle)),
+  )
+}
+
+// Swaps two photos' places in the order (two extras: they share a slot, so there is no slot to move to).
+export function useSwapProductImages(id: string) {
+  const qc = useQueryClient()
+  return useProductWrite(({ imageId, withId }: { imageId: string; withId: string }) =>
+    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw, newProductCode), imageId, withId)),
   )
 }
 

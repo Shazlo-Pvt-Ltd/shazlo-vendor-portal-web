@@ -596,6 +596,32 @@ describe('V-07 Product editor', () => {
     expect(await screen.findByText('Try-on photo 1 removed.')).toBeInTheDocument()
   })
 
+  it('reorders the extra photos among themselves', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-AJR-014') })
+    const photos = await findPart('Photos')
+    // The empty Back slot fills first, so the second file is the second extra.
+    await user.upload(within(photos).getByLabelText('Product photo files'), pngs('back.png', 'second-extra.png'))
+    await within(list('Product photos')).findByAltText('Extra photo 2')
+    const extras = () => content(db, 'KS-AJR-014').images.filter((i) => i.angle === 'extra').map((i) => i.asset_id)
+    const [first, second] = extras()
+    const options = async (name: string) => {
+      await user.click(within(list('Product photos')).getByLabelText(`Options for ${name}`))
+      await findMenu()
+    }
+
+    await options('extra photo 1')
+    expect(menuItems()).toEqual(['Make main photo', 'Move left', 'Move right', 'Remove photo'])
+    await user.click(menuItem('Move right'))
+    await waitFor(() => expect(extras()).toEqual([second, first]))
+    await menuClosed()
+
+    // The last extra has nowhere to go on the right; moving it left swaps it back.
+    await options('extra photo 2')
+    expect(menuItems()).toEqual(['Make main photo', 'Move left', 'Remove photo'])
+    await user.click(menuItem('Move left'))
+    await waitFor(() => expect(extras()).toEqual([first, second]))
+  })
+
   it('saves the size chart for the product type group, keeping sizes other products use', { timeout: LONG }, async () => {
     const { user, db } = await renderApp({ route: route('KS-AJR-014') })
     const chart = () => db.sizeCharts.get(kalki(db))!.dresses!

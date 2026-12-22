@@ -260,21 +260,36 @@ export function addImage(content: ProductContentBody, image: { assetId: string; 
   return { ...content, images: [...kept, { asset_id: image.assetId, alt_text: null, angle: image.angle }] }
 }
 
-/** Moves a photo to another slot; a taken named slot swaps the two ("Make main photo" = front). */
+// The order of the list is the order of the photos (vendor-api's `position`), so swapping two entries
+// reorders them.
+function swapped(images: ImageBody[], a: string, b: string): ImageBody[] {
+  const first = images.find((i) => i.asset_id === a)
+  const second = images.find((i) => i.asset_id === b)
+  if (!first || !second) return images
+  return images.map((i) => (i === first ? second : i === second ? first : i))
+}
+
+/** Swaps the places of two photos that share a slot, such as two extras. */
+export function swapImages(content: ProductContentBody, a: string, b: string): ProductContentBody {
+  return { ...content, images: swapped(asArray(content.images), a, b) }
+}
+
+/**
+ * Moves a photo to another slot; a taken named slot swaps the two ("Make main photo" = front), and
+ * the photo that gives up the slot takes the mover's place in the order.
+ */
 export function moveImage(content: ProductContentBody, assetId: string, angle: PhotoAngle): ProductContentBody {
   const images = asArray(content.images)
   const moving = images.find((i) => i.asset_id === assetId)
   if (!moving) return content
   const from = moving.angle ?? 'extra'
   const taken = isNamedAngle(angle) ? images.find((i) => i.angle === angle && i.asset_id !== assetId) : undefined
-  return {
-    ...content,
-    images: images.map((i) => {
-      if (i.asset_id === assetId) return { ...i, angle }
-      if (taken && i.asset_id === taken.asset_id) return { ...i, angle: from }
-      return i
-    }),
-  }
+  const moved = images.map((i) => {
+    if (i.asset_id === assetId) return { ...i, angle }
+    if (taken && i.asset_id === taken.asset_id) return { ...i, angle: from }
+    return i
+  })
+  return { ...content, images: taken ? swapped(moved, assetId, taken.asset_id) : moved }
 }
 
 export function removeImage(content: ProductContentBody, assetId: string): ProductContentBody {

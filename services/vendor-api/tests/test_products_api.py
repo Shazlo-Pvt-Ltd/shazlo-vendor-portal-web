@@ -231,6 +231,40 @@ async def test_images_keep_their_order_and_show_the_url(
     assert asset is not None and images[0]["url"] == asset.url
 
 
+async def test_a_put_with_the_images_in_a_new_order_reorders_them(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    ids = [str(await image(session, tenants.a)) for _ in range(3)]
+    images = [{"asset_id": i} for i in ids]
+    created = (await create(tenants, tenants.a, images=images)).json()
+
+    swapped = [images[0], images[2], images[1]]
+    edited = await put(tenants, tenants.a, created["id"], images=swapped)
+
+    assert edited.status_code == 200, edited.text
+    expected = [(ids[0], 1), (ids[2], 2), (ids[1], 3)]
+    for body in (edited.json(), (await get(tenants, tenants.a, created["id"])).json()):
+        assert [(i["asset_id"], i["position"]) for i in body["working"]["images"]] == expected
+
+
+async def test_reordering_an_approved_products_images_leaves_the_live_order(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    product = await approved(session, tenants.a)
+    images = [{"asset_id": str(await image(session, tenants.a))} for _ in range(2)]
+    await put(tenants, tenants.a, product.id, variants=LIVE_VARIANTS, images=images)
+    live_before = (await get(tenants, tenants.a, product.id)).json()["live"]
+
+    body = (
+        await put(tenants, tenants.a, product.id, variants=LIVE_VARIANTS, images=images[::-1])
+    ).json()
+
+    assert [i["asset_id"] for i in body["working"]["images"]] == [
+        i["asset_id"] for i in images[::-1]
+    ]
+    assert body["live"] == live_before
+
+
 async def test_a_staff_member_can_create_too(tenants: Tenants) -> None:
     assert (await create(tenants, tenants.a, token=tenants.a.staff_token)).status_code == 201
 
