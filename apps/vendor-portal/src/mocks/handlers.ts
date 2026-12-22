@@ -177,7 +177,7 @@ function userOut(user: UserRecord): UserOut {
   return { id: user.id, email: user.email, role: user.role, status: user.status, last_login_at: user.last_login_at, created_at: user.created_at }
 }
 
-// A staff invite not yet accepted (vendor-api #378): listed on the team, but not an account, so it
+// A staff invite not yet accepted (vendor-api, issue 378): listed on the team, but not an account, so it
 // reserves no address.
 const isPendingInvite = (u: UserRecord) => u.role === 'staff' && u.password === null
 const accountOf = (db: MockDb, email: string) => db.users.find((u) => !isPendingInvite(u) && u.email.toLowerCase() === email)
