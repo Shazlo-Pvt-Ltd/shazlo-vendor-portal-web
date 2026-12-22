@@ -1,4 +1,4 @@
-"""`uvicorn central_stub.main:app`: the stub with its settings from the environment."""
+"""`uvicorn central_stub.main:app --no-proxy-headers`: the stub, set from the environment."""
 
 from central_stub.app import create_app
 

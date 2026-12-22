@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Shazlo central-app ingest API (draft)
-  version: 0.1.0
+  version: 0.2.0
   summary: Endpoints the central app exposes so vendor-api can publish approved content
   description: |
     Draft contract for ADR 0003. vendor-api is the **producer**; the central app is the **receiver**.
@@ -142,8 +142,10 @@ components:
       in: header
       name: X-Shazlo-Signature
       description: |
-        `v1=` followed by the lowercase hex HMAC-SHA256 of `"{timestamp}.{raw body}"` using the secret of the key
-        named in `X-Shazlo-Key-Id`. See README section "Signing".
+        `v2=` followed by the lowercase hex HMAC-SHA256, with the secret of the key named in `X-Shazlo-Key-Id`, of
+        `"v2\n{timestamp}\n{METHOD}\n{path?query sorted by name}\n{raw body}"`. See README section "Signing".
+        Receivers also accept the old `v1=` (`"{timestamp}.{raw body}"`) until producers have migrated; it does
+        not cover the method, path or query.
   parameters:
     KeyId:
       name: X-Shazlo-Key-Id
@@ -166,7 +168,7 @@ components:
       required: true
       schema:
         type: string
-        pattern: '^v1=[0-9a-f]{64}$'
+        pattern: '^v[12]=[0-9a-f]{64}$'
     IdempotencyKey:
       name: Idempotency-Key
       in: header

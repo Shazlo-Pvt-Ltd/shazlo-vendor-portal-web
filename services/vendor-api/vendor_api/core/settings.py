@@ -67,7 +67,8 @@ class Settings(BaseSettings):
     # settings would print all of them.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
-    env: Literal["dev", "test", "prod"] = "dev"
+    # No default: a deploy that forgets ENV must not run with dev safety settings.
+    env: Literal["dev", "test", "prod"]
     log_level: str = "INFO"
 
     database_url: str
