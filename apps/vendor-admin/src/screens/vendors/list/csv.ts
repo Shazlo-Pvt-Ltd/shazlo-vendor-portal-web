@@ -9,10 +9,11 @@ type Vendor = M.VendorSummary
 const BOM = String.fromCharCode(0xfeff)
 
 // RFC 4180: quote a field when it holds a comma, quote or line break; double inner quotes.
-// A leading = + - @ would run as a formula in a spreadsheet, so it gets an apostrophe first.
+// A leading = + - @ would run as a formula in a spreadsheet, also after a tab or line break, so such
+// a field gets an apostrophe first.
 function field(value: string | number): string {
   let text = String(value)
-  if (/^[=+\-@]/.test(text)) text = `'${text}`
+  if (/^[=+\-@\t\r\n]/.test(text)) text = `'${text}`
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
