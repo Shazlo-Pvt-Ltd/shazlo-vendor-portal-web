@@ -454,6 +454,7 @@ async def test_no_answer_carries_a_signature_or_a_secret(
             "x-shazlo-signature",
             "x-shazlo-key-id",
             "v1=",
+            "v2=",
             "secret",
             "authorization",
         ):

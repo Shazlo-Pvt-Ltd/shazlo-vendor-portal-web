@@ -222,7 +222,9 @@ it('keeps the documented HMAC test vector reproducible from the exact body bytes
   const documentation = read('README.md')
   const body = /body \(371 bytes, exactly\):\r?\n([^\r\n]+)/.exec(documentation)?.[1]
   expect(body).toBeDefined()
-  const signature = createHmac('sha256', 'shazlo-contract-test-secret-not-for-production')
-    .update(`1792750800.${body}`).digest('hex')
-  expect(signature).toBe('634f5e1066ac490d1e347ddf886c874a5083ec5f01b38c706c069e3056470785')
+  const hmac = (message) => createHmac('sha256', 'shazlo-contract-test-secret-not-for-production')
+    .update(message).digest('hex')
+  const v2 = hmac(`v2\n1792750800\nPOST\n/internal/v1/events\n${body}`)
+  expect(documentation).toContain(`signature:      v2=${v2}`)
+  expect(hmac(`1792750800.${body}`)).toBe('634f5e1066ac490d1e347ddf886c874a5083ec5f01b38c706c069e3056470785')
 })
