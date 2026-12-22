@@ -623,7 +623,10 @@ export interface components {
              * Format: uuid
              */
             asset_id: string;
-            /** Position */
+            /**
+             * Position
+             * @description Place in the display order, from 1. `images` is sorted by it.
+             */
             position: number;
             /** Url */
             url: string;
