@@ -17,6 +17,10 @@ export const sellerStatus = {
   suspended: 'Suspended',
 } as const
 
+// What the team decided on one submission. Review status keeps every past decision, so its tabs, and
+// the pill on a rejection the seller has already answered, say what happened, not how things stand.
+export const decisionWords = { approved: 'Approved', rejected: 'Sent back' } as const
+
 // A product's status: the list, the editor and the filters.
 export const productStatusWords = {
   draft: sellerStatus.draft,

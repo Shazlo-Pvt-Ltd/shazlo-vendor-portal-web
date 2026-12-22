@@ -152,7 +152,9 @@ Order: **Photos → About the product → Sizes and stock → Price**, then subm
   *Draft* or *Archived*. An edit to something already live is *Changes in review*, and an approval on its way
   to the app is *Publishing*. Every pill, tab, figure, count row and section heading uses these words, from
   `apps/vendor-portal/src/copy/status.ts`. What someone did stays a verb with a time: *Sent for review*,
-  *Approved*, *Sent back today, 11:40*. The admin keeps its own words (*Pending review*, *Sent back*).
+  *Approved*, *Sent back today, 11:40*. Review status lists past
+  decisions, so its decided tabs are *Approved* and *Sent back*, and a rejection already answered with a newer
+  version is *Sent back*, not *Needs changes*. The admin keeps its own words (*Pending review*, *Sent back*).
 - Web app: manifest, theme colour, `viewport-fit=cover`, safe-area padding on bars and sticky footers, `100dvh`,
   `overscroll-behavior-y: contain` on forms, Back on every inner page.
 

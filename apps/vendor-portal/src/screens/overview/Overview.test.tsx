@@ -198,6 +198,24 @@ describe('V-04 Overview: recent review decisions', () => {
   })
 })
 
+describe('V-04 Overview: a rejection already answered', () => {
+  it('is “Sent back”, not “Needs changes”, in the recent decisions and the bell', async () => {
+    const ajrakh = bySku('KS-AJR-014')
+    const old = db().submissions.find((s) => s.product_id === ajrakh.id && s.status === 'rejected')!
+    db().submissions.push({ ...old, id: `${old.id}-again`, version: old.version + 1, status: 'pending', reason: null, decided_at: null, submitted_at: new Date().toISOString() })
+    const { user } = await renderApp()
+    const link = await screen.findByRole('link', { name: 'Ajrakh Block-Print Kurta' })
+    const row = link.closest('li')!
+    expect(within(row).getByText('Sent back')).toBeInTheDocument()
+    expect(within(row).queryByText('Needs changes')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: /^Notifications/ }))
+    const entry = await screen.findByRole('menuitem', { name: /Ajrakh Block-Print Kurta was sent back/ })
+    expect(within(entry).getByText('Sent back')).toBeInTheDocument()
+    expect(within(entry).queryByText('Needs changes')).toBeNull()
+  })
+})
+
 describe('V-04 Overview: brand page card', () => {
   it('shows the live page and the unpublished draft', async () => {
     await renderApp()

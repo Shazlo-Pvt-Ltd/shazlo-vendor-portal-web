@@ -1,6 +1,6 @@
 // Copy for V-09 Review status. One module per screen keeps a later Hindi translation in one place.
 import { formatCount } from '../lib/format'
-import { sellerStatus } from './status'
+import { decisionWords, sellerStatus } from './status'
 
 const hours = (h: number) => (h === 0 ? 'less than an hour' : h === 1 ? '1 hour' : `${formatCount(h)} hours`)
 
@@ -11,7 +11,7 @@ export const reviewCopy = {
   addProduct: 'Add product',
 
   tabsLabel: 'Show review items',
-  tabs: { all: 'All', waiting: sellerStatus.inReview, rejected: sellerStatus.needsChanges, approved: sellerStatus.live },
+  tabs: { all: 'All', waiting: sellerStatus.inReview, rejected: decisionWords.rejected, approved: decisionWords.approved },
 
   queue: 'Most items are reviewed within 24 hours.',
   oldest: (h: number) => `Your oldest waiting item has been in the queue for ${hours(h)}.`,
@@ -56,9 +56,9 @@ export const reviewCopy = {
     liveUnchanged: 'The live version is unchanged: shoppers still see it.',
     emptyTitle: 'No decisions yet',
     emptyBody: 'Most items are reviewed within 24 hours. Decisions show up here.',
-    emptyRejectedTitle: 'Nothing needs changes',
+    emptyRejectedTitle: 'Nothing sent back',
     emptyRejectedBody: 'If the review team needs changes, the item shows up here with the reason.',
-    emptyApprovedTitle: 'Nothing live yet',
+    emptyApprovedTitle: 'Nothing approved yet',
     emptyApprovedBody: 'Approved items go live in the app within minutes and show up here.',
   },
 

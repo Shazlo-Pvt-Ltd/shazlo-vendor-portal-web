@@ -52,7 +52,7 @@ describe('focus after navigation', () => {
 
   it('does not move focus when only the query changes', async () => {
     const { user } = await renderApp({ route: '/review' })
-    const sentBack = await screen.findByRole('tab', { name: /^Needs changes/ }, SLOW)
+    const sentBack = await screen.findByRole('tab', { name: /^Sent back/ }, SLOW)
     await user.click(sentBack)
     await waitFor(() => expect(sentBack).toHaveAttribute('aria-selected', 'true'))
     expect(document.activeElement).toBe(sentBack)

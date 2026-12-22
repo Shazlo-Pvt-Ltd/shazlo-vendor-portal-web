@@ -4,7 +4,7 @@ import { overviewCopy } from './overview'
 import { productsCopy } from './products'
 import { reviewCopy } from './review'
 import { shellCopy } from './shell'
-import { pillLabel, productStatusWords, sellerStatus } from './status'
+import { decisionWords, pillLabel, productStatusWords, sellerStatus } from './status'
 
 // a seller sees one word for each status, on every screen. The admin keeps its own words,
 // which are @shazlo/ui's default pill labels, so none of these may appear as a seller label.
@@ -70,10 +70,10 @@ describe('every place that names a status uses them', () => {
     expect(overviewCopy.home.counts.rows).toEqual({ approved: sellerStatus.live, pending_review: sellerStatus.inReview, draft: sellerStatus.drafts })
   })
 
-  it('Review status: the tabs and the queue', () => {
+  it('Review status: the queue by status, the decided tabs by decision', () => {
     expect(reviewCopy.tabs.waiting).toBe(sellerStatus.inReview)
-    expect(reviewCopy.tabs.rejected).toBe(sellerStatus.needsChanges)
-    expect(reviewCopy.tabs.approved).toBe(sellerStatus.live)
+    expect(reviewCopy.tabs.rejected).toBe(decisionWords.rejected)
+    expect(reviewCopy.tabs.approved).toBe(decisionWords.approved)
     expect(reviewCopy.waiting.title).toBe(sellerStatus.inReview)
   })
 
@@ -84,8 +84,9 @@ describe('every place that names a status uses them', () => {
 })
 
 // A label is a whole string. Sentences may still say what the team did ("Sent back today,
-// 11:40", "… was sent back"), and the product history lists events, so its "Sent back" stays.
-const EVENTS = new Set(['productEditor.productEditorCopy.history.events.rejected'])
+// 11:40", "… was sent back"). The product history and Review status list past decisions, so their
+// "Sent back" stays.
+const EVENTS = new Set(['productEditor.productEditorCopy.history.events.rejected', 'review.reviewCopy.tabs.rejected', 'status.decisionWords.rejected'])
 
 function strings(value: unknown, path: string, out: [string, string][]) {
   if (typeof value === 'string') out.push([path, value])
@@ -134,8 +135,8 @@ describe('seller copy', () => {
     expect(shellCopy.notificationsNeedChanges(2)).toBe('Notifications, 2 need changes')
   })
 
-  it('keeps the history event it allows', () => {
-    // If this key moves, update EVENTS rather than letting the check go quiet.
+  it('keeps the past decisions it allows', () => {
+    // If one of these keys moves, update EVENTS rather than letting the check go quiet.
     const found: [string, string][] = []
     for (const [file, module] of Object.entries(modules)) strings(module, file.replace(/^\.\/|\.ts$/g, ''), found)
     for (const path of EVENTS) expect(found.map(([p]) => p)).toContain(path)

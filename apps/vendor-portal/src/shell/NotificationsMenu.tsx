@@ -8,6 +8,7 @@ import { useReviews } from '../api/queries'
 import { paths } from '../app/paths'
 import { shellCopy as copy } from '../copy/shell'
 import { formatRelative } from '../lib/format'
+import { decisionLabel } from '../screens/review/rules'
 import { useSession } from '../session/AuthProvider'
 import { markNotificationsSeen, notificationsSeenAt } from './memory'
 
@@ -25,7 +26,8 @@ function hrefFor(item: ReviewItem) {
 export function NotificationsMenu() {
   const navigate = useNavigate()
   const vendorId = useSession().vendor?.id
-  const decided = (useReviews(undefined, 20).data?.items ?? []).filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, 6)
+  const all = useReviews(undefined, 20).data?.items ?? []
+  const decided = all.filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, 6)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [seenAt, setSeenAt] = useState<number | null>(null)
   // Decisions older than a week are never "new"; measured from when the shell mounted.
@@ -82,7 +84,7 @@ export function NotificationsMenu() {
                 {formatRelative(item.decided_at!)}
               </Typography>
             </Box>
-            <StatusPill status={item.state === 'rejected' ? 'sentBack' : 'live'} />
+            <StatusPill status={item.state === 'rejected' ? 'sentBack' : 'live'} label={decisionLabel(item, all)} />
           </MenuItem>
         ))}
         <Divider />

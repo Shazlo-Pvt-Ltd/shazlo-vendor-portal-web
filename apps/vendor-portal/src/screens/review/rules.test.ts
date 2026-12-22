@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Schemas } from '../../api/model'
 import { clearSensitiveState } from '../../security/sensitiveState'
 import { endVisit, previousVisit, resetLastVisit } from './lastVisit'
-import { isNewSince, isSuperseded, sinceOf, statusChanges } from './rules'
+import { decisionLabel, isNewSince, isSuperseded, sinceOf, statusChanges } from './rules'
 
 type Item = Schemas['ReviewItem']
 
@@ -65,6 +65,18 @@ describe('a rejection already dealt with', () => {
   it('never matches products it could not identify', () => {
     const lost = item({ state: 'rejected', subject: { id: '' } })
     expect(isSuperseded(lost, [lost, item({ id: 's2', subject: { id: '' }, submitted_at: '2026-11-12T09:00:00Z' })])).toBe(false)
+  })
+})
+
+describe('the word for a decision', () => {
+  const rejected = item({ state: 'rejected' })
+  const again = item({ id: 'later', state: 'waiting', submitted_at: '2099-01-01T09:00:00Z' })
+
+  it('is what happened once a rejection was answered, else the status word', () => {
+    expect(decisionLabel(rejected, [rejected])).toBeUndefined()
+    expect(decisionLabel(rejected, [again, rejected])).toBe('Sent back')
+    const approved = item({ state: 'approved' })
+    expect(decisionLabel(approved, [again, approved])).toBeUndefined()
   })
 })
 

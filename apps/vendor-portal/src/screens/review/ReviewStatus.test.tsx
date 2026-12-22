@@ -60,8 +60,8 @@ describe('V-09 Review status: header and queue', () => {
     const tabs = await screen.findByRole('tablist', { name: 'Show review items' })
     await waitFor(() => expect(within(tabs).getByRole('tab', { name: 'All 26' })).toHaveAttribute('aria-selected', 'true'))
     expect(within(tabs).getByRole('tab', { name: 'In review 5' })).toHaveAttribute('aria-selected', 'false')
-    expect(within(tabs).getByRole('tab', { name: 'Needs changes 2' })).toBeInTheDocument()
-    expect(within(tabs).getByRole('tab', { name: 'Live 19' })).toBeInTheDocument()
+    expect(within(tabs).getByRole('tab', { name: 'Sent back 2' })).toBeInTheDocument()
+    expect(within(tabs).getByRole('tab', { name: 'Approved 19' })).toBeInTheDocument()
   })
 
   it('says how long the oldest item has waited', async () => {
@@ -183,9 +183,13 @@ describe('V-09 Review status: lists', () => {
     const decided = await screen.findByRole('region', { name: 'Recently decided' })
     const row = await waitFor(() => rowOf(decided, 'Ajrakh Block-Print Kurta'))
     expect(row).toHaveTextContent('You sent a newer version after this one.')
+    // It was sent back, but it no longer needs changes.
+    expect(within(row).getByText('Sent back', { selector: '[data-status="sentBack"]' })).toBeInTheDocument()
+    expect(within(row).queryByText('Needs changes')).toBeNull()
     expect(within(row).queryByRole('link', { name: /Fix and resubmit/ })).toBeNull()
     // The other sent-back product still needs its fix.
     expect(within(rowOf(decided, 'Kutch Mirror-Work Jacket')).getByRole('link', { name: /Fix and resubmit/ })).toBeInTheDocument()
+    expect(within(rowOf(decided, 'Kutch Mirror-Work Jacket')).getByText('Needs changes')).toBeInTheDocument()
   })
 
   it('keeps long and non-Latin titles inside the row', async () => {
@@ -268,12 +272,12 @@ describe('V-09 Review status: tabs', () => {
     expect(within(screen.getByRole('region', { name: 'In review' })).getAllByRole('listitem')).toHaveLength(5)
     expect(screen.queryByRole('region', { name: 'Recently decided' })).toBeNull()
 
-    await user.click(screen.getByRole('tab', { name: 'Needs changes 2' }))
+    await user.click(screen.getByRole('tab', { name: 'Sent back 2' }))
     expect(tabParam(router)).toBe('rejected')
     expect(screen.queryByRole('region', { name: 'In review' })).toBeNull()
     expect(within(screen.getByRole('region', { name: 'Recently decided' })).getAllByRole('listitem')).toHaveLength(2)
 
-    await user.click(screen.getByRole('tab', { name: 'Live 19' }))
+    await user.click(screen.getByRole('tab', { name: 'Approved 19' }))
     expect(tabParam(router)).toBe('approved')
     const approved = screen.getByRole('region', { name: 'Recently decided' })
     expect(within(approved).getAllByRole('listitem')).toHaveLength(19)
@@ -287,8 +291,8 @@ describe('V-09 Review status: tabs', () => {
 
   it('opens on the tab named in the link', async () => {
     await renderApp({ route: '/review?tab=rejected' })
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Needs changes 2' })).toHaveAttribute('aria-selected', 'true'))
-    expect(screen.getByRole('tabpanel', { name: 'Needs changes 2' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Sent back 2' })).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.getByRole('tabpanel', { name: 'Sent back 2' })).toBeInTheDocument()
     const decided = screen.getByRole('region', { name: 'Recently decided' })
     expect(within(decided).getAllByRole('listitem')).toHaveLength(2)
   })
@@ -302,7 +306,7 @@ describe('V-09 Review status: tabs', () => {
     db().submissions = db().submissions.filter((s) => s.status !== 'rejected')
     await renderApp({ route: '/review?tab=rejected' })
     const decided = await screen.findByRole('region', { name: 'Recently decided' })
-    expect(await within(decided).findByRole('heading', { name: 'Nothing needs changes' })).toBeInTheDocument()
+    expect(await within(decided).findByRole('heading', { name: 'Nothing sent back' })).toBeInTheDocument()
   })
 
   it('points a new seller to their first product when nothing has been sent', async () => {
