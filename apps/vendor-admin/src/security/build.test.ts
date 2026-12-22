@@ -86,7 +86,9 @@ describe('a production build', () => {
   })
 
   it('never posts to any window with the "*" target origin', () => {
-    expect(code).not.toMatch(/\.postMessage\([^()]*,\s*["'`]\*["'`]\s*\)/)
+    // The message may itself be a call (two levels of brackets), or the origin may be an option.
+    expect(code).not.toMatch(/\.postMessage\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*,\s*["'`]\*["'`]\s*\)/)
+    expect(code).not.toMatch(/targetOrigin:\s*["'`]\*["'`]/)
   })
 
   it('ships the manifest the shell reads', () => {
