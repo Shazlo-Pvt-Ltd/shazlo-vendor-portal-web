@@ -333,9 +333,17 @@ describe('photo slots', () => {
 
   it('swaps the places of two extra photos', () => {
     const two = addImage(addImage(content, { assetId: 'a-x1', angle: 'extra' }), { assetId: 'a-x2', angle: 'extra' })
-    const next = swapImages(two, 'a-x2', 'a-x1')
+    const next = swapImages(two, 'a-x2', 'a-x1', 'before')
     expect(next.images?.map((i) => i.asset_id)).toEqual(['a-front', 'a-back', 'a-try', 'a-x2', 'a-x1'])
-    expect(swapImages(two, 'a-x1', 'gone')).toEqual(two)
+    expect(swapImages(two, 'a-x1', 'a-x2', 'after')).toEqual(next)
+    expect(swapImages(two, 'a-x1', 'gone', 'after')).toEqual(two)
+    expect(swapImages(two, 'gone', 'a-x1', 'before')).toEqual(two)
+  })
+
+  it('does not undo a swap that is asked for twice', () => {
+    const two = addImage(addImage(content, { assetId: 'a-x1', angle: 'extra' }), { assetId: 'a-x2', angle: 'extra' })
+    const once = swapImages(two, 'a-x1', 'a-x2', 'after')
+    expect(swapImages(once, 'a-x1', 'a-x2', 'after')).toEqual(once)
   })
 
   it('a photo that gives up its slot takes the place of the one that moved in', () => {

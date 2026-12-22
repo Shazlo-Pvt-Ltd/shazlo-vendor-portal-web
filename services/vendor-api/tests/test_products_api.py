@@ -265,6 +265,29 @@ async def test_reordering_an_approved_products_images_leaves_the_live_order(
     assert body["live"] == live_before
 
 
+async def test_a_refused_reorder_leaves_the_order_as_it_was(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    ids = [str(await image(session, tenants.a)) for _ in range(3)]
+    theirs = {"asset_id": str(await image(session, tenants.b))}
+    images = [{"asset_id": i} for i in ids]
+    created = (await create(tenants, tenants.a, images=images)).json()
+
+    repeated = [images[1], images[0], images[1]]
+    borrowed = [images[2], theirs, images[0]]
+    for bad in (repeated, borrowed):
+        refused = await put(tenants, tenants.a, created["id"], images=bad)
+        assert refused.status_code == 422, refused.text
+    other = await put(tenants, tenants.b, created["id"], images=images[::-1])
+    assert other.status_code == 404
+    assert (await submit(tenants, tenants.a, created["id"])).status_code == 200
+    late = await put(tenants, tenants.a, created["id"], images=images[::-1])
+    assert late.json()["error"]["code"] == "product_in_review"
+
+    body = (await get(tenants, tenants.a, created["id"])).json()
+    assert [i["asset_id"] for i in body["working"]["images"]] == ids
+
+
 async def test_a_staff_member_can_create_too(tenants: Tenants) -> None:
     assert (await create(tenants, tenants.a, token=tenants.a.staff_token)).status_code == 201
 

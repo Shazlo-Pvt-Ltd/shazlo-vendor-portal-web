@@ -254,8 +254,8 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
       const at = extras.findIndex((e) => e.id === image.id)
       const before = extras[at - 1]
       const after = extras[at + 1]
-      const trade = (other: Image) => () => swap.mutateAsync({ imageId: image.id, withId: other.id })
-      return { left: before ? trade(before) : to(image.id, 'worn'), right: after && trade(after) }
+      const trade = (other: Image, side: 'before' | 'after') => () => swap.mutateAsync({ imageId: image.id, withId: other.id, side })
+      return { left: before ? trade(before, 'before') : to(image.id, 'worn'), right: after && trade(after, 'after') }
     }
     const i = NAMED_PHOTO_ANGLES.indexOf(image.angle as NamedPhotoAngle)
     const left = i > 0 ? to(image.id, NAMED_PHOTO_ANGLES[i - 1]!) : undefined

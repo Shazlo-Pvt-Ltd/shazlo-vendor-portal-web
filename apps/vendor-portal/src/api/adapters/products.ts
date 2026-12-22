@@ -269,9 +269,15 @@ function swapped(images: ImageBody[], a: string, b: string): ImageBody[] {
   return images.map((i) => (i === first ? second : i === second ? first : i))
 }
 
-/** Swaps the places of two photos that share a slot, such as two extras. */
-export function swapImages(content: ProductContentBody, a: string, b: string): ProductContentBody {
-  return { ...content, images: swapped(asArray(content.images), a, b) }
+/**
+ * Puts a photo on the given side of another in the same slot, such as two extras, by swapping them.
+ * Nothing changes if it is already there, so asking twice before the first save lands cannot undo it.
+ */
+export function swapImages(content: ProductContentBody, assetId: string, otherId: string, side: 'before' | 'after'): ProductContentBody {
+  const images = asArray(content.images)
+  const at = (id: string) => images.findIndex((i) => i.asset_id === id)
+  if ((at(assetId) < at(otherId)) === (side === 'before')) return content
+  return { ...content, images: swapped(images, assetId, otherId) }
 }
 
 /**
