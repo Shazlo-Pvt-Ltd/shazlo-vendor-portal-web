@@ -50,7 +50,7 @@ test.describe('admin management', () => {
     await page.getByLabel('Search name or email').fill(email)
     const row = page.getByRole('row').filter({ hasText: email })
     await expect(row).toContainText('Vendor reviewer')
-    await expect(row).toContainText('Invited')
+    await expect(row).toContainText('Invited · password not set')
 
     // The invited admin takes over, stays signed in across a reload, and signs out.
     const context = await browser.newContext()
@@ -67,6 +67,9 @@ test.describe('admin management', () => {
     await edit.getByRole('button', { name: 'Save roles' }).click()
     await expect(edit).toBeHidden()
     await expect(row).toContainText('Super admin')
+    // The refreshed row also shows that they have set their own password.
+    await expect(row).toContainText('Active')
+    await expect(row).not.toContainText('password not set')
 
     // Reset the password: the old one stops working and the new one must be changed.
     const reset = await openRowAction(page, name, 'Reset password')
