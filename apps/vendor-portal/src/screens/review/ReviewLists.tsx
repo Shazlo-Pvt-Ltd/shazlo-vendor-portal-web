@@ -1,5 +1,6 @@
 import { Box, Button, Card, Link, Skeleton, Stack, Typography } from '@mui/material'
-import { brand, EmptyState, neutral, radius, SectionCard, StatusPill, type IllustrationName } from '@shazlo/ui'
+import { brand, EmptyState, neutral, radius, SectionCard, type IllustrationName } from '@shazlo/ui'
+import { StatusPill } from '../../components/StatusPill'
 import { Info } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'

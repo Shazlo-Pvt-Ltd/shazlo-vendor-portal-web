@@ -1,5 +1,6 @@
 import { Badge, Box, Divider, IconButton, Menu, MenuItem, Typography } from '@mui/material'
-import { neutral, shadow, StatusPill } from '@shazlo/ui'
+import { neutral, shadow } from '@shazlo/ui'
+import { StatusPill } from '../components/StatusPill'
 import { Bell } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'

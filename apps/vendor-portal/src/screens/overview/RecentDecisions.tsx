@@ -1,6 +1,7 @@
 import { Box, Button, Link, Skeleton, Stack, Typography, useMediaQuery } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
-import { Banner, brand, EmptyState, neutral, SectionCard, StatusPill } from '@shazlo/ui'
+import { Banner, brand, EmptyState, neutral, SectionCard } from '@shazlo/ui'
+import { StatusPill } from '../../components/StatusPill'
 import { Link as RouterLink } from 'react-router'
 import type { Schemas } from '../../api/model'
 import { useReviews } from '../../api/queries'

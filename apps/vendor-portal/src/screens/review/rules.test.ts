@@ -76,8 +76,8 @@ describe('decisions that arrive while the page is open', () => {
     ])
     const brand = item({ id: 'b1', subject: { type: 'brand_page', id: 'brand', title: 'Brand page' } })
     const now = [item({ state: 'rejected' }), brand, item({ id: 'new', subject: { title: 'New kurta' }, state: 'waiting' })]
-    expect(statusChanges(before, now)).toEqual(['Indigo kurta: sent back.'])
-    expect(statusChanges(before, [item({ state: 'approved' })])).toEqual(['Indigo kurta: approved.'])
+    expect(statusChanges(before, now)).toEqual(['Indigo kurta: needs changes.'])
+    expect(statusChanges(before, [item({ state: 'approved' })])).toEqual(['Indigo kurta: live.'])
     expect(statusChanges(new Map(), now)).toEqual([])
   })
 })
