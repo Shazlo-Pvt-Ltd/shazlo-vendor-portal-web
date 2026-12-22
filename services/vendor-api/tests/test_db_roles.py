@@ -54,7 +54,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "product_variants": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "product_revision_variants": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "product_images": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
-    # The seller app opens reviews; only the admin app decides them (migration 0016).
+    # The seller app opens reviews; only the admin app decides them (migration 0017).
     "reviews": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "review_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "outbox_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C, U}, WORKER_ROLE: {R, C, U, D}},
@@ -299,7 +299,7 @@ async def test_the_admin_app_reads_who_a_vendors_users_are(session: AsyncSession
     assert not await refused(session, ADMIN_ROLE, "SELECT count(*) FROM vendor_users")
 
 
-# --- What the seller app may write, row by row (migration 0016) -------------------------------
+# --- What the seller app may write, row by row (migration 0017) -------------------------------
 
 
 @pytest.fixture

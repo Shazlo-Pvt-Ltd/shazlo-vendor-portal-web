@@ -318,7 +318,7 @@ def test_the_summary_indexes_migration_alone_can_be_undone_and_redone(
         engine.dispose()
 
 
-# 0016's triggers and the functions behind them.
+# 0017's triggers and the functions behind them.
 SELLER_RIGHTS = {
     "reviews_seller_rights",
     "review_events_seller_rights",
@@ -334,8 +334,8 @@ SELLER_RIGHTS = {
 }
 
 
-def _rights_0016(engine: Engine) -> tuple[set[str], bool, bool]:
-    """0016's triggers and functions, and whether the whole-table rights it took away are there."""
+def _rights_0017(engine: Engine) -> tuple[set[str], bool, bool]:
+    """0017's triggers and functions, and whether the whole-table rights it took away are there."""
     with engine.connect() as connection:
         objects = connection.scalars(
             text(
@@ -359,13 +359,13 @@ def test_the_narrower_rights_migration_alone_can_be_undone_and_redone(
 ) -> None:
     engine = create_engine(sync_url(migrated_db))
     try:
-        assert _rights_0016(engine) == (SELLER_RIGHTS, False, False)
+        assert _rights_0017(engine) == (SELLER_RIGHTS, False, False)
         try:
-            command.downgrade(alembic_config, "0015")
-            assert _rights_0016(engine) == (set(), True, True)
+            command.downgrade(alembic_config, "0016")
+            assert _rights_0017(engine) == (set(), True, True)
         finally:
             command.upgrade(alembic_config, "head")
-        assert _rights_0016(engine) == (SELLER_RIGHTS, False, False)
+        assert _rights_0017(engine) == (SELLER_RIGHTS, False, False)
     finally:
         engine.dispose()
 
