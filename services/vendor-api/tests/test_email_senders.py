@@ -135,6 +135,7 @@ async def test_the_console_backend_logs_no_token_outside_dev(
         EmailTemplate.VENDOR_APPROVED: {"vendor_name": "Brand"},
         EmailTemplate.VENDOR_REJECTED: {"vendor_name": "Brand", "reason": "A reason"},
         EmailTemplate.VENDOR_SUSPENDED: {"vendor_name": "Brand", "reason": "A reason"},
+        EmailTemplate.VENDOR_INFO_REQUESTED: {"vendor_name": "Brand", "message": "A question"},
     }
     context: dict[str, object] = contexts.get(template, dict(VERIFY))
     with caplog.at_level(logging.DEBUG):

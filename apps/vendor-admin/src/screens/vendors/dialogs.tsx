@@ -11,7 +11,6 @@ import { fieldProps, noAsterisk } from '../../lib/forms'
 import { usePhone } from '../../lib/responsive'
 
 const copy = vendorActionsCopy
-type VendorDetail = M.VendorDetail
 
 const reasonSchema = z.object({ text: z.string().trim().min(REASON_MIN, copy.reasonShort) })
 type ReasonValues = z.infer<typeof reasonSchema>
@@ -112,7 +111,7 @@ type ActionProps = {
   kind: DialogKind
   open: boolean
   onClose: () => void
-  onDone: (kind: DialogKind, vendor: VendorDetail) => void
+  onDone: (kind: DialogKind, vendor: M.VendorSummary) => void
   onFailed: (kind: DialogKind, error: Error) => void
 }
 

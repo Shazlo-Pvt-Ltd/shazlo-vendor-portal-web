@@ -196,7 +196,7 @@ function VendorView({ vendor }: { vendor: Vendor }) {
   const site = vendor.application.instagram_or_website
   const subtitle = (
     <>
-      {`${copy.applied(days, formatDate(vendor.application.applied_at))} · ${vendor.city}`}
+      {[copy.applied(days, formatDate(vendor.application.applied_at)), vendor.city].filter(Boolean).join(' · ')}
       {site && (
         <>
           {' · '}

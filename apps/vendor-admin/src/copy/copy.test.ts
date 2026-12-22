@@ -19,6 +19,7 @@ const SENTENCES = [
   /^reviewCopy\.decided\.(approved|sentBack)$/,
   /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|approveBanner)$/,
   /^vendorDetailCopy\.brand\.(live|notLive|waiting|nothingWaiting|error)$/,
+  /^vendorDetailCopy\.checks\.(duplicate|gst)\.bad$/,
 ]
 
 // Copy functions take words, counts or lists; try each until one gives a string.

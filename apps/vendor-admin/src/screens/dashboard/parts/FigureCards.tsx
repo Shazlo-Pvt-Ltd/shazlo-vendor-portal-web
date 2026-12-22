@@ -2,7 +2,7 @@ import { Box, Button, Stack } from '@mui/material'
 import { SectionCard, StatFigure } from '@shazlo/ui'
 import { ClipboardList, Send, Store } from 'lucide-react'
 import { Link as RouterLink } from 'react-router'
-import { useSummary, useVendors } from '../../../api/queries'
+import { useSummary, useVendorCounts } from '../../../api/queries'
 import { modulePaths } from '../../../app/routes'
 import { CardTitle } from '../../../components/CardTitle'
 import { dashboardCopy } from '../../../copy/dashboard'
@@ -15,10 +15,10 @@ import { dashboardLinks as links } from './links'
 // counts.
 export function VendorsCard() {
   const copy = dashboardCopy.vendors
-  const query = useVendors({})
+  const query = useVendorCounts()
   return (
     <SectionCard title={<CardTitle icon={Store}>{copy.title}</CardTitle>} action={<TextLink to={modulePaths.vendors}>{copy.all}</TextLink>}>
-      <Loaded query={query} data={query.data?.counts} subject={copy.label} errorTitle={copy.error} skeleton={<FigureSkeletons label={copy.loading} />}>
+      <Loaded query={query} data={query.data} subject={copy.label} errorTitle={copy.error} skeleton={<FigureSkeletons label={copy.loading} />}>
         {(counts) => (
           <Box role="group" aria-label={copy.label} sx={figureGrid}>
             <StatFigure label={copy.live} value={formatCount(counts.approved)} baseline={copy.liveBaseline} href={links.vendorsWith('approved')} linkComponent={RouterLink} />

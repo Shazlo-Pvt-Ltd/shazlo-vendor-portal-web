@@ -298,21 +298,14 @@ const VENDORS: VendorSeed[] = [
   },
 ]
 
-// The automatic checks for an application: duplicates, their own work online, the blocked list and,
-// when they gave one, the GST number's format.
-export function checksFor(v: Pick<VendorRecord, 'id' | 'application'>): S['VendorDetail']['checks'] {
-  const resells = v.id === VENDOR_IDS.kaaya || v.id === VENDOR_IDS.quick
-  const link = v.application.instagram_or_website
-  const checks: S['VendorDetail']['checks'] = [
-    { label: 'No other vendor uses this email or phone', ok: true, note: 'Checked against 36 vendors' },
-    link
-      ? { label: 'Instagram or website shows their own work', ok: !resells, note: resells ? 'Several posts are stock photos from other labels' : '120+ posts of their own pieces' }
-      : { label: 'Instagram or website shows their own work', ok: false, note: 'No link given. Ask for photos of pieces they made.' },
-    { label: 'Not on the blocked-sellers list', ok: true, note: 'No match' },
-  ]
+// The automatic checks vendor-api makes: no other vendor with the same email or phone and, when they
+// gave one, the GST number's format.
+export function checksFor(v: Pick<VendorRecord, 'id' | 'email' | 'phone' | 'application'>, vendors: Pick<VendorRecord, 'id' | 'email' | 'phone'>[]) {
+  const digits = (phone: string) => phone.replace(/\D/g, '').slice(-10)
+  const others = vendors.filter((o) => o.id !== v.id)
+  const duplicate = others.some((o) => o.email === v.email || digits(o.phone) === digits(v.phone))
   const gst = v.application.gst_number
-  if (gst) checks.push(GST_FORMAT.test(gst) ? { label: 'GST number format', ok: true, note: `${gst} has the right format` } : { label: 'GST number format', ok: false, note: `${gst} is not a GST number. It should be 15 characters, like 24AAQFK3912M1Z6.` })
-  return checks
+  return [{ code: 'duplicate_contact', ok: !duplicate, compared: others.length, value: null }, ...(gst ? [{ code: 'gst_format', ok: GST_FORMAT.test(gst), compared: null, value: gst }] : [])]
 }
 
 export function createMockVendorApi({ now = () => new Date() }: { now?: () => Date } = {}): MockVendorApi {

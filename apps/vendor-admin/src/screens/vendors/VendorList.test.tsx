@@ -9,7 +9,7 @@ import { isSecondary, isSemibold } from '../../test/style'
 type Rendered = ReturnType<typeof renderModule>
 type User = Rendered['user']
 
-const LIST = '*/api/v1/admin/vendors'
+const LIST = '*/v1/admin/vendors'
 
 async function table() {
   return screen.findByRole('table', { name: 'Vendors' })
@@ -295,7 +295,7 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
   })
 
   it('tells the shell when an action fails', async () => {
-    server.use(http.post('*/api/v1/admin/vendors/:id/reactivate', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only suspended vendors can be reactivated.', request_id: 'r' } }, { status: 409 })))
+    server.use(http.post('*/v1/admin/vendors/:id/approve', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only suspended vendors can be reactivated.', request_id: 'r' } }, { status: 409 })))
     const { user, shell } = renderModule({ route: '/vendors?status=suspended' })
     const t = await waitForBrands(['Trendz Outlet'])
     await user.click(within(row(t, 'Trendz Outlet')).getByRole('button', { name: 'Actions for Trendz Outlet' }))

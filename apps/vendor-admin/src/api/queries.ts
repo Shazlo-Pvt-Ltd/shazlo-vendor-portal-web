@@ -5,6 +5,7 @@ import { ApiError, type Api } from './http'
 import type { ApiPaths } from './client'
 import { afterDecision, neighboursIn, toBrandReview, toDecision, toPolicies, toProductReview } from './adapters/review'
 import { toCommission, withCommission } from './adapters/commission'
+import { toSummary, toVendorDetail, toVendorPage } from './adapters/vendors'
 import { joinSlices, nextOffset, QUEUE_MAX_PAGE_SIZE, QUEUE_PAGE_SIZE, toQueueSlice, type QueueSlice } from './adapters/queue'
 import type * as M from './model'
 
@@ -22,6 +23,7 @@ export const keys = {
   storeDetails: (vendorId: string) => ['store-details', vendorId] as const,
   vendors: (f: VendorFilters) => ['vendors', f] as const,
   allVendors: ['vendors'] as const,
+  vendorCounts: ['vendors', 'counts'] as const,
   vendor: (id: string) => ['vendor', id] as const,
   outbox: (status?: M.OutboxStatus) => ['outbox', status ?? 'all'] as const,
   allOutbox: ['outbox'] as const,
@@ -159,14 +161,62 @@ function useDecide<Body>(reviewId: string, action: 'approve' | 'reject', version
 export const useApproveReview = (reviewId: string, version: number | undefined) => useDecide<void>(reviewId, 'approve', version)
 export const useRejectReview = (reviewId: string, version: number | undefined) => useDecide<M.RejectBody>(reviewId, 'reject', version)
 
+// The most rows vendor-api sends at once.
+const VENDOR_PAGE_SIZE = 100
+
+// The vendor list shows every match at once (and exports it), so every page is fetched.
+async function fetchVendors(api: Api<ApiPaths>, { q, ...filters }: VendorFilters): Promise<M.VendorPage> {
+  const query = { ...filters, status: filters.status ?? ('all' as const), q: q?.slice(0, 100), limit: VENDOR_PAGE_SIZE }
+  const pages = []
+  let offset = 0
+  let total: number
+  do {
+    const page = await api.call((c) => c.GET('/v1/admin/vendors', { params: { query: { ...query, offset } } }))
+    pages.push(page)
+    total = page.items.length === 0 ? 0 : page.total
+    offset += VENDOR_PAGE_SIZE
+  } while (offset < total)
+  return toVendorPage(pages)
+}
+
 export function useVendors(filters: VendorFilters) {
   const { api } = useRuntime()
-  return useQuery({ queryKey: keys.vendors(filters), queryFn: () => api.call((c) => c.GET('/api/v1/admin/vendors', { params: { query: filters } })), placeholderData: keepPreviousData })
+  return useQuery({ queryKey: keys.vendors(filters), queryFn: () => fetchVendors(api, filters), placeholderData: keepPreviousData })
+}
+
+// The counts by tab alone (the dashboard): one row is enough to get them.
+export function useVendorCounts() {
+  const { api } = useRuntime()
+  return useQuery({ queryKey: keys.vendorCounts, queryFn: async () => (await api.call((c) => c.GET('/v1/admin/vendors', { params: { query: { status: 'all', limit: 1 } } }))).counts })
+}
+
+async function fetchVendorProducts(api: Api<ApiPaths>, id: string) {
+  const products = []
+  let offset = 0
+  let total: number
+  do {
+    const page = await api.call((c) => c.GET('/v1/admin/vendors/{vendor_id}/products', { params: { path: { vendor_id: id }, query: { limit: VENDOR_PAGE_SIZE, offset } } }))
+    products.push(...page.items)
+    total = page.items.length === 0 ? 0 : page.total
+    offset += VENDOR_PAGE_SIZE
+  } while (offset < total)
+  return products
 }
 
 export function useVendor(id: string) {
   const { api } = useRuntime()
-  return useQuery({ queryKey: keys.vendor(id), queryFn: () => api.call((c) => c.GET('/api/v1/admin/vendors/{id}', { params: { path: { id } } })) })
+  return useQuery({
+    queryKey: keys.vendor(id),
+    queryFn: async () => {
+      const path = { params: { path: { vendor_id: id } } }
+      const [vendor, store, products] = await Promise.all([
+        api.call((c) => c.GET('/v1/admin/vendors/{vendor_id}', path)),
+        api.call((c) => c.GET('/v1/admin/vendors/{vendor_id}/store-details', path)),
+        fetchVendorProducts(api, id),
+      ])
+      return toVendorDetail(vendor, store, products)
+    },
+  })
 }
 
 type VendorAction =
@@ -176,29 +226,36 @@ type VendorAction =
   | { action: 'suspend'; body: { reason: string } }
   | { action: 'reactivate' }
 
+// Each names the status the screen showed, or is one vendor-api allows from that status only, so two
+// admins acting on one vendor get a 409 instead of one silently undoing the other.
 export function useVendorAction(id: string) {
   const { api } = useRuntime()
   const invalidate = useInvalidateAfterDecision()
   const qc = useQueryClient()
+  // The answer has no store details or products, so the vendor is read again.
+  const refetch = () => {
+    invalidate()
+    return qc.invalidateQueries({ queryKey: keys.vendor(id) })
+  }
   return useMutation({
-    mutationFn: (a: VendorAction) => {
-      const path = { params: { path: { id } } }
+    mutationFn: async (a: VendorAction) => {
+      const path = { params: { path: { vendor_id: id } } }
       switch (a.action) {
         case 'approve':
-          return api.call((c) => c.POST('/api/v1/admin/vendors/{id}/approve', { ...path, body: a.body }))
-        case 'reject':
-          return api.call((c) => c.POST('/api/v1/admin/vendors/{id}/reject', { ...path, body: a.body }))
-        case 'request-info':
-          return api.call((c) => c.POST('/api/v1/admin/vendors/{id}/request-info', { ...path, body: a.body }))
-        case 'suspend':
-          return api.call((c) => c.POST('/api/v1/admin/vendors/{id}/suspend', { ...path, body: a.body }))
+          return toSummary(await api.call((c) => c.POST('/v1/admin/vendors/{vendor_id}/approve', { ...path, body: { ...a.body, expected_status: 'pending' } })))
         case 'reactivate':
-          return api.call((c) => c.POST('/api/v1/admin/vendors/{id}/reactivate', path))
+          return toSummary(await api.call((c) => c.POST('/v1/admin/vendors/{vendor_id}/approve', { ...path, body: { expected_status: 'suspended' } })))
+        case 'reject':
+          return toSummary(await api.call((c) => c.POST('/v1/admin/vendors/{vendor_id}/reject', { ...path, body: a.body })))
+        case 'request-info':
+          return toSummary(await api.call((c) => c.POST('/v1/admin/vendors/{vendor_id}/request-info', { ...path, body: a.body })))
+        case 'suspend':
+          return toSummary(await api.call((c) => c.POST('/v1/admin/vendors/{vendor_id}/suspend', { ...path, body: a.body })))
       }
     },
-    onSuccess: (vendor) => {
-      qc.setQueryData(keys.vendor(id), vendor)
-      invalidate()
+    onSuccess: refetch,
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'invalid_status_transition') void refetch()
     },
   })
 }
