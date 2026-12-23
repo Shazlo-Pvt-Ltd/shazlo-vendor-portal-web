@@ -388,6 +388,113 @@ async def test_a_reactivation_that_cannot_end_the_old_sessions_changes_nothing(
     assert admin.is_active is False
 
 
+# --- Redis fails after a reset committed (#383) ----------------------------------------------
+#
+# The reset is committed before the families are ended, so with Redis failing there they are all
+# left in Redis. The `session_version` each family carries is what ends them.
+
+
+async def refresh_with(client: httpx.AsyncClient, cookie: str) -> httpx.Response:
+    client.cookies.clear()
+    client.cookies.set("identity_refresh", cookie)
+    return await client.post("/v1/auth/refresh")
+
+
+def assert_session_over(response: httpx.Response) -> None:
+    assert response.status_code == 401, response.text
+    assert response.json()["error"]["code"] == "invalid_refresh_token"
+
+
+async def reset(client: httpx.AsyncClient, boss: str, admin_id: uuid.UUID) -> httpx.Response:
+    return await client.post(
+        f"/v1/admins/{admin_id}/reset-password",
+        headers=auth(boss),
+        json={"new_password": TEMPORARY_PASSWORD},
+    )
+
+
+@pytest.mark.parametrize("resets", [1, 2], ids=["one reset", "two resets"])
+async def test_a_reset_ends_the_sessions_even_when_redis_fails_after_it(
+    client: httpx.AsyncClient,
+    make_admin: MakeAdmin,
+    redis: FakeAsyncRedis,
+    monkeypatch: pytest.MonkeyPatch,
+    resets: int,
+) -> None:
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    await make_admin("other@shazlo.test")
+    boss = await sign_in(client, BOSS)
+    cookies = []
+    for email in (REVIEWER, REVIEWER, "other@shazlo.test"):
+        await sign_in(client, email)
+        cookies.append(client.cookies["identity_refresh"])
+    *stolen, others = cookies
+
+    break_revoke_all(client, monkeypatch)
+    for _ in range(resets):
+        with pytest.raises(RedisConnectionError):
+            await reset(client, boss, admin.id)
+    monkeypatch.undo()
+    assert await redis.smembers(f"identity:ra:{admin.id}")  # nothing was ended in Redis
+
+    for cookie in stolen:
+        assert_session_over(await refresh_with(client, cookie))
+    # The families are gone once they have been refused.
+    assert not await redis.smembers(f"identity:ra:{admin.id}")
+    # Another admin's session is untouched, and the reset admin can sign in and stay signed in.
+    assert (await refresh_with(client, others)).status_code == 200
+    await sign_in(client, REVIEWER, TEMPORARY_PASSWORD)
+    assert (await client.post("/v1/auth/refresh")).status_code == 200
+
+
+async def test_a_change_password_that_cannot_start_the_new_session_ends_the_old_ones(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Redis fails after the change committed, while the new session is being written."""
+    await make_admin()
+    await sign_in(client, REVIEWER)
+    stolen = client.cookies["identity_refresh"]
+    token = await sign_in(client, REVIEWER)
+
+    async def redis_down(*_args: object, **_kwargs: object) -> None:
+        raise RedisConnectionError("Redis is down")
+
+    store = client.app.state.auth._refresh_tokens  # type: ignore[attr-defined]
+    monkeypatch.setattr(store, "start_family", redis_down)
+    with pytest.raises(RedisConnectionError):
+        await change_password(client, token, PASSWORD, NEW_PASSWORD)
+    monkeypatch.undo()
+
+    assert_session_over(await refresh_with(client, stolen))
+    await sign_in(client, REVIEWER, NEW_PASSWORD)
+
+
+async def test_a_session_from_before_families_kept_the_version_lasts_until_the_first_change(
+    client: httpx.AsyncClient,
+    make_admin: MakeAdmin,
+    redis: FakeAsyncRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A family started before this release has no `subject_version`: it counts as version 0,
+    so a deployment does not sign everyone out, but the first change ends it like any other."""
+    await make_admin(BOSS, role="super_admin")
+    admin = await make_admin()
+    boss = await sign_in(client, BOSS)
+    await sign_in(client, REVIEWER)
+    for key in await redis.keys("identity:rf:*"):
+        await redis.hdel(key, "subject_version")
+    refreshed = await client.post("/v1/auth/refresh")
+    assert refreshed.status_code == 200, refreshed.text
+    old = client.cookies["identity_refresh"]
+
+    break_revoke_all(client, monkeypatch)
+    with pytest.raises(RedisConnectionError):
+        await reset(client, boss, admin.id)
+    monkeypatch.undo()
+    assert_session_over(await refresh_with(client, old))
+
+
 # --- the claim itself ------------------------------------------------------------------------
 
 

@@ -274,6 +274,30 @@ async def test_a_family_of_an_older_generation_is_not_live(
     assert not await store.is_live(session.family_id)
 
 
+# --- the version a caller keeps with a family ----------------------------------------------
+
+
+async def test_every_rotation_returns_the_version_the_family_started_with(
+    store: RefreshTokenStore,
+) -> None:
+    session = await store.start_family(SUBJECT, 0, subject_version=7)
+    for _ in range(3):
+        rotation = await store.rotate(session.token)
+        assert rotation.subject_version == 7
+        session = rotation.session
+
+
+async def test_a_family_without_a_version_is_of_version_0(
+    store: RefreshTokenStore, redis: FakeAsyncRedis
+) -> None:
+    plain = await start(store)
+    assert (await store.rotate(plain.token)).subject_version == 0
+    # A family written before the field existed.
+    old = await store.start_family(SUBJECT, 0, subject_version=7)
+    await redis.hdel(f"{PREFIX}rf:{old.family_id}", "subject_version")
+    assert (await store.rotate(old.token)).subject_version == 0
+
+
 # --- atomic rotation -----------------------------------------------------------------------
 
 
