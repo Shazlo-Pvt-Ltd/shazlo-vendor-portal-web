@@ -1,7 +1,7 @@
 import React from "react";
 import { ThemeProvider } from "@mui/material/styles";
 import { CssBaseline, GlobalStyles, useMediaQuery } from "@mui/material";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 
 import theme from "./theme";
 
@@ -88,6 +88,8 @@ function App() {
               <Route path="/contact" element={<ContactPage />} />
               <Route path="/faq" element={<DeleteAccountFAQ />} />
               <Route path="/partner" element={<RegisterBrand />}></Route>
+              {/* The APK is gone (#387); shared links to it still arrive here. */}
+              <Route path="/app-release.apk" element={<Navigate to="/" replace />} />
             </>
           )}
         </Routes>
