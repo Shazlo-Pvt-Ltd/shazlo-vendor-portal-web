@@ -57,8 +57,9 @@ class AdminService:
     Role changes reach tokens when the next one is issued (within 15 minutes); identity-api
     itself reads roles from the database. Deactivating an admin or resetting their password ends
     every refresh family, so they cannot renew, and every identity-api access token issued
-    before (their `session_version` moves on). Tokens already exchanged for another service
-    live out their 5 minutes.
+    before. Both follow from moving `session_version` on, which is committed with the change, so
+    they hold even if Redis fails afterwards; `revoke_all` then clears the families out of
+    Redis. Tokens already exchanged for another service live out their 5 minutes.
     """
 
     def __init__(
@@ -186,16 +187,15 @@ class AdminService:
         if is_active is not None:
             admin.is_active = is_active
         if deactivating:
-            # Ends their access tokens for good: reactivating later does not revive them.
+            # Ends their sessions for good: reactivating later does not revive them.
             admin.session_version += 1
         if reactivating:
-            # A deactivation commits before it ends the refresh families, so that it takes effect
-            # with Redis down. Had Redis failed then, they would work again from here on: end them
-            # first, and reactivate nobody while that is not possible.
+            # Also clears any family still in Redis, which matters for one left by a deactivation
+            # from before `session_version` existed. Nobody is reactivated while that fails.
             await self._refresh_tokens.revoke_all(admin.id)
         await db.commit()
         # Also when they were inactive already, so that repeating a deactivation whose families
-        # could not be ended finishes the job.
+        # could not be cleared out of Redis finishes the job.
         if is_active is False:
             await self._refresh_tokens.revoke_all(admin.id)
         return admin

@@ -45,6 +45,7 @@ import {
   Visibility,
 } from "@mui/icons-material";
 import axios from "axios";
+import { adminApiUrl } from "./config/adminApi";
 
 export default function AdminPortal() {
   const [sellers, setSellers] = useState([]);
@@ -76,13 +77,13 @@ export default function AdminPortal() {
   };
 
   const fetchSellers = async () => {
-    const response = await axios.get("http://localhost:5000/api/admin/sellers");
+    const response = await axios.get(adminApiUrl("/api/admin/sellers"));
     setSellers(response.data.sellers);
   };
 
   const fetchProducts = async () => {
     const response = await axios.get(
-      "http://localhost:5000/api/admin/products"
+      adminApiUrl("/api/admin/products")
     );
     setProducts(response.data.products);
   };
@@ -92,7 +93,7 @@ export default function AdminPortal() {
       // No approver id: the backend records one only when it is a real user's ObjectId, and
       // answers anything else (such as a placeholder) with 400. Nothing here signs admins in.
       await axios.put(
-        `http://localhost:5000/api/admin/products/${productId}/approve`
+        adminApiUrl(`/api/admin/products/${productId}/approve`)
       );
       await fetchProducts();
       showSnackbar("Product approved successfully!", "success");
@@ -104,7 +105,7 @@ export default function AdminPortal() {
   const handleReject = async (productId) => {
     try {
       await axios.put(
-        `http://localhost:5000/api/admin/products/${productId}/reject`
+        adminApiUrl(`/api/admin/products/${productId}/reject`)
       );
       await fetchProducts();
       showSnackbar("Product rejected", "warning");

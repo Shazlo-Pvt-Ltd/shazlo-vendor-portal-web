@@ -37,15 +37,16 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 `RefreshTokenStore(redis, RefreshTokenConfig(prefix, token_ttl, family_max_ttl, reuse_grace_seconds))` keeps sessions as token families in Redis. The **prefix is required**. Subjects are plain UUIDs (an admin, a vendor user); the store knows nothing else about them. Only SHA-256 hashes of tokens are stored.
 
 - `generation(subject)`, then `start_family(subject, generation)` at login. If `revoke_all` ran in between (a password change raced the login), `StaleSessionError` is raised.
+- `start_family(..., subject_version=n)` keeps a number of the caller's with the family, and `rotate` returns it (`Rotation.subject_version`; 0 if none was given). A caller that moves the number on in its own database when it ends a subject's sessions, and compares on refresh, is safe even if `revoke_all` fails after the commit (identity-api, #383).
 - `rotate(token)` exchanges a token for the next one in its family, atomically (Lua). A token that was already used revokes the whole family and raises `InvalidRefreshTokenError`, unless it was used less than `reuse_grace_seconds` ago: then `RefreshConflictError` is raised and nothing is revoked (a second tab).
 - `revoke_by_token`, `revoke_family`, `revoke_all(subject)` (also bumps the subject's generation) and `family_id_of(token)` (for rate limits).
-- `is_live(family_id)`: the family is not revoked, not past its hard limit and of the subject's current generation. A caller that rotated a token and then read something else the new session depends on asks it afterwards, to catch a `revoke_all` that ran in between (identity-api's refresh, #377).
+- `is_live(family_id)`: the family is not revoked, not past its hard limit and of the subject's current generation. A caller that rotated a token and then read something else the new session depends on asks it afterwards, to catch a revocation that ran in between (identity-api's refresh).
 
 Redis key layout, each key starting with the prefix (for example `identity:`):
 
 | Key | Holds |
 | --- | --- |
-| `<prefix>rf:<family>` | hash `{subject_id, expires_at, generation}`: the family and its hard limit |
+| `<prefix>rf:<family>` | hash `{subject_id, expires_at, generation, subject_version}`: the family and its hard limit |
 | `<prefix>ra:<subject>` | set of the subject's family IDs, so every session can be ended at once |
 | `<prefix>rg:<subject>` | the subject's session generation |
 | `<prefix>rt:<hash>` | the family a token belongs to; lives as long as the token |
