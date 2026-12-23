@@ -34,7 +34,7 @@ still written and queue up, so turning it on later sends everything.
 ## Running and scaling the worker
 
 - One process: `python -m vendor_api.worker` (compose: `vendor-worker`). It reads the API's settings
-  (the same `Settings` class), so it needs `DATABASE_URL` and `REDIS_URL` and the `CENTRAL_*` settings, and
+  (the same `Settings` class), so it needs `ENV`, `DATABASE_URL` and `REDIS_URL` and the `CENTRAL_*` settings, and
   nothing else in development. With `ENV=prod` it also needs what the API needs in prod (for example
   `RATE_LIMIT_HMAC_KEY`, `JWT_ISSUER` and the `IDENTITY_*` pair), because those checks run on every start.
 - **Run more than one if you like.** They claim rows with `FOR UPDATE SKIP LOCKED` and never send

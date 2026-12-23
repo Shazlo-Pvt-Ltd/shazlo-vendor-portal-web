@@ -1,5 +1,6 @@
 import { Badge, Box, Divider, IconButton, Menu, MenuItem, Typography } from '@mui/material'
-import { neutral, shadow, StatusPill } from '@shazlo/ui'
+import { neutral, shadow } from '@shazlo/ui'
+import { StatusPill } from '../components/StatusPill'
 import { Bell } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -7,6 +8,7 @@ import { useReviews } from '../api/queries'
 import { paths } from '../app/paths'
 import { shellCopy as copy } from '../copy/shell'
 import { formatRelative } from '../lib/format'
+import { decisionLabel, isSuperseded } from '../screens/review/rules'
 import { useSession } from '../session/AuthProvider'
 import { markNotificationsSeen, notificationsSeenAt } from './memory'
 
@@ -19,12 +21,13 @@ function hrefFor(item: ReviewItem) {
 }
 
 // Bell in the top bar (options board pick): the latest review decisions, newest first.
-// The dot is only for what needs the seller: sent-back items they have not seen yet. Approvals
+// The dot is only for what needs the seller: sent-back items they have not seen or sent again. Approvals
 // are listed but never light the bell (calm rules, spec §8). "Seen" lasts for the session (./memory.ts).
 export function NotificationsMenu() {
   const navigate = useNavigate()
   const vendorId = useSession().vendor?.id
-  const decided = (useReviews(undefined, 20).data?.items ?? []).filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, 6)
+  const all = useReviews(undefined, 20).data?.items ?? []
+  const decided = all.filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, 6)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [seenAt, setSeenAt] = useState<number | null>(null)
   // Decisions older than a week are never "new"; measured from when the shell mounted.
@@ -32,7 +35,7 @@ export function NotificationsMenu() {
 
   const lastSeen = seenAt ?? (vendorId ? notificationsSeenAt(vendorId) : 0)
   const since = Math.max(lastSeen, mountedAt - WEEK)
-  const fresh = decided.filter((r) => r.state === 'rejected' && Date.parse(r.decided_at!) > since).length
+  const fresh = decided.filter((r) => r.state === 'rejected' && Date.parse(r.decided_at!) > since && !isSuperseded(r, all)).length
 
   const open = (el: HTMLElement) => {
     setAnchor(el)
@@ -81,7 +84,7 @@ export function NotificationsMenu() {
                 {formatRelative(item.decided_at!)}
               </Typography>
             </Box>
-            <StatusPill status={item.state === 'rejected' ? 'sentBack' : 'live'} />
+            <StatusPill status={item.state === 'rejected' ? 'sentBack' : 'live'} label={decisionLabel(item, all)} />
           </MenuItem>
         ))}
         <Divider />

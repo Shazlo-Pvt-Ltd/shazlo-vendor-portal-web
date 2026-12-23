@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Schemas } from '../../api/model'
 import { clearSensitiveState } from '../../security/sensitiveState'
 import { endVisit, previousVisit, resetLastVisit } from './lastVisit'
-import { isNewSince, isSuperseded, sinceOf, statusChanges } from './rules'
+import { decisionLabel, isNewSince, isSuperseded, sinceOf, statusChanges } from './rules'
 
 type Item = Schemas['ReviewItem']
 
@@ -68,6 +68,18 @@ describe('a rejection already dealt with', () => {
   })
 })
 
+describe('the word for a decision', () => {
+  const rejected = item({ state: 'rejected' })
+  const again = item({ id: 'later', state: 'waiting', submitted_at: '2099-01-01T09:00:00Z' })
+
+  it('is what happened once a rejection was answered, else the status word', () => {
+    expect(decisionLabel(rejected, [rejected])).toBeUndefined()
+    expect(decisionLabel(rejected, [again, rejected])).toBe('Sent back')
+    const approved = item({ state: 'approved' })
+    expect(decisionLabel(approved, [again, approved])).toBeUndefined()
+  })
+})
+
 describe('decisions that arrive while the page is open', () => {
   it('describes the statuses that changed, and only those', () => {
     const before = new Map<string, Item['state']>([
@@ -76,8 +88,8 @@ describe('decisions that arrive while the page is open', () => {
     ])
     const brand = item({ id: 'b1', subject: { type: 'brand_page', id: 'brand', title: 'Brand page' } })
     const now = [item({ state: 'rejected' }), brand, item({ id: 'new', subject: { title: 'New kurta' }, state: 'waiting' })]
-    expect(statusChanges(before, now)).toEqual(['Indigo kurta: sent back.'])
-    expect(statusChanges(before, [item({ state: 'approved' })])).toEqual(['Indigo kurta: approved.'])
+    expect(statusChanges(before, now)).toEqual(['Indigo kurta: needs changes.'])
+    expect(statusChanges(before, [item({ state: 'approved' })])).toEqual(['Indigo kurta: live.'])
     expect(statusChanges(new Map(), now)).toEqual([])
   })
 })

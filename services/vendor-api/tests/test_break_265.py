@@ -17,6 +17,7 @@ from conftest import Tenants
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
+from support import PASSWORD
 
 from vendor_api.db.models import (
     StoreDetails,
@@ -35,6 +36,7 @@ BANK = {
     "holder_name": "Kalki",
     "account_number": "50100123454821",
     "ifsc": "HDFC0001234",
+    "current_password": PASSWORD,  # a payout change needs the owner's password (#381)
 }
 ADDRESS = {"line1": "12 Ashram Road", "area": "Navrangpura", "city": "Ahmedabad", "pin": "380009"}
 NOTE = "Our standard rate for kurtas is 12%."

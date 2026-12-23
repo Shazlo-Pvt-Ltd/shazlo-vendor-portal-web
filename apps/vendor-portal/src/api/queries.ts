@@ -1009,7 +1009,7 @@ export type StoreSectionInput = {
   delivery: Schemas['Delivery']
   returns: Schemas['Returns']
   payment: Schemas['PayOnDelivery']
-  payout: Schemas['PayoutInput']
+  payout: Schemas['PayoutChange']
   business: Schemas['BusinessDetails']
 }
 export type StoreSectionSave = { [K in StoreSection]: { section: K; body: StoreSectionInput[K] } }[StoreSection]
@@ -1028,10 +1028,14 @@ function putStoreSection(save: StoreSectionSave) {
 }
 
 // Saves one section; answers with the whole StoreDetails (missing, complete). A 422 is an ApiError
-// whose `fields` are keyed like the section body ("pickup_address.pin").
+// whose `fields` are keyed like the section body ("pickup_address.pin"). A payout carries the
+// owner's password (vendor-api issue 381): a wrong one is 400 `invalid_current_password` and changes
+// nothing; too many wrong ones are 429 `rate_limited`. The call holds a password and an account
+// number, so it is dropped from the cache once nothing watches it.
 export function useSaveStoreSection() {
   const qc = useQueryClient()
   return useMutation({
+    ...FORGET_AT_ONCE,
     mutationFn: async (save: StoreSectionSave) => {
       try {
         return storeDetailsFromApi(await callObject(putStoreSection(save)))
