@@ -71,6 +71,8 @@ uvicorn vendor_api.main:app --reload --port 8002 --no-proxy-headers          # t
 uvicorn vendor_api.admin_main:app --reload --port 8004 --no-proxy-headers    # the admin app (needs IDENTITY_* in .env)
 ```
 
+**Updating the lock.** `requirements-dev.txt` (CI and local development, also holding central-stub's dependencies for the publishing end-to-end test) and `requirements.txt` (the image) pin every third-party package, including py-auth's and py-security's, to one version with its hashes; `pyproject.toml` keeps the ranges. After changing a dependency in `pyproject.toml` (or in a shared package's), run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root and commit the locks with the change. It skips releases younger than 7 days; the script's header shows how to let a security fix through. Dependabot bumps the locks pin by pin; if its PR fails services-ci's install or `pip check`, run the script on its branch.
+
 Then, in another terminal:
 
 ```sh
