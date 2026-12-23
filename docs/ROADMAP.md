@@ -195,7 +195,7 @@ Status: not started. The `invite-owner` command it needs exists (Phase 2).
 ## Open items
 - Central-app sign-off of the ingestion contract. The contract is written ([ADR 0003](adr/0003-central-app-publishing-contract.md) and [the contract folder](adr/0003-contract/README.md)) and vendor-api and `central-stub` implement it; what is open is the central-app team confirming the answers in the ADR (issue #179), after which the ADR becomes `accepted`. Also open: the final category and fabric lists.
 - Hosting for the FastAPI services and Postgres. Needed by Phase 8.
-- Whether the service behind `/v1/seller-signup/` (called by legacy `BrandOnboarding.jsx`) holds vendor data we must migrate.
+- Whether the service behind `/v1/seller-signup/` (called by the legacy sign-up form, removed in #384) holds vendor data we must migrate.
 
 ## Definition of done
 - Every PR has green CI.

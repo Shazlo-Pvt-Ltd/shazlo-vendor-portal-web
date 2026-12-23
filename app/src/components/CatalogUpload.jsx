@@ -16,6 +16,7 @@ import * as XLSX from "xlsx";
 import { useDispatch, useSelector } from "react-redux";
 import { addProducts } from "../state";
 import axios from "axios";
+import { adminApiUrl } from "../config/adminApi";
 
 // ---- CATEGORY TREE (frontend only) ----
 
@@ -290,7 +291,7 @@ export default function CatalogUpload() {
         });
 
         const uploadResponse = await axios.post(
-          "http://localhost:5000/api/upload/images",
+          adminApiUrl("/api/upload/images"),
           formData,
           {
             headers: {
@@ -319,7 +320,7 @@ export default function CatalogUpload() {
       });
 
       // Send products to backend
-      await axios.post("http://localhost:5000/api/upload/products", {
+      await axios.post(adminApiUrl("/api/upload/products"), {
         products,
         sellerId,
       });

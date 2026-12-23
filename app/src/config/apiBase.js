@@ -1,5 +1,5 @@
 // One place that decides where the waitlist/registration backend lives.
-// VITE_API_URL is the host only, e.g. http://localhost:5000. Older configuration used a value that
+// VITE_API_URL is the host only (app/.env.example has one). Older configuration used a value that
 // ended in "/api" (the old api.js fallback and the old .env did), so a trailing "/api", stray
 // slashes and surrounding spaces are accepted and removed: the URLs below never become /api/api.
 const DEFAULT_API_BASE = "https://shazlo-waitlist-gtge.onrender.com";

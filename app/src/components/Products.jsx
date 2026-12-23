@@ -26,6 +26,7 @@ import { Refresh } from "@mui/icons-material";
 import { useSelector } from "react-redux";
 import ProductForm from "./Add_Product_admin";
 import axios from "axios";
+import { adminApiUrl } from "../config/adminApi";
 
 export default function Products() {
   const [products, setProducts] = useState([]);
@@ -58,7 +59,7 @@ export default function Products() {
       setRefreshing(true);
       setError(null);
       const response = await axios.get(
-        `http://localhost:5000/api/admin/products/${sellerId}`
+        adminApiUrl(`/api/admin/products/${sellerId}`)
       );
       // Filter only approved products
       const approvedProducts = response.data.products.filter(
