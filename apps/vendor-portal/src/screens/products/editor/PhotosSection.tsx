@@ -195,7 +195,7 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
   const swap = useSwapProductImages(productId ?? '')
   const remove = useRemoveProductImage(productId ?? '')
   const [notice, setNotice] = useState<{ tone: 'error' | 'status'; text: string } | null>(null)
-  const [menu, setMenu] = useState<{ anchor: HTMLElement; target: Target } | null>(null)
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; target: Target; moves: ReturnType<typeof moves> } | null>(null)
   const productInput = useRef<HTMLInputElement>(null)
   const tryonInput = useRef<HTMLInputElement>(null)
   const replaceInput = useRef<HTMLInputElement>(null)
@@ -263,9 +263,11 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
     return { left, right }
   }
 
-  const options = (target: Target) => (anchor: HTMLElement) => setMenu({ anchor, target })
+  // The moves are worked out as the menu opens: a save landing under it must not change which photo
+  // "left" and "right" mean.
+  const options = (target: Target) => (anchor: HTMLElement) => setMenu({ anchor, target, moves: moves(target) })
   const menuTarget = menu?.target
-  const menuMoves = menuTarget ? moves(menuTarget) : {}
+  const menuMoves = menu?.moves ?? {}
 
   function slotContent(name: string, image: Image | undefined, upload: PendingPhoto | undefined, kind: Kind, empty: ReactNode) {
     if (upload) return <PendingTile upload={upload} name={name} onRetry={() => uploads.retry(upload.key)} onCancel={() => uploads.cancel(upload.key)} />

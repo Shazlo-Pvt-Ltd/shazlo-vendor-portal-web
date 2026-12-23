@@ -660,6 +660,35 @@ describe('V-07 Product editor', () => {
     expect(extras()).toEqual([second, first])
   })
 
+  it('moves as the open menu offered, even when the earlier save lands under it', { timeout: LONG }, async () => {
+    const { user, extras, first, second, options } = await twoExtras()
+    await user.upload(within(part('Photos')).getByLabelText('Product photo files'), pngs('third-extra.png'))
+    await within(list('Product photos')).findByAltText('Extra photo 3')
+    const third = extras()[2]!
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let puts = 0
+    server.use(
+      http.put('*/v1/vendor/products/:id', async () => {
+        puts += 1
+        await held
+      }),
+    )
+    const trigger = within(list('Product photos')).getByLabelText('Options for extra photo 1')
+    await options('extra photo 1')
+    await user.click(menuItem('Move right'))
+    await menuClosed()
+
+    // Opened again before the save lands: the photo still shows first, so "right" means past the second.
+    await options('extra photo 1')
+    release()
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-label', 'Options for extra photo 2'))
+    await user.click(menuItem('Move right'))
+    await waitFor(() => expect(puts).toBe(2))
+    await screen.findByText('Photos moved.')
+    expect(extras()).toEqual([second, first, third])
+  })
+
   it('keeps the keyboard on the photo it moved', { timeout: LONG }, async () => {
     const { user, extras, first, second } = await twoExtras()
     // The save answers after the menu has given focus back, as it does over a real connection.
