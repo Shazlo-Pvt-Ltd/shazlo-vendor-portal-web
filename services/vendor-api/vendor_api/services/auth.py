@@ -139,11 +139,15 @@ class AuthService:
         if not vendor_may_sign_in(vendor):
             raise VENDOR_NOT_ALLOWED
         # Read the session generation, then re-read the row (locked until the commit below). A
-        # password change or disabling commits before it bumps the generation, so either the
+        # password change or disabling commits before it ends the families, so either the
         # re-read sees it, or the generation read here is stale and `start_family` refuses it.
+        # With Redis down after that commit neither happens; the family is then of an older
+        # `session_version` than the row, and `refresh` refuses it.
         generation = await self._refresh_tokens.generation(user.id)
         await db.refresh(
-            user, ["password_hash", "status", "email_verified_at"], with_for_update=True
+            user,
+            ["password_hash", "status", "email_verified_at", "session_version"],
+            with_for_update=True,
         )
         if user.password_hash != stored_hash or not user_may_sign_in(user):
             await db.rollback()
@@ -186,14 +190,21 @@ class AuthService:
             if user is not None
             else None
         )
+        # A family of another `session_version` was started before the user was last disabled
+        # or given a new password. The database says so whether or not Redis could be told.
         if (
             user is None
             or vendor is None
             or not user_may_sign_in(user)
             or not vendor_may_sign_in(vendor)
+            or rotation.subject_version != user.session_version
         ):
             # A suspended vendor, a disabled user: the session ends here, not at expiry.
             await self._refresh_tokens.revoke_family(rotation.session.family_id)
+            raise INVALID_REFRESH_TOKEN
+        # Every session may have been ended since the token rotated, by something the rows just
+        # read no longer show (the vendor approved again): no access token for such a family.
+        if not await self._refresh_tokens.is_live(rotation.session.family_id):
             raise INVALID_REFRESH_TOKEN
         return AuthSession(user, vendor, self._access_token(user), rotation.session)
 
@@ -223,6 +234,11 @@ class AuthService:
 
         The access tokens already issued stay valid until they expire (at most 15 minutes).
         """
+        # Locked until the commit: a reset, a disabling or another change that committed since
+        # the request read the user is seen here, and none can come between this and the save.
+        await db.refresh(user, ["password_hash", "status", "session_version"], with_for_update=True)
+        if not user_may_sign_in(user):
+            raise INVALID_CREDENTIALS
         check = await self._passwords.verify_login(user.password_hash, current_password)
         if not check.ok:
             raise INVALID_CURRENT_PASSWORD
@@ -237,6 +253,7 @@ class AuthService:
                 422, "weak_password", "The new password must differ from the current one"
             )
         user.password_hash = await self._passwords.hash(new_password)
+        user.session_version += 1
         try:
             # Before the commit too: if Redis is down this fails and the change is rolled back,
             # instead of saving the new password with every old session still alive.
@@ -264,7 +281,9 @@ class AuthService:
     async def _start_session(
         self, user: VendorUser, vendor: Vendor, generation: int
     ) -> AuthSession:
-        refresh = await self._refresh_tokens.start_family(user.id, generation)
+        refresh = await self._refresh_tokens.start_family(
+            user.id, generation, subject_version=user.session_version
+        )
         return AuthSession(user, vendor, self._access_token(user), refresh)
 
     def _access_token(self, user: VendorUser) -> IssuedToken:

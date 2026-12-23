@@ -270,6 +270,9 @@ class VendorUser(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Moved on whenever the user's sessions must end (disabled, enabled again, a new password).
+    # A refresh family keeps the value it started with, and refresh refuses any other (0018).
+    session_version: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
