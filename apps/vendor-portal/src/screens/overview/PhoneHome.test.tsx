@@ -82,10 +82,10 @@ describe('Home on phones: setup tasks', () => {
   })
 })
 
-describe('Home on phones: needs your changes', () => {
+describe('Home on phones: needs changes', () => {
   it('lists sent-back items with the reason and a way to fix each', async () => {
     await renderApp({ viewport: 'mobile' })
-    const changes = await region('Needs your changes')
+    const changes = await region('Needs changes')
     const items = await within(changes).findAllByRole('listitem', {}, SLOW)
     expect(items).toHaveLength(2)
     const [ajrakh, jacket] = items as [HTMLElement, HTMLElement]
@@ -100,7 +100,7 @@ describe('Home on phones: needs your changes', () => {
     const old = db().submissions.find((s) => s.product_id === ajrakh.id)!
     db().submissions.push({ ...old, id: `${old.id}-again`, version: 2, status: 'pending', reason: null, decided_at: null, submitted_at: new Date().toISOString() })
     await renderApp({ viewport: 'mobile' })
-    const changes = await region('Needs your changes')
+    const changes = await region('Needs changes')
     const items = await within(changes).findAllByRole('listitem', {}, SLOW)
     expect(items).toHaveLength(1)
     expect(items[0]).toHaveTextContent('Kutch Mirror-Work Jacket')
@@ -135,8 +135,8 @@ describe('Home on phones: a brand-new seller', () => {
     const counts = await region('Your products')
     expect(await within(counts).findByRole('link', { name: 'Live 0' })).toBeInTheDocument()
     expect(within(counts).getByRole('link', { name: 'Drafts 0' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading what needs your changes' })).toBeNull())
-    expect(screen.queryByRole('region', { name: 'Needs your changes' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading what needs changes' })).toBeNull())
+    expect(screen.queryByRole('region', { name: 'Needs changes' })).toBeNull()
     expect(screen.queryAllByRole('alert')).toHaveLength(0)
     expect(screen.queryByText(/did not load/)).toBeNull()
     expect(yellowButtons()).toHaveLength(1)

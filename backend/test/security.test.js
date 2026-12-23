@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import PreRegister from '../models/PreRegister.js'
+import Brand from '../models/Brand.js'
 import { EMAIL_PATTERN, isValidEmail } from '../lib/validation.js'
 import { parseTrustProxy } from '../lib/trustProxy.js'
 
@@ -19,15 +19,18 @@ const adversarial = (n) => [
   `${'a-'.repeat(n / 2)}@a-a`,
 ]
 
-const registration = (email) => ({ email, name: 'Asha', ipAddress: '127.0.0.1', userAgent: 'test' })
+const registration = (email) => ({ brand_name: 'Kalki', founder_contact: 'Kiran', product_type: 'clothing', phone: '+919876543210',
+  email, price_range: { min: 0, max: 100 } })
 
-describe('pre-registration email check (CodeQL js/redos, models/PreRegister.js)', () => {
+// The model-level check used to be tested on the pre-registration model, removed in #385; Brand
+// runs the same validator.
+describe('model email check (CodeQL js/redos, models/Brand.js)', () => {
   it.each(adversarial(100_000))('rejects the adversarial address %#', async (email) => {
-    await expect(new PreRegister(registration(email)).validate()).rejects.toHaveProperty('errors.email')
+    await expect(new Brand(registration(email)).validate()).rejects.toHaveProperty('errors.email')
   })
 
   it('accepts addresses the old pattern refused for a top-level domain longer than three letters', async () => {
-    await expect(new PreRegister(registration('asha@shazlo.store')).validate()).resolves.toBeUndefined()
+    await expect(new Brand(registration('asha@shazlo.store')).validate()).resolves.toBeUndefined()
   })
 })
 

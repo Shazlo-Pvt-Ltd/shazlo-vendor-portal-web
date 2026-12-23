@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
-from shazlo_security.signing import SigningKey
+from shazlo_security.signing import SigningKey, sign_v1
 from starlette.types import Message, Scope
-from support import NOW, OTHER_SECRET, Sender
+from support import NOW, OTHER_SECRET, SECRET, Sender
 
 from central_stub.app import create_app
 from central_stub.contract import Contract, formats_in
@@ -202,6 +202,38 @@ def test_a_body_of_exactly_256_kb_is_not_too_large(sender: Sender) -> None:
     body = b'{"x":"' + b"a" * (256 * 1024 - 8) + b'"}'
     assert len(body) == 256 * 1024
     assert sender.post(body).status_code == 422  # too big would be 413; this fails the schema
+
+
+# --- the method, path and query are signed (v2) ---------------------------------------------
+
+
+def v1_headers(body: bytes) -> dict[str, str]:
+    return {
+        "X-Shazlo-Key-Id": "k1",
+        "X-Shazlo-Timestamp": str(NOW),
+        "X-Shazlo-Signature": sign_v1(SECRET, NOW, body),
+    }
+
+
+def test_captured_headers_cannot_be_replayed_with_another_query(sender: Sender) -> None:
+    headers = sender.headers(
+        b"", method="GET", target=b"/internal/v1/versions?aggregate_type=product"
+    )
+    url = "/internal/v1/versions?aggregate_type="
+    assert sender.client.get(url + "product", headers=headers).status_code == 200
+    replay = sender.client.get(url + "vendor", headers=headers)
+    assert replay.status_code == 401
+    assert replay.json()["extra"]["code"] == "bad_signature"
+
+
+def test_v1_is_accepted_until_it_is_turned_off(settings: Settings) -> None:
+    url = "/internal/v1/versions?aggregate_type=product"
+    migrating = TestClient(create_app(settings, lambda: NOW))
+    assert migrating.get(url, headers=v1_headers(b"")).status_code == 200
+    strict = settings.model_copy(update={"stub_accept_v1": False})
+    refused = TestClient(create_app(strict, lambda: NOW)).get(url, headers=v1_headers(b""))
+    assert refused.status_code == 401
+    assert refused.json()["extra"]["code"] == "malformed_signature"
 
 
 # --- validated against the schemas --------------------------------------------------------

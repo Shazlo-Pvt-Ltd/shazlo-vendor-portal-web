@@ -233,6 +233,47 @@ async def test_concurrent_login_and_revoke_all_never_leave_a_live_old_family(
                 await store.rotate(session.token)
 
 
+# --- is the family still alive? -----------------------------------------------------------
+
+
+async def test_a_family_is_live_until_it_is_revoked(store: RefreshTokenStore) -> None:
+    session = await start(store)
+    other = await start(store, uuid.uuid4())
+    assert await store.is_live(session.family_id)
+    rotated = (await store.rotate(session.token)).session
+    assert await store.is_live(rotated.family_id)
+    await store.revoke_all(SUBJECT)
+    assert not await store.is_live(session.family_id)
+    # Another subject's family is untouched.
+    assert await store.is_live(other.family_id)
+
+
+async def test_a_family_ended_by_logout_is_not_live(store: RefreshTokenStore) -> None:
+    session = await start(store)
+    await store.revoke_by_token(session.token)
+    assert not await store.is_live(session.family_id)
+    assert not await store.is_live("never-started")
+
+
+async def test_a_family_past_its_hard_limit_is_not_live(
+    store: RefreshTokenStore, clock: Clock
+) -> None:
+    session = await start(store)
+    clock.now = START + timedelta(days=30, seconds=1)
+    assert not await store.is_live(session.family_id)
+
+
+async def test_a_family_of_an_older_generation_is_not_live(
+    store: RefreshTokenStore, redis: FakeAsyncRedis
+) -> None:
+    """`revoke_all` bumps the generation before it deletes the families: from that moment on the
+    family is no longer live, even while it is still in Redis."""
+    session = await start(store)
+    await redis.incr(f"{PREFIX}rg:{SUBJECT}")
+    assert await redis.exists(f"{PREFIX}rf:{session.family_id}")
+    assert not await store.is_live(session.family_id)
+
+
 # --- atomic rotation -----------------------------------------------------------------------
 
 

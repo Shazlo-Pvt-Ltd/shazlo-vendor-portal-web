@@ -7,6 +7,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Table,
     Text,
@@ -53,6 +54,7 @@ class Admin(Base):
         # Stored trimmed and lower-cased (as the ORM normalises it), so the unique constraint is
         # case-insensitive at the DB level.
         CheckConstraint("email = lower(btrim(email))", name="email_lower"),
+        CheckConstraint("session_version >= 0", name="session_version_non_negative"),
     )
     # Fetch server-generated values (`updated_at` on UPDATE) in the same statement via RETURNING.
     # Otherwise they are expired after a flush, and reading them lazy-loads, which raises
@@ -72,6 +74,12 @@ class Admin(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Every identity-api access token carries the version it was issued under, and only a token
+    # of the current version is accepted. A password change, a reset and a deactivation add one,
+    # which ends every access token issued before them at once instead of when it expires.
+    # Change it only under the row lock (`with_for_update`), so two changes never both add one
+    # to the same old value.
+    session_version: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
     roles: Mapped[list[Role]] = relationship(secondary=admin_roles, lazy="selectin")
 

@@ -47,6 +47,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     # The admin app reads single columns of vendor_users (below), never password_hash.
     "vendor_users": {SELLER_ROLE: {R, C, U}},
     "auth_tokens": {SELLER_ROLE: {R, C, U}},
+    "staff_invites": {SELLER_ROLE: {R, C, U, D}},
     "assets": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "brand_profiles": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "products": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},

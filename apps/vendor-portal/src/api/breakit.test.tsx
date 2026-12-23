@@ -355,8 +355,10 @@ describe('store details against vendor-api\'s real rules (PR #281)', () => {
     const w = await signedIn()
     const save = renderHook(() => useSaveStoreSection(), { wrapper: w })
     let error: unknown
+    // A payout change carries the owner's password (#381), so its rules are reached.
+    const sent = section === 'payout' ? { ...(body as object), current_password: DEMO_LOGIN.password } : body
     await act(async () => {
-      error = await save.result.current.mutateAsync({ section, body } as never).catch((e: unknown) => e)
+      error = await save.result.current.mutateAsync({ section, body: sent } as never).catch((e: unknown) => e)
     })
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(422)

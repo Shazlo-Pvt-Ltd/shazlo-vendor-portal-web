@@ -14,7 +14,7 @@ from identity_api.core.errors import fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin
 from identity_api.db.session import get_session
-from identity_api.services.auth import AuthService
+from identity_api.services.auth import SESSION_VERSION_CLAIM, AuthService
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -66,6 +66,22 @@ async def current_access_claims(
         raise UNAUTHORIZED from error
 
 
+def token_session_version(claims: AccessClaims) -> int | None:
+    """The `session_version` a token was issued under, or None if the claim is malformed.
+
+    A token without the claim was issued before identity-api added it, and counts as version 0
+    (every admin's version when the column was added), so it lasts until the admin's first
+    password change, reset or deactivation, or until it expires. Only a plain integer counts:
+    `true`, `0.0` and `"0"` are refused, although Python would compare them equal to 0.
+    """
+    if SESSION_VERSION_CLAIM not in claims.extra:
+        return 0
+    value = claims.extra[SESSION_VERSION_CLAIM]
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
 def _admin_dependency(*, allow_password_change: bool) -> Callable[..., Awaitable[Admin]]:
     async def dependency(
         claims: Annotated[AccessClaims, Depends(current_access_claims)],
@@ -73,6 +89,11 @@ def _admin_dependency(*, allow_password_change: bool) -> Callable[..., Awaitable
     ) -> Admin:
         admin = await db.get(Admin, claims.subject)
         if admin is None or not admin.is_active:
+            raise UNAUTHORIZED
+        # Issued before the admin's last password change, reset or deactivation: not a session
+        # any more (#377). Checked before the password-change block, so such a token gets 401
+        # everywhere, change-password included.
+        if token_session_version(claims) != admin.session_version:
             raise UNAUTHORIZED
         # Both the token and the database say so: a stale token cannot skip the change.
         if (claims.must_change_password or admin.must_change_password) and not (

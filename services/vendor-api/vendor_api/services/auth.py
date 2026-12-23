@@ -203,6 +203,14 @@ class AuthService:
     async def logout(self, token: str) -> None:
         await self._refresh_tokens.revoke_by_token(token)
 
+    async def check_current_password(self, user: VendorUser, password: str) -> None:
+        """Raises `400 invalid_current_password` unless `password` is the user's own. For a
+        signed-in user confirming a sensitive change (the payout, #381); the caller rate-limits
+        it, as change-password does."""
+        check = await self._passwords.verify_login(user.password_hash, password)
+        if not check.ok:
+            raise INVALID_CURRENT_PASSWORD
+
     async def change_password(
         self,
         db: AsyncSession,

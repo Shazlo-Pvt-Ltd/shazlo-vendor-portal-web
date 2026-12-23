@@ -1,5 +1,6 @@
 import type { Schemas } from '../../api/model'
 import { reviewCopy } from '../../copy/review'
+import { decisionWords } from '../../copy/status'
 
 // Main's Review status rules (features/submissions/rules.ts) on Build 2's review items: what is new
 // since the last visit, a rejection that a later submission replaced, and what changed while the
@@ -37,6 +38,14 @@ export function isSuperseded(item: Item, items: readonly Item[]): boolean {
   const sent = time(item.submitted_at)
   if (sent === null) return false
   return items.some((other) => other.id !== item.id && sameSubject(other, item) && (time(other.submitted_at) ?? Number.NEGATIVE_INFINITY) > sent)
+}
+
+/**
+ * The pill's word when the status word would be wrong: a rejection the seller has already answered
+ * was "Sent back", but no longer "Needs changes". Undefined keeps the status word.
+ */
+export function decisionLabel(item: Item, items: readonly Item[]): string | undefined {
+  return item.state === 'rejected' && isSuperseded(item, items) ? decisionWords.rejected : undefined
 }
 
 /** The items whose state changed since the last answer, as sentences for a screen reader. */

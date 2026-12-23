@@ -1,11 +1,12 @@
 import React from 'react';
 import styled from 'styled-components';
+import { PLAY_STORE_URL } from '../storeLinks';
 
 const Button = () => {
   return (
     <StyledWrapper>
-      <button type="button" className="button">
-        <a href="/app-release.apk" download style={{ textDecoration: 'none', color: 'inherit', width: '100%' }}>
+      {/* The link is the button: a link inside a <button> is skipped by Enter and by taps on the padding. */}
+      <a className="button" href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
         <span className="fold" />
         <div className="points_wrapper">
           <i className="point" />
@@ -21,8 +22,7 @@ const Button = () => {
         </div>
         <span className="inner"><svg className="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5">
             <polyline points="13.18 1.37 13.18 9.64 21.45 9.64 10.82 22.63 10.82 14.36 2.55 14.36 13.18 1.37" /></svg>Download App</span>
-            </a>
-      </button>
+      </a>
     </StyledWrapper>
   );
 }
@@ -49,6 +49,10 @@ const StyledWrapper = styled.div`
     border: none;
     outline: none;
     padding: 12px 18px;
+    box-sizing: border-box;
+    color: inherit;
+    text-decoration: none;
+    font-family: Arial, sans-serif;
     width: 100%;
 max-width: 400px;
 margin: 0 auto;
@@ -78,6 +82,10 @@ margin: 0 auto;
         rgba(223, 113, 255, 0) 100%
       ),
       linear-gradient(0deg, #7a5af8, #7a5af8);
+  }
+  .button:focus-visible {
+    outline: 2px solid #7a5af8;
+    outline-offset: 3px;
   }
   .button:active {
     transform: scale(0.95);

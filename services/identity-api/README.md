@@ -31,6 +31,8 @@ pip install --no-deps -e .
 cp .env.example .env
 ```
 
+**Updating the lock.** `requirements-dev.txt` (CI and local development) and `requirements.txt` (the image) pin every third-party package, including py-auth's and py-security's, to one version with its hashes; `pyproject.toml` keeps the ranges. After changing a dependency in `pyproject.toml` (or in a shared package's), run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root and commit the locks with the change. It skips releases younger than 7 days; the script's header shows how to let a security fix through. Dependabot bumps the locks pin by pin; if its PR fails services-ci's install or `pip check`, run the script on its branch.
+
 In `.env`, put your `POSTGRES_PASSWORD` into `DATABASE_URL` (the database is `identity`). If you will call the API with curl or from Safari over plain `http`, also set `COOKIE_SECURE=false` (see Cookies and CORS below). The rest of the defaults work.
 
 **3. Key, schema, first admin**:
@@ -46,7 +48,7 @@ The seed creates the roles and one `super_admin` who must change the password at
 **4. Start and sign in**:
 
 ```sh
-uvicorn identity_api.main:app --reload --port 8001
+uvicorn identity_api.main:app --reload --port 8001 --no-proxy-headers
 ```
 
 ```sh
@@ -115,7 +117,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 |---|---|---|
 | `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
-| `ENV` | `dev` | `dev`, `test` or `prod`; `prod` turns off `/docs` |
+| `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (always host-only: no `Domain` attribute) |
@@ -160,7 +162,7 @@ In a container: `docker compose exec identity-api alembic upgrade head`.
 
 ## Tokens and keys
 
-- `TokenIssuer` (from [`packages/py-security`](../../packages/py-security/README.md), built in `core/security.py`) signs RS256 access tokens: `iss`, `sub`, `aud` (one service), `roles`, `iat`, `exp` (15 minutes), `jti`, with the `kid` in the header. No email or name goes into the token.
+- `TokenIssuer` (from [`packages/py-security`](../../packages/py-security/README.md), built in `core/security.py`) signs RS256 access tokens: `iss`, `sub`, `aud` (one service), `roles`, `iat`, `exp` (15 minutes), `jti`, with the `kid` in the header. identity-api's own tokens also carry `session_version` (below); exchanged tokens do not. No email or name goes into the token.
 - `GET /.well-known/jwks.json` serves the public keys with `Cache-Control: max-age=600`. It is built from public keys only.
 - Keys are RSA 2048-bit or larger. A key that is only published (not signing) may be configured as a public PEM.
 - Rotation is a configuration change; follow [the runbook](../../docs/runbooks/jwt-key-rotation.md).
@@ -194,13 +196,14 @@ python -m identity_api.cli export-openapi --check    # fail if it is stale (CI c
 | `GET /v1/admins` | Paged list `{items, total, limit, offset}`. Query: `limit` (1-100, default 25), `offset`, `q` (email or name contains), `role`, `is_active`. |
 | `POST /v1/admins` | `{email, display_name, password, roles}` creates an admin with `must_change_password` set. `201`, `409 email_taken` (any letter case), `422 weak_password` / `unknown_role`. |
 | `GET /v1/admins/{id}` | One admin, `404 admin_not_found` if unknown. |
-| `PATCH /v1/admins/{id}` | Any of `display_name`, `roles`, `is_active`. Deactivating ends all the admin's refresh families. Roles reach tokens when the next one is issued (within 15 minutes). `409 cannot_deactivate_self`, `409 last_super_admin` (the last active `super_admin` cannot be deactivated or lose the role). |
-| `POST /v1/admins/{id}/reset-password` | `{new_password}` sets a temporary password, sets `must_change_password` and ends all the admin's refresh families. `204`. |
-| `POST /v1/auth/change-password` | Bearer token plus `{current_password, new_password}`. Ends every refresh family of the admin and starts a new session (new cookie and token). |
+| `PATCH /v1/admins/{id}` | Any of `display_name`, `roles`, `is_active`. Deactivating ends all the admin's refresh families and identity-api access tokens; reactivating does not bring them back. Roles reach tokens when the next one is issued (within 15 minutes). `409 cannot_deactivate_self`, `409 last_super_admin` (the last active `super_admin` cannot be deactivated or lose the role). |
+| `POST /v1/admins/{id}/reset-password` | `{new_password}` sets a temporary password, sets `must_change_password` and ends all the admin's refresh families and identity-api access tokens. `204`. |
+| `POST /v1/auth/change-password` | Bearer token plus `{current_password, new_password}`. Ends every refresh family and every identity-api access token of the admin, the asking one included, and starts a new session (new cookie and token). |
 
 - **Refresh tokens** are 256-bit random values. They exist only in the `HttpOnly` cookie (`Secure` and `SameSite` from settings, path `/v1/auth`); never in a body or a log. Redis holds only their SHA-256 hash plus the family (hard limit 30 days) and the admin's family set. A token lives 7 days and never outlives its family. The store is `packages/py-security`; every key starts with `identity:` (`identity:rt:<hash>`, `identity:rf:<id>`, `identity:ra:<admin>`, `identity:rg:<admin>`, `identity:rtu:<hash>`, see the package README for the layout).
 - **First login:** an admin with `must_change_password` gets an access token with **no roles** and a `must_change_password` claim. Services grant it nothing, and identity-api's own `current_admin` dependency answers `403 password_change_required`. Only `change-password` accepts it. The new token returned by `change-password` is a normal one.
 - **Audiences:** `AUDIENCE_ROLES` (JSON in the environment) maps each other service's name to the roles allowed to get a token for it. It must not include `identity-api`: only login and refresh issue identity-api tokens, so a stolen access token cannot renew itself without the refresh cookie. Adding a service is a settings change only. Roles are read from the database at exchange time, and a token for another audience is rejected by identity-api's own `current_admin` dependency.
+- **Ending access tokens early** (#377): each admin has a `session_version` (`admins.session_version`, migration `0002`). identity-api's tokens carry the version they were issued under, and `current_admin` answers `401 unauthorized` to a token of any other version, on every endpoint, change-password and `POST /v1/auth/token` included. A password change, a reset and a deactivation add one, under the row lock, so tokens issued before stop at once instead of within 15 minutes. It is a counter, not a time, because `iat` counts whole seconds: the token a change returns and a token stolen just before it can share the same second. A token without the claim (issued before migration `0002`) counts as version 0 and so lasts until the admin's first change or its own expiry. A password change ends the refresh families before it commits (still holding the row lock), and a refresh checks after reading the admin that its family is still live, so a refresh racing the change cannot leave with a token of the new version; if Redis fails while the families end, the change is not committed and the admin tries again. A reset and a deactivation commit first, so that they take effect with Redis down; if the families then cannot be ended the request answers `500`: send it again. A reactivation ends the families before it commits, so sessions left behind by such a failure never work again. Limits: a token already exchanged for another service (5 minutes, verified by that service alone) lives out its lifetime; logout and role changes do not move the version.
 - `api/deps.py` has the dependencies later endpoints use: `current_admin` (active admin, password already changed), `current_admin_pending_password` and `require_role(...)`. Tokens are verified by `packages/py-auth` (`shazlo-auth`), the same verifier other services use, here fed with this service's own keys. `require_role` is the shared one (`super_admin` always passes) but reads roles from the database, so a role change applies to this API at once.
 - Concurrent refreshes with the same token (two tabs at once) do not end the session: reuse inside the grace window (`REFRESH_REUSE_GRACE_SECONDS`, default 10) gets `409 refresh_conflict` and revokes nothing, and the retry succeeds with the new cookie. Reuse after the window revokes the whole family ([ADR 0009](../../docs/adr/0009-auth-model.md)).
 
@@ -224,7 +227,7 @@ Fixed-window counters in Redis (`identity:rl:<endpoint>:<scope>:<hash>`), so the
 - **A rate-limited refresh keeps its cookie:** the limit says nothing about the token.
 - **No plain subjects in Redis:** emails, IPs, admin IDs and families are hashed with HMAC-SHA256 under `RATE_LIMIT_HMAC_KEY`. The key matters because emails are guessable: a plain hash could be reversed from a Redis dump.
 - **Change-password counter:** counted before the current password is checked (it limits guesses with a stolen access token) and cleared once the current password verifies, so new passwords the policy rejects do not use it up.
-- **Client IP:** the TCP peer, unless it is in `TRUSTED_PROXIES`. Then `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client; what the client wrote further left is ignored. Without `TRUSTED_PROXIES` the header is never read. Behind a load balancer, list its network, or every client shares one IP and one limit. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address. For the limits an IPv6 client is its `/64` (`RATE_LIMIT_IPV6_PREFIX`): one host usually holds a whole /64 and could otherwise take a new address for every request.
+- **Client IP:** the TCP peer, unless it is in `TRUSTED_PROXIES`. Then `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client; what the client wrote further left is ignored. Without `TRUSTED_PROXIES` the header is never read. Start uvicorn with `--no-proxy-headers`, as the image and the commands here do: by default it rewrites the client address from `X-Forwarded-For` itself for a loopback peer (or any peer in `FORWARDED_ALLOW_IPS`), before this rule applies. The flag also makes uvicorn ignore `X-Forwarded-Proto`, so the request scheme is that of the connection from the proxy. Cookie `Secure` comes from settings, not from it. Behind a load balancer, list its network, or every client shares one IP and one limit. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address. For the limits an IPv6 client is its `/64` (`RATE_LIMIT_IPV6_PREFIX`): one host usually holds a whole /64 and could otherwise take a new address for every request.
 - **Redis down:** endpoints in `RATE_LIMIT_FAIL_CLOSED` (default `login` and `change_password`: password guessing must stay limited) answer `503 rate_limiter_unavailable`. The others (`refresh`, `token`) skip the limit and log a warning, so signed-in admins keep working. Refresh and login need Redis for sessions anyway (refresh and logout answer `503 service_unavailable` when they cannot reach it); token exchange does not.
 
 ## Behaviour worth knowing
