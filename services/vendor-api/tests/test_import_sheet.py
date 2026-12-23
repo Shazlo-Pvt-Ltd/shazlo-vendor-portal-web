@@ -6,6 +6,7 @@ good ones: binary junk, zip bombs, macros, XML entity tricks, formulas, huge fil
 
 import io
 import random
+import re
 import time
 import zipfile
 from collections.abc import Callable
@@ -17,6 +18,7 @@ import openpyxl
 import openpyxl.xml
 import pytest
 from import_files import (
+    MAIN_NS,
     bloated_strings,
     bloated_stylesheet,
     csv_bytes,
@@ -29,6 +31,8 @@ from import_files import (
     with_stated_size,
     xlsx_bytes,
 )
+from openpyxl.chart import BarChart, Reference
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
@@ -744,3 +748,130 @@ def test_the_excel_template_has_an_instructions_sheet_the_importer_ignores() -> 
     book = openpyxl.load_workbook(io.BytesIO(xlsx_template()))
     assert book.sheetnames == ["Products", "Instructions"]
     assert book["Products"]["A1"].value == "sku"
+
+
+# --- What openpyxl would do with the rest of a workbook ----------------------------------
+# Each of these took openpyxl minutes (or for ever) in a file of a few KB, within every count.
+# The import needs the rows of the first sheet only, so the rest is not worked on at all. The
+# tests look at what is asked of openpyxl instead of timing it.
+
+
+def _part(data: bytes, name: str) -> bytes:
+    return zipfile.ZipFile(io.BytesIO(data)).read(name)
+
+
+def _edited(data: bytes, name: str, old: bytes, new: bytes) -> bytes:
+    content = _part(data, name)
+    assert old in content
+    return with_parts(data, {name: content.replace(old, new, 1)})
+
+
+def test_a_sheet_declared_again_and_again_is_opened_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # openpyxl sizes every declared sheet, reading all of one that states no <dimension>.
+    data = xlsx_bytes([good_row()])
+    declared = re.search(rb"<sheet [^>]*/>", _part(data, "xl/workbook.xml"))
+    assert declared
+    data = _edited(data, "xl/workbook.xml", declared[0], declared[0] * 500)
+    opened: list[str] = []
+    sized = ReadOnlyWorksheet._get_size
+
+    def spy(sheet: ReadOnlyWorksheet) -> None:
+        opened.append(sheet.title)
+        sized(sheet)
+
+    monkeypatch.setattr(ReadOnlyWorksheet, "_get_size", spy)
+    assert [row.number for row in read(data).rows] == [2]
+    assert len(opened) == 1
+
+
+def test_the_first_worksheet_is_read_past_a_chart_sheet() -> None:
+    book = openpyxl.load_workbook(io.BytesIO(xlsx_bytes([good_row()])))
+    chart = BarChart()
+    chart.add_data(Reference(book.worksheets[0], min_col=1, min_row=1, max_row=2))
+    book.create_chartsheet("Chart", 0).add_chart(chart)
+    out = io.BytesIO()
+    book.save(out)
+    assert read(out.getvalue()).rows[0].cells["sku"].value == "KURTA-001"
+
+
+def test_defined_names_are_never_interpreted() -> None:
+    # openpyxl matches a print range with a regex that takes quadratic time on a long value, while
+    # it holds the interpreter lock: 22 KB held the whole app for a minute.
+    names = f'<definedName name="_xlnm.Print_Titles" localSheetId="0">{"a" * 200}</definedName>'
+    data = _edited(
+        xlsx_bytes([good_row()]),
+        "xl/workbook.xml",
+        b"<definedNames />",
+        f"<definedNames>{names}</definedNames>".encode(),
+    )
+    assert [row.number for row in read(data).rows] == [2]
+
+
+def test_a_formula_is_flagged_and_never_translated() -> None:
+    # A shared formula was translated once per cell that used it (tokens x cells), and its
+    # tokenizer is quadratic in brackets: a 12 KB file took 50 s.
+    header = "".join(f'<c t="inlineStr"><is><t>{name}</t></is></c>' for name in COLUMNS)
+    unreadable = "[" * 50  # the tokenizer raises on this, so reading proves it was not run
+    cells = (
+        f'<c r="A2"><f t="shared" si="0">{unreadable}</f></c>'
+        '<c r="B2"><f t="shared" si="1">A1+B1</f></c><c r="C2"><f t="shared" si="1"/></c>'
+    )
+    sheet = (
+        f'<worksheet xmlns="{MAIN_NS}"><sheetData><row r="1">{header}</row>'
+        f'<row r="2">{cells}</row></sheetData></worksheet>'
+    )
+    data = with_parts(xlsx_bytes([]), {"xl/worksheets/sheet1.xml": sheet.encode()})
+    (row,) = read(data).rows
+    assert [row.cells[name].formula for name in COLUMNS[:3]] == [True, True, True]
+
+
+def test_a_namespace_cannot_switch_the_counting_off() -> None:
+    # expat refuses a namespace that holds the parser's separator. With a space as ours, a space
+    # in one stopped the count at the root element, while openpyxl (which uses "}") read on.
+    data = bloated_strings(100_000)
+    table = _part(data, "xl/sharedStrings.xml").replace(b"<sst ", b'<sst xmlns:z="a b" ', 1)
+    error = refused(with_parts(data, {"xl/sharedStrings.xml": table}), "invalid_file")
+    assert "different texts" in error.message
+
+
+def test_a_very_long_namespace_is_refused() -> None:
+    # Its name is built again for every element: 1 MB over 150,000 elements took minutes.
+    extra = f'<x xmlns="{"n" * 5_000}"><a/></x>'.encode()
+    refused(with_parts(xlsx_bytes([good_row()]), {"xl/extra.xml": extra}), "invalid_file")
+
+
+def styles_part(formats: int, styles: int, code: str = "0.000") -> bytes:
+    """A stylesheet with `formats` number formats and `styles` named styles that use one."""
+    number_formats = "".join(
+        f'<numFmt numFmtId="{200 + i}" formatCode="{code}{i}"/>' for i in range(formats)
+    )
+    refs = '<xf numFmtId="200" fontId="0" fillId="0" borderId="0"/>' * styles
+    names = "".join(f'<cellStyle name="style {i}" xfId="{i}"/>' for i in range(styles))
+    return (
+        f'<styleSheet xmlns="{MAIN_NS}"><numFmts>{number_formats}</numFmts><fonts><font/></fonts>'
+        "<fills><fill><patternFill/></fill></fills><borders><border/></borders>"
+        f"<cellStyleXfs>{refs}</cellStyleXfs><cellXfs><xf/></cellXfs>"
+        f"<cellStyles>{names}</cellStyles></styleSheet>"
+    ).encode()
+
+
+def test_a_workbook_with_many_formats_and_named_styles_is_read() -> None:
+    data = with_parts(xlsx_bytes([good_row()]), {"xl/styles.xml": styles_part(250, 500)})
+    assert [row.number for row in read(data).rows] == [2]
+
+
+@pytest.mark.parametrize(
+    "styles",
+    [
+        # openpyxl reads every number format again for each named style that uses one.
+        styles_part(3_000, 2_000),
+        # And every format's text for each cell format, quadratically in its brackets.
+        styles_part(1, 1, code="[" * 2_000),
+        styles_part(1, 1).replace(
+            b'formatCode="0.0000"/>', b"><formatCode>" + b"[" * 2_000 + b"</formatCode></numFmt>"
+        ),
+    ],
+    ids=["formats-times-styles", "long-format", "format-as-a-child"],
+)
+def test_number_formats_that_take_for_ever_are_refused(styles: bytes) -> None:
+    refused(with_parts(xlsx_bytes([good_row()]), {"xl/styles.xml": styles}), "invalid_file")
