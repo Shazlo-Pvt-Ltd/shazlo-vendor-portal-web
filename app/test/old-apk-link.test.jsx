@@ -17,6 +17,6 @@ it('shows the home page for an old /app-release.apk link', async () => {
       <App />
     </Provider>,
   )
-  expect(await screen.findByText('home page')).toBeInTheDocument()
+  expect(await screen.findByText('home page')).toBeTruthy()
   expect(window.location.pathname).toBe('/')
 })

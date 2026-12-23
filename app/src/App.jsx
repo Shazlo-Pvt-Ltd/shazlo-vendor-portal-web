@@ -88,8 +88,8 @@ function App() {
               <Route path="/contact" element={<ContactPage />} />
               <Route path="/faq" element={<DeleteAccountFAQ />} />
               <Route path="/partner" element={<RegisterBrand />}></Route>
-              {/* The APK is gone (#387); shared links to it still arrive here. */}
-              <Route path="/app-release.apk" element={<Navigate to="/" replace />} />
+              {/* Any other address, such as a shared link to a file that is gone, shows the home page. */}
+              <Route path="*" element={<Navigate to="/" replace />} />
             </>
           )}
         </Routes>
