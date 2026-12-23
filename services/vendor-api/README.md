@@ -67,8 +67,8 @@ cp .env.example .env                       # put the same POSTGRES_PASSWORD into
 python -m vendor_api.cli generate-key      # writes ./.keys/<kid>.pem; JWT_KEYS_DIR in .env points there
 alembic upgrade head
 python -m vendor_api.cli seed-dev          # a demo vendor, its catalog, and two more vendors
-uvicorn vendor_api.main:app --reload --port 8002          # the seller app
-uvicorn vendor_api.admin_main:app --reload --port 8004    # the admin app (needs IDENTITY_* in .env)
+uvicorn vendor_api.main:app --reload --port 8002 --no-proxy-headers          # the seller app
+uvicorn vendor_api.admin_main:app --reload --port 8004 --no-proxy-headers    # the admin app (needs IDENTITY_* in .env)
 ```
 
 **Updating the lock.** `requirements-dev.txt` (CI and local development, also holding central-stub's dependencies for the publishing end-to-end test) and `requirements.txt` (the image) pin every third-party package, including py-auth's and py-security's, to one version with its hashes; `pyproject.toml` keeps the ranges. After changing a dependency in `pyproject.toml` (or in a shared package's), run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root and commit the locks with the change. It skips releases younger than 7 days; the script's header shows how to let a security fix through. Dependabot bumps the locks pin by pin; if its PR fails services-ci's install or `pip check`, run the script on its branch.
@@ -176,7 +176,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 |---|---|---|
 | `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
-| `ENV` | `dev` | `dev`, `test` or `prod`; `prod` turns off `/docs` |
+| `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5174` | the seller app's: comma separated; credentials allowed for these only; no wildcard. The portal only |
 | `ADMIN_CORS_ALLOWED_ORIGINS` | `http://localhost:5193,http://localhost:5192` | the admin app's (ADR 0011): the Vendors module and the Shazlo One shell (which reads `/v1/admin/module-summary` for its Home and badge). Exact origins (no path, no wildcard); bearer tokens only, no credentials; the admin app refuses plain `http` ones in prod. `docker-compose.yml` adds the preview ports (4193, 4192) |
@@ -209,7 +209,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `CLOUDINARY_UPLOAD_PRESET` | unset | an upload preset (made in Cloudinary) that is signed into every upload, so the provider enforces its own size and format limits as a second layer |
 | `OUTBOX_EVENTS_ENABLED` | `true` | write the central-app event when an admin approves something. Turn it off only for local work: approvals then write no event and the log says so. It cannot be off while `CENTRAL_PUBLISHING_ENABLED` is on |
 | `CENTRAL_PUBLISHING_ENABLED` | `false` | publish outbox events to the central app (ADR 0003); needs the next three |
-| `CENTRAL_API_URL` / `CENTRAL_SIGNING_KEY_ID` / `CENTRAL_SIGNING_SECRET` | unset | the central app's base URL (https outside dev), the id it knows our secret by, and the secret (at least 32 characters, never logged; see the key-rotation runbook). Every request is signed `HMAC_SHA256(secret, timestamp + "." + body)` by `shazlo_security.signing` |
+| `CENTRAL_API_URL` / `CENTRAL_SIGNING_KEY_ID` / `CENTRAL_SIGNING_SECRET` | unset | the central app's base URL (https outside dev), the id it knows our secret by, and the secret (at least 32 characters, never logged; see the key-rotation runbook). Every request carries a `v2=` HMAC over the timestamp, method, path, query and body, made by `shazlo_security.signing` ([contract](../../docs/adr/0003-contract/README.md#2-transport-and-signing)). The central app must accept `v2=` before this version is deployed |
 | `UPLOAD_MAX_BYTES` | `10485760` | largest image accepted (10 MiB; at most 100 MiB) |
 | `IMPORT_MAX_BYTES` / `IMPORT_MAX_ROWS` | `2097152` / `1000` | the largest bulk-import file (2 MiB; at most 20 MiB) and the most data rows (at most 5000) |
 | `RECONCILE_ENABLED` / `RECONCILE_AT` | `true` / `03:00` | the worker's nightly reconciliation with the central app, and its time of day (UTC, `HH:MM`) |
@@ -514,7 +514,7 @@ Three cases end with "someone gets an email and sets a password": an owner invit
 
 Vendor auth is open to the internet, so every auth endpoint is limited, with the shared limiter from `packages/py-security` (ADR 0010): Redis fixed-window counters whose subjects (emails, IPs, families) are **HMAC-hashed**, so a Redis dump reveals no email or IP. Over a limit the answer is `429 rate_limited` with `Retry-After` (the seconds until the window resets, from the key's TTL) and `Cache-Control: no-store`; a rate-limited refresh keeps its cookie and its token.
 
-Keys are `vendor:rl:<endpoint>:<scope>:<hash>`: the prefix and the `RATE_LIMIT_HMAC_KEY` are vendor-api's own, so counters never mix with identity-api's. The client IP is the TCP peer, or, when the peer is in `TRUSTED_PROXIES`, the first address from the right of `X-Forwarded-For` that is not a trusted proxy (so a client cannot choose its own IP by sending the header).
+Keys are `vendor:rl:<endpoint>:<scope>:<hash>`: the prefix and the `RATE_LIMIT_HMAC_KEY` are vendor-api's own, so counters never mix with identity-api's. The client IP is the TCP peer, or, when the peer is in `TRUSTED_PROXIES`, the first address from the right of `X-Forwarded-For` that is not a trusted proxy (so a client cannot choose its own IP by sending the header). Start uvicorn with `--no-proxy-headers`, as the image and the commands here do: by default it rewrites the client address from `X-Forwarded-For` itself for a loopback peer (or any peer in `FORWARDED_ALLOW_IPS`), before this rule applies. The flag also makes uvicorn ignore `X-Forwarded-Proto`, so the request scheme is that of the connection from the proxy. Cookie `Secure` and the links the service sends come from settings, not from it.
 
 | Endpoint | Counted per | Default |
 |---|---|---|

@@ -29,7 +29,7 @@ from shazlo_security.signing import (
     TIMESTAMP_HEADER,
     RequestSigner,
     SigningKey,
-    sign,
+    sign_v2,
 )
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -130,7 +130,9 @@ async def test_the_body_is_the_signed_bytes_and_the_only_credential_is_the_signa
     )
     body = request.content
     assert body == envelope_bytes(event)  # exactly the bytes that were signed
-    assert request.headers[SIGNATURE_HEADER] == sign(SECRET, 1_700_000_000, body)
+    assert request.headers[SIGNATURE_HEADER] == sign_v2(
+        SECRET, 1_700_000_000, "POST", b"/internal/v1/events", body
+    )
     assert request.headers[TIMESTAMP_HEADER] == "1700000000"
     assert request.headers[KEY_ID_HEADER] == "k1"
     assert request.headers["Idempotency-Key"] == str(event.id) == json.loads(body)["event_id"]
@@ -1014,6 +1016,7 @@ def test_a_bad_setting_stops_the_worker_without_printing_the_value(tmp_path: Pat
         if not name.startswith(("DATABASE_", "REDIS_", "CENTRAL_", "JWT_", "OUTBOX_"))
     }
     env.update(
+        ENV="test",
         DATABASE_URL=f"postgres://shazlo:{password}@db.internal:5432/vendor",  # not postgresql://
         REDIS_URL="redis://localhost:6379/0",
         CENTRAL_API_URL=f"https://shazlo:{password}@central.example",

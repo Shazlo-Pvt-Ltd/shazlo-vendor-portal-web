@@ -48,7 +48,7 @@ The seed creates the roles and one `super_admin` who must change the password at
 **4. Start and sign in**:
 
 ```sh
-uvicorn identity_api.main:app --reload --port 8001
+uvicorn identity_api.main:app --reload --port 8001 --no-proxy-headers
 ```
 
 ```sh
@@ -117,7 +117,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 |---|---|---|
 | `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
-| `ENV` | `dev` | `dev`, `test` or `prod`; `prod` turns off `/docs` |
+| `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (always host-only: no `Domain` attribute) |
@@ -226,7 +226,7 @@ Fixed-window counters in Redis (`identity:rl:<endpoint>:<scope>:<hash>`), so the
 - **A rate-limited refresh keeps its cookie:** the limit says nothing about the token.
 - **No plain subjects in Redis:** emails, IPs, admin IDs and families are hashed with HMAC-SHA256 under `RATE_LIMIT_HMAC_KEY`. The key matters because emails are guessable: a plain hash could be reversed from a Redis dump.
 - **Change-password counter:** counted before the current password is checked (it limits guesses with a stolen access token) and cleared once the current password verifies, so new passwords the policy rejects do not use it up.
-- **Client IP:** the TCP peer, unless it is in `TRUSTED_PROXIES`. Then `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client; what the client wrote further left is ignored. Without `TRUSTED_PROXIES` the header is never read. Behind a load balancer, list its network, or every client shares one IP and one limit. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address. For the limits an IPv6 client is its `/64` (`RATE_LIMIT_IPV6_PREFIX`): one host usually holds a whole /64 and could otherwise take a new address for every request.
+- **Client IP:** the TCP peer, unless it is in `TRUSTED_PROXIES`. Then `X-Forwarded-For` is read from the right and the first address that is not a trusted proxy is the client; what the client wrote further left is ignored. Without `TRUSTED_PROXIES` the header is never read. Start uvicorn with `--no-proxy-headers`, as the image and the commands here do: by default it rewrites the client address from `X-Forwarded-For` itself for a loopback peer (or any peer in `FORWARDED_ALLOW_IPS`), before this rule applies. The flag also makes uvicorn ignore `X-Forwarded-Proto`, so the request scheme is that of the connection from the proxy. Cookie `Secure` comes from settings, not from it. Behind a load balancer, list its network, or every client shares one IP and one limit. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address. For the limits an IPv6 client is its `/64` (`RATE_LIMIT_IPV6_PREFIX`): one host usually holds a whole /64 and could otherwise take a new address for every request.
 - **Redis down:** endpoints in `RATE_LIMIT_FAIL_CLOSED` (default `login` and `change_password`: password guessing must stay limited) answer `503 rate_limiter_unavailable`. The others (`refresh`, `token`) skip the limit and log a warning, so signed-in admins keep working. Refresh and login need Redis for sessions anyway (refresh and logout answer `503 service_unavailable` when they cannot reach it); token exchange does not.
 
 ## Behaviour worth knowing
