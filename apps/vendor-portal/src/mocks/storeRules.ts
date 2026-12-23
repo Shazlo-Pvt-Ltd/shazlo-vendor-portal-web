@@ -59,7 +59,7 @@ const BLANK: Omit<Detail, 'loc'> = { msg: 'This looks empty. Type the text itsel
 
 // ---- the request models (pydantic): shape, types, unknown fields, length caps ---------------------
 
-type Field = { kind: 'text'; max: number; optional?: boolean } | { kind: 'bool' } | { kind: 'int'; optional?: boolean } | { kind: 'enum'; values: readonly string[] } | { kind: 'object'; fields: Model; optional?: boolean } | { kind: 'list'; max: number; itemMax: number }
+type Field = { kind: 'text'; max: number; optional?: boolean } | { kind: 'password' } | { kind: 'bool' } | { kind: 'int'; optional?: boolean } | { kind: 'enum'; values: readonly string[] } | { kind: 'object'; fields: Model; optional?: boolean } | { kind: 'list'; max: number; itemMax: number }
 type Model = Record<string, Field & { required?: boolean }>
 
 const SHORT = { kind: 'text', max: 400 } as const
@@ -111,6 +111,14 @@ function readField(field: Field, value: unknown, at: (string | number)[]): Detai
   switch (field.kind) {
     case 'text':
       return readText(value, field.max, at)
+    case 'password': {
+      // Used as typed: no trimming and no hidden-character check, only vendor-api's length rule.
+      if (typeof value !== 'string') return [{ loc: at, msg: 'Input should be a valid string', type: 'string_type' }]
+      const length = [...value].length
+      if (length < 1) return [{ loc: at, msg: 'String should have at least 1 character', type: 'string_too_short' }]
+      if (length > PASSWORD_MAX) return [{ loc: at, msg: `String should have at most ${PASSWORD_MAX} characters`, type: 'string_too_long' }]
+      return []
+    }
     case 'bool':
       return typeof value === 'boolean' ? [] : [{ loc: at, msg: 'Input should be a valid boolean', type: 'bool_type' }]
     case 'int':
@@ -127,10 +135,18 @@ function readField(field: Field, value: unknown, at: (string | number)[]): Detai
   }
 }
 
-/** The pydantic stage of `PUT /v1/vendor/store-details/{section}`: what FastAPI refuses before the rules run. */
-export function readSection(section: string, body: unknown): Detail[] {
+// vendor-api's MAX_PASSWORD_LENGTH.
+const PASSWORD_MAX = 128
+
+/**
+ * The pydantic stage of `PUT /v1/vendor/store-details/{section}`: what FastAPI refuses before the
+ * rules run. `currentPassword`: Store details' payout change, which carries the owner's password
+ * (vendor-api issue 381); sign-up's payout does not.
+ */
+export function readSection(section: string, body: unknown, { currentPassword = false }: { currentPassword?: boolean } = {}): Detail[] {
   const model = MODELS[section]
-  return model ? readModel(model, body, ['body']) : []
+  if (!model) return []
+  return readModel(currentPassword ? { ...model, current_password: { kind: 'password', required: true } } : model, body, ['body'])
 }
 
 // ---- the rules (services/store_details.py: check_*) ----------------------------------------------

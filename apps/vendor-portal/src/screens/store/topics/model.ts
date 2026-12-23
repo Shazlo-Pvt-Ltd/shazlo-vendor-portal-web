@@ -279,15 +279,16 @@ export function answersFrom(details: Schemas['StoreDetails']): TopicAnswers {
   }
 }
 
-// The body PUT store-details/{section} takes for a topic.
-export function sectionBody(topic: Topic, answers: TopicAnswers) {
+// The body PUT store-details/{section} takes for a topic. A payout change carries the owner's
+// password, asked again on the page (vendor-api issue 381); sign-up never sends one.
+export function sectionBody(topic: Topic, answers: TopicAnswers, currentPassword = '') {
   switch (topic) {
     case 'brand': return { section: 'brand', body: brandBody(answers.brand) } as const
     case 'contact': return { section: 'contact', body: contactBody(answers.contact) } as const
     case 'delivery': return { section: 'delivery', body: deliveryBody(answers.delivery) } as const
     case 'returns': return { section: 'returns', body: returnsBody(answers.returns) } as const
     case 'payment': return { section: 'payment', body: paymentBody(answers.payment) } as const
-    case 'payout': return { section: 'payout', body: payoutBody(answers.payout) } as const
+    case 'payout': return { section: 'payout', body: { ...payoutBody(answers.payout), current_password: currentPassword } } as const
     case 'business': return { section: 'business', body: businessBody(answers.business) } as const
   }
 }

@@ -504,6 +504,112 @@ async def test_a_weak_new_password_does_not_use_up_the_limit(
     assert statuses == [422] * 5
 
 
+# --- Changing the payout checks the current password too (#381) -------------------------
+
+PAYOUT = {"method": "upi", "upi_id": "atelier@okhdfcbank"}
+
+
+async def change_payout(api: Api, access: str, current: str) -> Any:
+    return await api.http.put(
+        "/v1/vendor/store-details/payout",
+        json={**PAYOUT, "current_password": current},
+        headers={"Authorization": f"Bearer {access}", "X-Forwarded-For": IP_A},
+    )
+
+
+def owner_token(api: Api, account: Account) -> str:
+    token: str = api.app.state.vendor_tokens.issue(
+        user_id=account.user.id, vendor_id=account.vendor.id, role=VendorUserRole.OWNER
+    ).token
+    return token
+
+
+async def test_guessing_the_password_through_the_payout_is_limited(
+    base_settings: Settings,
+    override: Any,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    account: Account,
+) -> None:
+    async with serve(
+        base_settings, override, session, redis, rate_limit_change_password_user="2/60"
+    ) as api:
+        access = owner_token(api, account)
+        wrong = [(await change_payout(api, access, "not mine")).status_code for _ in range(2)]
+        blocked = await change_payout(api, access, PASSWORD)  # even the right one
+    assert wrong == [400, 400]
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "rate_limited"
+
+
+async def test_the_payout_and_change_password_count_guesses_together(
+    base_settings: Settings,
+    override: Any,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    account: Account,
+) -> None:
+    """Both check the same password, so splitting guesses between them gains nothing."""
+    async with serve(
+        base_settings, override, session, redis, rate_limit_change_password_user="2/60"
+    ) as api:
+        access = owner_token(api, account)
+        first = await change_payout(api, access, "not mine")
+        second = await change_password(api, access, "not mine either")
+        blocked = await change_payout(api, access, PASSWORD)
+    assert (first.status_code, second.status_code, blocked.status_code) == (400, 400, 429)
+
+
+async def test_a_payout_the_rules_refuse_is_not_a_password_guess(
+    base_settings: Settings,
+    override: Any,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    account: Account,
+) -> None:
+    """A refused payout never reaches the password, so it neither counts nor clears the count:
+    the right password sent with a bad IFSC does not reset an attacker's guesses."""
+    async with serve(
+        base_settings, override, session, redis, rate_limit_change_password_user="2/60"
+    ) as api:
+        access = owner_token(api, account)
+        bad = {"method": "upi", "upi_id": "not a upi id"}
+        headers = {"Authorization": f"Bearer {access}", "X-Forwarded-For": IP_A}
+        first = await change_payout(api, access, "not mine")
+        refused = [
+            (
+                await api.http.put(
+                    "/v1/vendor/store-details/payout",
+                    json={**bad, "current_password": password},
+                    headers=headers,
+                )
+            ).status_code
+            for password in (PASSWORD, "not mine", "not mine")
+        ]
+        second = await change_payout(api, access, "not mine")
+        blocked = await change_payout(api, access, PASSWORD)
+    assert (first.status_code, refused, second.status_code) == (400, [422] * 3, 400)
+    assert blocked.status_code == 429
+
+
+async def test_the_right_password_clears_the_payout_counter(
+    base_settings: Settings,
+    override: Any,
+    session: AsyncSession,
+    redis: FakeAsyncRedis,
+    account: Account,
+) -> None:
+    async with serve(
+        base_settings, override, session, redis, rate_limit_change_password_user="2/60"
+    ) as api:
+        access = owner_token(api, account)
+        statuses = [
+            (await change_payout(api, access, password)).status_code
+            for password in ("not mine", PASSWORD, "not mine", "not mine")
+        ]
+    assert statuses == [400, 200, 400, 400]
+
+
 # --- Redis is down -----------------------------------------------------------------------
 
 
@@ -560,6 +666,20 @@ async def test_change_password_fails_closed(
         ).token
         response = await change_password(api, access, PASSWORD)
     assert response.status_code == 503
+
+
+async def test_a_payout_change_fails_closed(
+    base_settings: Settings,
+    override: Any,
+    session: AsyncSession,
+    dead_redis: FakeAsyncRedis,
+    hasher: PasswordService,
+) -> None:
+    account = await make_account(session, hasher)
+    async with serve(base_settings, override, session, dead_redis) as api:
+        response = await change_payout(api, owner_token(api, account), PASSWORD)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "rate_limiter_unavailable"
 
 
 async def test_verify_email_fails_open(
