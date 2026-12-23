@@ -126,10 +126,10 @@ export const vendorActionsCopy = {
     banner: (brand: string, owner: string) => `Rejected ${brand}. ${owner} has been emailed your reason.`,
   },
   approve: {
-    button: 'Approve and invite',
+    button: 'Approve vendor',
     pending: 'Approving…',
     done: (brand: string) => `Approved ${brand}`,
-    banner: (brand: string, owner: string) => `Approved ${brand}. ${owner} has been sent an invite to set a password.`,
+    banner: (brand: string, owner: string) => `Approved ${brand}. ${owner} has been emailed that the account is approved.`,
     blockedCommission: 'Enter the commission below to approve.',
     blockedAgreement: 'Tick “Vendor agreement signed” below to approve.',
     blockedFields: 'Fix the approval settings below to approve.',
@@ -229,7 +229,7 @@ export const vendorDetailCopy = {
     noProposalHint: 'The brand did not propose a rate. Enter the one you agreed with them.',
     email: 'Owner login email',
     agreement: 'Vendor agreement signed (offline)',
-    hint: 'Approving creates the owner’s login and emails them a link to set a password.',
+    hint: 'Approving emails the owner that the account is approved, with a link to sign in.',
     errors: {
       emailRequired: 'Enter the owner’s email address.',
       emailFormat: 'Enter an email address, like name@brand.in.',
@@ -343,7 +343,7 @@ export const vendorDetailCopy = {
     events: {
       applied: 'Applied',
       info_requested: 'Asked for more information',
-      invited: 'Approved and invited',
+      invited: 'Approved',
       rejected: 'Rejected',
       suspended: 'Suspended',
       reactivated: 'Reactivated',

@@ -48,7 +48,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(within(approval).getByRole('textbox', { name: 'Owner login email' })).toHaveValue('aarti@rannweaves.in')
     expect(screen.getByRole('button', { name: 'Ask for more info' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Approve and invite' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve vendor' })).toBeDisabled()
     expect(screen.getByText('Enter the commission below to approve.')).toBeInTheDocument()
   })
 
@@ -197,14 +197,15 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   it('approves an application with a commission of 12% once the agreement is ticked', async () => {
     const { user, db, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
+    expect(screen.getByText('Approving emails the owner that the account is approved, with a link to sign in.')).toBeInTheDocument()
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '12')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    const approve = screen.getByRole('button', { name: 'Approve and invite' })
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
     await waitFor(() => expect(approve).toBeEnabled())
     await user.click(approve)
 
-    expect(await screen.findByText('Approved Rann Weaves. Aarti Chauhan has been sent an invite to set a password.')).toBeInTheDocument()
+    expect(await screen.findByText('Approved Rann Weaves. Aarti Chauhan has been emailed that the account is approved.')).toBeInTheDocument()
     const rann = db.vendors.find((v) => v.id === VENDOR_IDS.rann)!
     expect(rann.status).toBe('approved')
     expect(rann.commission.agreed_bps).toBe(1200)
@@ -212,14 +213,18 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved Rann Weaves' })
     await waitFor(() => expect(within(header()).getByText('Approved')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Approve and invite' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve vendor' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Approval settings' })).not.toBeInTheDocument()
+    // The real approval sends no invite: the owner chose their password when they applied.
+    await openTab(user, /^Activity/)
+    expect(within(await screen.findByRole('list', { name: 'Activity, newest first' })).getByText('Approved')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\binvit/i)
   })
 
   it('keeps Approve disabled until the settings are valid, and explains why', async () => {
     const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
-    const approve = screen.getByRole('button', { name: 'Approve and invite' })
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Tick “Vendor agreement signed” below to approve.')
 
@@ -251,7 +256,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '30')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    await user.click(screen.getByRole('button', { name: 'Approve and invite' }))
+    await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     expect(await screen.findByText('Commission for this category is capped at 20%.')).toBeInTheDocument()
     await waitFor(() => expect(commission).toHaveFocus())
   })
@@ -261,7 +266,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    await user.click(screen.getByRole('button', { name: 'Approve and invite' }))
+    await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('This vendor’s status changed. Reload and try again.')).toBeInTheDocument()
   })
@@ -283,7 +288,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(rann.history[0]).toMatchObject({ event: 'info_requested', note: 'Do you weave the wool shawls yourselves?' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Asked Rann Weaves for more information' })
     await waitFor(() => expect(within(header()).getByText('More info asked')).toBeInTheDocument())
-    expect(screen.getByRole('button', { name: 'Approve and invite' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve vendor' })).toBeInTheDocument()
   })
 
   it('rejects an application with a reason', async () => {
@@ -299,7 +304,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.status).toBe('rejected')
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Rejected Rann Weaves' })
     await waitFor(() => expect(within(header()).getByText('Rejected')).toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: 'Approve and invite' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve vendor' })).not.toBeInTheDocument()
     expect(screen.getByText('“We are not taking shawls this season.”')).toBeInTheDocument()
   })
 
@@ -366,7 +371,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const banner = screen.getByRole('status', { name: 'Why this application was rejected' })
     expect(within(banner).getByText(/^Rejected on .* by Reviewer$/)).toBeInTheDocument()
     expect(within(banner).getByText('“Shazlo lists independent labels that make their own pieces.”')).toBeInTheDocument()
-    for (const name of ['Approve and invite', 'Reject', 'Ask for more info', 'Suspend', 'Reactivate']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    for (const name of ['Approve vendor', 'Reject', 'Ask for more info', 'Suspend', 'Reactivate']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
   it('shows the activity timeline in words', async () => {
