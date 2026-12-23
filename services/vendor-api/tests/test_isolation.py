@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import without_request_id
 
-from vendor_api.db.models import VendorUser
+from vendor_api.db.models import StaffInvite, VendorUser
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -127,6 +127,27 @@ async def test_another_vendors_id_and_an_id_that_does_not_exist_look_exactly_ali
         assert foreign.headers.get("cache-control") == unknown.headers.get("cache-control")
 
 
+@pytest.mark.parametrize("action", ACTIONS, ids=[a[0] for a in ACTIONS])
+async def test_another_vendors_pending_invite_is_a_404_and_stays_untouched(
+    tenants: Tenants, session: AsyncSession, action: tuple[str, str, str, Any]
+) -> None:
+    response = await tenants.api.http.post(
+        "/v1/vendor/users",
+        json={"email": "pending@b.test"},
+        headers=bearer(tenants.b.owner_token),
+    )
+    assert response.status_code == 202
+    query = select(StaffInvite).execution_options(populate_existing=True)
+    invite = (await session.scalars(query)).one()
+    before = (invite.id, invite.token_hash, invite.expires_at, invite.disabled_at)
+
+    response = await act(tenants, tenants.a.owner_token, action, invite.id)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "user_not_found"
+    invite = (await session.scalars(query)).one()
+    assert (invite.id, invite.token_hash, invite.expires_at, invite.disabled_at) == before
+
+
 # --- Guessing ----------------------------------------------------------------------------
 
 
@@ -166,13 +187,13 @@ async def test_an_invite_always_lands_in_the_callers_vendor(
         headers=bearer(tenants.a.owner_token),
     )
     assert response.status_code == 202
-    user = await session.scalar(
-        select(VendorUser)
-        .where(VendorUser.email == "newcomer@a.test")
+    pending = await session.scalar(
+        select(StaffInvite)
+        .where(StaffInvite.email == "newcomer@a.test")
         .execution_options(populate_existing=True)
     )
-    assert user is not None
-    assert user.vendor_id == tenants.a.vendor.id
+    assert pending is not None
+    assert pending.vendor_id == tenants.a.vendor.id
     # There is no way to ask for another vendor: the body forbids unknown fields.
     spoofed = await tenants.api.http.post(
         "/v1/vendor/users",

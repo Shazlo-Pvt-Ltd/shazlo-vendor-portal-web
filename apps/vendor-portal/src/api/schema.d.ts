@@ -732,6 +732,12 @@ export interface paths {
          *     `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never
          *     returned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last
          *     four digits, or the masked UPI ID. Every change is audited.
+         *
+         *     `current_password` is the owner's own, checked only once the payout itself passes its rules
+         *     (a refused payout is a 422 whatever the password): a wrong one is
+         *     `400 invalid_current_password` and changes nothing. Wrong ones are limited per user together
+         *     with change-password's (`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter
+         *     is down). Each change emails the vendor's address the new destination, masked.
          */
         put: operations["save_payout_v1_vendor_store_details_payout_put"];
         post?: never;
@@ -796,10 +802,11 @@ export interface paths {
         put?: never;
         /**
          * Invite Staff
-         * @description Invites a staff member by email: an `invited` user with no password and an emailed link.
+         * @description Invites a staff member by email: a pending invite and an emailed link. The user is
+         *     created only when the invite is accepted, so the address is not reserved meanwhile.
          *
-         *     An address that is already used anywhere (any vendor) gets the same answer and no email, so
-         *     the endpoint cannot be used to find out who is registered.
+         *     An address that is already used anywhere (any vendor) gets the same answer, the same entry
+         *     in the list and no email, so the endpoint cannot be used to find out who is registered.
          */
         post: operations["invite_staff_v1_vendor_users_post"];
         delete?: never;
@@ -840,7 +847,8 @@ export interface paths {
         put?: never;
         /**
          * Resend Invite
-         * @description A new invite for a user who has not set a password yet; it ends the older ones.
+         * @description A new invite for a pending invite or a user who has not set a password yet; it ends the
+         *     older links. An address registered elsewhere gets the same answer and no email.
          */
         post: operations["resend_invite_v1_vendor_users__user_id__resend_invite_post"];
         delete?: never;
@@ -1338,6 +1346,8 @@ export interface components {
         PayoutIn: {
             /** Account Number */
             account_number?: string | null;
+            /** Current Password */
+            current_password: string;
             /** Holder Name */
             holder_name?: string | null;
             /** Ifsc */

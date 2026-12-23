@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from html.parser import HTMLParser
 
 import pytest
@@ -20,6 +21,10 @@ CONTEXTS: dict[EmailTemplate, dict[str, object]] = {
     EmailTemplate.VENDOR_APPROVED: {"vendor_name": "Atelier Rao"},
     EmailTemplate.VENDOR_REJECTED: {"vendor_name": "Atelier Rao", "reason": "Photos are blurry"},
     EmailTemplate.VENDOR_SUSPENDED: {"vendor_name": "Atelier Rao", "reason": "Chargebacks"},
+    EmailTemplate.PAYOUT_CHANGED: {
+        "vendor_name": "Atelier Rao",
+        "destination": "the bank account ending 4821 (HDFC Bank, IFSC HDFC0001234)",
+    },
 }
 PATHS = {
     EmailTemplate.VERIFY_EMAIL: "/verify-email",
@@ -29,6 +34,7 @@ PATHS = {
     EmailTemplate.VENDOR_APPROVED: "/login",
     EmailTemplate.VENDOR_REJECTED: "/login",
     EmailTemplate.VENDOR_SUSPENDED: "/login",
+    EmailTemplate.PAYOUT_CHANGED: "/login",
 }
 
 
@@ -121,9 +127,85 @@ def test_a_vendor_name_cannot_add_mail_headers() -> None:
     assert "\r" not in mail.subject
 
 
-def test_a_very_long_vendor_name_is_cut_in_the_subject() -> None:
-    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": "x" * 500}
-    assert len(render(EmailTemplate.STAFF_INVITE, context, base_url=BASE).subject) < 200
+def test_the_invite_subject_carries_no_vendor_chosen_text() -> None:
+    """#378: the invite is sent from Shazlo's own domain to any address, so the subject (the part
+    shown in every inbox list) is fixed text, whatever the brand is called."""
+    for name in ("Atelier Rouge", "Visit evil.example/login now", "x" * 500, "Pay \u202eme"):
+        context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+        mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+        assert (
+            mail.subject
+            == render(
+                EmailTemplate.STAFF_INVITE, CONTEXTS[EmailTemplate.STAFF_INVITE], base_url=BASE
+            ).subject
+        )
+        assert name not in mail.subject and "Atelier" not in mail.subject
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Free money at https://evil.example/pay",
+        "Free money at HTTP://evil.example",
+        "Log in at www.evil.example",
+        "Log in at evil.example/login",
+        "evil.example",
+        "mail attacker@evil.example",
+        "ftp://evil.example",
+        "Log in at ｗｗｗ．evil．example",  # full-width forms
+        "Log in at evil\u3002example",  # ideographic full stop
+        "Log in at evil.\u200cexample",  # a joiner inside the host name
+        "evil.co\u200d/login",
+    ],
+)
+def test_a_vendor_name_in_the_invite_body_has_no_link_or_address(name: str) -> None:
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    for part in (mail.text, mail.html):
+        assert "evil" not in part.lower()
+        assert "attacker" not in part
+    # The only link in the email is the real one.
+    assert mail.html.count("href=") == 1
+    assert BASE in mail.link
+
+
+@pytest.mark.parametrize("link", ["उदाहरण.भारत", "8.8.8.8", "8.8.8.8/pay"])
+def test_an_indic_domain_and_an_ip_address_are_removed_too(link: str) -> None:
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": f"Go {link}"}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    assert link not in mail.text and link not in mail.html
+    assert "join Go on Shazlo" in mail.text
+
+
+def test_a_vendor_name_in_the_invite_body_has_no_bidi_or_format_characters() -> None:
+    name = "Pay\u202eevil\u202c\u2066x\u2069 Co\u200b\ufeff\u00ad"
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    for part in (mail.subject, mail.text, mail.html):
+        assert not any(
+            unicodedata.category(char) in {"Cf", "Cc"} for char in part.replace("\n", "")
+        )
+    assert "Payevilx Co" in mail.text
+
+
+def test_an_ordinary_brand_name_survives_in_the_invite_body() -> None:
+    for name in (
+        "Atelier Rouge",
+        "Raj & Sons",
+        "Jaipur Prints (India)",
+        "नमस्ते कला",
+        "M.K. Textiles Co.",
+    ):
+        context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": name}
+        mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+        assert name.replace("&", "&amp;") in mail.html
+        assert name in mail.text
+
+
+def test_a_name_that_is_only_a_link_falls_back_to_a_plain_phrase() -> None:
+    context = {**CONTEXTS[EmailTemplate.STAFF_INVITE], "vendor_name": "https://evil.example"}
+    mail = render(EmailTemplate.STAFF_INVITE, context, base_url=BASE)
+    assert "a Shazlo vendor" in mail.text
 
 
 def test_html_escapes_the_link() -> None:
@@ -221,3 +303,38 @@ def test_a_very_long_reason_is_cut() -> None:
         base_url=BASE,
     )
     assert len(mail.text) < 5_000 and "x" * 2_000 in mail.text and "x" * 2_001 not in mail.text
+
+
+# --- Payout changes (#381) ---------------------------------------------------------------
+
+
+def test_a_payout_change_names_the_new_destination_and_what_to_do_if_it_was_not_you() -> None:
+    context = CONTEXTS[EmailTemplate.PAYOUT_CHANGED]
+    mail = render(EmailTemplate.PAYOUT_CHANGED, context, base_url=BASE)
+    destination = str(context["destination"])
+    assert destination in mail.text and destination in mail.html
+    assert destination not in mail.subject  # the subject says what happened, not where to
+    assert "Atelier Rao" in mail.text
+    assert "not you" in mail.text and "password" in mail.text
+    assert mail.link == f"{BASE}/login" and "token" not in mail.link
+
+
+def test_a_payout_change_needs_exactly_its_keys() -> None:
+    context = dict(CONTEXTS[EmailTemplate.PAYOUT_CHANGED])
+    for key in context:
+        with pytest.raises(EmailContextError):
+            render(
+                EmailTemplate.PAYOUT_CHANGED,
+                {k: v for k, v in context.items() if k != key},
+                base_url=BASE,
+            )
+
+
+def test_a_payout_destination_cannot_inject_html_or_headers() -> None:
+    mail = render(
+        EmailTemplate.PAYOUT_CHANGED,
+        {"vendor_name": "A\r\nBcc: x@example.test", "destination": "<b>the UPI ID</b>\r\nBcc: y"},
+        base_url=BASE,
+    )
+    assert "<b>" not in mail.html and "&lt;b&gt;" in mail.html
+    assert "\n" not in mail.subject and "\r" not in mail.subject

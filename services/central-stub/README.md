@@ -10,6 +10,8 @@ docker compose --profile central up -d --build central-stub     # http://localho
 
 or without Docker, from this directory: `pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -r requirements-shared.txt && pip install --no-deps -e . && uvicorn central_stub.main:app --port 8003 --no-proxy-headers`.
 
+`requirements-dev.txt` (CI and local development) and `requirements.txt` (the image) pin every third-party package, including py-security's, to one version with its hashes; `pyproject.toml` keeps the ranges. After changing a dependency, run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root and commit the locks with the change (vendor-api's `requirements-dev.txt` holds this service's dependencies too, and the script updates it as well).
+
 Open <http://localhost:8003> to see what it holds (brand pages, products, vendors, with the version and the latest payload of each): approve something and watch it arrive.
 
 ## The receiver's rules
