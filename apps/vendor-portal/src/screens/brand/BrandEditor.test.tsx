@@ -418,7 +418,7 @@ describe('V-05 Brand page: discard and submit', () => {
     expect(await screen.findByText('Sent for review. Your live page stays as it is until we approve the changes.')).toBeInTheDocument()
     const sent = versions().find((v) => v.state === 'pending_review')!
     expect(sent.content).toMatchObject({ about: 'Ajrakh from Kutch.', tagline: null })
-    expect(screen.getByText('Pending review', { selector: '[data-status="pending"]' })).toBeInTheDocument()
+    expect(screen.getByText('Changes in review', { selector: '[data-status="editInReview"]' })).toBeInTheDocument()
     expect(story).toBeDisabled()
     expect(textbox('Based in')).toBeDisabled()
     expect(textbox('Instagram')).toBeDisabled()
@@ -455,7 +455,7 @@ describe('V-05 Brand page: discard and submit', () => {
     sendDraftForReview(db())
     const { user } = await openBrandPage()
     expect(screen.getByText('Your brand page is in review. You can keep editing a new draft; send it once our team has decided — usually within 24 hours.')).toBeInTheDocument()
-    expect(screen.getByText('Pending review', { selector: '[data-status="pending"]' })).toBeInTheDocument()
+    expect(screen.getByText('Changes in review', { selector: '[data-status="editInReview"]' })).toBeInTheDocument()
     expect(textbox(/^Story/)).toBeDisabled()
     expect(textbox('Instagram')).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Submit for review' })).toBeNull()

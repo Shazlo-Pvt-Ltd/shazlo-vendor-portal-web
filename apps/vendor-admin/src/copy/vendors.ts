@@ -23,6 +23,8 @@ export const vendorTabs: { key: VendorTabKey; label: string }[] = [
 ]
 
 export const sellsLabel: Record<M.Sells | '', string> = { women: 'Women', men: 'Men', both: 'Women and men', '': 'Not given' }
+// A value vendor-api added before this module knew it is shown as it was sent, never blank or "undefined".
+export const sellsText = (sells: string): string => (Object.hasOwn(sellsLabel, sells) ? sellsLabel[sells as M.Sells] : sells)
 
 export const REASON_MIN = 10
 // vendor-api refuses a longer reason or question.

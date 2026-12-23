@@ -1,4 +1,6 @@
 import html
+import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -16,6 +18,8 @@ class EmailTemplate(StrEnum):
     VENDOR_SUSPENDED = "vendor_suspended"
     # An admin asks an applicant a question; the application stays open (#296).
     VENDOR_INFO_REQUESTED = "vendor_info_requested"
+    # Told to the vendor's address whenever the payout destination changes (#381).
+    PAYOUT_CHANGED = "payout_changed"
 
 
 class EmailContextError(ValueError):
@@ -43,6 +47,7 @@ _PATHS = {
     EmailTemplate.VENDOR_REJECTED: "/login",
     EmailTemplate.VENDOR_SUSPENDED: "/login",
     EmailTemplate.VENDOR_INFO_REQUESTED: "/login",
+    EmailTemplate.PAYOUT_CHANGED: "/login",
 }
 
 # The context each template takes: exactly these keys.
@@ -55,6 +60,8 @@ _KEYS: dict[EmailTemplate, frozenset[str]] = {
     EmailTemplate.VENDOR_REJECTED: frozenset({"vendor_name", "reason"}),
     EmailTemplate.VENDOR_SUSPENDED: frozenset({"vendor_name", "reason"}),
     EmailTemplate.VENDOR_INFO_REQUESTED: frozenset({"vendor_name", "message"}),
+    # `destination` is already masked (bank, last four digits, IFSC; or a masked UPI ID).
+    EmailTemplate.PAYOUT_CHANGED: frozenset({"vendor_name", "destination"}),
 }
 
 MAX_NAME_LENGTH = 100
@@ -73,6 +80,46 @@ def _duration(minutes: int) -> str:
 def _one_line(value: object) -> str:
     """A name for a subject line: one line, trimmed, so a name cannot add mail headers."""
     return " ".join(str(value).split())[:MAX_NAME_LENGTH]
+
+
+# What a vendor-chosen name may not carry into a staff invite (#378). The invite is sent from
+# Shazlo's own domain to any address the vendor types, so a name must not smuggle in a link, an
+# address or text that reads backwards. Zero-width (non-)joiners stay: Indic scripts need them.
+_NAME_REFUSED = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+_NAME_KEPT = frozenset({"‌", "‍"})
+# A word that is a URL or an address: has a scheme, starts with www, contains `@`, is an IPv4
+# address, or is a dotted host name (`evil.example`, `evil.example/login`, see `_is_linkish`).
+_LINKISH = re.compile(r"://|^www\.|@|\d{1,3}(\.\d{1,3}){3}", re.IGNORECASE)
+DEFAULT_INVITER = "a Shazlo vendor"
+
+
+def _is_linkish(word: str) -> bool:
+    """Whether a mail client could make a link of the word. A host name is a dot followed by two
+    or more letters, digits or marks, in any script (`\\w` would miss the vowel signs of an Indic
+    domain). Joiners are ignored here, as they are by the IDNA mapping."""
+    plain = "".join(char for char in word if char not in _NAME_KEPT)
+    plain = plain.replace("\u3002", ".")  # browsers read the ideographic full stop as a dot
+    if _LINKISH.search(plain):
+        return True
+    labels = plain.split(".")
+    return any(
+        left and len(right) >= 2 and all(unicodedata.category(c)[0] in "LMN" for c in right[:2])
+        for left, right in zip(labels, labels[1:], strict=False)
+    )
+
+
+def _invite_name(value: object) -> str:
+    """A vendor's name as the staff invite's body may show it: plain words only. Format and
+    control characters (bidirectional overrides, zero-width spaces) are dropped, full-width forms
+    are normalised, and any word that looks like a link or an address is removed."""
+    text = unicodedata.normalize("NFKC", str(value))
+    text = "".join(
+        " " if char.isspace() else char
+        for char in text
+        if char in _NAME_KEPT or char.isspace() or unicodedata.category(char) not in _NAME_REFUSED
+    )
+    words = [word for word in text.split() if not _is_linkish(word)]
+    return " ".join(words)[:MAX_NAME_LENGTH].strip() or DEFAULT_INVITER
 
 
 def _reason(value: object) -> str:
@@ -126,8 +173,9 @@ def render(
         action = "Verify email address"
     elif template is EmailTemplate.STAFF_INVITE:
         expires = _duration(int(str(context["expires_in_minutes"])))
-        vendor = _one_line(context["vendor_name"])
-        subject = f"You are invited to join {vendor} on Shazlo"
+        vendor = _invite_name(context["vendor_name"])
+        # Fixed text: nothing the vendor typed goes into the subject.
+        subject = "You have been invited to join a team on Shazlo"
         paragraphs = [
             f"You have been invited to join {vendor} on Shazlo.",
             "Accept the invitation and set your password. "
@@ -181,6 +229,16 @@ def render(
             "Your application stays open. Please contact Shazlo support with your answer.",
         ]
         action = "Open the vendor portal"
+    elif template is EmailTemplate.PAYOUT_CHANGED:
+        vendor = _one_line(context["vendor_name"])
+        subject = "Your Shazlo payout details were changed"
+        paragraphs = [
+            f"The payout details of {vendor} on Shazlo were changed. "
+            f"Shazlo will now pay {_one_line(context['destination'])}.",
+            "If you made this change, there is nothing more to do.",
+            "If it was not you, sign in, change your password and contact Shazlo support at once.",
+        ]
+        action = "Sign in"
     else:
         subject = "You already have a Shazlo account"
         paragraphs = [

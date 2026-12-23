@@ -5,7 +5,7 @@ import { useId, type FormEventHandler, type ReactNode } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import type * as M from '../../../api/model'
 import { CardTitle } from '../../../components/CardTitle'
-import { sellsLabel, vendorDetailCopy } from '../../../copy/vendors'
+import { sellsText, vendorDetailCopy } from '../../../copy/vendors'
 import { srOnly } from '../../../lib/a11y'
 import { formatRate, waitingProposal } from '../../../lib/commission'
 import { fieldProps, noAsterisk } from '../../../lib/forms'
@@ -200,7 +200,7 @@ function ApplicationCard({ vendor }: { vendor: Vendor }) {
     <SectionCard title={<CardTitle icon={FileText}>{a.title}</CardTitle>}>
       <Stack spacing={2.5} divider={<Divider flexItem />}>
         <Topic title={a.sections.brand} icon={Store}>
-          <Row term={a.sells}>{sellsLabel[vendor.sells]}</Row>
+          <Row term={a.sells}>{sellsText(vendor.sells)}</Row>
           <Row term={a.shipsFrom}>{vendor.city || <NotGiven />}</Row>
           <Row term={a.link}>{app.instagram_or_website ? <ExternalLink href={app.instagram_or_website}>{app.instagram_or_website}</ExternalLink> : <NotGiven />}</Row>
         </Topic>

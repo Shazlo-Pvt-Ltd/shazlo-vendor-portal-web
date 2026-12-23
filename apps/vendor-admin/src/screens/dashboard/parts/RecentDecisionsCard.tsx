@@ -8,7 +8,7 @@ import { CardTitle } from '../../../components/CardTitle'
 import { RowChevron } from '../../../components/rows'
 import { dashboardCopy } from '../../../copy/dashboard'
 import { formatRelative } from '../../../lib/format'
-import { decisionPill } from '../../../lib/status'
+import { decisionPillOf } from '../../../lib/status'
 import { inset, Loaded, rowLinkSx, rowSx, RowSkeletons } from './common'
 import { dashboardLinks as links } from './links'
 
@@ -18,7 +18,7 @@ const copy = dashboardCopy.decisions
 // One link per decision: what was decided, for which brand, the outcome, and who decided when. On a
 // phone the outcome moves under the title.
 function DecisionRow({ decision }: { decision: Decision }) {
-  const pill = decisionPill[decision.decision]
+  const pill = decisionPillOf(decision.decision)
   return (
     <Box component="li" sx={rowSx}>
       <Link component={RouterLink} to={links.decision(decision)} underline="none" sx={rowLinkSx}>

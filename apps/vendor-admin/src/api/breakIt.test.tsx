@@ -1,8 +1,10 @@
-import { screen, waitFor } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { createVendorApiHandlers, VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { getResponse, http, HttpResponse } from 'msw'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeShell, renderModule, VENDOR_API_URL } from '../test/render'
-import { server } from '../test/server'
+import { server, vendorDb } from '../test/server'
+import { setViewport } from '../test/viewport'
 import { ApiError, createApi } from './http'
 
 // What the admin does when vendor-api, or the token it was given, misbehaves. Each case runs through
@@ -58,6 +60,44 @@ describe('break-it: the token', () => {
     const alert = await screen.findByRole('alert', {}, { timeout: 10_000 })
     expect(alert).toHaveTextContent('Your session has ended. Sign in again.')
     expect(tokenRequests(shell)).toHaveLength(1)
+  })
+
+  describe('when the shell goes away', () => {
+    // Only the module's 15-second watch and the clock are faked; promises, fetch and React run for real.
+    const fakeClock = () => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('ends the session 30 seconds after the last token ran out, when the shell sends no new one', async () => {
+      fakeClock()
+      const shell = fakeShell({ as: 'priya' })
+      renderModule({ route: '/queue', shell })
+      expect(await queueTable()).toBeInTheDocument()
+      // The token runs for 300 s. Inside the 30-second slack after it, the module keeps going.
+      act(() => vi.advanceTimersByTime(315_000))
+      expect(screen.queryByRole('heading', { name: 'Your session ended' })).toBeNull()
+      expect(screen.getByRole('table', { name: 'Items waiting for review' })).toBeInTheDocument()
+      // The first watch after the slack ends it, and says why.
+      act(() => vi.advanceTimersByTime(30_000))
+      expect(screen.getByRole('heading', { name: 'Your session ended' })).toBeInTheDocument()
+      expect(screen.queryByRole('table', { name: 'Items waiting for review' })).toBeNull()
+    })
+
+    it('keeps going while the shell pushes a new token before the old one ends', async () => {
+      fakeClock()
+      const shell = fakeShell({ as: 'priya' })
+      renderModule({ route: '/queue', shell })
+      expect(await queueTable()).toBeInTheDocument()
+      // The shell re-pushes auth at about 80% of the token's life (ADR 0001).
+      for (let i = 0; i < 3; i += 1) {
+        act(() => vi.advanceTimersByTime(240_000))
+        shell.deliver(shell.auth())
+      }
+      act(() => vi.advanceTimersByTime(240_000))
+      expect(screen.queryByRole('heading', { name: 'Your session ended' })).toBeNull()
+      expect(screen.getByRole('table', { name: 'Items waiting for review' })).toBeInTheDocument()
+    })
   })
 
   it('a 403 is shown as it is, and never asks the shell for a new token', async () => {
@@ -213,5 +253,125 @@ describe('break-it: values the admin does not know', () => {
     expect(screen.getByText('Known')).toBeInTheDocument()
     expect(screen.getByText('Odd change')).toBeInTheDocument()
     expect(screen.queryByText('From the future')).toBeNull()
+  })
+})
+
+describe('break-it: statuses the admin does not know', () => {
+  // The mock's own answer to a route, with values changed to ones this build has never seen.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const altered = (url: string, change: (body: any) => void) =>
+    http.get(url, async ({ request }) => {
+      const real = await getResponse(createVendorApiHandlers(() => vendorDb), request.clone())
+      const body: unknown = await real!.json()
+      change(body)
+      return HttpResponse.json(body as never, { status: real!.status })
+    })
+  const NEW_STATUS = 'on_hold'
+  const NEW_SELLS = 'kids'
+  // A page that throws shows the route's error page instead of the screen.
+  const noErrorPage = () => expect(screen.queryByRole('heading', { name: 'This page did not load' })).toBeNull()
+
+  it('lists a vendor in a status it does not know, with that status and what it sells as sent and only Open in its menu', async () => {
+    server.use(altered(`${VENDOR_API_URL}/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
+      for (const v of page.items) if (v.id === VENDOR_IDS.kalki) Object.assign(v, { status: NEW_STATUS, sells: NEW_SELLS })
+    }))
+    const { user } = renderModule({ route: '/vendors' })
+    const table = await screen.findByRole('table', { name: 'Vendors' }, { timeout: 10_000 })
+    const link = await within(table).findByRole('link', { name: 'Kalki Studio' }, { timeout: 10_000 })
+    const row = link.closest('tr')!
+    expect(within(row).getByText(NEW_STATUS)).toBeInTheDocument()
+    expect(within(row).getByText(NEW_SELLS)).toBeInTheDocument()
+    expect(within(table).getByRole('link', { name: 'Nila Handloom' })).toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: 'Actions for Kalki Studio' }))
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open'])
+    noErrorPage()
+  })
+
+  it('shows a vendor page for a status it does not know, with that status and no decision to take', async () => {
+    server.use(altered(`${VENDOR_API_URL}/v1/admin/vendors/:id`, (vendor: { status: string; sells: string }) => {
+      Object.assign(vendor, { status: NEW_STATUS, sells: NEW_SELLS })
+    }))
+    renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText(NEW_STATUS)).toBeInTheDocument()
+    expect(screen.getByText(NEW_SELLS)).toBeInTheDocument()
+    for (const name of ['Approve vendor', 'Suspend', 'Reactivate']) expect(screen.queryByRole('button', { name })).toBeNull()
+    noErrorPage()
+  })
+
+  it('lists an outbox event in a status it does not know, with that status as sent', async () => {
+    let subject = ''
+    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/outbox`, (page: { items: { status: string; subject: string }[] }) => {
+      subject = page.items[0]!.subject
+      page.items[0]!.status = NEW_STATUS
+    }))
+    renderModule({ route: '/publishing' })
+    const table = await screen.findByRole('table', { name: 'Outbox events' }, { timeout: 10_000 })
+    await waitFor(() => expect(table).not.toHaveAttribute('aria-busy', 'true'))
+    const row = within(table).getAllByText(subject)[0]!.closest('tr')!
+    expect(within(row).getByText(NEW_STATUS)).toBeInTheDocument()
+    noErrorPage()
+  })
+
+  it('shows a recent decision it does not know on the dashboard, with that word', async () => {
+    let title = ''
+    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/summary`, (summary: { recent: { decision: string; title: string }[] }) => {
+      title = summary.recent[0]!.title
+      summary.recent[0]!.decision = 'escalated'
+    }))
+    renderModule({ route: '/dashboard' })
+    const list = await screen.findByRole('list', { name: 'Recent decisions' }, { timeout: 10_000 })
+    const item = within(list).getAllByText(title)[0]!.closest('li')!
+    expect(within(item).getByText('escalated')).toBeInTheDocument()
+    noErrorPage()
+  })
+
+  // The same values where the page draws them elsewhere: an event's details, and the phone's cards.
+  const outboxWith = (id: string) =>
+    altered(`${VENDOR_API_URL}/api/v1/admin/outbox`, (page: { items: { id: string; status: string }[] }) => {
+      for (const e of page.items) if (e.id === id) e.status = NEW_STATUS
+    })
+
+  it('opens the details of an outbox event in a status it does not know, with that status as sent', async () => {
+    server.use(outboxWith('evt_0001'))
+    renderModule({ route: '/publishing?event=evt_0001' })
+    const details = await screen.findByRole('region', { name: 'Event details' }, { timeout: 10_000 })
+    expect(within(details).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
+    expect(within(details).getByText(NEW_STATUS)).toBeInTheDocument()
+    noErrorPage()
+  })
+
+  describe('on a phone', () => {
+    const cards = async (name: string) => {
+      const list = await screen.findByRole('list', { name }, { timeout: 10_000 })
+      await waitFor(() => expect(list).not.toHaveAttribute('aria-busy', 'true'), { timeout: 10_000 })
+      return list
+    }
+
+    it('shows a vendor card in a status it does not know, with that status and what it sells as sent and only Open in its menu', async () => {
+      setViewport(390)
+      server.use(altered(`${VENDOR_API_URL}/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
+        for (const v of page.items) if (v.id === VENDOR_IDS.kalki) Object.assign(v, { status: NEW_STATUS, sells: NEW_SELLS })
+      }))
+      const { user } = renderModule({ route: '/vendors' })
+      const list = await cards('Vendors')
+      const card = (await within(list).findByRole('link', { name: 'Kalki Studio' }, { timeout: 10_000 })).closest('li')!
+      expect(within(card).getByText(NEW_STATUS)).toBeInTheDocument()
+      expect(within(card).getByText(NEW_SELLS)).toBeInTheDocument()
+      expect(within(list).getByRole('link', { name: 'Nila Handloom' })).toBeInTheDocument()
+      await user.click(within(card).getByRole('button', { name: 'Actions for Kalki Studio' }))
+      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open'])
+      noErrorPage()
+    })
+
+    it('shows an outbox event card in a status it does not know, with that status as sent', async () => {
+      setViewport(390)
+      server.use(outboxWith('evt_0001'))
+      renderModule({ route: '/publishing' })
+      const list = await cards('Outbox events')
+      const card = (await within(list).findByRole('button', { name: 'Phulkari Dupatta — Mustard' }, { timeout: 10_000 })).closest('li')!
+      expect(within(card).getByText(NEW_STATUS)).toBeInTheDocument()
+      noErrorPage()
+    })
   })
 })

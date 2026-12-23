@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from support import PASSWORD
 from test_e2e_auth import real_redis, stack_settings  # noqa: F401  (fixtures, used by name)
 from test_e2e_catalog import (  # noqa: F401  (world is a fixture, used by name)
     OWNER,
@@ -25,6 +26,7 @@ from test_e2e_catalog import (  # noqa: F401  (world is a fixture, used by name)
 )
 
 from vendor_api.db.models import OutboxEvent, VendorChangeEvent
+from vendor_api.services.email import EmailTemplate
 
 ACCOUNT = "50100123454821"
 SECTIONS: list[tuple[str, dict[str, Any]]] = [
@@ -43,6 +45,7 @@ SECTIONS: list[tuple[str, dict[str, Any]]] = [
             "holder_name": "Rangrez Prints",
             "account_number": "5010 0123 4548 21",
             "ifsc": "SBIN0000691",
+            "current_password": PASSWORD,  # the owner's, asked again for a payout (#381)
         },
     ),
     ("business", {"legal_name": "Rangrez Prints Pvt Ltd", "gstin": None}),
@@ -88,6 +91,11 @@ async def test_store_details_commission_and_size_charts_end_to_end(
         "account_last4": "4821",
         "ifsc": "SBIN0000691",
     }
+    # The brand's address is told where the money goes now, masked (#381).
+    payout_emails = [m for m in w.sender.sent if m[1] == EmailTemplate.PAYOUT_CHANGED]
+    assert [to for to, _, _ in payout_emails] == [OWNER]
+    assert "4821" in str(payout_emails[0][2]["destination"])
+    assert ACCOUNT not in str(payout_emails)
     assert seen(await w.http.get("/v1/public/ifsc/sbin0000691"))["bank"] == "State Bank of India"
 
     proposed = seen(

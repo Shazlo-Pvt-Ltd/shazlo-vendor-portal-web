@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextId } from '../../mocks/db'
 import { decide } from '../../mocks/handlers'
+import { clearSensitiveState } from '../../security/sensitiveState'
 import { renderApp } from '../../test/render'
 import { server, setupMockApi } from '../../test/server'
 import { addNewSeller, kalkiOf, NEW_SELLER } from './testing'
@@ -61,7 +62,7 @@ describe('V-04 Overview: sent-back banner', () => {
   it('stays away when nothing is sent back', async () => {
     for (const p of db().products) if (p.status === 'rejected') p.status = 'approved'
     await renderApp()
-    const sentBack = await screen.findByRole('group', { name: 'Sent back' })
+    const sentBack = await screen.findByRole('group', { name: 'Needs changes' })
     expect(await within(sentBack).findByText('0')).toBeInTheDocument()
     expect(within(sentBack).getByText('Nothing to fix')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
@@ -73,8 +74,8 @@ describe('V-04 Overview: figures', () => {
     await renderApp()
     const expected = [
       ['Live on Shazlo', '18', 'Visible in the app feed', '/products?status=approved'],
-      ['Pending review', '4', 'Usually reviewed within 24 h', '/products?status=pending_review'],
-      ['Sent back', '2', 'Needs your changes', '/products?status=rejected'],
+      ['In review', '4', 'Usually reviewed within 24 h', '/products?status=pending_review'],
+      ['Needs changes', '2', 'Fix and resubmit', '/products?status=rejected'],
       ['Drafts', '3', 'Not submitted yet', '/products?status=draft'],
     ] as const
     for (const [label, value, baseline, href] of expected) {
@@ -129,7 +130,7 @@ describe('V-04 Overview: recent review decisions', () => {
     expect(within(ajrakh).getByRole('link', { name: 'Ajrakh Block-Print Kurta' })).toHaveAttribute('href', `/products/${bySku('KS-AJR-014').id}`)
     expect(within(ajrakh).getByText('KS-AJR-014')).toBeInTheDocument()
     expect(ajrakh).toHaveTextContent(/“Back photo is missing.*”/)
-    expect(within(ajrakh).getByText('Sent back')).toBeInTheDocument()
+    expect(within(ajrakh).getByText('Needs changes')).toBeInTheDocument()
     expect(within(ajrakh).getByText('2 h ago')).toBeInTheDocument()
 
     expect(within(bandhani).getByRole('link', { name: 'Bandhani Silk Dupatta' })).toHaveAttribute('href', `/products/${bySku('KS-BDN-022').id}`)
@@ -172,10 +173,10 @@ describe('V-04 Overview: recent review decisions', () => {
     expect(await within(card).findByRole('heading', { name: 'Nothing reviewed yet' })).toBeInTheDocument()
     expect(within(card).getByText('Most products are reviewed within a day')).toBeInTheDocument()
     expect(within(card).getByRole('link', { name: 'Add product' })).toHaveAttribute('href', '/products/new')
-    for (const label of ['Live on Shazlo', 'Pending review', 'Sent back', 'Drafts']) {
+    for (const label of ['Live on Shazlo', 'In review', 'Needs changes', 'Drafts']) {
       expect(await within(screen.getByRole('group', { name: label })).findByText('0')).toBeInTheDocument()
     }
-    expect(within(screen.getByRole('group', { name: 'Sent back' })).getByText('Nothing to fix')).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: 'Needs changes' })).getByText('Nothing to fix')).toBeInTheDocument()
 
     const brand = screen.getByRole('region', { name: 'Brand page' })
     expect(await within(brand).findByText('Not published yet. Shoppers see your brand page next to every product.')).toBeInTheDocument()
@@ -198,6 +199,35 @@ describe('V-04 Overview: recent review decisions', () => {
   })
 })
 
+describe('V-04 Overview: a rejection already answered', () => {
+  it('is “Sent back”, not “Needs changes”, in the recent decisions and the bell', async () => {
+    const ajrakh = bySku('KS-AJR-014')
+    const old = db().submissions.find((s) => s.product_id === ajrakh.id && s.status === 'rejected')!
+    db().submissions.push({ ...old, id: `${old.id}-again`, version: old.version + 1, status: 'pending', reason: null, decided_at: null, submitted_at: new Date().toISOString() })
+    const { user } = await renderApp()
+    const link = await screen.findByRole('link', { name: 'Ajrakh Block-Print Kurta' })
+    const row = link.closest('li')!
+    expect(within(row).getByText('Sent back')).toBeInTheDocument()
+    expect(within(row).queryByText('Needs changes')).toBeNull()
+
+    // Nothing needs changes any more, so the bell must not say that something does.
+    expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications')
+
+    await user.click(screen.getByRole('button', { name: /^Notifications/ }))
+    const entry = await screen.findByRole('menuitem', { name: /Ajrakh Block-Print Kurta was sent back/ })
+    expect(within(entry).getByText('Sent back')).toBeInTheDocument()
+    expect(within(entry).queryByText('Needs changes')).toBeNull()
+  })
+
+  it('leaves the bell lit for a rejection that has not been answered', async () => {
+    // Opening the bell is remembered for the tab, and the test above opened it.
+    clearSensitiveState()
+    await renderApp()
+    await screen.findByRole('link', { name: 'Ajrakh Block-Print Kurta' })
+    expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications, 1 needs changes')
+  })
+})
+
 describe('V-04 Overview: brand page card', () => {
   it('shows the live page and the unpublished draft', async () => {
     await renderApp()
@@ -217,7 +247,7 @@ describe('V-04 Overview: brand page card', () => {
     await renderApp()
     const card = await screen.findByRole('region', { name: 'Brand page' })
     expect(await within(card).findByText('In review since yesterday, 17:40.')).toBeInTheDocument()
-    expect(within(card).getByText('Edit in review')).toBeInTheDocument()
+    expect(within(card).getByText('Changes in review')).toBeInTheDocument()
     expect(within(card).queryByText(/You have a draft/)).toBeNull()
   })
 

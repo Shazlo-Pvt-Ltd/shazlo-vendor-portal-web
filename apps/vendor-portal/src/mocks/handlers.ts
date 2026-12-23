@@ -177,6 +177,18 @@ function userOut(user: UserRecord): UserOut {
   return { id: user.id, email: user.email, role: user.role, status: user.status, last_login_at: user.last_login_at, created_at: user.created_at }
 }
 
+// A staff invite not yet accepted (vendor-api, issue 378): listed on the team, but not an account, so it
+// reserves no address.
+const isPendingInvite = (u: UserRecord) => u.role === 'staff' && u.password === null
+const accountOf = (db: MockDb, email: string) => db.users.find((u) => !isPendingInvite(u) && u.email.toLowerCase() === email)
+
+function mailInvite(db: MockDb, invite: UserRecord): void {
+  if (accountOf(db, invite.email)) return // registered: listed like any other, but no link
+  const token = nextToken(db, 'invite')
+  db.tokens.set(token, { kind: 'invite', userId: invite.id })
+  db.emails.push({ to: invite.email, kind: 'invite', token })
+}
+
 function storeOf(db: MockDb, vendorId: string): StoreRecord {
   let store = db.stores.get(vendorId)
   if (!store) {
@@ -656,16 +668,19 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
   /**
    * One `PUT /v1/vendor/store-details/{section}`, as vendor-api does it: payout and business are the
    * owner's; the body's shape first (pydantic: types, unknown fields, length caps, hidden or
-   * blank-looking text), then the section's rules, then the normal form is saved.
+   * blank-looking text), then the section's rules, then, for the payout, the owner's password (issue
+   * 381: checked only for a payout that would be saved; a wrong one is 400 `invalid_current_password`),
+   * then the normal form is saved (never the password). vendor-api also limits wrong passwords and emails the vendor; the mock does neither.
    */
-  const section = (name: string, save: (store: StoreRecord, body: Record<string, unknown>) => void, { owner = false }: { owner?: boolean } = {}) =>
-    http.put(at(`/v1/vendor/store-details/${name}`), authed(async ({ db, request, vendor }) => {
+  const section = (name: string, save: (store: StoreRecord, body: Record<string, unknown>) => void, { owner = false, currentPassword = false }: { owner?: boolean; currentPassword?: boolean } = {}) =>
+    http.put(at(`/v1/vendor/store-details/${name}`), authed(async ({ db, request, user, vendor }) => {
       const read = await readJson(request)
       if (!read.ok) return badJson(db)
-      const shape = readSection(name, read.body)
+      const shape = readSection(name, read.body, { currentPassword })
       if (shape.length > 0) return fail(db, 422, 'validation_error', 'Request validation failed', shape)
       const problems = checkSection(name, read.body)
       if (hasErrors(problems)) return invalid(db, problems, { type: 'invalid' })
+      if (currentPassword && read.body.current_password !== user.password) return fail(db, 400, 'invalid_current_password', 'The current password is wrong')
       const store = storeOf(db, vendor.id)
       save(store, read.body)
       store.updated_at = iso()
@@ -686,7 +701,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (typeof read.body.password !== 'string' || read.body.password.length < 1) fields.password = 'String should have at least 1 character'
       if (hasErrors(fields)) return invalid(db, fields)
       const email = str(read.body.email).toLowerCase()
-      const user = db.users.find((u) => u.email.toLowerCase() === email)
+      const user = accountOf(db, email)
       if (!user || user.password === null || user.password !== read.body.password || user.status !== 'active' || !user.verified) {
         return fail(db, 401, 'invalid_credentials', 'Invalid email or password')
       }
@@ -754,7 +769,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
 
       const message = { message: 'Check your email for a link to verify your address.', status: 'accepted' }
       const email = str(b.email).toLowerCase()
-      if (db.users.some((u) => u.email.toLowerCase() === email)) {
+      if (accountOf(db, email)) {
         db.emails.push({ to: email, kind: 'exists', token: null })
         return json(db, message, 202)
       }
@@ -832,7 +847,8 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const weak = weakPassword(read.body.password)
       if (weak) return fail(db, 422, 'weak_password', weak)
       const user = db.users.find((u) => u.id === found.userId)
-      if (!user) return fail(db, 400, 'invalid_token', 'This link is not valid any more. Ask for a new one.')
+      // An invite whose address has registered since cannot be accepted.
+      if (!user || (isPendingInvite(user) && accountOf(db, user.email.toLowerCase()))) return fail(db, 400, 'invalid_token', 'This link is not valid any more. Ask for a new one.')
       db.tokens.delete(token)
       user.password = String(read.body.password)
       user.verified = true
@@ -898,7 +914,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
     }),
     section('payout', (store, b) => {
       store.payout = normalisePayout(b)
-    }, { owner: true }),
+    }, { owner: true, currentPassword: true }),
     section('business', (store, b) => {
       store.business = normaliseBusiness(b)
     }, { owner: true }),
@@ -1314,12 +1330,14 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const email = str(read.body.email).toLowerCase()
       if (!EMAIL.test(email)) return invalid(db, { email: 'value is not a valid email address' })
       const message = { message: 'If that address can be invited, an invitation is on its way.', status: 'accepted' }
-      if (db.users.some((u) => u.email.toLowerCase() === email)) return json(db, message, 202)
-      const user: UserRecord = { id: nextId(db), vendor_id: vendor.id, email, password: null, role: 'staff', status: 'invited', verified: false, last_login_at: null, created_at: iso() }
-      db.users.push(user)
-      const token = nextToken(db, 'invite')
-      db.tokens.set(token, { kind: 'invite', userId: user.id })
-      db.emails.push({ to: email, kind: 'invite', token })
+      // As vendor-api: nothing for one of your own people; otherwise a pending line for any address
+      // (the same one again renews it), and mail only to an address nobody has registered.
+      const mine = db.users.find((u) => u.vendor_id === vendor.id && u.email.toLowerCase() === email)
+      if (mine && !isPendingInvite(mine)) return json(db, message, 202)
+      const invite: UserRecord = mine ?? { id: nextId(db), vendor_id: vendor.id, email, password: null, role: 'staff', status: 'invited', verified: false, last_login_at: null, created_at: iso() }
+      invite.status = 'invited'
+      if (!mine) db.users.push(invite)
+      mailInvite(db, invite)
       return json(db, message, 202)
     }, { owner: true })),
 
@@ -1344,9 +1362,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const target = db.users.find((u) => u.id === param(params, 'user_id') && u.vendor_id === vendor.id)
       if (!target) return fail(db, 404, 'user_not_found', 'User not found')
       if (target.status !== 'invited') return fail(db, 409, 'not_invited', 'This person has already accepted the invitation')
-      const token = nextToken(db, 'invite')
-      db.tokens.set(token, { kind: 'invite', userId: target.id })
-      db.emails.push({ to: target.email, kind: 'invite', token })
+      mailInvite(db, target)
       return noContent(db)
     }, { owner: true })),
   ]

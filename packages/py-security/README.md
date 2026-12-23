@@ -39,6 +39,7 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 - `generation(subject)`, then `start_family(subject, generation)` at login. If `revoke_all` ran in between (a password change raced the login), `StaleSessionError` is raised.
 - `rotate(token)` exchanges a token for the next one in its family, atomically (Lua). A token that was already used revokes the whole family and raises `InvalidRefreshTokenError`, unless it was used less than `reuse_grace_seconds` ago: then `RefreshConflictError` is raised and nothing is revoked (a second tab).
 - `revoke_by_token`, `revoke_family`, `revoke_all(subject)` (also bumps the subject's generation) and `family_id_of(token)` (for rate limits).
+- `is_live(family_id)`: the family is not revoked, not past its hard limit and of the subject's current generation. A caller that rotated a token and then read something else the new session depends on asks it afterwards, to catch a `revoke_all` that ran in between (identity-api's refresh, #377).
 
 Redis key layout, each key starting with the prefix (for example `identity:`):
 
@@ -71,6 +72,8 @@ ruff check . && ruff format --check . && mypy && pytest
 
 No Redis is needed: the tests use `fakeredis`.
 
+`requirements-dev.txt` pins every third-party package to one version with its hashes; `pyproject.toml` keeps the ranges. The services' locks hold this package's dependencies too, so after changing them run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root, which updates every lock, and commit the result with the change.
+
 ## Request signing (`shazlo_security.signing`)
 
-HMAC signing for server-to-server requests (ADR 0003). `RequestSigner(SigningKey(key_id, secret)).headers(body)` returns `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp` and `X-Shazlo-Signature: v1=<hex>` (`HMAC_SHA256(secret, timestamp + "." + body)`) for the exact bytes to send. `RequestVerifier(keys).verify(headers, raw_body)` checks the key id (several keys may be active during a rotation), a 60-second timestamp window and the signature in constant time, and raises a typed `SignatureError` (`unknown_key`, `stale_timestamp`, `malformed_signature`, `bad_signature`). Secrets must be at least 32 bytes and are never printed. The tests reproduce the contract's worked example.
+HMAC signing for server-to-server requests (ADR 0003). `RequestSigner(SigningKey(key_id, secret)).headers(method, target, body)` returns `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp` and `X-Shazlo-Signature: v2=<hex>` for the request: `target` is the path and query as sent (percent-encoded bytes, such as httpx's `request.url.raw_path`) and `body` the exact bytes to send. `RequestVerifier(keys).verify(headers, raw_body, method=..., target=...)` checks the key id (several keys may be active during a rotation), a 60-second timestamp window and the signature in constant time, and raises a typed `SignatureError` (`unknown_key`, `stale_timestamp`, `malformed_signature`, `bad_signature`). It also accepts the old `v1=` signature, which covers only the timestamp and body, unless built with `accept_v1=False`. The signing string is defined in the [contract](../../docs/adr/0003-contract/README.md#2-transport-and-signing). Secrets must be at least 32 bytes and are never printed. The tests reproduce the contract's worked example.
