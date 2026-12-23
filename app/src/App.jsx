@@ -8,10 +8,7 @@ import theme from "./theme";
 import ContactPage from "./Contact";
 import Landing from "./Landing";
 import Home from "./Home";
-import NovanestDashboard from "./Seller";
-import BrandOnboarding from "./BrandOnboarding";
-import { Provider, useDispatch, useSelector } from "react-redux";
-import { setLogout } from "./state";
+import SellerPortal from "./SellerPortal";
 import LandingDesk from "./HomeDesktop";
 import HomeAlt from "./Home_alt";
 import RegisterBrand from "./components/partner";
@@ -32,9 +29,6 @@ import Home_V2 from "./Home_v2";
 
 function App() {
   const subdomain = window.location.hostname.split(".")[0];
-  const dispatch = useDispatch();
-  const brand = useSelector((state) => state.user);
-  console.log(brand);
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
   const globalStyles = (
@@ -49,7 +43,6 @@ function App() {
     `}
     />
   );
-  // dispatch(setLogout())
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -57,20 +50,15 @@ function App() {
       <Router>
         <Routes>
           {subdomain === "seller" ? (
-            <>
-              <Route
-                path="/"
-                element={!brand ? <BrandOnboarding /> : <NovanestDashboard />}
-              />
-              <Route path="/seller" element={<NovanestDashboard />} />
-            </>
+            // Whatever an earlier visit stored, and at every path: sellers are served by the portal.
+            <Route path="*" element={<SellerPortal />} />
           ) : subdomain === "crm" ? (
             <>
               {/* ✅ CRM subdomain routes */}
               <Route path="/" element={<CRMPanel />} />
               <Route path="/dashboard" element={<CRMPanel />} />
               <Route path="/admin" element={<AdminPortal />} />
-              {/* You can add CRM-specific pages here later */}
+              <Route path="*" element={<Navigate to="/" replace />} />
             </>
           ) : (
             <>

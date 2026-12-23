@@ -16,6 +16,7 @@ const SELLER_ID = '507f1f77bcf86cd799439011'
 const PRODUCT_ID = '507f191e810c19729de860ea'
 
 beforeEach(() => {
+  vi.stubEnv('VITE_ADMIN_API_URL', 'https://admin.example.test')
   // restoreMocks does not reset the module mock's functions between tests.
   for (const method of [axios.get, axios.put, axios.post]) method.mockReset()
   vi.spyOn(window, 'alert').mockImplementation(() => {})
@@ -34,7 +35,7 @@ describe('admin portal (legacy, LEGACY_ADMIN_ENABLED only)', () => {
     fireEvent.click(await screen.findByTitle('Approve'))
     await waitFor(() => expect(axios.put).toHaveBeenCalledOnce())
     const [url, body] = axios.put.mock.calls[0]
-    expect(url).toBe(`http://localhost:5000/api/admin/products/${PRODUCT_ID}/approve`)
+    expect(url).toBe(`https://admin.example.test/api/admin/products/${PRODUCT_ID}/approve`)
     expect(body).toBeUndefined()
     expect(await screen.findByText('Product approved successfully!')).toBeTruthy()
   })
@@ -65,6 +66,23 @@ function renderCatalogUpload(user) {
   return view
 }
 
+describe('legacy admin screens without VITE_ADMIN_API_URL', () => {
+  it('load nothing and say so', async () => {
+    vi.stubEnv('VITE_ADMIN_API_URL', '')
+    render(<AdminPortal />)
+    expect(await screen.findByText('Failed to load data')).toBeTruthy()
+    expect(axios.get).not.toHaveBeenCalled()
+  })
+
+  it('upload nothing and say why', async () => {
+    vi.stubEnv('VITE_ADMIN_API_URL', '')
+    renderCatalogUpload({ _id: SELLER_ID, brand_name: 'Kalki' })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }))
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(expect.stringMatching(/VITE_ADMIN_API_URL/)))
+    expect(axios.post).not.toHaveBeenCalled()
+  })
+})
+
 describe('catalog upload (legacy seller screen)', () => {
   it('sends the signed-in seller with the products', async () => {
     axios.post.mockImplementation(async (url) => url.endsWith('/images')
@@ -74,7 +92,7 @@ describe('catalog upload (legacy seller screen)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }))
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
     const [url, body] = axios.post.mock.calls[1]
-    expect(url).toBe('http://localhost:5000/api/upload/products')
+    expect(url).toBe('https://admin.example.test/api/upload/products')
     expect(body).toEqual({
       sellerId: SELLER_ID,
       products: [{
