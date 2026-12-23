@@ -110,6 +110,40 @@ describe('mock auth behaves like vendor-api', () => {
     expect((await change('x'.repeat(129))).body).toMatchObject({ error: { code: 'weak_password' } })
     expect((await change('twelve chars')).status).toBe(200)
   })
+
+  // vendor-api #378: a staff invite is a pending line, not an account.
+  const FRESH = 'new.person@kalkistudio.in'
+  const signUp = (email: string) => ({
+    brand_name: 'New Person', contact_name: 'Nila', email, phone: '+91 98765 43210', password: 'a-long-enough-password',
+    terms_accepted: true, price_rule_accepted: true, sells: 'women', city: 'Jaipur',
+  })
+
+  it('lists an invite alike whether or not the address is registered, and mails only a free one', async () => {
+    const { db, send, use } = api()
+    use((await send('POST', '/v1/auth/login', DEMO_LOGIN)).body.access_token)
+    for (const email of [DEMO_BLOCKED.email, FRESH]) expect((await send('POST', '/v1/vendor/users', { email })).status).toBe(202)
+    const team = (await send('GET', '/v1/vendor/users')).body as unknown as { id: string; email: string; status: string }[]
+    const added = team.filter((u) => u.email === DEMO_BLOCKED.email || u.email === FRESH)
+    expect(added.map((u) => u.status)).toEqual(['invited', 'invited'])
+    for (const u of added) expect((await send('POST', `/v1/vendor/users/${u.id}/resend-invite`)).status).toBe(204)
+    expect(db.emails.map((e) => e.to)).toEqual([FRESH, FRESH])
+    // The registered account itself is untouched: it still signs in as before.
+    expect((await send('POST', '/v1/auth/login', DEMO_BLOCKED)).body).toMatchObject({ error: { code: 'vendor_not_allowed' } })
+  })
+
+  it('lets an invited address sign up and sign in, after which the invite cannot be accepted', async () => {
+    const { db, send, use } = api()
+    use((await send('POST', '/v1/auth/login', DEMO_LOGIN)).body.access_token)
+    await send('POST', '/v1/vendor/users', { email: FRESH })
+    const invite = db.emails.at(-1)!.token!
+    expect((await send('POST', '/v1/auth/signup', signUp(FRESH))).status).toBe(202)
+    const verify = db.emails.at(-1)!
+    expect(verify).toMatchObject({ to: FRESH, kind: 'verify' })
+    await send('POST', '/v1/auth/verify-email', { token: verify.token })
+    expect((await send('POST', '/v1/auth/login', { email: FRESH, password: 'a-long-enough-password' })).status).toBe(200)
+    const accept = await send('POST', '/v1/auth/set-password', { token: invite, password: 'another-long-password' })
+    expect(accept.body).toMatchObject({ error: { code: 'invalid_token' } })
+  })
 })
 
 describe('the three later proposals, on or off', () => {
