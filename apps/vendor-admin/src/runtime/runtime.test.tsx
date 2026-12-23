@@ -182,16 +182,14 @@ describe('module runtime (ADR 0001, module side)', () => {
 
     it('opened directly, says hello to no one, calls nothing and takes no auth', async () => {
       const shell = fakeShell({ framed: false })
-      const calls: string[] = []
-      const record = ({ request }: { request: Request }) => void calls.push(request.url)
-      server.events.on('request:start', record)
-      try {
-        renderModule({ shell })
-        shell.deliver(shell.auth())
-        await new Promise((r) => setTimeout(r, 300))
-      } finally {
-        server.events.removeListener('request:start', record)
-      }
+      // This module's own fetch (the client takes it when created): MSW's events would also report a
+      // request left over from the test before.
+      const send = vi.spyOn(globalThis, 'fetch')
+      renderModule({ shell })
+      shell.deliver(shell.auth())
+      await new Promise((r) => setTimeout(r, 300))
+      const calls = send.mock.calls.map(([input, init]) => new Request(input, init).url)
+      send.mockRestore()
       expect(shell.sent).toEqual([])
       expect(calls.filter((url) => url.startsWith(VENDOR_API_URL))).toEqual([])
       expect(screen.getByRole('heading', { name: 'Open this in Shazlo One' })).toBeInTheDocument()
