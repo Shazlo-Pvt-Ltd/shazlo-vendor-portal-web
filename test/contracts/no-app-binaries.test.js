@@ -27,7 +27,7 @@ describe('Android packages stay out of git', () => {
     expect(tracked).toEqual([])
   })
 
-  it.each(['app/public/app-release.apk', 'app-release.aab', 'mobile/build/outputs/app-debug.apk'])(
+  it.each(['app/public/app-release.apk', 'app-release.aab', 'mobile/android/outputs/app-debug.apk'])(
     'ignores %s', (path) => {
       expect(isIgnored(path)).toBe(true)
     })
