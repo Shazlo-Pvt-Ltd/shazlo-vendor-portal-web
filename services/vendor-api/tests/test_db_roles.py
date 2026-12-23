@@ -10,10 +10,12 @@ import json
 import secrets
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import pytest
 from factories import (
+    saved_asset,
     saved_product,
     saved_profile,
     saved_review,
@@ -32,7 +34,21 @@ from vendor_api import cli, worker
 from vendor_api.api.health import default_readiness_checks
 from vendor_api.core.settings import Settings
 from vendor_api.db.base import Base
-from vendor_api.db.models import VendorUser
+from vendor_api.db.models import (
+    AppDeploymentMarker,
+    AssetStatus,
+    AuthToken,
+    BrandProfile,
+    Commission,
+    ProductImage,
+    ProductRevisionVariant,
+    ProductVariant,
+    Vendor,
+    VendorStatus,
+    VendorStatusEvent,
+    VendorUser,
+    VendorUserRole,
+)
 from vendor_api.db.roles import GROUP_ROLES, POWER_SQL, power_problems
 from vendor_api.db.session import async_url, libpq_url
 
@@ -52,7 +68,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "brand_profiles": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "products": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "product_revisions": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
-    "product_variants": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
+    "product_variants": {SELLER_ROLE: {R, C, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "product_revision_variants": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "product_images": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     # The seller app opens reviews; only the admin app decides them (migration 0017).
@@ -75,7 +91,7 @@ EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
     ("vendor_users", ADMIN_ROLE): {
         (column.name, R)
         for column in VendorUser.__table__.columns
-        if column.name != "password_hash"
+        if column.name not in ("password_hash", "session_version")
     },
 }
 
@@ -499,6 +515,394 @@ async def test_the_seller_app_still_edits_submits_and_archives(
     ]
     for statement in allowed:
         assert not await refused(session, SELLER_ROLE, statement.format(**rows)), statement
+
+
+# --- What else the seller login must not write (migration 0018) ------------------------------
+
+
+@pytest.fixture
+async def ground(session: AsyncSession, rows: dict[str, str]) -> dict[str, str]:
+    """`rows`, plus what the checks of 0018 need. `vendor` is pending, with its creation event,
+    its owner (`boss`), a staff user (`user`) and a proposed rate. `other` is approved, has an
+    agreed rate and one staff user (`hand`), no owner. `fresh` is a sign-up
+    half done: pending, with its owner (`newbie`)
+    and nothing else. Also a submitted revision with an image, an image still being uploaded on
+    another submitted one, a spent token and an admin app's marker."""
+    ids = dict(rows)
+    ids_of = {name: uuid.UUID(value) for name, value in rows.items()}
+    vendor = await session.get_one(Vendor, uuid.UUID(ids["vendor"]))
+    other = await session.get_one(Vendor, uuid.UUID(ids["other"]))
+    user = await session.get_one(VendorUser, uuid.UUID(ids["user"]))
+    other.status = VendorStatus.APPROVED
+    boss = await saved_user(session, vendor, email="boss@acme.test", role=VendorUserRole.OWNER)
+    fresh = await saved_vendor(session, slug="fresh", email="owner@fresh.test")
+    newbie = await saved_user(session, fresh, email="newbie@fresh.test", role=VendorUserRole.OWNER)
+    session.add(
+        VendorStatusEvent(
+            vendor_id=vendor.id, to_status="pending", actor_type="vendor", actor_id=boss.id
+        )
+    )
+    session.add(Commission(vendor_id=vendor.id, state="proposed", proposed_bps=1500))
+    session.add(Commission(vendor_id=other.id, state="agreed", agreed_bps=1200))
+
+    live = await saved_asset(session, vendor, user, public_id="shazlo/live")
+    half = await saved_asset(
+        session, vendor, user, public_id="shazlo/half", status=AssetStatus.PENDING
+    )
+    loose = await saved_asset(
+        session, vendor, user, public_id="shazlo/loose", status=AssetStatus.PENDING
+    )
+    product = await saved_product(session, vendor, "SENT-1")
+    revision = await saved_revision(session, product, user)
+    variant = ProductVariant(product_id=product.id, vendor_id=vendor.id, sku="SENT-1-M", size="M")
+    session.add(variant)
+    await session.flush()
+    session.add(
+        ProductRevisionVariant(
+            revision_id=revision.id,
+            variant_id=variant.id,
+            product_id=product.id,
+            price_paise=100,
+            mrp_paise=100,
+        )
+    )
+    for position, asset in enumerate((live, half), start=1):
+        session.add(
+            ProductImage(
+                revision_id=revision.id, vendor_id=vendor.id, asset_id=asset.id, position=position
+            )
+        )
+    # The draft of `rows` and its brand page hold the upload that is still under way.
+    session.add(
+        ProductImage(
+            revision_id=ids_of["revision"], vendor_id=vendor.id, asset_id=loose.id, position=1
+        )
+    )
+    draft_variant = ProductVariant(product_id=ids_of["draft"], vendor_id=vendor.id, sku="DRAFT-1-M")
+    session.add(draft_variant)
+    await session.flush()
+    session.add(
+        ProductRevisionVariant(
+            revision_id=ids_of["revision"],
+            variant_id=draft_variant.id,
+            product_id=ids_of["draft"],
+            price_paise=100,
+            mrp_paise=100,
+        )
+    )
+    profile = await session.get_one(BrandProfile, ids_of["profile"])
+    profile.logo_asset_id = loose.id
+    await session.flush()
+    revision.submitted_at = datetime.now(UTC)
+    token = AuthToken(
+        vendor_user_id=user.id,
+        purpose="reset_password",
+        token_hash="a" * 64,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        used_at=datetime.now(UTC),
+    )
+    session.add(token)
+    session.add(
+        AppDeploymentMarker(app="admin", redis_fingerprint="f" * 64, outbox_events_enabled=False)
+    )
+    hand = await saved_user(session, other, email="hand@other.test")
+    await session.commit()
+    more = {
+        "hand": hand.id,
+        "boss": boss.id,
+        "fresh": fresh.id,
+        "newbie": newbie.id,
+        "live": live.id,
+        "half": half.id,
+        "loose": loose.id,
+        "variant": variant.id,
+        "sent": product.id,
+        "token": token.id,
+    }
+    return {**ids, **{name: str(value) for name, value in more.items()}}
+
+
+def new_vendor(columns: str = "", values: str = "", tail: str = "", slug: str = "acme-two") -> str:
+    return (
+        "INSERT INTO vendors (name, slug, email, phone, contact_name, product_type, "  # noqa: S608
+        f"price_min_paise, price_max_paise{columns}) VALUES ('X', '{slug}', "
+        f"'two@acme.test', '1', 'c', 'p', 0, 0{values}){tail}"
+    )
+
+
+def status_event(**changes: str) -> str:
+    """The event sign-up writes, for the half-done vendor, with some values changed (as SQL)."""
+    values = {
+        "vendor_id": "'{fresh}'",
+        "to_status": "'pending'",
+        "actor_type": "'vendor'",
+        "actor_id": "'{newbie}'",
+        **changes,
+    }
+    names, given = ", ".join(values), ", ".join(values.values())
+    return f"INSERT INTO vendor_status_events ({names}) VALUES ({given})"  # noqa: S608
+
+
+def change_event(subject: str = "brand", action: str = "saved", **changes: str) -> str:
+    values = {
+        "vendor_id": "'{vendor}'",
+        "subject": f"'{subject}'",
+        "action": f"'{action}'",
+        "actor_type": "'vendor'",
+        "actor_id": "'{user}'",
+        **changes,
+    }
+    names, given = ", ".join(values), ", ".join(values.values())
+    return f"INSERT INTO vendor_change_events ({names}) VALUES ({given})"  # noqa: S608
+
+
+def proposal(
+    state: str = "proposed",
+    agreed: int | None = None,
+    note: str | None = None,
+    before: int | None = None,
+    **extra: str,
+) -> str:
+    """The `detail` of a proposal as SQL, its braces doubled: the statement is `.format`ted."""
+    detail = {
+        "from": {"state": "not_set", "agreed_bps": before, "proposed_bps": None},
+        "to": {"state": state, "agreed_bps": agreed, "proposed_bps": 900},
+        "note": note,
+        **extra,
+    }
+    return "'" + json.dumps(detail).replace("{", "{{").replace("}", "}}") + "'"
+
+
+def new_user(vendor: str, role: str, email: str = "intruder@acme.test", tail: str = "") -> str:
+    return (
+        "INSERT INTO vendor_users (vendor_id, email, password_hash, role, status) "  # noqa: S608
+        f"VALUES ('{vendor}', '{email}', 'h', '{role}', 'active'){tail}"
+    )
+
+
+def marker(app: str) -> str:
+    return (
+        "INSERT INTO app_deployment_markers (app, redis_fingerprint, outbox_events_enabled) "  # noqa: S608
+        f"VALUES ('{app}', 'mine', true) "
+        "ON CONFLICT (app) DO UPDATE SET redis_fingerprint = 'mine'"
+    )
+
+
+def change_of(table: str, assignments: str, key: str, column: str = "id") -> str:
+    return f"UPDATE {table} SET {assignments} WHERE {column} = '{{{key}}}'"  # noqa: S608
+
+
+FORBIDDEN_TO_THE_SELLER = {
+    # A vendor is born pending, and only admins move it.
+    "born approved": new_vendor(", status", ", 'approved'"),
+    "born with a reason": new_vendor(", status_reason", ", 'Verified'"),
+    "born with a decider": new_vendor(", status_changed_by", ", gen_random_uuid()"),
+    "born with a decision time": new_vendor(", status_changed_at", ", now()"),
+    "approves itself": change_of("vendors", "status = 'approved'", "vendor"),
+    "writes its own reason": change_of("vendors", "status_reason = 'Fine'", "vendor"),
+    "dates a decision": change_of("vendors", "status_changed_at = now()", "vendor"),
+    "names a decider": change_of("vendors", "status_changed_by = gen_random_uuid()", "vendor"),
+    "upserts itself approved": new_vendor(
+        slug="acme", tail=" ON CONFLICT (slug) DO UPDATE SET status = 'approved'"
+    ),
+    "approves through a join": (
+        "UPDATE vendors v SET status = 'approved' FROM vendor_users u "
+        "WHERE u.vendor_id = v.id AND u.id = '{user}'"
+    ),
+    # Seller code never changes a vendor at all.
+    "takes another's mail": change_of("vendors", "email = 'me@evil.test'", "other"),
+    "renames another": change_of("vendors", "name = 'Me', slug = 'me'", "other"),
+    # A rate is agreed by admins.
+    "born agreed": (
+        "INSERT INTO commissions (vendor_id, state, agreed_bps) VALUES ('{fresh}', 'agreed', 0)"
+    ),
+    "born proposed": (
+        "INSERT INTO commissions (vendor_id, state, proposed_bps) "
+        "VALUES ('{fresh}', 'proposed', 100)"
+    ),
+    "agrees its rate": change_of(
+        "commissions",
+        "state = 'agreed', agreed_bps = 0, proposed_bps = NULL",
+        "vendor",
+        "vendor_id",
+    ),
+    "sends back": change_of(
+        "commissions", "state = 'sent_back', note = 'no, that is too high'", "vendor", "vendor_id"
+    ),
+    "lowers the agreed rate": change_of("commissions", "agreed_bps = 0", "other", "vendor_id"),
+    "proposes and lowers": change_of(
+        "commissions", "state = 'proposed', proposed_bps = 5, agreed_bps = 0", "other", "vendor_id"
+    ),
+    "upserts an agreed rate": (
+        "INSERT INTO commissions (vendor_id, state) VALUES ('{vendor}', 'not_set') "
+        "ON CONFLICT (vendor_id) DO UPDATE SET state = 'agreed', agreed_bps = 0, "
+        "proposed_bps = NULL"
+    ),
+    "moves an agreement": change_of("commissions", "vendor_id = '{fresh}'", "other", "vendor_id"),
+    # The status history records sign-up only.
+    "records an admin's approval": status_event(
+        from_status="'pending'",
+        to_status="'approved'",
+        actor_type="'admin'",
+        actor_id="gen_random_uuid()",
+    ),
+    "records its own approval": status_event(from_status="'pending'", to_status="'approved'"),
+    "records a question": status_event(from_status="'pending'", reason="'Send your GST'"),
+    "born approved in history": status_event(to_status="'approved'"),
+    "a second creation": status_event(vendor_id="'{vendor}'", actor_id="'{boss}'"),
+    "a stranger's creation": status_event(actor_id="'{boss}'"),
+    "a system event": status_event(actor_type="'system'", actor_id="NULL"),
+    "a backdated event": status_event(created_at="now() - interval '1 day'"),
+    "a reason on creation": status_event(reason="'Approved'"),
+    # The change history records what sellers do.
+    "an admin's rate": change_event(
+        "commission", "set", actor_type="'admin'", actor_id="gen_random_uuid()"
+    ),
+    "a vendor's approval": change_event("commission", "approved", detail=proposal()),
+    "a proposal claiming agreed": change_event(
+        "commission", "proposed", detail=proposal(state="agreed")
+    ),
+    "a proposal changing the rate": change_event(
+        "commission", "proposed", detail=proposal(agreed=0)
+    ),
+    "a proposal inventing an agreed rate": change_event(
+        "commission", "proposed", detail=proposal(agreed=500, before=500)
+    ),
+    "a proposal with a note": change_event("commission", "proposed", detail=proposal(note="ok")),
+    "a proposal with a contract": change_event(
+        "commission", "proposed", detail=proposal(agreement_ref="A-1")
+    ),
+    "a proposal with no detail": change_event("commission", "proposed"),
+    "another vendor's actor": change_event(actor_id="'{newbie}'"),
+    "a system change": change_event(actor_type="'system'", actor_id="NULL"),
+    "a backdated change": change_event(created_at="now() - interval '1 day'"),
+    "a store section cleared": change_event("brand", "cleared"),
+    # A user stays who and what it is.
+    "promotes itself": change_of("vendor_users", "role = 'owner'", "hand"),
+    "demotes the owner": change_of("vendor_users", "role = 'staff'", "boss"),
+    "moves vendor": change_of("vendor_users", "vendor_id = '{other}'", "user"),
+    "takes an address": change_of("vendor_users", "email = 'a@evil.test'", "boss"),
+    "disables the owner": change_of("vendor_users", "status = 'disabled'", "boss"),
+    "claims an ownerless vendor": new_user("{other}", "owner"),
+    "upserts a vendor move": new_user(
+        "{vendor}",
+        "staff",
+        "asha@acme.test",
+        " ON CONFLICT (email) DO UPDATE SET vendor_id = '{other}'",
+    ),
+    # A spent token stays spent, and stays whose and what it was.
+    "unspends a token": change_of("auth_tokens", "used_at = NULL", "token"),
+    "extends a token": change_of("auth_tokens", "expires_at = now() + interval '1 year'", "token"),
+    "repurposes a token": change_of("auth_tokens", "purpose = 'invite'", "token"),
+    "moves a token": change_of("auth_tokens", "vendor_user_id = '{boss}'", "token"),
+    # An image that was reviewed stays the image that was reviewed.
+    "swaps a live image": change_of("assets", "url = 'https://evil.test/x.png'", "live"),
+    "swaps a submitted upload": change_of(
+        "assets", "url = 'https://evil.test/x.png', status = 'ready'", "half"
+    ),
+    "renames an image": change_of("assets", "public_id = 'shazlo/x'", "loose"),
+    "hides a live image": change_of("assets", "status = 'deleted'", "live"),
+    "reopens an image": change_of("assets", "status = 'pending'", "live"),
+    "born ready": (
+        "INSERT INTO assets (vendor_id, kind, public_id, url, format, bytes, width, height, "
+        "status, created_by) VALUES ('{vendor}', 'product_image', 'shazlo/y', "
+        "'https://evil.test/y.png', 'png', 1, 1, 1, 'ready', '{user}')"
+    ),
+    "submits a product with an unfinished upload": change_of(
+        "product_revisions", "submitted_at = now()", "revision"
+    ),
+    "submits a brand page with an unfinished upload": change_of(
+        "brand_profiles",
+        "state = 'pending_review', submitted_at = now(), categories = '{{kurtas}}'",
+        "profile",
+    ),
+    # A variant's identity and a product's SKU are what shoppers were shown.
+    "renames a variant": change_of("product_variants", "size = 'XXL'", "variant"),
+    "renames a variant's sku": change_of("product_variants", "sku = 'Z'", "variant"),
+    "renames a product": change_of("products", "sku = 'Z-9'", "sent"),
+    "gives a product away": change_of("products", "vendor_id = '{other}'", "gone"),
+    # Each app writes its own marker.
+    "rewrites the admin's marker": marker("admin"),
+    "updates the admin's marker": (
+        "UPDATE app_deployment_markers SET redis_fingerprint = 'x' WHERE app = 'admin'"
+    ),
+    "takes over the admin's marker": (
+        "UPDATE app_deployment_markers SET app = 'seller' WHERE app = 'admin'"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", FORBIDDEN_TO_THE_SELLER)
+async def test_the_seller_login_cannot(
+    session: AsyncSession, ground: dict[str, str], name: str
+) -> None:
+    statement = FORBIDDEN_TO_THE_SELLER[name].format(**ground)
+    assert await refused(session, SELLER_ROLE, statement), statement
+
+
+# What seller code does write, as SQL; the services' own tests run these paths as this role too.
+ALLOWED_TO_THE_SELLER = [
+    new_vendor(),
+    status_event(),
+    "INSERT INTO commissions (vendor_id, state) VALUES ('{fresh}', 'not_set') "
+    "ON CONFLICT DO NOTHING",
+    "INSERT INTO commissions (vendor_id, state) VALUES ('{vendor}', 'not_set') "
+    "ON CONFLICT DO NOTHING",
+    "SELECT * FROM commissions WHERE vendor_id = '{vendor}' FOR UPDATE",
+    "SELECT id FROM vendors WHERE id = '{vendor}' FOR UPDATE",
+    change_of("commissions", "proposed_bps = 1400, updated_at = now()", "vendor", "vendor_id"),
+    change_of(
+        "commissions", "state = 'proposed', proposed_bps = 900, note = NULL", "other", "vendor_id"
+    ),
+    change_event("commission", "proposed", detail=proposal()),
+    change_event("brand"),
+    change_event("payout", detail='\'{{"method": "upi"}}\''),
+    change_event("size_chart", "saved"),
+    change_event("size_chart", "cleared"),
+    new_user("{vendor}", "staff"),
+    new_user("{other}", "staff", "intruder2@acme.test"),
+    change_of("vendor_users", "last_login_at = now(), password_hash = 'h2'", "boss"),
+    change_of("vendor_users", "email_verified_at = now()", "boss"),
+    change_of("vendor_users", "status = 'disabled'", "user"),
+    "UPDATE auth_tokens SET used_at = now() WHERE used_at IS NULL",
+    change_of(
+        "assets",
+        "url = 'https://res.test/v1/loose.png', format = 'png', bytes = 2, width = 2, "
+        "height = 2, status = 'ready', updated_at = now()",
+        "loose",
+    ),
+    change_of("products", "version = version + 1, updated_at = now()", "sent"),
+    marker("seller"),
+]
+
+
+async def test_the_seller_login_still_writes_what_seller_code_writes(
+    session: AsyncSession, ground: dict[str, str]
+) -> None:
+    for statement in ALLOWED_TO_THE_SELLER:
+        statement = statement.format(**ground)
+        assert await failure(session, SELLER_ROLE, statement) is None, statement
+
+
+async def test_the_owner_is_not_held_to_the_sellers_rules_of_0018(
+    session: AsyncSession, ground: dict[str, str]
+) -> None:
+    # The CLI (invite-owner sets a status), data fixes and the tests write as the owner.
+    owner = (await session.execute(text("SELECT current_user"))).scalar_one()
+    for name in ("approves itself", "agrees its rate", "records an admin's approval"):
+        statement = FORBIDDEN_TO_THE_SELLER[name].format(**ground)
+        assert await failure(session, owner, statement) is None, statement
+
+
+async def test_a_session_version_only_goes_up_for_the_seller_login(
+    session: AsyncSession, ground: dict[str, str]
+) -> None:
+    move = change_of("vendor_users", "session_version = {to}", "user")
+    await session.execute(text(move.replace("{to}", "3").format(**ground)))
+    assert await refused(session, SELLER_ROLE, move.replace("{to}", "2").format(**ground))
+    higher = move.replace("{to}", "4").format(**ground)
+    assert await failure(session, SELLER_ROLE, higher) is None
+    assert await refused(session, ADMIN_ROLE, "SELECT session_version FROM vendor_users")
 
 
 # --- Refusing an all-powerful login ----------------------------------------------------------
