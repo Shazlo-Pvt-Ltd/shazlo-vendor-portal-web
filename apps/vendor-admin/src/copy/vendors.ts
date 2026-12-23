@@ -25,6 +25,8 @@ export const vendorTabs: { key: VendorTabKey; label: string }[] = [
 export const sellsLabel: Record<M.Sells | '', string> = { women: 'Women', men: 'Men', both: 'Women and men', '': 'Not given' }
 
 export const REASON_MIN = 10
+// vendor-api refuses a longer reason or question.
+export const REASON_MAX = 2000
 
 export const commissionCopy = {
   proposed: (rate: string) => `${rate} proposed`,
@@ -83,6 +85,7 @@ export const vendorActionsCopy = {
   cancel: 'Cancel',
   reasonHint: `At least ${REASON_MIN} characters.`,
   reasonShort: `Write at least ${REASON_MIN} characters.`,
+  reasonLong: `Keep it to ${REASON_MAX} characters.`,
   suspend: {
     title: (brand: string) => `Suspend ${brand}?`,
     body: 'Suspending hides all of their products from the app at once and pauses new orders.',

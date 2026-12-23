@@ -419,4 +419,19 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(await screen.findByRole('heading', { name: 'We could not find that vendor' }, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
+
+  it('stops a reason past 2000 characters in the dialog, in plain words, and sends nothing', async () => {
+    let sent = 0
+    server.use(http.post('*/v1/admin/vendors/:id/suspend', () => { sent += 1; return new HttpResponse(null, { status: 500 }) }))
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    await heading('Kalki Studio')
+    await user.click(screen.getByRole('button', { name: 'Suspend' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Suspend Kalki Studio?' })
+    const reason = within(dialog).getByRole('textbox', { name: 'Reason for suspending' })
+    await user.click(reason)
+    await user.paste('a'.repeat(2001))
+    await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
+    expect(await within(dialog).findByText('Keep it to 2000 characters.')).toBeInTheDocument()
+    expect(sent).toBe(0)
+  })
 })
