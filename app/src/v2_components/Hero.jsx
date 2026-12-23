@@ -9,6 +9,7 @@ import AppleIcon from "@mui/icons-material/Apple";
 import AndroidIcon from "@mui/icons-material/Android";
 
 import heroImage from "../assets/v2_1.png";
+import { APP_STORE_URL, PLAY_STORE_URL } from "../storeLinks";
 
 export default function Hero() {
   return (
@@ -102,7 +103,7 @@ export default function Hero() {
           <Button
             variant="outlined"
             startIcon={<AppleIcon />}
-            href="https://apps.apple.com/in/app/shazlo/id6756888889"
+            href={APP_STORE_URL}
             target="_blank"
             rel="noopener noreferrer"
             sx={{
@@ -127,7 +128,7 @@ export default function Hero() {
           <Button
             variant="outlined"
             startIcon={<AndroidIcon />}
-            href="https://play.google.com/store/apps/details?id=com.shazlo.mobile"
+            href={PLAY_STORE_URL}
             target="_blank"
             rel="noopener noreferrer"
             sx={{
