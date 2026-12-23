@@ -3,7 +3,7 @@ import { brand, neutral, radius, status } from '@shazlo/ui'
 import { ArrowLeft, ArrowRight, Camera, ImageOff, ImagePlus, MoreHorizontal, Plus, Replace, Star, Trash2 } from 'lucide-react'
 import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import type { Schemas } from '../../../api/model'
-import { useMoveProductImage, useRemoveProductImage } from '../../../api/queries'
+import { useMoveProductImage, useRemoveProductImage, useSwapProductImages } from '../../../api/queries'
 import { catalogCopy } from '../../../copy/catalog'
 import { productEditorCopy } from '../../../copy/productEditor'
 import { srOnly } from '../../../lib/a11y'
@@ -192,9 +192,10 @@ type Props = {
 
 export const PhotosSection = memo(function PhotosSection({ productId, images, uploads, readOnly, problems, flagMissing, idPrefix, showCamera, onAddName, plain, lead }: Props) {
   const move = useMoveProductImage(productId ?? '')
+  const swap = useSwapProductImages(productId ?? '')
   const remove = useRemoveProductImage(productId ?? '')
   const [notice, setNotice] = useState<{ tone: 'error' | 'status'; text: string } | null>(null)
-  const [menu, setMenu] = useState<{ anchor: HTMLElement; target: Target } | null>(null)
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; target: Target; moves: ReturnType<typeof moves> } | null>(null)
   const productInput = useRef<HTMLInputElement>(null)
   const tryonInput = useRef<HTMLInputElement>(null)
   const replaceInput = useRef<HTMLInputElement>(null)
@@ -243,22 +244,30 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
   }
 
   // Reordering without dragging (WCAG 2.5.7): the product photos sit in one row, Front first, then
-  // Back, Detail, Worn and the extras. Moving swaps a photo with its neighbour slot; the API cannot
-  // reorder two extras, so an extra moves left only from the first extra place, into Worn.
+  // Back, Detail, Worn and the extras. Moving swaps a photo with its neighbour: between slots up to
+  // Worn and the first extra, and in the photo order between two extras (which share a slot).
   function moves(target: Target): { left?: () => Promise<unknown>; right?: () => Promise<unknown> } {
     const { image } = target
     if (target.kind === 'tryon') return {}
     const to = (imageId: string, angle: PhotoAngle) => () => move.mutateAsync({ imageId, angle })
-    if (target.kind === 'extra') return extras[0]?.id === image.id ? { left: to(image.id, 'worn') } : {}
+    if (target.kind === 'extra') {
+      const at = extras.findIndex((e) => e.id === image.id)
+      const before = extras[at - 1]
+      const after = extras[at + 1]
+      const trade = (other: Image, side: 'before' | 'after') => () => swap.mutateAsync({ imageId: image.id, withId: other.id, side })
+      return { left: before ? trade(before, 'before') : to(image.id, 'worn'), right: after && trade(after, 'after') }
+    }
     const i = NAMED_PHOTO_ANGLES.indexOf(image.angle as NamedPhotoAngle)
     const left = i > 0 ? to(image.id, NAMED_PHOTO_ANGLES[i - 1]!) : undefined
     const right = i < NAMED_PHOTO_ANGLES.length - 1 ? to(image.id, NAMED_PHOTO_ANGLES[i + 1]!) : extras[0] ? to(extras[0].id, 'worn') : undefined
     return { left, right }
   }
 
-  const options = (target: Target) => (anchor: HTMLElement) => setMenu({ anchor, target })
+  // The moves are worked out as the menu opens: a save landing under it must not change which photo
+  // "left" and "right" mean.
+  const options = (target: Target) => (anchor: HTMLElement) => setMenu({ anchor, target, moves: moves(target) })
   const menuTarget = menu?.target
-  const menuMoves = menuTarget ? moves(menuTarget) : {}
+  const menuMoves = menu?.moves ?? {}
 
   function slotContent(name: string, image: Image | undefined, upload: PendingPhoto | undefined, kind: Kind, empty: ReactNode) {
     if (upload) return <PendingTile upload={upload} name={name} onRetry={() => uploads.retry(upload.key)} onCancel={() => uploads.cancel(upload.key)} />

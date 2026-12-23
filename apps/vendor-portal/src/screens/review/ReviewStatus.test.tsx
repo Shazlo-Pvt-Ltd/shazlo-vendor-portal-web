@@ -59,7 +59,7 @@ describe('V-09 Review status: header and queue', () => {
     expect(screen.getByText('Everything you have sent to the Shazlo review team, and what they decided.')).toBeInTheDocument()
     const tabs = await screen.findByRole('tablist', { name: 'Show review items' })
     await waitFor(() => expect(within(tabs).getByRole('tab', { name: 'All 26' })).toHaveAttribute('aria-selected', 'true'))
-    expect(within(tabs).getByRole('tab', { name: 'Waiting 5' })).toHaveAttribute('aria-selected', 'false')
+    expect(within(tabs).getByRole('tab', { name: 'In review 5' })).toHaveAttribute('aria-selected', 'false')
     expect(within(tabs).getByRole('tab', { name: 'Sent back 2' })).toBeInTheDocument()
     expect(within(tabs).getByRole('tab', { name: 'Approved 19' })).toBeInTheDocument()
   })
@@ -73,11 +73,11 @@ describe('V-09 Review status: header and queue', () => {
     db().submissions = db().submissions.filter((s) => s.status !== 'pending')
     await renderApp({ route: '/review?tab=waiting' })
     // The sidebar count comes from the same summary as the queue time.
-    expect(await screen.findByRole('link', { name: /^Review status\s*, 0 waiting$/ }, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /^Review status\s*, 0 in review$/ }, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('Most items are reviewed within 24 hours.')).toBeInTheDocument()
     expect(screen.queryByText(/oldest waiting item/)).toBeNull()
-    const waiting = await screen.findByRole('region', { name: 'Waiting for review' })
-    expect(await within(waiting).findByRole('heading', { name: 'Nothing waiting' })).toBeInTheDocument()
+    const waiting = await screen.findByRole('region', { name: 'In review' })
+    expect(await within(waiting).findByRole('heading', { name: 'Nothing in review' })).toBeInTheDocument()
     expect(within(waiting).getByText('Items you submit show up here.')).toBeInTheDocument()
   })
 })
@@ -85,19 +85,19 @@ describe('V-09 Review status: header and queue', () => {
 describe('V-09 Review status: lists', () => {
   it('lists waiting items with their type, submission time and wait', async () => {
     await renderApp({ route: '/review' })
-    const waiting = await screen.findByRole('region', { name: 'Waiting for review' })
+    const waiting = await screen.findByRole('region', { name: 'In review' })
     await waitFor(() => expect(within(waiting).getAllByRole('listitem')).toHaveLength(5))
     expect(within(waiting).getByText('5 items')).toBeInTheDocument()
 
     const skirt = rowOf(waiting, 'Dabu Print Wrap Skirt')
     expect(within(skirt).getByText('Product')).toBeInTheDocument()
     expect(skirt).toHaveTextContent('Submitted yesterday, 18:40 · waiting 19 h')
-    expect(within(skirt).getByText('Pending review')).toBeInTheDocument()
+    expect(within(skirt).getByText('In review', { selector: '[data-status="pending"]' })).toBeInTheDocument()
 
     const shirt = rowOf(waiting, 'Handloom Cotton Shirt — Rust')
     expect(within(shirt).getByText('Edit to a live product')).toBeInTheDocument()
     expect(shirt).toHaveTextContent('Submitted yesterday · the live version stays in the app')
-    expect(within(shirt).getByText('Edit in review')).toBeInTheDocument()
+    expect(within(shirt).getByText('Changes in review')).toBeInTheDocument()
     expect(within(waiting).getByRole('link', { name: 'Handloom Cotton Shirt — Rust' })).toHaveAttribute('href', `/products/${bySku('KS-HCS-003').id}`)
   })
 
@@ -183,9 +183,13 @@ describe('V-09 Review status: lists', () => {
     const decided = await screen.findByRole('region', { name: 'Recently decided' })
     const row = await waitFor(() => rowOf(decided, 'Ajrakh Block-Print Kurta'))
     expect(row).toHaveTextContent('You sent a newer version after this one.')
+    // It was sent back, but it no longer needs changes.
+    expect(within(row).getByText('Sent back', { selector: '[data-status="sentBack"]' })).toBeInTheDocument()
+    expect(within(row).queryByText('Needs changes')).toBeNull()
     expect(within(row).queryByRole('link', { name: /Fix and resubmit/ })).toBeNull()
     // The other sent-back product still needs its fix.
     expect(within(rowOf(decided, 'Kutch Mirror-Work Jacket')).getByRole('link', { name: /Fix and resubmit/ })).toBeInTheDocument()
+    expect(within(rowOf(decided, 'Kutch Mirror-Work Jacket')).getByText('Needs changes')).toBeInTheDocument()
   })
 
   it('keeps long and non-Latin titles inside the row', async () => {
@@ -241,7 +245,7 @@ describe('V-09 Review status: what is new', () => {
     vi.setSystemTime(NOW.getTime() + MINUTE)
     decide(db(), { productId: bySku('KS-DAB-040').id }, { approve: true })
     await act(() => queryClient.invalidateQueries({ queryKey: ['reviews'] }))
-    await waitFor(() => expect(live).toHaveTextContent('Status updated. Dabu Print Wrap Skirt: approved.'))
+    await waitFor(() => expect(live).toHaveTextContent('Status updated. Dabu Print Wrap Skirt: live.'))
   })
 
   it('looks again every minute while the page is open', async () => {
@@ -260,28 +264,28 @@ describe('V-09 Review status: what is new', () => {
 describe('V-09 Review status: tabs', () => {
   it('keeps the chosen tab in the address and shows only its list', async () => {
     const { user, router } = await renderApp({ route: '/review' })
-    await screen.findByRole('tab', { name: 'Waiting 5' })
+    await screen.findByRole('tab', { name: 'In review 5' })
 
-    await user.click(screen.getByRole('tab', { name: 'Waiting 5' }))
+    await user.click(screen.getByRole('tab', { name: 'In review 5' }))
     expect(tabParam(router)).toBe('waiting')
-    expect(screen.getByRole('tab', { name: 'Waiting 5' })).toHaveAttribute('aria-selected', 'true')
-    expect(within(screen.getByRole('region', { name: 'Waiting for review' })).getAllByRole('listitem')).toHaveLength(5)
+    expect(screen.getByRole('tab', { name: 'In review 5' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(screen.getByRole('region', { name: 'In review' })).getAllByRole('listitem')).toHaveLength(5)
     expect(screen.queryByRole('region', { name: 'Recently decided' })).toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'Sent back 2' }))
     expect(tabParam(router)).toBe('rejected')
-    expect(screen.queryByRole('region', { name: 'Waiting for review' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'In review' })).toBeNull()
     expect(within(screen.getByRole('region', { name: 'Recently decided' })).getAllByRole('listitem')).toHaveLength(2)
 
     await user.click(screen.getByRole('tab', { name: 'Approved 19' }))
     expect(tabParam(router)).toBe('approved')
     const approved = screen.getByRole('region', { name: 'Recently decided' })
     expect(within(approved).getAllByRole('listitem')).toHaveLength(19)
-    expect(within(approved).queryByText('Sent back')).toBeNull()
+    expect(within(approved).queryByText('Needs changes')).toBeNull()
 
     await user.click(screen.getByRole('tab', { name: 'All 26' }))
     expect(tabParam(router)).toBeNull()
-    expect(screen.getByRole('region', { name: 'Waiting for review' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'In review' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Recently decided' })).toBeInTheDocument()
   })
 

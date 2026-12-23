@@ -35,7 +35,9 @@ export function revisionChanges(live: Schemas['ProductVersion'], values: EditorV
     return parsed.ok ? money(parsed.paise) : orNone(fallback)
   }
   const sizes = sortRows(values.sizes).map((r) => ({ size: r.size, stock: stockOf(r.stock) }))
-  const sameImages = images.length === live.images.length && images.every((i) => live.images.some((l) => l.id === i.id && l.angle === i.angle))
+  // Named photos are placed by their slot; extras and try-ons also by their order.
+  const inOrder = (list: typeof images) => [...list.filter((i) => i.angle === 'extra'), ...list.filter((i) => i.angle === 'tryon')].map((i) => i.id).join()
+  const sameImages = images.length === live.images.length && images.every((i) => live.images.some((l) => l.id === i.id && l.angle === i.angle)) && inOrder(images) === inOrder(live.images)
   // As they will be saved: tidied, and a colour that is not one stays as it is live.
   const colours = coloursFor(values, { mainColour: live.main_colour, otherColours: live.other_colours })
   const pairs: [RevisionField, string, string][] = [

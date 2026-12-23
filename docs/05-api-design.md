@@ -272,7 +272,7 @@ All routes need a **vendor token** (audience `vendor`) and are scoped to the cal
 | `PUT /api/v1/vendor/variants/{variant_id}/stock`; `PATCH /api/v1/vendor/variants/stock` (bulk) | **Set stock** | `on_hand`, `expected_version` (bulk: `[{variant_id, on_hand, expected_version}]`) | Calls core `PUT /internal/v1/inventory/...`; `409 stock_below_reserved` or `version_conflict` come from core; returns `{on_hand, reserved, available, version}` |
 | `POST /api/v1/vendor/products/{id}/images/presign` | Get an upload URL (Cloudinary signed upload in the MVP) | `content_type`, `size_bytes` | `{upload_url, key, headers}`; limits on type and size |
 | `POST /api/v1/vendor/products/{id}/images` | Register an uploaded image | `key`, `angle`, `position` | `201` image |
-| `PATCH /api/v1/vendor/products/{id}/images/order`; `DELETE .../images/{image_id}` | Reorder or remove | positions | `200` |
+| `PATCH /api/v1/vendor/products/{id}/images/order`; `DELETE .../images/{image_id}` | Reorder or remove | positions | `200`. As built, both are part of `PUT .../products/{id}`: the order of `images` is the display order |
 
 ### 5.4 Bulk import
 

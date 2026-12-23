@@ -145,8 +145,8 @@ export default function ReviewStatus() {
                   sx={{
                     mb: { xs: 2, md: 2.5 },
                     borderBottom: `1px solid ${neutral.line}`,
-                    // Four tabs fit a 375 px phone; narrower screens can still swipe the row.
-                    '& .MuiTab-root': { color: neutral.inkSecondary, minHeight: 48, minWidth: { xs: 0, sm: 90 }, px: { xs: 1.5, sm: 2 } },
+                    // Four tabs fit a 360 px phone, sharing the spare width; narrower screens can still swipe the row.
+                    '& .MuiTab-root': { color: neutral.inkSecondary, minHeight: 48, minWidth: { xs: 0, sm: 90 }, px: { xs: 0.5, sm: 2 }, flexGrow: { xs: 1, sm: 0 } },
                     '& .MuiTab-root.Mui-selected': { color: neutral.ink },
                     '& .MuiTabs-indicator': { backgroundColor: brand.brown },
                   }}

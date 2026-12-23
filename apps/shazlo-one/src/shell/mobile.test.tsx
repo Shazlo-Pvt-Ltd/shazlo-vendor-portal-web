@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderShell } from '../test/render'
 import { moduleMessage, postFromFrame } from '../test/frames'
 
@@ -58,16 +58,16 @@ describe('phone shell: top bar and menu drawer', () => {
     expect(logo).toHaveAttribute('data-tone', 'amber')
   })
 
-  it('gives the drawer the same icons, nesting and amber logo as the sidebar', async () => {
+  it('gives the drawer the same icons, one row per module and amber logo as the sidebar', async () => {
     const { user } = await renderShell({ route: '/catalogue/queue' })
     await screen.findByTitle('Catalogue')
     await user.click(menuButton())
     const nav = await screen.findByRole('navigation', { name: 'Shazlo One sections' })
-    await within(nav).findByRole('link', { name: 'Review queue' })
-    for (const name of ['Home', /^Catalogue/, 'Review queue', 'All sellers', 'Publishing', 'Admins & roles']) expect(within(nav).getByRole('link', { name }).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
-    const pages = within(nav).getByRole('link', { name: 'Review queue' }).closest('ul')!
-    expect(pages.closest('li')).toContainElement(within(nav).getByRole('link', { name: /^Catalogue/ }))
-    expect(within(nav).getByRole('link', { name: 'Review queue' })).toHaveAttribute('aria-current', 'page')
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('href', '/catalogue/dashboard'))
+    for (const name of ['Home', /^Catalogue/, 'Admins & roles']) expect(within(nav).getByRole('link', { name }).querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    // The module's pages are in the row under the crumb, not in the drawer.
+    for (const name of ['Review queue', 'All sellers', 'Publishing']) expect(within(nav).queryByRole('link', { name })).toBeNull()
+    expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('aria-current', 'true')
     const drawer = screen.getByRole('dialog', { name: 'Menu' })
     expect(within(drawer).getByRole('img', { name: 'Shazlo' })).toHaveAttribute('data-tone', 'amber')
   })
@@ -111,15 +111,31 @@ describe('phone shell: top bar and menu drawer', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
   })
 
-  it('shows only the last breadcrumb', async () => {
-    await renderShell({ route: '/catalogue/queue' })
+  it('keeps the module crumb as a 44 px link to its home page, before the current page', async () => {
+    const { user, router } = await renderShell({ route: '/catalogue/queue' })
     const iframe = (await screen.findByTitle('Catalogue')) as HTMLIFrameElement
     const send = (data: unknown) => postFromFrame(iframe as HTMLIFrameElement, data, { origin: 'https://catalogue.test' })
     send(moduleMessage('ready', { module: 'catalogue', supportedVersions: [1], moduleVersion: '0.1.0' }))
     send(moduleMessage('title', { path: '/review/product/p_ajrakh', title: 'Ajrakh Block-Print Kurta' }))
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     await waitFor(() => expect(crumbs).toHaveTextContent('Ajrakh Block-Print Kurta'))
-    expect(within(crumbs).queryByRole('link', { name: 'Catalogue' })).toBeNull()
+    const module = within(crumbs).getByRole('link', { name: 'Catalogue' })
+    expect(module).toHaveAttribute('href', '/catalogue')
+    expect(getComputedStyle(module).minHeight).toBe('44px')
+    expect(within(crumbs).getByText('Ajrakh Block-Print Kurta')).toHaveAttribute('aria-current', 'page')
+    await manifestIn()
+    const post = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    await user.click(module)
+    // The bare base path is the module's home page: the module moves there without reloading.
+    await waitFor(() => expect(router.state.location.pathname).toBe('/catalogue'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigate', payload: { path: '/dashboard' } }), 'https://catalogue.test'))
+  })
+
+  it('shows the one crumb of a shell page, with no link', async () => {
+    await renderShell({ route: '/admins' })
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' })
+    expect(crumbs).toHaveTextContent('Admins & roles')
+    expect(within(crumbs).queryByRole('link')).toBeNull()
   })
 })
 
