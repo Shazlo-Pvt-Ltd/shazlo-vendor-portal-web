@@ -21,6 +21,10 @@ CONTEXTS: dict[EmailTemplate, dict[str, object]] = {
     EmailTemplate.VENDOR_APPROVED: {"vendor_name": "Atelier Rao"},
     EmailTemplate.VENDOR_REJECTED: {"vendor_name": "Atelier Rao", "reason": "Photos are blurry"},
     EmailTemplate.VENDOR_SUSPENDED: {"vendor_name": "Atelier Rao", "reason": "Chargebacks"},
+    EmailTemplate.PAYOUT_CHANGED: {
+        "vendor_name": "Atelier Rao",
+        "destination": "the bank account ending 4821 (HDFC Bank, IFSC HDFC0001234)",
+    },
 }
 PATHS = {
     EmailTemplate.VERIFY_EMAIL: "/verify-email",
@@ -30,6 +34,7 @@ PATHS = {
     EmailTemplate.VENDOR_APPROVED: "/login",
     EmailTemplate.VENDOR_REJECTED: "/login",
     EmailTemplate.VENDOR_SUSPENDED: "/login",
+    EmailTemplate.PAYOUT_CHANGED: "/login",
 }
 
 
@@ -298,3 +303,38 @@ def test_a_very_long_reason_is_cut() -> None:
         base_url=BASE,
     )
     assert len(mail.text) < 5_000 and "x" * 2_000 in mail.text and "x" * 2_001 not in mail.text
+
+
+# --- Payout changes (#381) ---------------------------------------------------------------
+
+
+def test_a_payout_change_names_the_new_destination_and_what_to_do_if_it_was_not_you() -> None:
+    context = CONTEXTS[EmailTemplate.PAYOUT_CHANGED]
+    mail = render(EmailTemplate.PAYOUT_CHANGED, context, base_url=BASE)
+    destination = str(context["destination"])
+    assert destination in mail.text and destination in mail.html
+    assert destination not in mail.subject  # the subject says what happened, not where to
+    assert "Atelier Rao" in mail.text
+    assert "not you" in mail.text and "password" in mail.text
+    assert mail.link == f"{BASE}/login" and "token" not in mail.link
+
+
+def test_a_payout_change_needs_exactly_its_keys() -> None:
+    context = dict(CONTEXTS[EmailTemplate.PAYOUT_CHANGED])
+    for key in context:
+        with pytest.raises(EmailContextError):
+            render(
+                EmailTemplate.PAYOUT_CHANGED,
+                {k: v for k, v in context.items() if k != key},
+                base_url=BASE,
+            )
+
+
+def test_a_payout_destination_cannot_inject_html_or_headers() -> None:
+    mail = render(
+        EmailTemplate.PAYOUT_CHANGED,
+        {"vendor_name": "A\r\nBcc: x@example.test", "destination": "<b>the UPI ID</b>\r\nBcc: y"},
+        base_url=BASE,
+    )
+    assert "<b>" not in mail.html and "&lt;b&gt;" in mail.html
+    assert "\n" not in mail.subject and "\r" not in mail.subject

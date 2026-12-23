@@ -732,6 +732,12 @@ export interface paths {
          *     `account_number` of 9 to 18 digits, `ifsc`) or a UPI ID. The number is sealed and never
          *     returned; the answer shows the bank (from the IFSC, null for an unlisted bank) and the last
          *     four digits, or the masked UPI ID. Every change is audited.
+         *
+         *     `current_password` is the owner's own, checked only once the payout itself passes its rules
+         *     (a refused payout is a 422 whatever the password): a wrong one is
+         *     `400 invalid_current_password` and changes nothing. Wrong ones are limited per user together
+         *     with change-password's (`429 rate_limited`; `503 rate_limiter_unavailable` while the limiter
+         *     is down). Each change emails the vendor's address the new destination, masked.
          */
         put: operations["save_payout_v1_vendor_store_details_payout_put"];
         post?: never;
@@ -1340,6 +1346,8 @@ export interface components {
         PayoutIn: {
             /** Account Number */
             account_number?: string | null;
+            /** Current Password */
+            current_password: string;
             /** Holder Name */
             holder_name?: string | null;
             /** Ifsc */
