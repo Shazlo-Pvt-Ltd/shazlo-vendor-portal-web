@@ -3,7 +3,7 @@ import { parseYaml } from '@redocly/openapi-core'
 import Ajv2020 from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
 import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi, VENDOR_IDS } from '@shazlo/mock-vendor-api'
-import { getResponse, type RequestHandler } from 'msw'
+import { getResponse, http, HttpResponse, type RequestHandler } from 'msw'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -23,9 +23,23 @@ type Info = { method: string; path: string }
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const REAL_REF = '../../../services/vendor-api/openapi.admin.json#'
+// vendor-api answers with its response models' fields and nothing else (FastAPI drops the rest), but
+// its spec leaves every object open. The routes it serves are checked against a closed copy, so a field
+// only the mock sends fails: a screen reading it would work on the mock and break on the real service.
+// A map (`additionalProperties` set) keeps its own rule. proposed.yaml builds on the open schemas, so
+// an `x-extends` (the real schema plus new fields) still validates.
+const OPEN_REAL = 'openapi.admin.open.json'
+function closed<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map(closed) as T
+  if (!schema || typeof schema !== 'object') return schema
+  const copy = Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, closed(value)]))
+  if ('properties' in copy && !('additionalProperties' in copy)) copy.additionalProperties = false
+  return copy as T
+}
+const real = JSON.parse(read('../../../../services/vendor-api/openapi.admin.json')) as Doc
 const docs: Record<Name, Doc> = {
-  'proposed.yaml': parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join('openapi.admin.json#')) as Doc,
-  'openapi.admin.json': JSON.parse(read('../../../../services/vendor-api/openapi.admin.json')) as Doc,
+  'proposed.yaml': parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join(`${OPEN_REAL}#`)) as Doc,
+  'openapi.admin.json': closed(real),
   'vendor-admin.yaml': parseYaml(read('../../openapi/vendor-admin.yaml')) as Doc,
 }
 const ORDER: Name[] = ['proposed.yaml', 'openapi.admin.json', 'vendor-admin.yaml']
@@ -39,6 +53,7 @@ ajv.addFormat('uuid', true)
 // A well-formed vendor id that no seed vendor has: the real service answers 404 for it (422 for a non-UUID).
 const UNKNOWN_VENDOR = '5a2e0000-0000-4000-8000-00000000ffff'
 for (const name of ORDER) ajv.addSchema({ ...docs[name], $id: name })
+ajv.addSchema({ ...real, $id: OPEN_REAL })
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch']
 const templateRegex = (template: string) => new RegExp(`^${template.replace(/\{[^}]+\}/g, '[^/]+')}$`)
@@ -99,9 +114,9 @@ function matchesRoute(route: string, template: string): boolean {
 
 const infoOf = (handlers: RequestHandler[]) => handlers.map((h) => (h as unknown as { info: Info }).info)
 
-/** Calls the handlers directly (no server, no network) and records every exchange. */
-function harness(db: MockVendorApi) {
-  const handlers: RequestHandler[] = createVendorApiHandlers(() => db)
+/** Calls the handlers directly (no server, no network) and records every exchange. `first` answers before the mock. */
+function harness(db: MockVendorApi, first: RequestHandler[] = []) {
+  const handlers: RequestHandler[] = [...first, ...createVendorApiHandlers(() => db)]
   const exchanges: Exchange[] = []
   const token = mockModuleToken({ id: 'a_priya', name: 'Priya Mehta' }, Math.floor(db.now().getTime() / 1000) + 300)
   async function send(method: string, path: string, options: { body?: unknown; auth?: boolean } = {}) {
@@ -121,74 +136,158 @@ function harness(db: MockVendorApi) {
   return { send, exchanges, handlers }
 }
 
+/** Mock routes that no successful exchange reached. */
+function unexercised(exchanges: Exchange[], handlers: RequestHandler[]): string[] {
+  const successes = exchanges.filter((x) => x.status < 300)
+  return infoOf(handlers)
+    .filter((info) => {
+      const pattern = new RegExp(`^${String(info.path).replace(/^\*/, '').replace(/:[a-z_]+/g, '[^/]+')}$`)
+      return !successes.some((x) => x.method.toUpperCase() === String(info.method) && pattern.test(x.path))
+    })
+    .map((info) => `${String(info.method)} ${String(info.path)}`)
+}
+
+/** Calls every mock route with success and the main refusals, through `drift` first when given. */
+async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => []) {
+  const db = createMockVendorApi({ now: () => new Date('2026-11-21T10:00:00Z') })
+  const { send, exchanges, handlers } = harness(db, drift(db))
+  const ok = (status: number) => expect(status).toBeLessThan(300)
+
+  // Signed out.
+  for (const path of ['/v1/admin/queue', '/v1/admin/summary', '/api/v1/admin/vendors']) expect((await send('get', path, { auth: false })).status).toBe(401)
+
+  // The real /v1/admin routes.
+  ok((await send('get', '/v1/admin/summary')).status)
+  ok((await send('get', '/v1/admin/module-summary')).status)
+  ok((await send('get', '/v1/admin/queue?limit=5&kind=product&sort=newest')).status)
+  expect((await send('get', '/v1/admin/queue?limit=0')).status).toBe(422)
+  const review = await send('get', '/v1/admin/reviews/rev_p_handloom')
+  ok(review.status)
+  ok((await send('get', `/v1/admin/reviews/rev_brand_${VENDOR_IDS.nila}`)).status)
+  expect((await send('get', '/v1/admin/reviews/rev_nope')).status).toBe(404)
+  ok((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/store-details`)).status)
+  expect((await send('get', `/v1/admin/vendors/${UNKNOWN_VENDOR}/store-details`)).status).toBe(404)
+  expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: 99 } })).status).toBe(409)
+  expect((await send('post', '/v1/admin/reviews/rev_p_handloom/reject', { body: { version: 1 } })).status).toBe(422)
+  ok((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status)
+  expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status).toBe(409)
+  const dabu = await send('get', '/v1/admin/reviews/rev_p_dabu_skirt')
+  ok((await send('post', '/v1/admin/reviews/rev_p_dabu_skirt/reject', { body: { version: dabu.body.version, reason: 'The photos are too dark to judge the fabric.', reason_code: 'photos' } })).status)
+  ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 1500 } })).status)
+  expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 9999 } })).status).toBe(422)
+  expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/approve`, { body: { proposed_bps: 1500 } })).status).toBe(409)
+  expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/send-back`, { body: { note: 'Too short' } })).status).toBe(409)
+  expect((await send('post', `/v1/admin/vendors/${UNKNOWN_VENDOR}/commission/set`, { body: { commission_bps: 1000 } })).status).toBe(404)
+
+  // The screens' original /api/v1/admin routes.
+  ok((await send('get', '/api/v1/admin/summary')).status)
+  ok((await send('get', '/api/v1/admin/vendors?status=approved&sort=products')).status)
+  ok((await send('get', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}`)).status)
+  expect((await send('get', `/api/v1/admin/vendors/${UNKNOWN_VENDOR}`)).status).toBe(404)
+  expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: {} })).status).toBe(422)
+  expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'x' } })).status).toBe(422)
+  expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/reject`, { body: { reason: 'Not an open application, so this is refused.' } })).status).toBe(409)
+  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/request-info`, { body: { message: 'Please send your GST certificate.' } })).status)
+  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'The brand does not meet the quality bar.' } })).status)
+  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: { commission_bps: 1200, agreement_ref: 'AGR-1', owner_email: 'sana@kaayaethnic.in' } })).status)
+  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/suspend`, { body: { reason: 'Repeated counterfeit complaints.' } })).status)
+  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/reactivate`, { body: {} })).status)
+  expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/archive`, { body: {} })).status).toBe(404)
+  const waiting = db.products.find((p) => p.vendorId === VENDOR_IDS.nila && p.status === 'pending_review')
+  expect(waiting, 'the seed keeps a waiting product for Nila Handloom').toBeDefined()
+  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
+  expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [] } })).status).toBe(422)
+  ok((await send('get', '/api/v1/admin/outbox?status=failed')).status)
+  const failed = db.outbox.find((e) => e.status === 'failed')!
+  ok((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status)
+  expect((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status).toBe(409)
+  expect((await send('post', '/api/v1/admin/outbox/nope/retry')).status).toBe(404)
+  ok((await send('post', '/api/v1/admin/outbox/retry-failed')).status)
+
+  return { exchanges, handlers }
+}
+
 describe('the mock vendor-api against the contract', () => {
   it('answers every route as the specs say', async () => {
-    const db = createMockVendorApi({ now: () => new Date('2026-11-21T10:00:00Z') })
-    const { send, exchanges, handlers } = harness(db)
-    const ok = (status: number) => expect(status).toBeLessThan(300)
-
-    // Signed out.
-    for (const path of ['/v1/admin/queue', '/v1/admin/summary', '/api/v1/admin/vendors']) expect((await send('get', path, { auth: false })).status).toBe(401)
-
-    // The real /v1/admin routes.
-    ok((await send('get', '/v1/admin/summary')).status)
-    ok((await send('get', '/v1/admin/module-summary')).status)
-    ok((await send('get', '/v1/admin/queue?limit=5&kind=product&sort=newest')).status)
-    expect((await send('get', '/v1/admin/queue?limit=0')).status).toBe(422)
-    const review = await send('get', '/v1/admin/reviews/rev_p_handloom')
-    ok(review.status)
-    ok((await send('get', `/v1/admin/reviews/rev_brand_${VENDOR_IDS.nila}`)).status)
-    expect((await send('get', '/v1/admin/reviews/rev_nope')).status).toBe(404)
-    ok((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/store-details`)).status)
-    expect((await send('get', `/v1/admin/vendors/${UNKNOWN_VENDOR}/store-details`)).status).toBe(404)
-    expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: 99 } })).status).toBe(409)
-    expect((await send('post', '/v1/admin/reviews/rev_p_handloom/reject', { body: { version: 1 } })).status).toBe(422)
-    ok((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status)
-    expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status).toBe(409)
-    const dabu = await send('get', '/v1/admin/reviews/rev_p_dabu_skirt')
-    ok((await send('post', '/v1/admin/reviews/rev_p_dabu_skirt/reject', { body: { version: dabu.body.version, reason: 'The photos are too dark to judge the fabric.', reason_code: 'photos' } })).status)
-    ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 1500 } })).status)
-    expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 9999 } })).status).toBe(422)
-    expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/approve`, { body: { proposed_bps: 1500 } })).status).toBe(409)
-    expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/send-back`, { body: { note: 'Too short' } })).status).toBe(409)
-    expect((await send('post', `/v1/admin/vendors/${UNKNOWN_VENDOR}/commission/set`, { body: { commission_bps: 1000 } })).status).toBe(404)
-
-    // The screens' original /api/v1/admin routes.
-    ok((await send('get', '/api/v1/admin/summary')).status)
-    ok((await send('get', '/api/v1/admin/vendors?status=approved&sort=products')).status)
-    ok((await send('get', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}`)).status)
-    expect((await send('get', `/api/v1/admin/vendors/${UNKNOWN_VENDOR}`)).status).toBe(404)
-    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: {} })).status).toBe(422)
-    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'x' } })).status).toBe(422)
-    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/reject`, { body: { reason: 'Not an open application, so this is refused.' } })).status).toBe(409)
-    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/request-info`, { body: { message: 'Please send your GST certificate.' } })).status)
-    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'The brand does not meet the quality bar.' } })).status)
-    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: { commission_bps: 1200, agreement_ref: 'AGR-1', owner_email: 'sana@kaayaethnic.in' } })).status)
-    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/suspend`, { body: { reason: 'Repeated counterfeit complaints.' } })).status)
-    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/reactivate`, { body: {} })).status)
-    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.kalki}/archive`, { body: {} })).status).toBe(404)
-    const waiting = db.products.find((p) => p.vendorId === VENDOR_IDS.nila && p.status === 'pending_review')
-    expect(waiting, 'the seed keeps a waiting product for Nila Handloom').toBeDefined()
-    ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
-    expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [] } })).status).toBe(422)
-    ok((await send('get', '/api/v1/admin/outbox?status=failed')).status)
-    const failed = db.outbox.find((e) => e.status === 'failed')!
-    ok((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status)
-    expect((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status).toBe(409)
-    expect((await send('post', '/api/v1/admin/outbox/nope/retry')).status).toBe(404)
-    ok((await send('post', '/api/v1/admin/outbox/retry-failed')).status)
-
+    const { exchanges, handlers } = await scenario()
     expect(exchanges.flatMap(problems)).toEqual([])
+    expect(unexercised(exchanges, handlers)).toEqual([])
+  })
 
-    // Every mock route answered at least once with success.
-    const successes = exchanges.filter((x) => x.status < 300)
-    const unexercised = infoOf(handlers)
-      .filter((info) => {
-        const pattern = new RegExp(`^${String(info.path).replace(/^\*/, '').replace(/:[a-z_]+/g, '[^/]+')}$`)
-        return !successes.some((x) => x.method.toUpperCase() === String(info.method) && pattern.test(x.path))
-      })
-      .map((info) => `${String(info.method)} ${String(info.path)}`)
-    expect(unexercised).toEqual([])
+  // The same scenario against a mock changed the way it could drift from the specs. Each change on its
+  // own must fail the test above, so a mock edit that breaks the contract cannot pass CI.
+  describe('fails when the mock drifts', () => {
+    type Answer = { status: number; body: any; headers: Headers } // eslint-disable-line @typescript-eslint/no-explicit-any
+    // The mock's own answer to a route, changed: a stand-in for an edit to packages/mock-vendor-api.
+    const changed = (method: 'get' | 'post', route: string, change: (answer: Answer) => void) => (db: MockVendorApi) => [
+      (method === 'get' ? http.get : http.post)(route, async ({ request }) => {
+        const real = (await getResponse(createVendorApiHandlers(() => db), request.clone()))!
+        const text = await real.text()
+        const answer: Answer = { status: real.status, body: text === '' ? null : JSON.parse(text), headers: new Headers(real.headers) }
+        change(answer)
+        return new HttpResponse(answer.body === null ? null : JSON.stringify(answer.body), { status: answer.status, headers: answer.headers })
+      }),
+    ]
+    const onSuccess = (change: (answer: Answer) => void) => (answer: Answer) => answer.status < 300 && change(answer)
+
+    it.each([
+      {
+        what: 'a real route sends a field of the wrong type',
+        drift: changed('get', '*/v1/admin/queue', onSuccess((a) => (a.body.total = String(a.body.total)))),
+        found: 'GET /v1/admin/queue 200 (openapi.admin.json): data/total must be integer',
+      },
+      {
+        what: 'a real route sends a field its spec does not have, in a list item',
+        drift: changed('get', '*/v1/admin/queue', onSuccess((a) => (a.body.items[0].mock_only = 'x'))),
+        found: 'GET /v1/admin/queue 200 (openapi.admin.json): data/items/0 must NOT have additional properties',
+      },
+      {
+        what: 'a real route sends a field its spec does not have, at the top',
+        drift: changed('get', '*/v1/admin/vendors/:id/store-details', onSuccess((a) => (a.body.mock_only = 1))),
+        found: '(openapi.admin.json): data must NOT have additional properties',
+      },
+      {
+        what: 'a real route leaves out a required field',
+        drift: changed('get', '*/v1/admin/vendors/:id/store-details', onSuccess((a) => delete a.body.complete)),
+        found: "(openapi.admin.json): data must have required property 'complete'",
+      },
+      {
+        what: 'a real route answers with a status its spec does not have',
+        drift: changed('post', '*/v1/admin/reviews/:id/approve', onSuccess((a) => (a.status = 201))),
+        found: 'status 201 is not documented in openapi.admin.json for POST /v1/admin/reviews/{review_id}/approve',
+      },
+      {
+        what: 'a real route answers in another content type',
+        drift: changed('get', '*/v1/admin/module-summary', (a) => a.headers.set('Content-Type', 'text/plain')),
+        found: 'content type text/plain is not documented for GET /v1/admin/module-summary 200',
+      },
+      {
+        what: 'a legacy route sends a status its spec does not list',
+        drift: changed('get', '*/api/v1/admin/vendors', onSuccess((a) => (a.body.items[0].status = 'on_hold'))),
+        found: 'GET /api/v1/admin/vendors 200 (vendor-admin.yaml): data/items/0/status must be equal to one of the allowed values',
+      },
+      {
+        what: 'an error is not vendor-api’s envelope',
+        drift: changed('get', '*/v1/admin/reviews/:id', (a) => a.status === 404 && (a.body = { detail: 'Not Found' })),
+        found: 'GET /v1/admin/reviews/rev_nope 404: not an {error: {code, message, request_id}} envelope',
+      },
+      {
+        what: 'an error comes without its request id header',
+        drift: changed('get', '*/v1/admin/reviews/:id', (a) => a.status === 404 && a.headers.delete('X-Request-Id')),
+        found: 'X-Request-Id must be sent and equal error.request_id',
+      },
+    ])('$what', async ({ drift, found }) => {
+      const { exchanges } = await scenario(drift)
+      expect(exchanges.flatMap(problems)).toContainEqual(expect.stringContaining(found))
+    })
+
+    it('a route the mock adds that no spec documents', async () => {
+      const extra = http.get('*/v1/admin/brands', () => HttpResponse.json({ items: [] }))
+      const { exchanges, handlers } = await scenario(() => [extra])
+      // The scenario never calls it, so it is left over; called, it has no documented operation.
+      expect(unexercised(exchanges, handlers)).toEqual(['GET */v1/admin/brands'])
+      expect(problems({ method: 'get', path: '/v1/admin/brands', status: 200, contentType: 'application/json', body: { items: [] }, requestId: null })).toEqual(['no documented operation for GET /v1/admin/brands'])
+    })
   })
 
   it('catches an answer that breaks the contract', () => {

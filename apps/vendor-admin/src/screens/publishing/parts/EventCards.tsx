@@ -5,7 +5,7 @@ import { CardList, ListCard, stretchSx } from '../../../components/CardList'
 import { RowChevron } from '../../../components/rows'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative } from '../../../lib/format'
-import { outboxPill } from '../../../lib/status'
+import { outboxPillOf } from '../../../lib/status'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.table
@@ -28,7 +28,7 @@ function Fact({ term, value, numeric = false }: { term: string; value: string; n
 }
 
 function EventCard({ event, selected, onSelect }: { event: OutboxEvent; selected: boolean; onSelect: (event: OutboxEvent) => void }) {
-  const pill = outboxPill[event.status]
+  const pill = outboxPillOf(event.status)
   return (
     <ListCard item={event.subject} selected={selected}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
