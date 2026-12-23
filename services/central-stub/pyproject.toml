@@ -9,6 +9,9 @@ dependencies = [
     # Validates events against the contract's JSON Schemas (docs/adr/0003-contract/schemas).
     "jsonschema>=4.23",
     "rfc3339-validator>=0.1.4",
+    # jsonschema checks `format: uri` only when this is installed (without it the contract's URL
+    # fields took anything); central_stub/contract.py refuses to start if a format is unchecked.
+    "rfc3986-validator>=0.1.1",
     # shazlo-security (packages/py-security) is deliberately not listed: the name is not ours on
     # PyPI. It comes from the repository path through requirements-shared.txt.
 ]

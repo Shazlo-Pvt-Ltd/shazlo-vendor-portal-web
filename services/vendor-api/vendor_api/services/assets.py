@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -33,14 +33,14 @@ FOLDERS = {
     AssetKind.SIZE_CHART: "size-charts",
 }
 
-UPLOADS_NOT_CONFIGURED = ApiError(
+UPLOADS_NOT_CONFIGURED = ApiError.kind(
     503, "uploads_not_configured", "Image uploads are not set up on this server"
 )
-IMAGE_HOST_UNAVAILABLE = ApiError(
+IMAGE_HOST_UNAVAILABLE = ApiError.kind(
     502, "image_host_unavailable", "The image service did not answer. Try again in a moment"
 )
-ASSET_NOT_FOUND = ApiError(404, "asset_not_found", "Asset not found")
-UPLOAD_NOT_FOUND = ApiError(
+ASSET_NOT_FOUND = ApiError.kind(404, "asset_not_found", "Asset not found")
+UPLOAD_NOT_FOUND = ApiError.kind(
     409, "upload_not_found", "Nothing has been uploaded for this asset yet. Upload the file first"
 )
 
@@ -156,9 +156,17 @@ class AssetService:
             allowed_content_types=ALLOWED_CONTENT_TYPES,
         )
 
-    async def register(self, db: AsyncSession, vendor: Vendor, public_id: str) -> Asset:
+    async def register(
+        self,
+        db: AsyncSession,
+        vendor: Vendor,
+        public_id: str,
+        before_asking: Callable[[], Awaitable[None]] | None = None,
+    ) -> Asset:
         """Marks an uploaded image `ready` after checking what Cloudinary really stored. Calling
-        it again for a ready asset returns it unchanged."""
+        it again for a ready asset returns it unchanged. `before_asking` runs just before
+        Cloudinary is asked (the caller's rate limit), so it never counts a call that asks
+        nothing."""
         self._credentials()
         host = self._host
         if host is None:
@@ -181,6 +189,8 @@ class AssetService:
             # The Cloudinary calls use the name this service issued (the row), never the request's
             # string: they are equal here, but only the row's is known not to be attacker-chosen
             # (and CodeQL's partial-SSRF query can see that).
+            if before_asking is not None:
+                await before_asking()
             try:
                 uploaded = await host.describe(asset.public_id)
             except ImageHostError as error:

@@ -1,5 +1,6 @@
 """The bulk product import over HTTP: the template, the report, every mode, and bad files."""
 
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -7,7 +8,14 @@ from typing import Any
 import httpx
 import pytest
 from conftest import Tenant, Tenants
-from import_files import csv_bytes, good_row, more_variant, with_parts, xlsx_bytes
+from import_files import (
+    bloated_strings,
+    csv_bytes,
+    good_row,
+    more_variant,
+    with_parts,
+    xlsx_bytes,
+)
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -561,6 +569,21 @@ async def test_a_zip_bomb_is_a_422(tenants: Tenants) -> None:
     assert len(book) < 100_000  # small on the wire, huge unpacked
     response = await upload(tenants, tenants.a, book, content_type=XLSX)
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("strings", [3_000_000, 400_000])
+async def test_a_small_workbook_of_millions_of_tiny_strings_is_a_quick_422(
+    tenants: Tenants, strings: int
+) -> None:
+    # Within the upload limit, the unpacked total and the ratio, and openpyxl spent minutes on
+    # it: three million strings are refused by the size of their part, fewer by their number.
+    book = bloated_strings(strings)
+    assert len(book) < tenants.api.app.state.settings.import_max_bytes
+    started = time.perf_counter()
+    response = await upload(tenants, tenants.a, book, content_type=XLSX, mode="validate")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_file"
+    assert time.perf_counter() - started < 1.0
 
 
 async def test_a_formula_cell_rejects_its_product_and_runs_nothing(

@@ -151,8 +151,8 @@ def _summary(terms: Terms) -> dict[str, object]:
     }
 
 
-VENDOR_NOT_FOUND = ApiError(404, "vendor_not_found", "Vendor not found")
-VENDOR_NOT_ELIGIBLE = ApiError(
+VENDOR_NOT_FOUND = ApiError.kind(404, "vendor_not_found", "Vendor not found")
+VENDOR_NOT_ELIGIBLE = ApiError.kind(
     409, "vendor_not_eligible", "This application was rejected: there is no rate to agree."
 )
 

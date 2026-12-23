@@ -14,8 +14,8 @@ from vendor_api.services.ifsc_directory import IfscFormatError, lookup_ifsc
 
 router = APIRouter(prefix="/public", tags=["public"])
 
-IFSC_FORMAT = ApiError(422, "ifsc_format", "Enter an IFSC like HDFC0001234.")
-IFSC_UNKNOWN = ApiError(404, "ifsc_unknown", "We do not know the bank for this IFSC.")
+IFSC_FORMAT = ApiError.kind(422, "ifsc_format", "Enter an IFSC like HDFC0001234.")
+IFSC_UNKNOWN = ApiError.kind(404, "ifsc_unknown", "We do not know the bank for this IFSC.")
 
 
 class IfscBankOut(BaseModel):

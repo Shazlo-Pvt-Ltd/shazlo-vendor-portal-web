@@ -20,11 +20,11 @@ from vendor_api.services.tokens import VendorClaims, VendorTokens
 
 _bearer = HTTPBearer(auto_error=False)
 
-UNAUTHORIZED = ApiError(
+UNAUTHORIZED = ApiError.kind(
     401, "unauthorized", "Missing or invalid access token", headers={"WWW-Authenticate": "Bearer"}
 )
-FORBIDDEN = ApiError(403, "forbidden", "Your role does not allow this")
-VENDOR_NOT_ALLOWED = ApiError(
+FORBIDDEN = ApiError.kind(403, "forbidden", "Your role does not allow this")
+VENDOR_NOT_ALLOWED = ApiError.kind(
     403, "vendor_not_allowed", "This vendor account cannot use the API. Contact support"
 )
 

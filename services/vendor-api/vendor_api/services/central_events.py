@@ -5,7 +5,9 @@ event is repaired by the next one. The builders here are pure functions of rows 
 the database: they never query, never read the clock (unless the caller lets them) and never
 write. `load_*` below do the reading. Whatever a builder returns has been validated against the
 contract's schemas, which refuse unknown fields (so stock, a phone number or an email cannot be
-added by accident); a payload that does not validate is a bug and raises `InvalidEvent`.
+added by accident); a payload that does not validate is a bug and raises `InvalidEvent`. The one
+exception is a brand page's website saved before the API checked it: it is left out, with a
+warning (see `brand_profile_published`).
 
 Versions are monotonic per aggregate and are the caller's to assign:
 
@@ -23,6 +25,7 @@ same state always serialises to the same bytes.
 """
 
 import json
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -47,7 +50,14 @@ from vendor_api.db.models import (
     VendorStatus,
     VendorStatusEvent,
 )
-from vendor_api.services.central_contract import MAX_BODY_BYTES, InvalidEvent, contract
+from vendor_api.services.central_contract import (
+    MAX_BODY_BYTES,
+    InvalidEvent,
+    contract,
+    is_contract_url,
+)
+
+logger = logging.getLogger(__name__)
 
 PRODUCER = "vendor-api"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -166,6 +176,16 @@ def brand_profile_published(
             asset.status != AssetStatus.READY or asset.vendor_id != vendor.id
         ):
             raise EventBuildError("an image of the brand page is not a ready file of the vendor")
+    website = profile.website_url
+    if website is not None and not is_contract_url(website):
+        # Saved before the API checked the contract's `uri` format (it took any https:// address
+        # without spaces). The field is optional, so it is left out rather than refused: a page
+        # that cannot be built would block its approval and the reinstatement of its vendor.
+        logger.warning(
+            "a brand page's website is left out: it is not a valid URL",
+            extra={"profile_id": str(profile.id), "vendor_id": str(vendor.id)},
+        )
+        website = None
     payload = _present(
         vendor_id=str(vendor.id),
         slug=vendor.slug,
@@ -174,7 +194,7 @@ def brand_profile_published(
         about=profile.about,
         logo_url=snapshot.logo.url if snapshot.logo else None,
         banner_url=snapshot.banner.url if snapshot.banner else None,
-        website_url=profile.website_url,
+        website_url=website,
         instagram_handle=profile.instagram_handle,
         categories=list(profile.categories),
         price_range={"min_paise": profile.price_min_paise, "max_paise": profile.price_max_paise},

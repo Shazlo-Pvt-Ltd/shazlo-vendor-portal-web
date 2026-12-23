@@ -25,17 +25,19 @@ from vendor_api.db.models import (
 )
 from vendor_api.services.tokens import VendorTokens
 
-INVALID_CREDENTIALS = ApiError(401, "invalid_credentials", "Invalid email or password")
-VENDOR_NOT_ALLOWED = ApiError(
+INVALID_CREDENTIALS = ApiError.kind(401, "invalid_credentials", "Invalid email or password")
+VENDOR_NOT_ALLOWED = ApiError.kind(
     403, "vendor_not_allowed", "This vendor account cannot sign in. Contact support"
 )
-INVALID_REFRESH_TOKEN = ApiError(401, "invalid_refresh_token", "Invalid or expired refresh token")
-INVALID_CURRENT_PASSWORD = ApiError(
+INVALID_REFRESH_TOKEN = ApiError.kind(
+    401, "invalid_refresh_token", "Invalid or expired refresh token"
+)
+INVALID_CURRENT_PASSWORD = ApiError.kind(
     400, "invalid_current_password", "The current password is wrong"
 )
 # Another request (usually a second tab) used the same refresh token a moment ago. The session is
 # intact and the browser already has that request's new cookie, so the client retries.
-REFRESH_CONFLICT = ApiError(
+REFRESH_CONFLICT = ApiError.kind(
     409, "refresh_conflict", "The refresh token was just used by another request; retry"
 )
 

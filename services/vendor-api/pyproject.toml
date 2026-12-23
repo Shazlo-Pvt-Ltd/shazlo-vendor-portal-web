@@ -23,9 +23,12 @@ dependencies = [
     # Sync driver for Alembic; the app itself uses asyncpg.
     "psycopg[binary]>=3.2",
     # Events for the central app are validated against the ADR 0003 JSON Schemas before they are
-    # returned (services/central_contract.py); date-time and uuid formats are checked too.
+    # returned (services/central_contract.py); date-time, uuid and uri formats are checked too.
     "jsonschema>=4.23",
     "rfc3339-validator>=0.1.4",
+    # jsonschema checks `format: uri` only when this is installed (without it the contract's URL
+    # fields took anything); services/central_contract.py refuses to start if a format is unchecked.
+    "rfc3986-validator>=0.1.1",
 ]
 
 [project.optional-dependencies]

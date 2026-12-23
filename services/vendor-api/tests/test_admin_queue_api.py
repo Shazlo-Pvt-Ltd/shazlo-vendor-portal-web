@@ -359,6 +359,13 @@ async def test_q_treats_wildcards_as_text(tenants: Tenants, mixed: dict[str, str
         assert (await page(tenants, f"?q={text}"))["items"] == []
 
 
+async def test_q_with_a_nul_is_a_422_not_a_database_error(tenants: Tenants) -> None:
+    # Postgres cannot hold a NUL in text: it would fail the query (a 500).
+    response = await get(tenants, "?q=a%00b")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 async def test_vendors_lists_who_has_something_waiting_whatever_the_filters(
     tenants: Tenants, mixed: dict[str, str]
 ) -> None:

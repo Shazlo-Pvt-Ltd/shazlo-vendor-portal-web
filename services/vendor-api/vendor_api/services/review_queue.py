@@ -45,7 +45,7 @@ from vendor_api.services.review_diff import (
     diff_product,
 )
 
-REVIEW_NOT_FOUND = ApiError(404, "review_not_found", "Review not found")
+REVIEW_NOT_FOUND = ApiError.kind(404, "review_not_found", "Review not found")
 MAX_PAGE_SIZE = 100
 
 

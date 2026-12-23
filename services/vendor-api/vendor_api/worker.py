@@ -19,6 +19,7 @@ from vendor_api.core.logging import configure_logging
 from vendor_api.core.settings import Settings, get_settings
 from vendor_api.db.roles import POWER_SQL, power_problems
 from vendor_api.db.session import create_engine, create_sessionmaker
+from vendor_api.services.central_contract import contract
 from vendor_api.services.outbox import OutboxWriter
 from vendor_api.services.publisher import CentralClient, Publisher
 from vendor_api.services.reconciliation import Reconciler, run_nightly
@@ -41,6 +42,9 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
             settings.central_signing_secret.get_secret_value().encode(),
         )
     )
+    # Reconciliation builds events against the contract's schemas: read them now, so a missing
+    # schema or a format nobody checks stops the worker at startup.
+    contract()
     engine = create_engine(settings.database_url)
     if settings.env == "prod":
         await refuse_a_powerful_login(engine)

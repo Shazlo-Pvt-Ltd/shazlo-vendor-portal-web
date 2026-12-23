@@ -318,7 +318,7 @@ def vendor_summary(vendor: Vendor) -> VendorSummary:
     return VendorSummary(id=vendor.id, name=vendor.name, slug=vendor.slug, status=vendor.status)
 
 
-ORIGIN_NOT_ALLOWED = ApiError(403, "origin_not_allowed", "Request origin is not allowed")
+ORIGIN_NOT_ALLOWED = ApiError.kind(403, "origin_not_allowed", "Request origin is not allowed")
 
 
 def _settings(request: Request) -> Settings:
@@ -531,6 +531,9 @@ async def refresh(
             raise INVALID_REFRESH_TOKEN
         session = await sessions.refresh(db, token)
     except ApiError as error:
+        # Answered here, so Starlette's handler never clears the traceback: an error object
+        # raised again by every failed refresh would keep each request's frames.
+        error.__traceback__ = None
         failure = error_response(request, error.status_code, error.code, error.message)
         no_store(failure)
         # A rejected token is of no further use: have the browser drop it. Not on a conflict:

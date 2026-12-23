@@ -1,8 +1,16 @@
 from collections.abc import Callable
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
-from vendor_api.db.session import POSTGRES_SCHEMES, async_url, libpq_url, sync_url
+from vendor_api.db.session import (
+    POSTGRES_SCHEMES,
+    async_url,
+    create_engine,
+    libpq_url,
+    sync_url,
+)
 
 REST = "u:p@localhost:5432/vendor"
 
@@ -19,3 +27,23 @@ def test_each_consumer_gets_its_own_driver(scheme: str) -> None:
 def test_non_postgres_urls_are_rejected(convert: Callable[[str], str]) -> None:
     with pytest.raises(ValueError, match="postgresql"):
         convert("mysql://" + REST)
+
+
+def test_the_apps_engine_keeps_query_parameters_out_of_its_errors() -> None:
+    assert create_engine("postgresql://" + REST).sync_engine.hide_parameters is True
+
+
+async def test_a_failed_statement_does_not_repeat_what_was_sent(migrated_db: str) -> None:
+    # A database error's text is what reaches the logs. The parameters are password hashes,
+    # emails and phone numbers; the statement, with its placeholders, is enough to debug.
+    engine = create_engine(migrated_db)
+    try:
+        async with engine.connect() as connection:
+            with pytest.raises(DBAPIError) as caught:
+                await connection.execute(
+                    text("SELECT CAST(:hash AS text), 1 / 0"), {"hash": "$argon2id$secret-hash"}
+                )
+    finally:
+        await engine.dispose()
+    assert "division by zero" in str(caught.value)
+    assert "secret-hash" not in str(caught.value)

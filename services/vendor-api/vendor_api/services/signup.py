@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 Clock = Callable[[], datetime]
 
-INVALID_TOKEN = ApiError(400, "invalid_token", "This link is invalid or has expired")
+INVALID_TOKEN = ApiError.kind(400, "invalid_token", "This link is invalid or has expired")
 # More than this many slug collisions in a row means something else is wrong.
 MAX_SLUG_ATTEMPTS = 5
 

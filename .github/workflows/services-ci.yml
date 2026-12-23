@@ -274,6 +274,8 @@ jobs:
           }
           refused vendor_admin_app "SELECT count(*) FROM auth_tokens"
           refused vendor_admin_app "UPDATE vendor_users SET password_hash = 'x'"
+          refused vendor_admin_app "SELECT password_hash FROM vendor_users"
+          refused vendor_seller_app "UPDATE reviews SET status = 'approved'"
           refused vendor_seller_app "UPDATE outbox_events SET status = 'sent'"
           refused vendor_worker_app "UPDATE products SET status = 'approved'"
           refused vendor_seller_app "TRUNCATE review_events"

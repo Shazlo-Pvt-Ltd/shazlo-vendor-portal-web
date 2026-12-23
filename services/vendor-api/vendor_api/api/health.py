@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from time import monotonic
 from typing import cast
 
 import asyncpg
@@ -30,6 +31,8 @@ from vendor_api.services.outbox_admin import outbox_stats
 logger = logging.getLogger(__name__)
 
 CHECK_TIMEOUT_SECONDS = 2.0
+# How long one round of checks answers every probe (see Readiness).
+READY_CACHE_SECONDS = 2.0
 
 ReadinessCheck = Callable[[], Awaitable[None]]
 
@@ -42,24 +45,47 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+class Readiness:
+    """The last answer of `/ready`, and the lock that lets one round of checks run at a time.
+
+    `/ready` needs no token and each round opens connections of its own (a new Postgres connection
+    per check, a new Redis client): without this, a burst of probes opened as many connections as
+    it had requests, enough to use up Postgres's. Probes that arrive during a round wait for it and
+    share its answer, and the answer stands for READY_CACHE_SECONDS, failures included (a failing
+    database is not asked again by every probe).
+    """
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.answer: tuple[float, int, dict[str, object]] | None = None
+
+
 @router.get("/ready")
 async def ready(request: Request) -> JSONResponse:
     """Readiness: every dependency answers. 503 if any check fails or times out."""
+    # One round of checks answers every probe for a moment (see Readiness).
+    readiness = cast(Readiness, request.app.state.readiness)
+    async with readiness.lock:
+        if readiness.answer is None or monotonic() - readiness.answer[0] >= READY_CACHE_SECONDS:
+            status_code, body = await _check(request)
+            readiness.answer = (monotonic(), status_code, body)
+        _, status_code, body = readiness.answer
+    return JSONResponse(body, status_code=status_code)
+
+
+async def _check(request: Request) -> tuple[int, dict[str, object]]:
     checks = cast(dict[str, ReadinessCheck], request.app.state.readiness_checks)
     results = await asyncio.gather(*(_run(name, check) for name, check in checks.items()))
     statuses = dict(results)
     ok = all(status == "ok" for status in statuses.values())
-    return JSONResponse(
-        {
-            "status": "ok" if ok else "unavailable",
-            "checks": statuses,
-            # For monitoring only: it never changes the status (an alert on `dead` or on the age of
-            # the oldest due event is the monitor's job). Null when it could not be read, and not
-            # even tried while Postgres is failing: it would only add a second timeout to the probe.
-            "outbox": await _outbox(request) if statuses.get("postgres", "ok") == "ok" else None,
-        },
-        status_code=200 if ok else 503,
-    )
+    return 200 if ok else 503, {
+        "status": "ok" if ok else "unavailable",
+        "checks": statuses,
+        # For monitoring only: it never changes the status (an alert on `dead` or on the age of
+        # the oldest due event is the monitor's job). Null when it could not be read, and not
+        # even tried while Postgres is failing: it would only add a second timeout to the probe.
+        "outbox": await _outbox(request) if statuses.get("postgres", "ok") == "ok" else None,
+    }
 
 
 async def _outbox(request: Request) -> dict[str, int | None] | None:
