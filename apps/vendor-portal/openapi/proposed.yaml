@@ -313,8 +313,20 @@ components:
         delivery: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/DeliveryIn' }
         returns: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ReturnsIn' }
         payment: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/PaymentIn' }
-        payout: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/PayoutIn' }
+        payout: { $ref: '#/components/schemas/SignupPayoutIn' }
         business: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/BusinessIn' }
+    SignupPayoutIn:
+      type: object
+      x-proposal: true
+      additionalProperties: false
+      description: "The payout section's PayoutIn without `current_password`. Changing the payout in Store details asks for the owner's password (vendor-api issue 381); a brand signing up has none to confirm yet."
+      required: [method]
+      properties:
+        method: { type: string, enum: [bank, upi] }
+        holder_name: { type: [string, 'null'], maxLength: 400 }
+        account_number: { type: [string, 'null'], maxLength: 64 }
+        ifsc: { type: [string, 'null'], maxLength: 64 }
+        upi_id: { type: [string, 'null'], maxLength: 400 }
 
     # ---- 4. products ---------------------------------------------------------------------------
     PhotoAngle:

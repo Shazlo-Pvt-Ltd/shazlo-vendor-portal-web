@@ -36,6 +36,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "vendor_status_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}, WORKER_ROLE: {R}},
     "vendor_users": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}},
     "auth_tokens": {SELLER_ROLE: {R, C, U}},
+    "staff_invites": {SELLER_ROLE: {R, C, U, D}},
     "assets": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "brand_profiles": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},
     "products": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R, U}, WORKER_ROLE: {R}},

@@ -37,6 +37,17 @@ export const decisionPill: Record<'approved' | 'rejected' | 'withdrawn', Pill> =
   withdrawn: { status: 'archived', label: 'Withdrawn' },
 }
 
+// vendor-api can add a state before this module knows it. Such a value is shown as it was sent, in
+// a neutral pill, instead of breaking the page (api/breakIt.test.tsx). Only the table's own keys
+// count, so `toString` or `__proto__` is unknown too.
+function pillOf<K extends string>(table: Record<K, Pill>, value: string): Pill {
+  return Object.hasOwn(table, value) ? table[value as K] : { status: 'draft', label: value }
+}
+
+export const vendorPillOf = (status: string): Pill => pillOf(vendorPill, status)
+export const outboxPillOf = (status: string): Pill => pillOf(outboxPill, status)
+export const decisionPillOf = (decision: string): Pill => pillOf(decisionPill, decision)
+
 // "5 h 20 m", "34 h", "2 d 3 h": how long something has waited.
 export function formatWait(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000))

@@ -77,36 +77,37 @@ describe('A-01 sign in', () => {
 })
 
 describe('navy sidebar', () => {
-  it('lists Home, the modules the role allows with their links, and Admins & roles for super admins', async () => {
+  it('lists Home, the modules the role allows (one row each, never their pages), and Admins & roles for super admins', async () => {
     await renderShell({ route: '/' })
     const nav = await screen.findByRole('navigation', { name: 'Shazlo One sections' })
     expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
     await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue\s*, 14 waiting$/ })).toBeInTheDocument())
-    // Module pages come from each module's manifest, which arrives after the sidebar is drawn.
-    for (const name of ['Review queue', 'All sellers', 'Publishing', 'Drafts', 'Admins & roles']) expect(await within(nav).findByRole('link', { name })).toBeInTheDocument()
+    // Each row opens its module's home page once the manifest is in; the manifest's pages stay out of the sidebar.
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('href', '/catalogue/dashboard'))
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Campaigns/ })).toHaveAttribute('href', '/campaigns/drafts'))
+    for (const name of [...PAGES, 'Drafts']) expect(within(nav).queryByRole('link', { name })).toBeNull()
+    expect(within(nav).getByRole('link', { name: 'Admins & roles' })).toBeInTheDocument()
     // Each module's badge comes from its own summary, with its own words.
     expect(within(nav).getByRole('link', { name: /^Campaigns\s*, 3 to approve$/ })).toBeInTheDocument()
   })
 
-  it('gives every link an icon and nests each module page under its module, on a guide line', async () => {
+  it('gives every link an icon and keeps a module to one row, highlighted on any of its pages', async () => {
     await renderShell({ route: '/catalogue/publishing' })
     const nav = await screen.findByRole('navigation', { name: 'Shazlo One sections' })
-    // The pages come from the module's manifest, which arrives after the sidebar is drawn.
-    await within(nav).findByRole('link', { name: 'Review queue' })
-    for (const name of ['Home', /^Catalogue/, 'Review queue', 'All sellers', 'Publishing', 'Admins & roles']) {
+    // The manifest, which names the module's pages, arrives after the sidebar is drawn.
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('href', '/catalogue/dashboard'))
+    for (const name of ['Home', /^Catalogue/, /^Campaigns/, 'Admins & roles']) {
       const icon = within(nav).getByRole('link', { name }).querySelector('svg')
       expect(icon, String(name)).toHaveAttribute('aria-hidden', 'true')
       expect(icon).toHaveAttribute('stroke-width', '1.75')
     }
-    const parent = within(nav).getByRole('link', { name: /^Catalogue/ })
-    const pages = within(nav).getByRole('link', { name: 'Review queue' }).closest('ul')!
-    expect(pages).not.toContainElement(parent)
-    expect(pages.closest('li')).toContainElement(parent)
-    expect(within(pages).getAllByRole('link').map((a) => a.textContent)).toEqual(['Review queue', 'All sellers', 'Publishing'])
-    expect(getComputedStyle(pages).borderLeftWidth).toBe('1px')
-    // The page you are on is the one marked current; the module itself is the parent, not the page.
-    expect(within(nav).getByRole('link', { name: 'Publishing' })).toHaveAttribute('aria-current', 'page')
-    for (const name of ['Home', /^Catalogue/, 'Review queue', 'All sellers', 'Admins & roles']) expect(within(nav).getByRole('link', { name })).not.toHaveAttribute('aria-current')
+    // No list of pages under the module: they are in the top bar.
+    expect(nav.querySelector('li ul')).toBeNull()
+    for (const name of PAGES) expect(within(nav).queryByRole('link', { name })).toBeNull()
+    expect(within(topNav()!).getByRole('link', { name: 'Publishing' })).toHaveAttribute('aria-current', 'page')
+    // The module row is highlighted (current, but not the page itself); nothing else is.
+    expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('aria-current', 'true')
+    for (const name of ['Home', /^Campaigns/, 'Admins & roles']) expect(within(nav).getByRole('link', { name })).not.toHaveAttribute('aria-current')
   })
 
   it('draws the logo in amber on the navy sidebar, with no colour filter', async () => {
@@ -121,8 +122,7 @@ describe('navy sidebar', () => {
     const { user } = await renderShell({ route: '/' })
     const nav = await screen.findByRole('navigation', { name: 'Shazlo One sections' })
     await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue\s*, 14 waiting$/ })).toBeInTheDocument())
-    await within(nav).findByRole('link', { name: 'Review queue' })
-    await within(nav).findByRole('link', { name: 'Drafts' })
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('href', '/catalogue/dashboard'))
     await within(nav).findByRole('link', { name: /^Campaigns\s*, 3 to approve$/ })
     const order = within(nav).getAllByRole('link')
     order[0]!.focus()
@@ -130,7 +130,7 @@ describe('navy sidebar', () => {
       await user.tab()
       expect(link).toHaveFocus()
     }
-    expect(order.map((a) => a.textContent?.replace(/\d+$/, '').replace(/, \d+ .*$/, ''))).toEqual(['Home', 'Catalogue', 'Review queue', 'All sellers', 'Publishing', 'Campaigns', 'Drafts', 'Admins & roles'])
+    expect(order.map((a) => a.textContent?.replace(/\d+$/, '').replace(/, \d+ .*$/, ''))).toEqual(['Home', 'Catalogue', 'Campaigns', 'Admins & roles'])
   })
 
   it('hides administration from reviewers and blocks the page', async () => {
@@ -192,17 +192,6 @@ describe('module host (ADR 0001)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalogue/review/product/p_ajrakh'))
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Ajrakh Block-Print Kurta')
     expect(document.title).toBe('Ajrakh Block-Print Kurta · Catalogue · Shazlo One')
-  })
-
-  it('moves the module with navigate when a sidebar link is picked', async () => {
-    const { user } = await renderShell({ route: '/catalogue/queue' })
-    await screen.findByTitle('Catalogue')
-    ready()
-    fromModule(moduleMessage('title', { path: '/queue', title: 'Review queue' }))
-    const post = vi.spyOn(frame().contentWindow!, 'postMessage')
-    await user.click(await within(sidebar()).findByRole('link', { name: 'Publishing' }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigate', payload: { path: '/publishing' } }), MODULE_ORIGIN))
-    expect(frame().getAttribute('src')).toBe('https://catalogue.test/queue')
   })
 
   it('moves the module back to its home page when its sidebar row is picked', async () => {
@@ -351,7 +340,7 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     const row = within(sidebar()).getByRole('link', { name: /^Catalogue/ })
     expect(row).toHaveAttribute('href', '/catalogue/dashboard')
     expect(row).toHaveAttribute('aria-current', 'page')
-    for (const name of PAGES) expect(within(sidebar()).getByRole('link', { name })).not.toHaveAttribute('aria-current')
+    for (const name of PAGES) expect(within(sidebar()).queryByRole('link', { name })).toBeNull()
   })
 
   it('links the module row to its home page, and the crumb to the bare base path, from a module page', async () => {
@@ -360,7 +349,8 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     await manifestIn()
     const row = within(sidebar()).getByRole('link', { name: /^Catalogue/ })
     expect(row).toHaveAttribute('href', '/catalogue/dashboard')
-    expect(row).not.toHaveAttribute('aria-current')
+    // Highlighted as the module you are in; the top bar marks the page.
+    expect(row).toHaveAttribute('aria-current', 'true')
     // The module names its page; "Catalogue" then becomes a crumb link. The bare base path opens the home page.
     ready()
     fromModule(moduleMessage('title', { path: '/queue', title: 'Review queue' }))
@@ -370,7 +360,7 @@ describe('a module: its home page first, its pages in the top bar too', () => {
 
   it.each(['/catalogue', '/catalogue/'])('loads the module on its home page from the bare %s once the manifest is in', async (route) => {
     const { router } = await renderShell({ route: '/' })
-    await within(sidebar()).findByRole('link', { name: 'Review queue' })
+    await waitFor(() => expect(within(sidebar()).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('href', '/catalogue/dashboard'))
     await act(() => router.navigate(route))
     expect((await screen.findByTitle('Catalogue')).getAttribute('src')).toBe('https://catalogue.test/dashboard')
     expect(within(sidebar()).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('aria-current', 'page')
@@ -437,8 +427,9 @@ describe('a module: its home page first, its pages in the top bar too', () => {
       // The current page has a visible bar under it; the others do not.
       expect(a.querySelector('[data-indicator]') !== null, a.textContent!).toBe(isCurrent)
     }
-    // The sidebar marks the same page.
-    for (const name of PAGES) expect(within(sidebar()).getByRole('link', { name }).getAttribute('aria-current'), name).toBe(name === current ? 'page' : null)
+    // The sidebar lists no pages; its module row is the current page only on the home page.
+    for (const name of PAGES) expect(within(sidebar()).queryByRole('link', { name })).toBeNull()
+    expect(within(sidebar()).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('aria-current', current ? 'true' : 'page')
   })
 
   it('moves the module with navigate when a top bar page is picked, without reloading it', async () => {
@@ -453,7 +444,7 @@ describe('a module: its home page first, its pages in the top bar too', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigate', payload: { path: '/sellers' } }), MODULE_ORIGIN))
     expect(frame().getAttribute('src')).toBe('https://catalogue.test/dashboard')
     expect(within(topNav()!).getByRole('link', { name: 'All sellers' })).toHaveAttribute('aria-current', 'page')
-    expect(within(sidebar()).getByRole('link', { name: 'All sellers' })).toHaveAttribute('aria-current', 'page')
+    expect(within(sidebar()).getByRole('link', { name: /^Catalogue/ })).toHaveAttribute('aria-current', 'true')
   })
 
   it.each(['/', '/admins'])('shows no module pages row on %s', async (route) => {

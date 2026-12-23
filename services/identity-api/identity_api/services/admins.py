@@ -54,8 +54,11 @@ def _escape_like(value: str) -> str:
 class AdminService:
     """Admin management (super_admin only; the routes enforce that). Commits its own changes.
 
-    Role changes reach tokens when the next one is issued (within 15 minutes). Deactivating an
-    admin or resetting their password also ends every refresh family, so they cannot renew.
+    Role changes reach tokens when the next one is issued (within 15 minutes); identity-api
+    itself reads roles from the database. Deactivating an admin or resetting their password ends
+    every refresh family, so they cannot renew, and every identity-api access token issued
+    before (their `session_version` moves on). Tokens already exchanged for another service
+    live out their 5 minutes.
     """
 
     def __init__(
@@ -157,9 +160,12 @@ class AdminService:
         # cannot each leave "one other" and together leave none.
         await self._lock_super_admins(db)
         admin = await self.get_admin(db, admin_id)
-        # The lock may have waited for another change: decide on the rows as they are now.
-        await db.refresh(admin)
+        # The lock may have waited for another change: decide on the rows as they are now. The
+        # admin's own row is locked too, so a deactivation moves `session_version` on from its
+        # latest value.
+        await db.refresh(admin, with_for_update=True)
         deactivating = is_active is False and admin.is_active
+        reactivating = is_active is True and not admin.is_active
         if deactivating and admin.id == actor_id:
             raise CANNOT_DEACTIVATE_SELF
         loses_super_admin = role_rows is not None and SUPER_ADMIN not in {
@@ -179,8 +185,18 @@ class AdminService:
             admin.roles = role_rows
         if is_active is not None:
             admin.is_active = is_active
-        await db.commit()
         if deactivating:
+            # Ends their access tokens for good: reactivating later does not revive them.
+            admin.session_version += 1
+        if reactivating:
+            # A deactivation commits before it ends the refresh families, so that it takes effect
+            # with Redis down. Had Redis failed then, they would work again from here on: end them
+            # first, and reactivate nobody while that is not possible.
+            await self._refresh_tokens.revoke_all(admin.id)
+        await db.commit()
+        # Also when they were inactive already, so that repeating a deactivation whose families
+        # could not be ended finishes the job.
+        if is_active is False:
             await self._refresh_tokens.revoke_all(admin.id)
         return admin
 
@@ -190,8 +206,12 @@ class AdminService:
         """Sets a temporary password. The admin must change it at the next sign-in."""
         admin = await self.get_admin(db, admin_id)
         self._check_password(new_password, admin.email)
-        admin.password_hash = await self._passwords.hash(new_password)
+        new_hash = await self._passwords.hash(new_password)
+        # Locked, so a concurrent change or reset cannot move the version from the same value.
+        await db.refresh(admin, ["session_version"], with_for_update=True)
+        admin.password_hash = new_hash
         admin.must_change_password = True
+        admin.session_version += 1
         await db.commit()
         await self._refresh_tokens.revoke_all(admin.id)
         return admin

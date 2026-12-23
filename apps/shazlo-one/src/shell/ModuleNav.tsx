@@ -9,8 +9,8 @@ import { MODULE_NAV } from './metrics'
 // The shell's focus ring on light chrome, drawn inside the link so the scroller never clips it.
 const focusRing = { outline: `2px solid ${brand.navy}`, outlineOffset: -2 } as const
 
-// The open module's pages as a row in the top bar, under the crumbs: the same pages the sidebar
-// nests under the module, one click away. Both mark the current page with currentLink; on the
+// The open module's pages as a row in the top bar, under the crumbs. This is the only place they are
+// listed: the sidebar keeps one row per module. The current page is found with currentLink; on the
 // module's home page none is current. A link only changes the shell URL, and ModuleHost turns that
 // into a `navigate` message, so the module moves without reloading.
 export function ModuleNav({ module, phone }: { module: ResolvedModule; phone: boolean }) {
