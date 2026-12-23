@@ -53,6 +53,19 @@ describe('the request models', () => {
     expect(readSection('contact', { name: 'ㅤ', phone: '1', email: 'a' })).toEqual([{ loc: ['body', 'name'], msg: 'This looks empty. Type the text itself.', type: 'blank_text' }])
     expect(readSection('brand', { sells: 'kids', city: 'Surat' })[0]).toMatchObject({ loc: ['body', 'sells'], type: 'literal_error', msg: "Input should be 'women', 'men' or 'both'" })
   })
+
+  it('want the owner\'s password with a payout change, used as typed (#381), and none at sign-up', () => {
+    const upi = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+    const change = (body: unknown) => readSection('payout', body, { currentPassword: true })
+    expect(change(upi)).toEqual([{ loc: ['body', 'current_password'], msg: 'Field required', type: 'missing' }])
+    expect(change({ ...upi, current_password: '' })).toEqual([{ loc: ['body', 'current_password'], msg: 'String should have at least 1 character', type: 'string_too_short' }])
+    expect(change({ ...upi, current_password: 'x'.repeat(129) })[0]).toMatchObject({ loc: ['body', 'current_password'], type: 'string_too_long' })
+    expect(change({ ...upi, current_password: 7 })[0]).toMatchObject({ type: 'string_type' })
+    // Spaces and any character are part of a password.
+    expect(change({ ...upi, current_password: ' ajrakh\u200Bindigo ' })).toEqual([])
+    expect(readSection('payout', upi)).toEqual([])
+    expect(readSection('payout', { ...upi, current_password: 'x' })[0]).toMatchObject({ type: 'extra_forbidden' })
+  })
 })
 
 describe('the section rules', () => {

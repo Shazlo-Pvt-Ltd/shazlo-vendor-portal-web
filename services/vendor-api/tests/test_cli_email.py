@@ -72,7 +72,7 @@ def test_send_test_email_through_smtp_reaches_the_server(
             assert code == 0
             return [str(m["Subject"]) for m in server.messages]
 
-    assert asyncio.run(run()) == ["You are invited to join Demo Brand on Shazlo"]
+    assert asyncio.run(run()) == ["You have been invited to join a team on Shazlo"]
 
 
 def test_a_failed_send_is_reported_without_details(

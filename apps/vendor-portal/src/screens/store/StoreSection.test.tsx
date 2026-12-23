@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { DEMO_STAFF, type MockDb, type StoreRecord } from '../../mocks/db'
+import { DEMO_LOGIN, DEMO_STAFF, type MockDb, type StoreRecord } from '../../mocks/db'
+import { clearSensitiveState } from '../../security/sensitiveState'
 import { renderApp, type Viewport } from '../../test/render'
 import { server, setupMockApi } from '../../test/server'
 
@@ -35,6 +36,26 @@ async function typeIn(user: User, label: string, text: string) {
   await user.paste(text)
 }
 
+// A payout change asks for the owner's password again (vendor-api #381).
+const PASSWORD_LABEL = 'Your Shazlo password'
+const PASSWORD_REQUIRED = 'Enter your password to change where we send your money.'
+const passwordField = () => screen.getByLabelText(PASSWORD_LABEL)
+
+async function typePassword(user: User, text: string = DEMO_LOGIN.password) {
+  const field = passwordField()
+  await user.clear(field)
+  await user.click(field)
+  await user.paste(text)
+}
+
+async function fillBank(user: User) {
+  await user.click(screen.getByRole('radio', { name: 'Bank account' }))
+  await typeIn(user, 'Account holder name', 'Kalki Studio LLP')
+  await typeIn(user, 'Account number', '50100123454821')
+  await typeIn(user, 'Account number again', '50100123454821')
+  await typeIn(user, 'IFSC code', 'HDFC0001234')
+}
+
 describe('Store details: changing one topic', () => {
   it('opens the sign-up page for the topic with the saved answers, and Save returns to the summary', async () => {
     const { user, router } = await openSection('returns')
@@ -62,7 +83,7 @@ describe('Store details: changing one topic', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Payouts' })).toBeInTheDocument()
     await save(user)
     expect(summary()).toHaveFocus()
-    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Choose a bank account or a UPI ID.'])
+    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Choose a bank account or a UPI ID.', PASSWORD_REQUIRED])
     expect(store().payout).toBeNull()
 
     await user.click(screen.getByRole('radio', { name: 'Bank account' }))
@@ -72,6 +93,7 @@ describe('Store details: changing one topic', () => {
     await typeIn(user, 'IFSC code', 'hdfc0001234')
     // vendor-api names the bank; it has no branch names yet.
     expect(await screen.findByText('HDFC Bank')).toBeInTheDocument()
+    await typePassword(user)
     await save(user)
 
     expect(await screen.findByText('Payouts saved', {}, SLOW)).toBeInTheDocument()
@@ -94,7 +116,80 @@ describe('Store details: changing one topic', () => {
     expect(screen.getByRole('textbox', { name: 'IFSC code' })).toHaveValue('HDFC0001234')
     expect(screen.getByRole('textbox', { name: 'Account number' })).toHaveValue('')
     await save(user)
-    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Enter the account number.'])
+    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Enter the account number.', PASSWORD_REQUIRED])
+  })
+
+  it('asks for the owner\'s password to change the payout and sends it with the change (#381)', async () => {
+    const bodies: Record<string, unknown>[] = []
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'PUT' && request.url.endsWith('/v1/vendor/store-details/payout')) void request.clone().json().then((b) => bodies.push(b as Record<string, unknown>))
+    })
+    const { user, router } = await openSection('payout')
+    expect(passwordField()).toHaveAttribute('type', 'password')
+    expect(passwordField()).toHaveAttribute('autocomplete', 'current-password')
+    expect(passwordField()).toHaveAccessibleDescription('To keep your money safe, confirm it is you. We email your account address every time the payout changes.')
+    await fillBank(user)
+    await save(user)
+    // Everything else is right: only the password is asked for, and nothing is sent without it.
+    expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual([PASSWORD_REQUIRED])
+    expect(passwordField()).toHaveAttribute('aria-invalid', 'true')
+    expect(bodies).toEqual([])
+
+    await typePassword(user)
+    expect(passwordField()).not.toHaveAttribute('aria-invalid', 'true')
+    await save(user)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
+    expect(bodies).toEqual([{ method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '50100123454821', ifsc: 'HDFC0001234', current_password: DEMO_LOGIN.password }])
+    expect(store().payout).toEqual({ method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '50100123454821', ifsc: 'HDFC0001234' })
+    server.events.removeAllListeners()
+  })
+
+  it('shows a wrong password on its field, empties it and changes nothing (#381)', async () => {
+    const { user, router } = await openSection('payout')
+    await fillBank(user)
+    await typePassword(user, 'not-my-password')
+    await save(user)
+    await waitFor(() => expect(passwordField()).toHaveAccessibleDescription('That password is not right. Type the one you sign in with.'))
+    expect(passwordField()).toHaveValue('')
+    expect(summary()).toHaveFocus()
+    expect(router.state.location.pathname).toBe('/store/details/payout')
+    expect(store().payout).toBeNull()
+    // The answers stay; typing the password again clears the message, and the change goes through.
+    expect(screen.getByRole('textbox', { name: 'Account number' })).toHaveValue('50100123454821')
+    await typePassword(user)
+    expect(passwordField()).not.toHaveAttribute('aria-invalid', 'true')
+    await save(user)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
+    expect(store().payout).toMatchObject({ method: 'bank', account_number: '50100123454821' })
+  })
+
+  it('waits as vendor-api says after too many wrong passwords (#381)', async () => {
+    server.use(
+      http.put('*/v1/vendor/store-details/payout', () =>
+        HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests', request_id: 'r1' } }, { status: 429, headers: { 'Retry-After': '90' } }),
+      ),
+    )
+    const { user, router } = await openSection('payout')
+    await fillBank(user)
+    await typePassword(user)
+    await save(user)
+    expect(await screen.findByText('Too many attempts. Try again in 90 s.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(router.state.location.pathname).toBe('/store/details/payout')
+    expect(store().payout).toBeNull()
+  })
+
+  it('drops a typed password when the session ends (#381)', async () => {
+    const { user } = await openSection('payout')
+    await typePassword(user)
+    expect(passwordField()).toHaveValue(DEMO_LOGIN.password)
+    act(() => clearSensitiveState())
+    await waitFor(() => expect(passwordField()).toHaveValue(''))
+  })
+
+  it('asks no password for the other topics', async () => {
+    await openSection('business')
+    expect(screen.queryByLabelText(PASSWORD_LABEL)).toBeNull()
   })
 
   it('shows what the server refused (422) on the field, and clears it once changed', async () => {
@@ -211,6 +306,7 @@ describe('Store details: one topic, when things go wrong', () => {
     await typeIn(user, 'Account number', '123456789042')
     await typeIn(user, 'Account number again', '123456789042')
     await typeIn(user, 'IFSC code', 'abcd0001234')
+    await typePassword(user)
     await save(user)
     expect(await screen.findByText('Payouts saved', {}, SLOW)).toBeInTheDocument()
     expect(store().payout).toEqual({ method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '123456789042', ifsc: 'ABCD0001234' })
@@ -260,6 +356,7 @@ describe('Store details: one topic, when things go wrong', () => {
     await typeIn(user, 'Account number', '50100123454821')
     await typeIn(user, 'Account number again', '50100123454821')
     await typeIn(user, 'IFSC code', 'HDFC0001234')
+    await typePassword(user)
     await save(user)
     await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
     expect(store().payout).toMatchObject({ method: 'bank', ifsc: 'HDFC0001234' })
