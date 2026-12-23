@@ -39,6 +39,15 @@ describe('store links', () => {
     expect(link.getAttribute('rel')).toMatch(/\bnoreferrer\b/)
   })
 
+  // A link inside a <button> is invalid HTML: the first Tab stop was the button, where Enter did
+  // nothing, and a click or tap on the button's padding missed the link.
+  it('makes the whole download button the link, with no button around it', () => {
+    render(<DownloadAppButton />)
+    const link = screen.getByRole('link', { name: /download app/i })
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(link.classList.contains('button')).toBe(true)
+  })
+
   it('keeps the hero links on the App Store and Play Store listings', () => {
     render(<Hero />)
     expect(screen.getByRole('link', { name: /app store/i }).getAttribute('href')).toBe(APP_STORE)
