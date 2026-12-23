@@ -1,11 +1,12 @@
 import { Box, Button, Card, IconButton, Skeleton, Stack, Typography } from '@mui/material'
 import { Banner, fontFamily, neutral, radius, StatusPill } from '@shazlo/ui'
 import { Copy, RefreshCw, X } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, type ReactNode, type Ref } from 'react'
+import { useId, useMemo, useRef, type ReactNode, type Ref } from 'react'
 import type * as M from '../../../api/model'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative, formatStamp } from '../../../lib/format'
 import { outboxPillOf } from '../../../lib/status'
+import { onePress, useFocusAfter } from './press'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.details
@@ -41,20 +42,6 @@ type Props = {
 }
 
 const scrollBoxSx = { m: 0, overflow: 'auto', '&:focus-visible': { outline: `2px solid ${neutral.inkSecondary}`, outlineOffset: 2 } } as const
-
-// The retry button is disabled while it works, and a browser drops the focus of a disabled button.
-// When the work is done, put the keyboard back: on Retry now, or on Close if the event was delivered.
-function useFocusAfter(working: boolean) {
-  const again = useRef<HTMLButtonElement>(null)
-  const close = useRef<HTMLButtonElement>(null)
-  const was = useRef(working)
-  useEffect(() => {
-    const finished = was.current && !working
-    was.current = working
-    if (finished && (!document.activeElement || document.activeElement === document.body)) (again.current ?? close.current)?.focus()
-  }, [working])
-  return { again, close }
-}
 
 function CloseButton({ onClose, ref }: { onClose: () => void; ref?: Ref<HTMLButtonElement> }) {
   return (
@@ -154,7 +141,10 @@ function History({ entries }: { entries: M.OutboxDetail['history'] }) {
 // The chosen event: what was sent, how it went, and the two things a reviewer can do about it.
 export function EventDetails({ event, detail, retrying, retryError, onRetry, onCopy, onClose }: Props) {
   const headingId = useId()
-  const { again: retryRef, close: closeRef } = useFocusAfter(retrying)
+  const retryRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  // Back to Retry now, or to Close if the event was delivered.
+  useFocusAfter(retrying, () => [retryRef.current, closeRef.current])
   // A linked event that is not on the list has nothing to show until it is read.
   if (!event) {
     return (
@@ -220,7 +210,7 @@ export function EventDetails({ event, detail, retrying, retryError, onRetry, onC
 
         <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
           {event.status !== 'delivered' && !detail.missing && (
-            <Button ref={retryRef} variant="contained" startIcon={<RefreshCw {...icon} />} onClick={onRetry} disabled={retrying}>
+            <Button ref={retryRef} variant="contained" startIcon={<RefreshCw {...icon} />} {...onePress(onRetry)} disabled={retrying}>
               {retrying ? copy.retrying : copy.retry}
             </Button>
           )}

@@ -1,4 +1,4 @@
-import { screen, waitFor, within, fireEvent } from '@testing-library/react'
+import { act, screen, waitFor, within, fireEvent } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { OUTBOX_STATUSES } from '../../lib/status'
@@ -526,6 +526,86 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
     release()
     await within(details).findByText('Put back by Reviewer')
     await waitFor(() => expect(within(details).getByRole('button', { name: 'Retry now' })).toHaveFocus())
+  })
+
+  // One button of each kind: where it is, and the POST it sends.
+  const RETRIES = [
+    { name: 'Retry now', button: /^Retry now$/, post: '*/v1/admin/outbox/:id/retry' },
+    { name: 'Retry all failed', button: /^Retry all failed/, post: '*/v1/admin/outbox/retry-dead' },
+  ] as const
+
+  // Counts the POSTs and leaves the answering to the mock. The first is held, so it stays in flight.
+  function holdPosts(url: string, answer?: () => Response) {
+    const held = { sent: 0, release: () => {} }
+    const gate = new Promise<void>((resolve) => {
+      held.release = resolve
+    })
+    server.use(
+      http.post(url, async () => {
+        held.sent += 1
+        await gate
+        return answer?.()
+      }),
+    )
+    return held
+  }
+
+  async function retryButton(name: RegExp) {
+    renderModule({ route: '/publishing?event=evt_0001' })
+    await waitForItems(ALL)
+    await within(await screen.findByRole('region', { name: 'Event details' })).findByRole('button', { name: 'Retry now' })
+    return screen.getByRole('button', { name })
+  }
+
+  it.each(RETRIES)('sends one request for two clicks on $name that arrive before it redraws', async ({ button, post }) => {
+    const posts = holdPosts(post)
+    const target = await retryButton(button)
+    act(() => {
+      target.click()
+      target.click()
+    })
+    await waitFor(() => expect(posts.sent).toBeGreaterThan(0))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(posts.sent).toBe(1)
+    // Answered before the next test, whose outbox it would otherwise change.
+    posts.release()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  })
+
+  it.each(RETRIES)('ignores the second click of a double-click on $name, however fast the answer was', async ({ button, post }) => {
+    const posts = holdPosts(post)
+    posts.release()
+    const target = await retryButton(button)
+    fireEvent.click(target, { detail: 2 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(posts.sent).toBe(0)
+  })
+
+  it.each(RETRIES)('does not press $name again while Enter is held down', async ({ button }) => {
+    const target = await retryButton(button)
+    // Not cancelled, a browser turns every repeat into another click.
+    expect(fireEvent.keyDown(target, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(target, { key: 'Enter' })).toBe(true)
+  })
+
+  it.each([
+    { left: 'nothing is left to retry', failures: 0 },
+    { left: 'an event failed again meanwhile', failures: 1 },
+  ])('keeps the keyboard on the page after Retry all failed when $left', async ({ failures }) => {
+    const { user, db } = renderModule({ route: '/publishing' })
+    await waitForItems(ALL)
+    // With failures left, the answer changes nothing in the outbox.
+    const posts = holdPosts('*/v1/admin/outbox/retry-dead', failures ? () => HttpResponse.json({ retried: 0 }) : undefined)
+    const all = screen.getByRole('button', { name: /^Retry all failed/ })
+    all.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(all).toBeDisabled())
+    all.blur()
+    posts.release()
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const expected = db.outbox.some((e) => e.status === 'dead') ? screen.getByRole('button', { name: /^Retry all failed/ }) : screen.getByRole('tab', { name: /^All/ })
+    expect(expected).toHaveFocus()
   })
 
   it('breaks a long error with no spaces inside the card', async () => {

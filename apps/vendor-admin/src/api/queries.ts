@@ -361,18 +361,20 @@ export function useOutboxEvent(id: string | null) {
 
 // Both retries read the outbox and the figures again however they end: a refusal means the event
 // moved on (delivered, or being sent right now).
-function useOutboxMutation<Variables, Result>(send: (api: Api<ApiPaths>, variables: Variables) => Promise<Result>) {
+function useOutboxMutation<Variables, Result>(send: (api: Api<ApiPaths>, variables: Variables) => Promise<Result>, { waitForList = false } = {}) {
   const { api } = useRuntime()
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (variables: Variables) => send(api, variables),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: keys.allOutbox })
       void qc.invalidateQueries({ queryKey: keys.summary })
+      const reread = qc.invalidateQueries({ queryKey: keys.allOutbox })
+      return waitForList ? reread : undefined
     },
   })
 }
 
 export const useRetryEvent = () => useOutboxMutation((api, id: string) => api.call((c) => c.POST('/v1/admin/outbox/{event_id}/retry', { params: { path: { event_id: id } } })))
 
-export const useRetryFailed = () => useOutboxMutation((api, _none: void) => api.call((c) => c.POST('/v1/admin/outbox/retry-dead')))
+// Pending until the list is read again, so the button does not offer the old number of failures.
+export const useRetryFailed = () => useOutboxMutation((api, _none: void) => api.call((c) => c.POST('/v1/admin/outbox/retry-dead')), { waitForList: true })

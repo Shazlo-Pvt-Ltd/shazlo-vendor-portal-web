@@ -1,7 +1,7 @@
 import { Box, Button, Dialog, Skeleton, Stack, Tab, Tabs, Typography } from '@mui/material'
 import { Banner, EmptyState, PageHeader, StatFigure } from '@shazlo/ui'
 import { RefreshCw } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { useOutbox, useOutboxEvent, useRetryEvent, useRetryFailed, useSummary } from '../../api/queries'
 import type * as M from '../../api/model'
@@ -14,6 +14,7 @@ import { useModuleTitle, useRuntime } from '../../runtime/runtime'
 import { EventCards } from './parts/EventCards'
 import { EventDetails } from './parts/EventDetails'
 import { EventsTable } from './parts/EventsTable'
+import { onePress, useFocusAfter } from './parts/press'
 
 type OutboxEvent = M.OutboxEvent
 type Counts = M.OutboxPage['counts']
@@ -54,12 +55,15 @@ function Figures() {
 }
 
 // The page's main action. With nothing failed it stays visible but disabled, and says why.
-function RetryAll({ failed, pending, onRetry }: { failed: number | undefined; pending: boolean; onRetry: () => void }) {
+function RetryAll({ failed, pending, onRetry, otherwise }: { failed: number | undefined; pending: boolean; onRetry: () => void; otherwise: () => HTMLElement | null | undefined }) {
   const reasonId = useId()
+  const button = useRef<HTMLButtonElement>(null)
+  // With nothing left to retry the button stays disabled: the keyboard goes to the chosen tab.
+  useFocusAfter(pending, () => [button.current, otherwise()])
   const none = failed === 0
   return (
     <Stack spacing={0.5} sx={{ alignItems: { xs: 'stretch', sm: 'flex-start', md: 'flex-end' }, ...phoneFullWidth }}>
-      <Button variant="contained" startIcon={<RefreshCw {...icon} />} onClick={onRetry} disabled={failed === undefined || none || pending} aria-describedby={none ? reasonId : undefined}>
+      <Button ref={button} variant="contained" startIcon={<RefreshCw {...icon} />} {...onePress(onRetry)} disabled={failed === undefined || none || pending} aria-describedby={none ? reasonId : undefined}>
         {pending ? copy.retryAllRunning : copy.retryAll(failed ?? 0)}
       </Button>
       {none && (
@@ -88,6 +92,19 @@ export default function Publishing() {
   const retryFailed = useRetryFailed()
   const [retryError, setRetryError] = useState<{ id: string; text: string } | null>(null)
   const [retryAllError, setRetryAllError] = useState<string | null>(null)
+  // What is being sent now (event ids, and '' for all of them), known at once, before any redraw.
+  const sending = useRef(new Set<string>())
+  const tabs = useRef<HTMLDivElement>(null)
+
+  async function once(key: string, send: () => Promise<void>) {
+    if (sending.current.has(key)) return
+    sending.current.add(key)
+    try {
+      await send()
+    } finally {
+      sending.current.delete(key)
+    }
+  }
 
   // The chosen event is read on its own, so it stays in the panel when it leaves the tab (a retried
   // failure is waiting again). Until it arrives the card shows what the list knows.
@@ -181,7 +198,7 @@ export default function Publishing() {
       detail={detail}
       retrying={retryOne.isPending && retryOne.variables === selectedId}
       retryError={retryError?.id === selectedId ? retryError.text : null}
-      onRetry={() => selected && void retry(selected)}
+      onRetry={() => selected && void once(selected.id, () => retry(selected))}
       onCopy={() => void copyPayload()}
       onClose={closeDetails}
     />
@@ -189,7 +206,7 @@ export default function Publishing() {
 
   return (
     <>
-      <PageHeader title={copy.title} subtitle={copy.subtitle} actions={<RetryAll failed={data?.counts.failed} pending={retryFailed.isPending} onRetry={() => void retryAll()} />} />
+      <PageHeader title={copy.title} subtitle={copy.subtitle} actions={<RetryAll failed={data?.counts.failed} pending={retryFailed.isPending} onRetry={() => void once('', retryAll)} otherwise={() => tabs.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')} />} />
       <Stack spacing={3}>
         <Figures />
         <Stack spacing={2}>
@@ -199,7 +216,9 @@ export default function Publishing() {
             </Banner>
           )}
           {errorBanner}
-          <StatusTabs value={status ?? 'all'} counts={data?.counts} onChange={(key) => setParam('status', key === 'all' ? undefined : key)} />
+          <Box ref={tabs} sx={{ minWidth: 0 }}>
+            <StatusTabs value={status ?? 'all'} counts={data?.counts} onChange={(key) => setParam('status', key === 'all' ? undefined : key)} />
+          </Box>
           <Box sx={{ display: 'grid', gap: 3, alignItems: 'start', gridTemplateColumns: details && !compact ? { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 320px' } : 'minmax(0, 1fr)' }}>
             <Stack spacing={2} sx={{ minWidth: 0 }}>
               {table}
