@@ -7,7 +7,7 @@ import type * as M from '../../../api/model'
 import { focusRing, RowChevron } from '../../../components/rows'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative } from '../../../lib/format'
-import { outboxPill } from '../../../lib/status'
+import { outboxPillOf } from '../../../lib/status'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.table
@@ -99,7 +99,7 @@ export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
         id: 'status',
         header: copy.status,
         cell: ({ row }) => {
-          const pill = outboxPill[row.original.status]
+          const pill = outboxPillOf(row.original.status)
           return <StatusPill status={pill.status} label={pill.label} />
         },
       },

@@ -83,6 +83,14 @@ describe('revisionChanges', () => {
     expect(revisionChanges(live, same, swapped)).toEqual([{ field: 'photos', label: 'Photos', live: '2 photos', yours: '2 photos, changed' }])
   })
 
+  it('notices extra photos put in another order, but not the named ones', () => {
+    const extra = (id: string) => ({ id, url: `https://res.cloudinary.com/x/${id}.jpg`, angle: 'extra' as const })
+    const version = { ...live, images: [...live.images, extra('x'), extra('y')] }
+    const [front, back, x, y] = version.images
+    expect(revisionChanges(version, same, [back!, front!, x!, y!])).toEqual([])
+    expect(revisionChanges(version, same, [front!, back!, y!, x!])).toEqual([{ field: 'photos', label: 'Photos', live: '4 photos', yours: '4 photos, changed' }])
+  })
+
   it('shortens a long description', () => {
     const long = 'Relaxed shirt in handloom cotton, woven in Kutch by a family of weavers, washed soft, with a camp collar and coconut buttons.'
     const [change] = revisionChanges(live, { ...same, description: long }, live.images)

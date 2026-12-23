@@ -596,6 +596,129 @@ describe('V-07 Product editor', () => {
     expect(await screen.findByText('Try-on photo 1 removed.')).toBeInTheDocument()
   })
 
+  it('reorders the extra photos among themselves', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-AJR-014') })
+    const photos = await findPart('Photos')
+    // The empty Back slot fills first, so the second file is the second extra.
+    await user.upload(within(photos).getByLabelText('Product photo files'), pngs('back.png', 'second-extra.png'))
+    await within(list('Product photos')).findByAltText('Extra photo 2')
+    const extras = () => content(db, 'KS-AJR-014').images.filter((i) => i.angle === 'extra').map((i) => i.asset_id)
+    const [first, second] = extras()
+    const options = async (name: string) => {
+      await user.click(within(list('Product photos')).getByLabelText(`Options for ${name}`))
+      await findMenu()
+    }
+
+    await options('extra photo 1')
+    expect(menuItems()).toEqual(['Make main photo', 'Move left', 'Move right', 'Remove photo'])
+    await user.click(menuItem('Move right'))
+    await waitFor(() => expect(extras()).toEqual([second, first]))
+    await menuClosed()
+
+    // The last extra has nowhere to go on the right; moving it left swaps it back.
+    await options('extra photo 2')
+    expect(menuItems()).toEqual(['Make main photo', 'Move left', 'Remove photo'])
+    await user.click(menuItem('Move left'))
+    await waitFor(() => expect(extras()).toEqual([first, second]))
+  })
+
+  // ---- break it: the new extra-to-extra moves -------------------------------------------------
+  const twoExtras = async () => {
+    const view = await renderApp({ route: route('KS-AJR-014') })
+    const photos = await findPart('Photos')
+    await view.user.upload(within(photos).getByLabelText('Product photo files'), pngs('back.png', 'second-extra.png'))
+    await within(list('Product photos')).findByAltText('Extra photo 2')
+    const extras = () => content(view.db, 'KS-AJR-014').images.filter((i) => i.angle === 'extra').map((i) => i.asset_id)
+    const [first, second] = extras()
+    const options = async (name: string) => {
+      await view.user.click(within(list('Product photos')).getByLabelText(`Options for ${name}`))
+      await findMenu()
+    }
+    return { ...view, extras, first: first!, second: second!, options }
+  }
+
+  it('does not undo a move when it is asked for again before the first one is saved', { timeout: LONG }, async () => {
+    const { user, extras, first, second, options } = await twoExtras()
+    // Hold the saves back, as a slow connection does; falling through then answers as usual.
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let puts = 0
+    server.use(
+      http.put('*/v1/vendor/products/:id', async () => {
+        puts += 1
+        await held
+      }),
+    )
+    for (let press = 0; press < 2; press++) {
+      await options('extra photo 1')
+      await user.click(menuItem('Move right'))
+      await menuClosed()
+    }
+    release()
+    await waitFor(() => expect(puts).toBe(2))
+    await screen.findByText('Photos moved.')
+    expect(extras()).toEqual([second, first])
+  })
+
+  it('moves as the open menu offered, even when the earlier save lands under it', { timeout: LONG }, async () => {
+    const { user, extras, first, second, options } = await twoExtras()
+    await user.upload(within(part('Photos')).getByLabelText('Product photo files'), pngs('third-extra.png'))
+    await within(list('Product photos')).findByAltText('Extra photo 3')
+    const third = extras()[2]!
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let puts = 0
+    server.use(
+      http.put('*/v1/vendor/products/:id', async () => {
+        puts += 1
+        await held
+      }),
+    )
+    const trigger = within(list('Product photos')).getByLabelText('Options for extra photo 1')
+    await options('extra photo 1')
+    await user.click(menuItem('Move right'))
+    await menuClosed()
+
+    // Opened again before the save lands: the photo still shows first, so "right" means past the second.
+    await options('extra photo 1')
+    release()
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-label', 'Options for extra photo 2'))
+    await user.click(menuItem('Move right'))
+    await waitFor(() => expect(puts).toBe(2))
+    await screen.findByText('Photos moved.')
+    expect(extras()).toEqual([second, first, third])
+  })
+
+  it('keeps the keyboard on the photo it moved', { timeout: LONG }, async () => {
+    const { user, extras, first, second } = await twoExtras()
+    // The save answers after the menu has given focus back, as it does over a real connection.
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.put('*/v1/vendor/products/:id', async () => void (await held)))
+    const trigger = (name: string) => within(list('Product photos')).getByLabelText(`Options for ${name}`)
+
+    trigger('extra photo 1').focus()
+    await user.keyboard('{Enter}')
+    await findMenu()
+    // Make main photo, Move left, Move right.
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    await menuClosed()
+    await waitFor(() => expect(trigger('extra photo 1')).toHaveFocus())
+    release()
+    await waitFor(() => expect(extras()).toEqual([second, first]))
+    await waitFor(() => expect(trigger('extra photo 2')).toHaveFocus())
+  })
+
+  it('leaves the order as it was, and says so, when the move cannot be saved', { timeout: LONG }, async () => {
+    const { user, db, extras, first, second, options } = await twoExtras()
+    db.faults.push({ path: `/v1/vendor/products/${record(db, 'KS-AJR-014').id}`, method: 'PUT', status: 500 })
+    await options('extra photo 1')
+    await user.click(menuItem('Move right'))
+    expect(await screen.findByText(/^That did not work\./)).toBeInTheDocument()
+    expect(extras()).toEqual([first, second])
+    expect(within(list('Product photos')).getByAltText('Extra photo 1')).toBeInTheDocument()
+  })
+
   it('saves the size chart for the product type group, keeping sizes other products use', { timeout: LONG }, async () => {
     const { user, db } = await renderApp({ route: route('KS-AJR-014') })
     const chart = () => db.sizeCharts.get(kalki(db))!.dresses!

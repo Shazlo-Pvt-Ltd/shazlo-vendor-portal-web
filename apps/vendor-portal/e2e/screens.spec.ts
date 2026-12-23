@@ -54,3 +54,15 @@ for (const screen of signedIn) {
     await expect(page).toHaveScreenshot(`${screen.name}.png`, { fullPage: true })
   })
 }
+
+test('review status shows all four tabs on a phone without swiping', async ({ page }) => {
+  await signIn(page, '/review')
+  // The counts make the tabs wider, so measure once they are in.
+  await expect(page.getByRole('tab', { name: /^Approved \d/ })).toBeVisible()
+  await settle(page)
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 844 })
+    const hidden = await page.getByRole('tablist').evaluate((list) => list.parentElement!.scrollWidth - list.parentElement!.clientWidth)
+    expect(hidden, `${width} px`).toBeLessThanOrEqual(0)
+  }
+})

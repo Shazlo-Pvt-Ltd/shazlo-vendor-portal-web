@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Banner, EmptyState, Logo, Monogram, PageHeader, SectionCard, SnackbarProvider, StatFigure, StatusPill, statusPillLabel, theme, useSnackbar, type PillStatus } from '../src'
 import { Store } from 'lucide-react'
 import { forwardRef, type AnchorHTMLAttributes } from 'react'
+import { cssUrl } from '../src/components/Logo'
 
 const wrap = (ui: ReactNode) => render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>)
 afterEach(cleanup)
@@ -120,6 +121,18 @@ describe('Logo', () => {
     expect(mark.style.height || getComputedStyle(mark).height).toBe('40px')
     // 312 × 93 px source: width follows the height.
     expect(getComputedStyle(mark).width).toBe(`${Math.round((40 * 312) / 93)}px`)
+  })
+})
+
+describe('cssUrl', () => {
+  it('quotes the asset URL, so a dev path with an apostrophe or space still masks the logo', () => {
+    const src = "/@fs/C:/Users/O'Neil%20PC/packages/ui/src/assets/shazlo-wordmark.png"
+    expect(cssUrl(src)).toBe(`url("${src}")`)
+    expect(cssUrl('/a b(c).png')).toBe('url("/a b(c).png")')
+  })
+
+  it('escapes what could end the quoted string', () => {
+    expect(cssUrl('/a"b\\c\nd.png')).toBe('url("/a\\22 b\\5c c\\a d.png")')
   })
 })
 

@@ -1,5 +1,6 @@
 import { Box, Button, Card, Link, Skeleton, Stack, Typography } from '@mui/material'
-import { brand, EmptyState, neutral, radius, SectionCard, StatusPill, type IllustrationName } from '@shazlo/ui'
+import { brand, EmptyState, neutral, radius, SectionCard, type IllustrationName } from '@shazlo/ui'
+import { StatusPill } from '../../components/StatusPill'
 import { Info } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'
@@ -8,7 +9,7 @@ import { ProductThumb } from '../../components/ProductThumb'
 import { reviewCopy as copy } from '../../copy/review'
 import { reviewPill } from '../../lib/status'
 import { subjectHref } from './items'
-import { isNewSince, isSuperseded } from './rules'
+import { decisionLabel, isNewSince, isSuperseded } from './rules'
 import { onDay, onDayAt, waitedFor } from './when'
 
 type Item = Schemas['ReviewItem']
@@ -35,7 +36,7 @@ function TitleLink({ item }: { item: Item }) {
 
 // On phones the pill moves under the title, so the text keeps the row's width.
 type RowProps = { item: Item; compact: boolean }
-type DecidedRowProps = RowProps & { fresh: boolean; superseded: boolean }
+type DecidedRowProps = RowProps & { fresh: boolean; superseded: boolean; label?: string }
 
 function WaitingRow({ item, compact }: RowProps) {
   const line = item.kind === 'edit' ? copy.waiting.submittedEdit(onDay(item.submitted_at)) : copy.waiting.submitted(onDayAt(item.submitted_at), waitedFor(item.submitted_at))
@@ -73,10 +74,10 @@ function NewSince() {
   )
 }
 
-function DecidedRow({ item, compact, fresh, superseded }: DecidedRowProps) {
+function DecidedRow({ item, compact, fresh, superseded, label }: DecidedRowProps) {
   const sentBack = item.state === 'rejected'
   const toFix = sentBack && !superseded
-  const pill = <StatusPill status={reviewPill(item)} />
+  const pill = <StatusPill status={reviewPill(item)} label={label} />
   return (
     <Box component="li" sx={rowSx}>
       <ProductThumb src={item.subject.thumbnail_url} />
@@ -168,7 +169,7 @@ export function DecidedCard({ items, all, since, filter, compact }: { items: Ite
   return (
     <SectionCard title={copy.decided.title} padded={false}>
       <ListOrEmpty items={items} empty={decidedEmpty[filter]}>
-        {(item) => <DecidedRow key={item.id} item={item} compact={compact} fresh={isNewSince(item, since)} superseded={item.state === 'rejected' && isSuperseded(item, all)} />}
+        {(item) => <DecidedRow key={item.id} item={item} compact={compact} fresh={isNewSince(item, since)} superseded={item.state === 'rejected' && isSuperseded(item, all)} label={decisionLabel(item, all)} />}
       </ListOrEmpty>
     </SectionCard>
   )

@@ -1110,7 +1110,10 @@ export interface components {
             /** Fabric */
             fabric?: string | null;
             gender: components["schemas"]["Gender"];
-            /** Images */
+            /**
+             * Images
+             * @description The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.
+             */
             images?: components["schemas"]["ImageBody"][];
             /** Return Window Days */
             return_window_days?: number | null;
@@ -1233,7 +1236,10 @@ export interface components {
              * Format: uuid
              */
             asset_id: string;
-            /** Position */
+            /**
+             * Position
+             * @description Place in the display order, from 1. `images` is sorted by it.
+             */
             position: number;
             /** Url */
             url: string;
@@ -1410,7 +1416,10 @@ export interface components {
             /** Fabric */
             fabric?: string | null;
             gender: components["schemas"]["Gender"];
-            /** Images */
+            /**
+             * Images
+             * @description The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.
+             */
             images?: components["schemas"]["ImageBody"][];
             /** Return Window Days */
             return_window_days?: number | null;

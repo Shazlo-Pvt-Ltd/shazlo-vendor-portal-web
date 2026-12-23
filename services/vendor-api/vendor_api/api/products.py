@@ -153,7 +153,14 @@ class ProductContentBody(BaseModel):
     returnable: bool = False
     return_window_days: int | None = Field(default=None, ge=0, le=30)
     variants: list[VariantBody] = Field(default_factory=list, max_length=MAX_VARIANTS)
-    images: list[ImageBody] = Field(default_factory=list, max_length=MAX_IMAGES)
+    images: list[ImageBody] = Field(
+        default_factory=list,
+        max_length=MAX_IMAGES,
+        description=(
+            "The photos in display order: each one's `position` is its place in this list, "
+            "from 1. To reorder them, send the list in the new order."
+        ),
+    )
 
     @field_validator("title", "category", mode="before")
     @classmethod
@@ -262,7 +269,9 @@ class VariantOut(BaseModel):
 class ImageOut(BaseModel):
     asset_id: uuid.UUID
     url: str
-    position: int
+    position: int = Field(
+        description="Place in the display order, from 1. `images` is sorted by it."
+    )
     alt_text: str | None
 
 

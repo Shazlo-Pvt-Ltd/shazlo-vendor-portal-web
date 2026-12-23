@@ -755,6 +755,7 @@
             "$ref": "#/components/schemas/Gender"
           },
           "images": {
+            "description": "The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.",
             "items": {
               "$ref": "#/components/schemas/ImageBody"
             },
@@ -1200,6 +1201,7 @@
             "type": "string"
           },
           "position": {
+            "description": "Place in the display order, from 1. `images` is sorted by it.",
             "title": "Position",
             "type": "integer"
           },
@@ -1592,6 +1594,7 @@
             "$ref": "#/components/schemas/Gender"
           },
           "images": {
+            "description": "The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.",
             "items": {
               "$ref": "#/components/schemas/ImageBody"
             },
