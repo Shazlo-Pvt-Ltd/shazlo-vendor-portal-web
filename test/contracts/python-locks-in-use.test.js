@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
@@ -18,6 +19,13 @@ const projects = [
 
 describe('services-ci installs every Python project from its lock', () => {
   const workflow = read('.github/workflows/services-ci.yml')
+
+  // The checks below walk the list above, so a project added without a lock must show up here.
+  it('knows every Python project in the repository', () => {
+    const tracked = execFileSync('git', ['ls-files', '-z', '--', '*pyproject.toml'], { cwd: root, encoding: 'utf8' })
+    const dirs = tracked.split('\0').filter(Boolean).map((path) => path.replace(/\/?pyproject\.toml$/, ''))
+    expect(dirs.sort()).toEqual(projects.map(({ dir }) => dir).sort())
+  })
 
   it('tests all five projects', () => {
     const matrix = /^\s+service:\s*\[([^\]]*)\]/m.exec(workflow)?.[1]
