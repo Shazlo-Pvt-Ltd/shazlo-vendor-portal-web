@@ -61,6 +61,8 @@ class RefreshSession:
 class Rotation:
     subject_id: uuid.UUID
     session: RefreshSession
+    # What `start_family` was given, for the caller to check against its own database.
+    subject_version: int = 0
 
 
 def hash_token(token: str) -> str:
@@ -71,13 +73,15 @@ def hash_token(token: str) -> str:
 # caller read the generation. Redis runs a script atomically, so a `revoke_all` either sees the
 # new family in `ra:` or has already bumped the generation that this script checks.
 # KEYS: rf:<family>, ra:<subject>, rg:<subject>, rt:<new hash>
-# ARGV: subject_id, family expires_at, family ttl, expected generation, family_id, token ttl
+# ARGV: subject_id, family expires_at, family ttl, expected generation, family_id, token ttl,
+#       subject version
 _START_FAMILY = """
 local generation = redis.call('GET', KEYS[3]) or '0'
 if generation ~= ARGV[4] then
   return 'stale'
 end
-redis.call('HSET', KEYS[1], 'subject_id', ARGV[1], 'expires_at', ARGV[2], 'generation', ARGV[4])
+redis.call('HSET', KEYS[1], 'subject_id', ARGV[1], 'expires_at', ARGV[2], 'generation', ARGV[4],
+  'subject_version', ARGV[7])
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 redis.call('SADD', KEYS[2], ARGV[5])
 redis.call('EXPIRE', KEYS[2], ARGV[3])
@@ -126,8 +130,8 @@ class RefreshTokenStore:
     Subjects are plain UUIDs (an admin, a vendor user); the store knows nothing else about them.
 
     Keys, each with the configured prefix in front (`identity:rf:<family>`, ...):
-      `rf:<family>`   hash {subject_id, expires_at, generation}; the family and its hard limit
-                      (30 days)
+      `rf:<family>`   hash {subject_id, expires_at, generation, subject_version}; the family
+                      and its hard limit (30 days)
       `ra:<subject>`    set of the subject's family IDs, so a password change can end them all
       `rg:<subject>`    the subject's session generation; `revoke_all` increments it, and a family
                       whose generation is older is dead even if `ra:` missed it
@@ -152,12 +156,19 @@ class RefreshTokenStore:
         value = await self._redis.get(self._key(f"rg:{subject_id}"))
         return int(value) if value is not None else 0
 
-    async def start_family(self, subject_id: uuid.UUID, generation: int) -> RefreshSession:
+    async def start_family(
+        self, subject_id: uuid.UUID, generation: int, subject_version: int = 0
+    ) -> RefreshSession:
         """Starts a new family at login (or after a password change).
 
         `generation` is what `generation()` returned before the credentials were checked. If
         `revoke_all` ran since, the login raced a password change (or a deactivation) and
         `StaleSessionError` is raised instead.
+
+        `subject_version` is a number the caller keeps in its own database and moves on when it
+        ends the subject's sessions. The family holds it for its whole life and every `rotate`
+        returns it, so a session that `revoke_all` missed (Redis failed after the database
+        commit) can still be refused.
         """
         now = self._clock()
         family_id = secrets.token_urlsafe(16)
@@ -177,6 +188,7 @@ class RefreshTokenStore:
                 str(generation),
                 family_id,
                 token_ttl,
+                str(subject_version),
             ],
         )
         if _text(result) != "ok":
@@ -196,7 +208,10 @@ class RefreshTokenStore:
         if raw_family_id is None:
             raise InvalidRefreshTokenError("unknown or expired token")
         family_id = _text(raw_family_id)
-        family = await self._redis.hmget(self._key(f"rf:{family_id}"), ["subject_id", "expires_at"])
+        # None of these change after the family started, so reading them before the script is safe.
+        family = await self._redis.hmget(
+            self._key(f"rf:{family_id}"), ["subject_id", "expires_at", "subject_version"]
+        )
         if family[0] is None or family[1] is None:
             raise InvalidRefreshTokenError("family revoked or expired")
         subject_id = _text(family[0])
@@ -224,7 +239,11 @@ class RefreshTokenStore:
             )
         )
         if result == "ok":
-            return Rotation(uuid.UUID(subject_id), RefreshSession(new_token, family_id, expires_at))
+            return Rotation(
+                uuid.UUID(subject_id),
+                RefreshSession(new_token, family_id, expires_at),
+                int(family[2] or 0),
+            )
         if result == "conflict":
             logger.info(
                 "refresh token reuse within the grace window", extra={"family_id": family_id}

@@ -177,12 +177,12 @@ async def test_password_change_before_the_family_starts_fails_the_login(
     changed: list[AuthSession] = []
     racing = False
 
-    async def change_then_start(admin_id: uuid.UUID, generation: int) -> RefreshSession:
+    async def change_then_start(*args: Any, **kwargs: Any) -> RefreshSession:
         nonlocal racing
         if not racing:  # the login's family, not the one change_password starts
             racing = True
             changed.append(await change_password(auth, database))
-        return await start_family(admin_id, generation)
+        return await start_family(*args, **kwargs)
 
     monkeypatch.setattr(store, "start_family", change_then_start)
     with pytest.raises(ApiError) as error:
@@ -374,9 +374,8 @@ async def test_a_password_change_that_cannot_end_the_sessions_changes_nothing(
     store: RefreshTokenStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Redis fails while the change ends the families. Had the new password been committed, the
-    old families would live on and refresh into tokens of the new version; the admin gets an
-    error and nothing changed, so they try again."""
+    """Redis fails while the change ends the families, before the commit: the admin gets an
+    error and nothing changed, so they try again with the password they have."""
     thief = await auth.login(database.session(), EMAIL, PASSWORD)
 
     async def redis_down(_subject_id: uuid.UUID) -> int:
@@ -390,3 +389,79 @@ async def test_a_password_change_that_cannot_end_the_sessions_changes_nothing(
     monkeypatch.undo()
     refreshed = await auth.refresh(database.session(), thief.refresh.token)
     assert token_version(refreshed) == 0
+
+
+# --- a reset whose families could not be ended (#383) -----------------------------------------
+
+
+def commit_a_reset(database: FakeDatabase) -> None:
+    """What `AdminService.reset_password` commits, with Redis failing right after it: the new
+    version is in the database, and nothing in Redis has changed."""
+    database.row["session_version"] += 1
+
+
+async def test_a_login_overtaken_by_a_reset_redis_missed_gets_no_lasting_session(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reset commits after the login's checks and before its family exists. The generation
+    did not move, so the family starts: it is of the old version, and no refresh accepts it."""
+    start_family = store.start_family
+
+    async def reset_then_start(*args: Any, **kwargs: Any) -> RefreshSession:
+        commit_a_reset(database)
+        return await start_family(*args, **kwargs)
+
+    monkeypatch.setattr(store, "start_family", reset_then_start)
+    logged_in = await auth.login(database.session(), EMAIL, PASSWORD)
+    monkeypatch.undo()
+    assert token_version(logged_in) != database.row["session_version"]
+    with pytest.raises(ApiError) as error:
+        await auth.refresh(database.session(), logged_in.refresh.token)
+    assert error.value.code == "invalid_refresh_token"
+
+
+async def test_a_refresh_that_rotated_before_a_reset_redis_missed_is_dead_afterwards(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thief = await auth.login(database.session(), EMAIL, PASSWORD)
+    rotate = store.rotate
+    rotated: list[str] = []
+
+    async def rotate_then_reset(token: str) -> Any:
+        rotation = await rotate(token)
+        rotated.append(rotation.session.token)
+        commit_a_reset(database)
+        return rotation
+
+    monkeypatch.setattr(store, "rotate", rotate_then_reset)
+    with pytest.raises(ApiError) as error:
+        await auth.refresh(database.session(), thief.refresh.token)
+    assert error.value.code == "invalid_refresh_token"
+    monkeypatch.undo()
+    await assert_dead(store, RefreshSession(rotated[0], "", thief.refresh.expires_at))
+
+
+async def test_a_reset_between_the_change_commit_and_its_new_session_ends_that_session(
+    auth: AuthService,
+    database: FakeDatabase,
+    store: RefreshTokenStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start_family = store.start_family
+
+    async def reset_then_start(*args: Any, **kwargs: Any) -> RefreshSession:
+        commit_a_reset(database)
+        return await start_family(*args, **kwargs)
+
+    monkeypatch.setattr(store, "start_family", reset_then_start)
+    changed = await change_password(auth, database)
+    monkeypatch.undo()
+    with pytest.raises(ApiError) as error:
+        await auth.refresh(database.session(), changed.refresh.token)
+    assert error.value.code == "invalid_refresh_token"
