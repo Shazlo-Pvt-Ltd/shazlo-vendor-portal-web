@@ -416,14 +416,71 @@
       },
       "ApproveVendorRequest": {
         "additionalProperties": false,
-        "description": "A reason is optional when approving (for example why a rejection was overturned).",
+        "description": "A reason is optional when approving (for example why a rejection was overturned).\nApproving an application also sends the agreed commission and the agreement's reference.",
         "examples": [
           {
             "reason": "Documents checked."
           },
+          {
+            "agreement_ref": "signed_offline",
+            "commission_bps": 1200,
+            "expected_status": "pending"
+          },
           {}
         ],
         "properties": {
+          "agreement_ref": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Ref"
+          },
+          "commission_bps": {
+            "anyOf": [
+              {
+                "maximum": 4000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Bps"
+          },
+          "expected_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "suspended"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Status"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
           "reason": {
             "anyOf": [
               {
@@ -459,6 +516,137 @@
           "after"
         ],
         "title": "ChangeOut",
+        "type": "object"
+      },
+      "CheckOut": {
+        "properties": {
+          "code": {
+            "enum": [
+              "duplicate_contact",
+              "gst_format"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "compared": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compared"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "code",
+          "ok",
+          "compared",
+          "value"
+        ],
+        "title": "CheckOut",
+        "type": "object"
+      },
+      "CommissionEventOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_type": {
+            "title": "Actor Type",
+            "type": "string"
+          },
+          "agreed_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Bps"
+          },
+          "agreed_bps_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Bps Before"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "proposed_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Bps"
+          }
+        },
+        "required": [
+          "action",
+          "actor_type",
+          "actor_id",
+          "agreed_bps_before",
+          "agreed_bps",
+          "proposed_bps",
+          "note",
+          "created_at"
+        ],
+        "title": "CommissionEventOut",
         "type": "object"
       },
       "CommissionOut": {
@@ -1486,6 +1674,28 @@
         "title": "RejectReviewRequest",
         "type": "object"
       },
+      "RequestInfoRequest": {
+        "additionalProperties": false,
+        "description": "The question, which the applicant is emailed.",
+        "examples": [
+          {
+            "message": "Which pieces do you make yourselves?"
+          }
+        ],
+        "properties": {
+          "message": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "RequestInfoRequest",
+        "type": "object"
+      },
       "ReviewDetailOut": {
         "properties": {
           "base": {
@@ -2231,10 +2441,82 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VendorCountsOut": {
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "integer"
+          },
+          "approved": {
+            "title": "Approved",
+            "type": "integer"
+          },
+          "rate_to_review": {
+            "title": "Rate To Review",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "suspended": {
+            "title": "Suspended",
+            "type": "integer"
+          },
+          "under_review": {
+            "title": "Under Review",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "applied",
+          "under_review",
+          "approved",
+          "rejected",
+          "suspended",
+          "rate_to_review"
+        ],
+        "title": "VendorCountsOut",
+        "type": "object"
+      },
       "VendorDetailOut": {
         "properties": {
+          "brand_live": {
+            "title": "Brand Live",
+            "type": "boolean"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
           "commission": {
             "$ref": "#/components/schemas/CommissionOut"
+          },
+          "commission_events": {
+            "items": {
+              "$ref": "#/components/schemas/CommissionEventOut"
+            },
+            "title": "Commission Events",
+            "type": "array"
           },
           "contact_name": {
             "title": "Contact Name",
@@ -2261,6 +2543,22 @@
             "title": "Id",
             "type": "string"
           },
+          "info_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info Requested At"
+          },
+          "live_products": {
+            "title": "Live Products",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2280,6 +2578,205 @@
           "product_type": {
             "title": "Product Type",
             "type": "string"
+          },
+          "sells": {
+            "anyOf": [
+              {
+                "enum": [
+                  "women",
+                  "men",
+                  "both"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sells"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed At"
+          },
+          "status_changed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed By"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "terms_accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terms Accepted At"
+          },
+          "website_or_instagram": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Or Instagram"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "email",
+          "phone",
+          "contact_name",
+          "product_type",
+          "website_or_instagram",
+          "price_min_paise",
+          "price_max_paise",
+          "status",
+          "status_reason",
+          "status_changed_at",
+          "status_changed_by",
+          "created_at",
+          "commission",
+          "city",
+          "sells",
+          "live_products",
+          "info_requested_at",
+          "events",
+          "commission_events",
+          "brand_live",
+          "checks",
+          "terms_accepted_at"
+        ],
+        "title": "VendorDetailOut",
+        "type": "object"
+      },
+      "VendorOut": {
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "commission": {
+            "$ref": "#/components/schemas/CommissionOut"
+          },
+          "contact_name": {
+            "title": "Contact Name",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "info_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info Requested At"
+          },
+          "live_products": {
+            "title": "Live Products",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "price_max_paise": {
+            "title": "Price Max Paise",
+            "type": "integer"
+          },
+          "price_min_paise": {
+            "title": "Price Min Paise",
+            "type": "integer"
+          },
+          "product_type": {
+            "title": "Product Type",
+            "type": "string"
+          },
+          "sells": {
+            "anyOf": [
+              {
+                "enum": [
+                  "women",
+                  "men",
+                  "both"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sells"
           },
           "slug": {
             "title": "Slug",
@@ -2353,132 +2850,26 @@
           "status_changed_by",
           "created_at",
           "commission",
-          "events"
-        ],
-        "title": "VendorDetailOut",
-        "type": "object"
-      },
-      "VendorOut": {
-        "properties": {
-          "commission": {
-            "$ref": "#/components/schemas/CommissionOut"
-          },
-          "contact_name": {
-            "title": "Contact Name",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "phone": {
-            "title": "Phone",
-            "type": "string"
-          },
-          "price_max_paise": {
-            "title": "Price Max Paise",
-            "type": "integer"
-          },
-          "price_min_paise": {
-            "title": "Price Min Paise",
-            "type": "integer"
-          },
-          "product_type": {
-            "title": "Product Type",
-            "type": "string"
-          },
-          "slug": {
-            "title": "Slug",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "status_changed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status Changed At"
-          },
-          "status_changed_by": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status Changed By"
-          },
-          "status_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status Reason"
-          },
-          "website_or_instagram": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Website Or Instagram"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "slug",
-          "email",
-          "phone",
-          "contact_name",
-          "product_type",
-          "website_or_instagram",
-          "price_min_paise",
-          "price_max_paise",
-          "status",
-          "status_reason",
-          "status_changed_at",
-          "status_changed_by",
-          "created_at",
-          "commission"
+          "city",
+          "sells",
+          "live_products",
+          "info_requested_at"
         ],
         "title": "VendorOut",
         "type": "object"
       },
       "VendorPageOut": {
         "properties": {
+          "cities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cities",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/VendorCountsOut"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/VendorOut"
@@ -2503,10 +2894,113 @@
           "items",
           "total",
           "limit",
-          "offset"
+          "offset",
+          "counts",
+          "cities"
         ],
         "title": "VendorPageOut",
         "type": "object"
+      },
+      "VendorProductOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "price_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paise"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "price_paise",
+          "thumbnail_url",
+          "submitted_at"
+        ],
+        "title": "VendorProductOut",
+        "type": "object"
+      },
+      "VendorProductsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VendorProductOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "VendorProductsOut",
+        "type": "object"
+      },
+      "VendorSort": {
+        "enum": [
+          "name",
+          "newest",
+          "products"
+        ],
+        "title": "VendorSort",
+        "type": "string"
       },
       "VersionOut": {
         "properties": {
@@ -3418,19 +3912,21 @@
     },
     "/v1/admin/vendors": {
       "get": {
-        "description": "Vendors, paged. Pending applications come oldest first, so the one that has waited\nlongest is on top; other statuses come newest first.",
+        "description": "Vendors, paged, with the counts by tab and every city. Pending applications come oldest\nfirst, so the one that has waited longest is on top; other statuses come newest first.",
         "operationId": "list_vendors_v1_admin_vendors_get",
         "parameters": [
           {
-            "description": "`pending` (default), `approved`, `rejected`, `suspended` or `all`",
+            "description": "`pending` (default: `applied` and `under_review`), `applied`, `under_review` (asked for more information), `approved`, `rejected`, `suspended` or `all`",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "default": "pending",
-              "description": "`pending` (default), `approved`, `rejected`, `suspended` or `all`",
+              "description": "`pending` (default: `applied` and `under_review`), `applied`, `under_review` (asked for more information), `approved`, `rejected`, `suspended` or `all`",
               "enum": [
                 "pending",
+                "applied",
+                "under_review",
                 "approved",
                 "rejected",
                 "suspended",
@@ -3441,7 +3937,7 @@
             }
           },
           {
-            "description": "Part of the name, slug or email",
+            "description": "Part of the name, slug, email, contact name or phone",
             "in": "query",
             "name": "q",
             "required": false,
@@ -3455,8 +3951,45 @@
                   "type": "null"
                 }
               ],
-              "description": "Part of the name, slug or email",
+              "description": "Part of the name, slug, email, contact name or phone",
               "title": "Q"
+            }
+          },
+          {
+            "description": "Ships from exactly this city",
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ships from exactly this city",
+              "title": "City"
+            }
+          },
+          {
+            "description": "`name`, `newest` or `products` (most live first). Without it, pending oldest first and everything else newest first",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VendorSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`name`, `newest` or `products` (most live first). Without it, pending oldest first and everything else newest first",
+              "title": "Sort"
             }
           },
           {
@@ -3586,7 +4119,7 @@
     },
     "/v1/admin/vendors/{vendor_id}/approve": {
       "post": {
-        "description": "Approves a pending, rejected or suspended vendor, and tells it by email. `409\ninvalid_status_transition` for one that is already approved.",
+        "description": "Approves a pending, rejected or suspended vendor, and tells it by email. With\n`commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`\nfor one that is already approved, or not in `expected_status`; `422` for an `owner_email`\nother than the one the vendor signed up with.",
         "operationId": "approve_vendor_v1_admin_vendors__vendor_id__approve_post",
         "parameters": [
           {
@@ -3869,6 +4402,79 @@
         ]
       }
     },
+    "/v1/admin/vendors/{vendor_id}/products": {
+      "get": {
+        "description": "The vendor's submitted and live products, paged: those waiting for review first (the one\nwaiting longest on top), then the rest, newest first. Drafts never submitted and archived\nproducts are left out. `404` for an unknown vendor.",
+        "operationId": "list_vendor_products_v1_admin_vendors__vendor_id__products_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vendor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vendor Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProductsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Vendor Products",
+        "tags": [
+          "admin-vendors"
+        ]
+      }
+    },
     "/v1/admin/vendors/{vendor_id}/reject": {
       "post": {
         "description": "Rejects a **pending** vendor (a reason is required, and the vendor is told it). Ends every\nsession of the vendor at once. `409 invalid_status_transition` otherwise: an approved vendor\nis suspended, not rejected.",
@@ -3923,6 +4529,65 @@
           }
         ],
         "summary": "Reject Vendor",
+        "tags": [
+          "admin-vendors"
+        ]
+      }
+    },
+    "/v1/admin/vendors/{vendor_id}/request-info": {
+      "post": {
+        "description": "Emails a **pending** applicant a question and records it; the application stays open and\nis listed as `under_review`. `409 invalid_status_transition` otherwise.",
+        "operationId": "request_vendor_info_v1_admin_vendors__vendor_id__request_info_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vendor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vendor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestInfoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Vendor Info",
         "tags": [
           "admin-vendors"
         ]

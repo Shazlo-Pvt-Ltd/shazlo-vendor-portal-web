@@ -78,13 +78,14 @@ export type Payout = {
 /** @description What the brand gave at sign-up (docs/ui-plan/vendor-requirements-and-phone-ux.md section 5). Contact name, mobile, email and ship-from city are on the vendor. */
 export type Application = {
     instagram_or_website: string | null;
-    delivery: Delivery;
-    returns: Returns;
+    /** @description null for a topic the brand has not saved */
+    delivery: Delivery | null;
+    returns: Returns | null;
     pay_on_delivery: {
         cash: boolean;
         upi: boolean;
-    };
-    payout: Payout;
+    } | null;
+    payout: Payout | null;
     legal_name: string | null;
     gst_number: string | null;
     /** @description The rate the brand proposed at sign-up; the current state is the vendor's commission */
@@ -92,7 +93,8 @@ export type Application = {
     /** @description Agreed to the seller terms */
     agreed_terms: boolean;
     /** @description Agreed that their price on Shazlo will never be higher than anywhere else */
-    agreed_price_rule: boolean;
+    /** @description null when the server keeps no record of it */
+    agreed_price_rule: boolean | null;
     /** Format: date-time */
     applied_at: string;
 };
@@ -322,7 +324,8 @@ export type VendorSummary = {
     phone: string;
     /** @description City or area the brand ships from */
     city: string;
-    sells: Sells;
+    /** @description '' until the brand says */
+    sells: Sells | '';
     status: VendorStatus;
     live_products: number;
     /** Format: date-time */

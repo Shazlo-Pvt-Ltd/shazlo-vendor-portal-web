@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sqlalchemy import exists, select
+from sqlalchemy import ColumnElement, exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -204,6 +204,22 @@ class CommissionService:
         actor_id: uuid.UUID,
         step: Step,
     ) -> CommissionView:
+        await self.apply(db, vendor_id, action, actor_type, actor_id, step)
+        await db.commit()
+        return await self.get(db, vendor_id)
+
+    async def apply(
+        self,
+        db: AsyncSession,
+        vendor_id: uuid.UUID,
+        action: str,
+        actor_type: ActorType,
+        actor_id: uuid.UUID,
+        step: Step,
+        extra: dict[str, object] | None = None,
+    ) -> None:
+        """One step on the vendor's locked commission row, with its audit event, in the caller's
+        transaction (nothing is committed). `extra` is added to the event's detail."""
         row = await self._locked(db, vendor_id)
         before = _terms(row)
         try:
@@ -219,11 +235,14 @@ class CommissionService:
                 action=action,
                 actor_type=actor_type,
                 actor_id=actor_id,
-                detail={"from": _summary(before), "to": _summary(after), "note": after.note},
+                detail={
+                    "from": _summary(before),
+                    "to": _summary(after),
+                    "note": after.note,
+                    **(extra or {}),
+                },
             )
         )
-        await db.commit()
-        return await self.get(db, vendor_id)
 
     async def propose(
         self, db: AsyncSession, vendor_id: uuid.UUID, user_id: uuid.UUID, rate_bps: int
@@ -261,7 +280,7 @@ class CommissionService:
         return await self.get(db, vendor_id)
 
 
-def state_condition(state: CommissionState) -> object:
+def state_condition(state: CommissionState) -> ColumnElement[bool]:
     """A WHERE clause on `vendors` for "its commission is in `state`" (no row is `not_set`)."""
     if state == CommissionState.NOT_SET:
         return ~exists().where(

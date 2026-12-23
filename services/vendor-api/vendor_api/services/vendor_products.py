@@ -1,0 +1,120 @@
+"""A vendor's products as a reviewer sees them on the vendor page (#296). Read only."""
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from vendor_api.db.models import (
+    Asset,
+    Product,
+    ProductImage,
+    ProductRevision,
+    ProductRevisionVariant,
+    ProductStatus,
+    Review,
+    ReviewStatus,
+    ReviewSubject,
+    Vendor,
+)
+from vendor_api.services.vendor_accounts import VENDOR_NOT_FOUND
+
+
+@dataclass(frozen=True)
+class VendorProduct:
+    id: uuid.UUID
+    title: str
+    status: str
+    price_paise: int | None
+    thumbnail_url: str | None
+    submitted_at: datetime | None
+
+
+@dataclass(frozen=True)
+class VendorProductPage:
+    items: list[VendorProduct]
+    total: int
+
+
+class VendorProductService:
+    async def list_products(
+        self, db: AsyncSession, vendor_id: uuid.UUID, *, limit: int, offset: int
+    ) -> VendorProductPage:
+        if await db.scalar(select(Vendor.id).where(Vendor.id == vendor_id)) is None:
+            raise VENDOR_NOT_FOUND
+        waiting = (
+            select(
+                ProductRevision.product_id.label("product_id"),
+                ProductRevision.id.label("revision_id"),
+                Review.submitted_at.label("submitted_at"),
+            )
+            .join(Review, Review.product_revision_id == ProductRevision.id)
+            .where(
+                Review.vendor_id == vendor_id,
+                Review.status == ReviewStatus.PENDING,
+                Review.subject == ReviewSubject.PRODUCT,
+            )
+            .subquery()
+        )
+        # A version in review, else what is live, else the one that was sent back.
+        shown = func.coalesce(
+            waiting.c.revision_id, Product.live_revision_id, Product.pending_revision_id
+        )
+        price = (
+            select(func.min(ProductRevisionVariant.price_paise))
+            .where(
+                ProductRevisionVariant.revision_id == ProductRevision.id,
+                ProductRevisionVariant.is_active,
+            )
+            .correlate(ProductRevision)
+            .scalar_subquery()
+        )
+        photo = (
+            select(Asset.url)
+            .select_from(ProductImage)
+            .join(Asset, Asset.id == ProductImage.asset_id)
+            .where(ProductImage.revision_id == ProductRevision.id)
+            .order_by(ProductImage.position)
+            .limit(1)
+            .correlate(ProductRevision)
+            .scalar_subquery()
+        )
+        conditions: tuple[Any, ...] = (
+            Product.vendor_id == vendor_id,
+            Product.status != ProductStatus.ARCHIVED,
+            shown.is_not(None),
+            or_(
+                waiting.c.revision_id.is_not(None),
+                Product.status.in_([ProductStatus.APPROVED, ProductStatus.REJECTED]),
+            ),
+        )
+        joined = and_(waiting.c.product_id == Product.id)
+        total = await db.scalar(
+            select(func.count()).select_from(Product).outerjoin(waiting, joined).where(*conditions)
+        )
+        status = case(
+            (waiting.c.revision_id.is_not(None), ProductStatus.PENDING_REVIEW.value),
+            else_=Product.status,
+        )
+        rows = await db.execute(
+            select(
+                Product.id,
+                ProductRevision.title,
+                status,
+                price,
+                photo,
+                func.coalesce(waiting.c.submitted_at, ProductRevision.submitted_at),
+            )
+            .outerjoin(waiting, joined)
+            .join(ProductRevision, ProductRevision.id == shown)
+            .where(*conditions)
+            .order_by(
+                waiting.c.submitted_at.asc().nulls_last(), Product.created_at.desc(), Product.id
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+        return VendorProductPage([VendorProduct(*row) for row in rows], total or 0)

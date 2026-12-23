@@ -48,7 +48,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(within(approval).getByRole('textbox', { name: 'Owner login email' })).toHaveValue('aarti@rannweaves.in')
     expect(screen.getByRole('button', { name: 'Ask for more info' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Approve and invite' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve vendor' })).toBeDisabled()
     expect(screen.getByText('Enter the commission below to approve.')).toBeInTheDocument()
   })
 
@@ -103,7 +103,8 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(value('GST number')).toHaveTextContent('24AAQFK3912M1Z6')
     expect(value('Proposed commission')).toHaveTextContent('None. They will agree a rate with our team.')
     expect(value('Seller terms')).toHaveTextContent('Agreed')
-    expect(value('Price rule')).toHaveTextContent('Agreed. Their price on Shazlo will never be higher than anywhere else.')
+    // vendor-api does not record the price rule yet.
+    expect(value('Price rule')).toHaveTextContent('Not given')
     // No full account number anywhere on the page.
     expect(document.body.textContent).not.toMatch(/\d{9,}/)
     // Price range, about and product categories are no longer asked.
@@ -129,9 +130,9 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(isSemibold(sells)).toBe(true)
     expect(isSemibold(sells.nextElementSibling!)).toBe(false)
     // Each check's name in semibold over its note in the secondary ink.
-    const failing = within(checks).getByText('Instagram or website shows their own work')
-    expect(isSemibold(failing)).toBe(true)
-    expect(isSecondary(within(checks).getByText('Several posts are stock photos from other labels'))).toBe(true)
+    const name = within(checks).getByText('No other vendor uses this email or phone')
+    expect(isSemibold(name)).toBe(true)
+    expect(isSecondary(within(checks).getByText('Checked against 14 vendors'))).toBe(true)
   })
 
   it('draws its tabs as pressable, in semibold', async () => {
@@ -186,43 +187,44 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(within(gst).getByText('07AAACQ123 is not a GST number. It should be 15 characters, like 24AAQFK3912M1Z6.')).toBeInTheDocument()
   })
 
-  it('flags a brand that gave no Instagram or website', async () => {
+  it('says when a brand gave no Instagram or website', async () => {
     renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
     const app = screen.getByRole('region', { name: 'Application' })
     expect(within(app).getByText('Instagram or website', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Not given')
-    const checks = screen.getByRole('region', { name: 'Automatic checks' })
-    const link = within(checks).getByText('Instagram or website shows their own work').closest('li')!
-    expect(link).toHaveAttribute('data-state', 'fail')
-    expect(within(link).getByText('No link given. Ask for photos of pieces they made.')).toBeInTheDocument()
   })
 
   it('approves an application with a commission of 12% once the agreement is ticked', async () => {
     const { user, db, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
+    expect(screen.getByText('Approving emails the owner that the account is approved, with a link to sign in.')).toBeInTheDocument()
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '12')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    const approve = screen.getByRole('button', { name: 'Approve and invite' })
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
     await waitFor(() => expect(approve).toBeEnabled())
     await user.click(approve)
 
-    expect(await screen.findByText('Approved Rann Weaves. Aarti Chauhan has been sent an invite to set a password.')).toBeInTheDocument()
+    expect(await screen.findByText('Approved Rann Weaves. Aarti Chauhan has been emailed that the account is approved.')).toBeInTheDocument()
     const rann = db.vendors.find((v) => v.id === VENDOR_IDS.rann)!
     expect(rann.status).toBe('approved')
     expect(rann.commission.agreed_bps).toBe(1200)
-    expect(rann.history[0]).toMatchObject({ event: 'invited', by: 'Priya Mehta', note: 'Commission 12% · invite sent to aarti@rannweaves.in' })
+    expect(rann.history[0]).toMatchObject({ event: 'invited', by: 'Priya Mehta' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved Rann Weaves' })
     await waitFor(() => expect(within(header()).getByText('Approved')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Approve and invite' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve vendor' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Approval settings' })).not.toBeInTheDocument()
+    // The real approval sends no invite: the owner chose their password when they applied.
+    await openTab(user, /^Activity/)
+    expect(within(await screen.findByRole('list', { name: 'Activity, newest first' })).getByText('Approved')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\binvit/i)
   })
 
   it('keeps Approve disabled until the settings are valid, and explains why', async () => {
     const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
-    const approve = screen.getByRole('button', { name: 'Approve and invite' })
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Tick “Vendor agreement signed” below to approve.')
 
@@ -245,7 +247,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
 
   it('puts field errors from the API on the matching fields', async () => {
     server.use(
-      http.post('*/api/v1/admin/vendors/:id/approve', () =>
+      http.post('*/v1/admin/vendors/:id/approve', () =>
         HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: 'r', details: [{ loc: ['body', 'commission_bps'], msg: 'Commission for this category is capped at 20%.', type: 'value_error' }] } }, { status: 422 }),
       ),
     )
@@ -254,17 +256,17 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '30')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    await user.click(screen.getByRole('button', { name: 'Approve and invite' }))
+    await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     expect(await screen.findByText('Commission for this category is capped at 20%.')).toBeInTheDocument()
     await waitFor(() => expect(commission).toHaveFocus())
   })
 
   it('shows a 409 from the API in an error banner', async () => {
-    server.use(http.post('*/api/v1/admin/vendors/:id/approve', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only applications can be approved.', request_id: 'r' } }, { status: 409 })))
+    server.use(http.post('*/v1/admin/vendors/:id/approve', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only applications can be approved.', request_id: 'r' } }, { status: 409 })))
     const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    await user.click(screen.getByRole('button', { name: 'Approve and invite' }))
+    await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('This vendor’s status changed. Reload and try again.')).toBeInTheDocument()
   })
@@ -286,7 +288,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(rann.history[0]).toMatchObject({ event: 'info_requested', note: 'Do you weave the wool shawls yourselves?' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Asked Rann Weaves for more information' })
     await waitFor(() => expect(within(header()).getByText('More info asked')).toBeInTheDocument())
-    expect(screen.getByRole('button', { name: 'Approve and invite' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve vendor' })).toBeInTheDocument()
   })
 
   it('rejects an application with a reason', async () => {
@@ -302,21 +304,20 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.status).toBe('rejected')
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Rejected Rann Weaves' })
     await waitFor(() => expect(within(header()).getByText('Rejected')).toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: 'Approve and invite' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve vendor' })).not.toBeInTheDocument()
     expect(screen.getByText('“We are not taking shawls this season.”')).toBeInTheDocument()
   })
 
   it('highlights a failing automatic check', async () => {
-    renderModule({ route: `/vendors/${VENDOR_IDS.kaaya}` })
+    const { db } = renderModule({ route: `/vendors/${VENDOR_IDS.kaaya}` })
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.phone = db.vendors.find((v) => v.id === VENDOR_IDS.kaaya)!.phone
     await heading('Kaaya Ethnic')
     const checks = screen.getByRole('region', { name: 'Automatic checks' })
     expect(within(checks).getByText('1 needs a look')).toBeInTheDocument()
-    const failing = within(checks).getByText('Instagram or website shows their own work').closest('li')!
+    const failing = within(checks).getByText('No other vendor uses this email or phone').closest('li')!
     expect(failing).toHaveAttribute('data-state', 'fail')
     expect(within(failing).getByText('Needs a look:')).toBeInTheDocument()
-    expect(within(failing).getByText('Several posts are stock photos from other labels')).toBeInTheDocument()
-    const passing = within(checks).getByText('Not on the blocked-sellers list').closest('li')!
-    expect(passing).toHaveAttribute('data-state', 'pass')
+    expect(within(failing).getByText('Another vendor uses this email or phone.')).toBeInTheDocument()
   })
 
   it('lists an approved vendor’s products and suspends them', async () => {
@@ -368,9 +369,9 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     renderModule({ route: `/vendors/${VENDOR_IDS.quick}` })
     await heading('QuickFashion Hub')
     const banner = screen.getByRole('status', { name: 'Why this application was rejected' })
-    expect(within(banner).getByText(/^Rejected on .* by Priya Mehta$/)).toBeInTheDocument()
+    expect(within(banner).getByText(/^Rejected on .* by Reviewer$/)).toBeInTheDocument()
     expect(within(banner).getByText('“Shazlo lists independent labels that make their own pieces.”')).toBeInTheDocument()
-    for (const name of ['Approve and invite', 'Reject', 'Ask for more info', 'Suspend', 'Reactivate']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    for (const name of ['Approve vendor', 'Reject', 'Ask for more info', 'Suspend', 'Reactivate']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
   it('shows the activity timeline in words', async () => {
@@ -382,7 +383,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(items).toHaveLength(2)
     expect(within(items[0]!).getByText('Asked for more information')).toBeInTheDocument()
     expect(isSemibold(within(items[0]!).getByText('Asked for more information'))).toBe(true)
-    expect(within(items[0]!).getByText(/by Rahul Desai/)).toBeInTheDocument()
+    expect(within(items[0]!).getByText(/by Reviewer/)).toBeInTheDocument()
     expect(within(items[0]!).getByText('“Which pieces do you make yourselves, and which do you resell?”')).toBeInTheDocument()
     expect(within(items[1]!).getByText('Applied')).toBeInTheDocument()
     expect(within(items[1]!).getByText(/by Sana Mirza/)).toBeInTheDocument()
@@ -413,5 +414,29 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(await screen.findByRole('heading', { name: 'We could not find that vendor' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Vendors' })).toHaveAttribute('href', '/vendors')
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors/5a2e0000-0000-4000-8000-0000000000ff', title: 'Vendor not found' }))
+  })
+
+  it('shows not found, not an error to retry, for a mistyped link vendor-api cannot read', async () => {
+    // vendor-api answers 422, not 404, for an id that is no UUID.
+    const unreadable = () => HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: 'r', details: [{ loc: ['path', 'vendor_id'], msg: 'Input should be a valid UUID', type: 'uuid_parsing' }] } }, { status: 422 })
+    server.use(http.get('*/v1/admin/vendors/:id', unreadable), http.get('*/v1/admin/vendors/:id/store-details', unreadable), http.get('*/v1/admin/vendors/:id/products', unreadable))
+    renderModule({ route: '/vendors/kalki-studio' })
+    expect(await screen.findByRole('heading', { name: 'We could not find that vendor' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('stops a reason past 2000 characters in the dialog, in plain words, and sends nothing', async () => {
+    let sent = 0
+    server.use(http.post('*/v1/admin/vendors/:id/suspend', () => { sent += 1; return new HttpResponse(null, { status: 500 }) }))
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    await heading('Kalki Studio')
+    await user.click(screen.getByRole('button', { name: 'Suspend' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Suspend Kalki Studio?' })
+    const reason = within(dialog).getByRole('textbox', { name: 'Reason for suspending' })
+    await user.click(reason)
+    await user.paste('a'.repeat(2001))
+    await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
+    expect(await within(dialog).findByText('Keep it to 2000 characters.')).toBeInTheDocument()
+    expect(sent).toBe(0)
   })
 })

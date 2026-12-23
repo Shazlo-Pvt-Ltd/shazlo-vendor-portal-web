@@ -262,7 +262,7 @@ describe('A-09 Approving an application asks for the rate', { timeout: 30_000 },
     expect(screen.queryByRole('region', { name: 'Commission' })).not.toBeInTheDocument()
 
     await user.click(within(approval).getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    await user.click(screen.getByRole('button', { name: 'Approve and invite' }))
+    await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     expect(await screen.findByText(/^Approved Saanjh Label\./)).toBeInTheDocument()
     expect(vendorOf(db, VENDOR_IDS.saanjh).commission).toMatchObject({ state: 'agreed', agreed_bps: 1000, proposed_bps: null })
     expect(db.outbox.slice(0, 2).map((e) => e.event)).toEqual(['vendor.commission_changed', 'vendor.status_changed'])
@@ -276,7 +276,7 @@ describe('A-09 Approving an application asks for the rate', { timeout: 30_000 },
     expect(rate).toHaveValue('')
     expect(rate).toHaveAccessibleDescription('The brand did not propose a rate. Enter the one you agreed with them.')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
-    const approve = screen.getByRole('button', { name: 'Approve and invite' })
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Enter the commission below to approve.')
     await user.type(rate, '12')

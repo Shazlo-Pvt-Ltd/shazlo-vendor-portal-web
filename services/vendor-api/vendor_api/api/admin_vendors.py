@@ -7,11 +7,12 @@ transitions.
 """
 
 import uuid
+from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
@@ -23,17 +24,28 @@ from vendor_api.api.views import (
     commission_out,
     store_details_of_vendor,
 )
-from vendor_api.core.validation import DatabaseText
-from vendor_api.db.models import CommissionState, Vendor, VendorStatus, VendorStatusEvent
+from vendor_api.core.validation import DatabaseText, MultilineText, VisibleText
+from vendor_api.db.models import (
+    COMMISSION_MAX_BPS,
+    CommissionState,
+    Vendor,
+    VendorChangeEvent,
+    VendorStatus,
+    VendorStatusEvent,
+)
 from vendor_api.db.session import get_session
 from vendor_api.services.commission import CommissionService, CommissionView
 from vendor_api.services.vendor_accounts import (
     MAX_PAGE_SIZE,
     VENDOR_NOT_FOUND,
+    ApprovalTerms,
     VendorAccountService,
     VendorAction,
     VendorDetail,
+    VendorExtras,
+    VendorSort,
 )
+from vendor_api.services.vendor_products import VendorProductService
 
 router = APIRouter(
     prefix="/admin/vendors", tags=["admin-vendors"], dependencies=[Depends(reviewer_dependency)]
@@ -70,19 +82,59 @@ class ReasonRequest(AdminRequest):
 
 
 class ApproveVendorRequest(AdminRequest):
-    """A reason is optional when approving (for example why a rejection was overturned)."""
+    """A reason is optional when approving (for example why a rejection was overturned).
+    Approving an application also sends the agreed commission and the agreement's reference."""
 
     model_config = ConfigDict(
-        json_schema_extra={"examples": [{"reason": "Documents checked."}, {}]}
+        json_schema_extra={
+            "examples": [
+                {"reason": "Documents checked."},
+                {
+                    "commission_bps": 1200,
+                    "agreement_ref": "signed_offline",
+                    "expected_status": "pending",
+                },
+                {},
+            ]
+        }
     )
 
     reason: DatabaseText | None = Field(default=None, max_length=2000)
+    # Set as the agreed rate in the same transaction as the approval.
+    commission_bps: StrictInt | None = Field(default=None, ge=0, le=COMMISSION_MAX_BPS)
+    # Kept in the commission change's audit detail, so it needs `commission_bps`.
+    agreement_ref: VisibleText | None = Field(default=None, max_length=100)
+    # Must be the email the vendor signed up with: changing the login email is not built.
+    owner_email: str | None = Field(default=None, max_length=320)
+    # The status the reviewer saw: `409 invalid_status_transition` if it is another now.
+    expected_status: Literal["pending", "suspended"] | None = None
 
-    @field_validator("reason", mode="before")
+    @field_validator("reason", "agreement_ref", "owner_email", mode="before")
     @classmethod
-    def _trim_reason(cls, value: object) -> object:
+    def _trim_text(cls, value: object) -> object:
         value = _trim(value)
         return value or None
+
+    @model_validator(mode="after")
+    def _agreement_needs_a_rate(self) -> "ApproveVendorRequest":
+        if self.agreement_ref is not None and self.commission_bps is None:
+            raise ValueError("send commission_bps with agreement_ref")
+        return self
+
+
+class RequestInfoRequest(AdminRequest):
+    """The question, which the applicant is emailed."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"message": "Which pieces do you make yourselves?"}]}
+    )
+
+    message: MultilineText = Field(min_length=1, max_length=2000)
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def _trim_message(cls, value: object) -> object:
+        return _trim(value)
 
 
 class VendorOut(BaseModel):
@@ -105,6 +157,25 @@ class VendorOut(BaseModel):
     created_at: datetime
     # The brand's commission (#265): `state` not_set, proposed, sent_back or agreed.
     commission: CommissionOut
+    # From the store details; null until the brand saved that section.
+    city: str | None
+    sells: Literal["women", "men", "both"] | None
+    # Products shoppers see now: 0 unless the vendor is approved.
+    live_products: int
+    # When a still-pending applicant was last asked for more information; null if never.
+    info_requested_at: datetime | None
+
+
+class VendorCountsOut(BaseModel):
+    # Every vendor by tab, whatever the filters. `applied` and `under_review` are the pending
+    # ones without and with a question asked.
+    all: int
+    applied: int
+    under_review: int
+    approved: int
+    rejected: int
+    suspended: int
+    rate_to_review: int
 
 
 class VendorPageOut(BaseModel):
@@ -112,6 +183,9 @@ class VendorPageOut(BaseModel):
     total: int
     limit: int
     offset: int
+    counts: VendorCountsOut
+    # Every city any vendor ships from, for the city filter.
+    cities: list[str]
 
 
 class StatusEventOut(BaseModel):
@@ -123,13 +197,65 @@ class StatusEventOut(BaseModel):
     created_at: datetime
 
 
+class CommissionEventOut(BaseModel):
+    # proposed (by the brand), approved, sent_back or set.
+    action: str
+    actor_type: str
+    actor_id: uuid.UUID | None
+    agreed_bps_before: int | None
+    agreed_bps: int | None
+    proposed_bps: int | None
+    note: str | None
+    created_at: datetime
+
+
+class CheckOut(BaseModel):
+    code: Literal["duplicate_contact", "gst_format"]
+    ok: bool
+    # duplicate_contact: how many other vendors were compared.
+    compared: int | None
+    # gst_format: the number checked.
+    value: str | None
+
+
 class VendorDetailOut(VendorOut):
-    # The status history, oldest first. The first event is the vendor signing up.
+    # The status history, oldest first. The first event is the vendor signing up; one from
+    # pending to pending is a request for more information.
     events: list[StatusEventOut]
+    # The commission history, oldest first.
+    commission_events: list[CommissionEventOut]
+    # Whether shoppers see the brand page now.
+    brand_live: bool
+    checks: list[CheckOut]
+    # When the owner accepted the seller terms.
+    terms_accepted_at: datetime | None
 
 
-def vendor_out(vendor: Vendor, commission: CommissionView) -> VendorOut:
+class VendorProductOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    # pending_review (a version waits, also for a live product), approved (live) or rejected.
+    status: str
+    # The lowest price on sale in the version shown; null when it has none.
+    price_paise: int | None
+    thumbnail_url: str | None
+    # When the version shown was submitted.
+    submitted_at: datetime | None
+
+
+class VendorProductsOut(BaseModel):
+    items: list[VendorProductOut]
+    total: int
+    limit: int
+    offset: int
+
+
+def vendor_out(vendor: Vendor, commission: CommissionView, extras: VendorExtras) -> VendorOut:
     return VendorOut(
+        city=extras.city,
+        sells=cast(Literal["women", "men", "both"] | None, extras.sells),
+        live_products=extras.live_products,
+        info_requested_at=extras.info_requested_at,
         id=vendor.id,
         name=vendor.name,
         slug=vendor.slug,
@@ -160,10 +286,29 @@ def _event(event: VendorStatusEvent) -> StatusEventOut:
     )
 
 
+def _commission_event(event: VendorChangeEvent) -> CommissionEventOut:
+    kept = event.detail or {}
+    before, after = kept.get("from") or {}, kept.get("to") or {}
+    return CommissionEventOut(
+        action=event.action,
+        actor_type=event.actor_type,
+        actor_id=event.actor_id,
+        agreed_bps_before=before.get("agreed_bps"),
+        agreed_bps=after.get("agreed_bps"),
+        proposed_bps=after.get("proposed_bps"),
+        note=kept.get("note"),
+        created_at=event.created_at,
+    )
+
+
 def detail_out(detail: VendorDetail, commission: CommissionView) -> VendorDetailOut:
     return VendorDetailOut(
-        **vendor_out(detail.vendor, commission).model_dump(),
+        **vendor_out(detail.vendor, commission, detail.extras).model_dump(),
         events=[_event(e) for e in detail.events],
+        commission_events=[_commission_event(e) for e in detail.commission_events],
+        brand_live=detail.brand_live,
+        checks=[CheckOut(**asdict(check)) for check in detail.checks],
+        terms_accepted_at=detail.terms_accepted_at,
     )
 
 
@@ -174,11 +319,26 @@ async def list_vendors(
     accounts: Accounts,
     commissions: Commissions,
     status: Annotated[
-        Literal["pending", "approved", "rejected", "suspended", "all"],
-        Query(description="`pending` (default), `approved`, `rejected`, `suspended` or `all`"),
+        Literal["pending", "applied", "under_review", "approved", "rejected", "suspended", "all"],
+        Query(
+            description="`pending` (default: `applied` and `under_review`), `applied`, "
+            "`under_review` (asked for more information), `approved`, `rejected`, `suspended` "
+            "or `all`"
+        ),
     ] = "pending",
     q: Annotated[
-        DatabaseText | None, Query(max_length=100, description="Part of the name, slug or email")
+        DatabaseText | None,
+        Query(max_length=100, description="Part of the name, slug, email, contact name or phone"),
+    ] = None,
+    city: Annotated[
+        DatabaseText | None, Query(max_length=200, description="Ships from exactly this city")
+    ] = None,
+    sort: Annotated[
+        VendorSort | None,
+        Query(
+            description="`name`, `newest` or `products` (most live first). Without it, pending "
+            "oldest first and everything else newest first"
+        ),
     ] = None,
     commission: Annotated[
         CommissionState | None,
@@ -187,20 +347,28 @@ async def list_vendors(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> VendorPageOut:
-    """Vendors, paged. Pending applications come oldest first, so the one that has waited
-    longest is on top; other statuses come newest first."""
+    """Vendors, paged, with the counts by tab and every city. Pending applications come oldest
+    first, so the one that has waited longest is on top; other statuses come newest first."""
     no_store(response)
+    asked = {"applied": False, "under_review": True}.get(status)
+    if asked is not None:
+        status = "pending"
     page = await accounts.list_vendors(
         db,
         status=None if status == "all" else VendorStatus(status),
         search=q.strip() if q else None,
+        info_requested=asked,
+        city=city or None,
+        sort=sort,
         commission=commission,
         limit=limit,
         offset=offset,
     )
     terms = await commissions.views(db, [v.id for v in page.items])
     return VendorPageOut(
-        items=[vendor_out(v, terms[v.id]) for v in page.items],
+        items=[vendor_out(v, terms[v.id], page.extras[v.id]) for v in page.items],
+        counts=VendorCountsOut(**asdict(page.counts)),
+        cities=page.cities,
         total=page.total,
         limit=page.limit,
         offset=page.offset,
@@ -230,6 +398,27 @@ async def get_vendor_store_details(
     return found
 
 
+@router.get("/{vendor_id}/products")
+async def list_vendor_products(
+    vendor_id: uuid.UUID,
+    response: Response,
+    db: Db,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 50,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> VendorProductsOut:
+    """The vendor's submitted and live products, paged: those waiting for review first (the one
+    waiting longest on top), then the rest, newest first. Drafts never submitted and archived
+    products are left out. `404` for an unknown vendor."""
+    no_store(response)
+    page = await VendorProductService().list_products(db, vendor_id, limit=limit, offset=offset)
+    return VendorProductsOut(
+        items=[VendorProductOut(**asdict(item)) for item in page.items],
+        total=page.total,
+        limit=limit,
+        offset=offset,
+    )
+
+
 async def _change(
     action: VendorAction,
     vendor_id: uuid.UUID,
@@ -241,9 +430,20 @@ async def _change(
     emails: Emails,
     admin: Reviewer,
     commissions: CommissionService,
+    expected: VendorStatus | None = None,
+    terms: ApprovalTerms | None = None,
 ) -> VendorDetailOut:
     no_store(response)
-    change = await accounts.change_status(db, vendor_id, admin.id, action, reason)
+    change = await accounts.change_status(
+        db,
+        vendor_id,
+        admin.id,
+        action,
+        reason,
+        expected=expected,
+        terms=terms,
+        commissions=commissions,
+    )
     emails.queue(background, change.email)  # after the commit: nothing is sent for a rollback
     detail = await accounts.get_vendor(db, vendor_id)
     return detail_out(detail, await commissions.get(db, vendor_id))
@@ -261,8 +461,10 @@ async def approve_vendor(
     admin: Reviewer,
     commissions: Commissions,
 ) -> VendorDetailOut:
-    """Approves a pending, rejected or suspended vendor, and tells it by email. `409
-    invalid_status_transition` for one that is already approved."""
+    """Approves a pending, rejected or suspended vendor, and tells it by email. With
+    `commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`
+    for one that is already approved, or not in `expected_status`; `422` for an `owner_email`
+    other than the one the vendor signed up with."""
     return await _change(
         VendorAction.APPROVE,
         vendor_id,
@@ -274,7 +476,30 @@ async def approve_vendor(
         emails,
         admin,
         commissions,
+        expected=VendorStatus(body.expected_status) if body.expected_status else None,
+        terms=ApprovalTerms(body.commission_bps, body.agreement_ref, body.owner_email),
     )
+
+
+@router.post("/{vendor_id}/request-info")
+async def request_vendor_info(
+    vendor_id: uuid.UUID,
+    body: RequestInfoRequest,
+    response: Response,
+    background: BackgroundTasks,
+    db: Db,
+    accounts: Accounts,
+    emails: Emails,
+    admin: Reviewer,
+    commissions: Commissions,
+) -> VendorDetailOut:
+    """Emails a **pending** applicant a question and records it; the application stays open and
+    is listed as `under_review`. `409 invalid_status_transition` otherwise."""
+    no_store(response)
+    email = await accounts.request_info(db, vendor_id, admin.id, body.message)
+    emails.queue(background, email)
+    detail = await accounts.get_vendor(db, vendor_id)
+    return detail_out(detail, await commissions.get(db, vendor_id))
 
 
 @router.post("/{vendor_id}/reject")

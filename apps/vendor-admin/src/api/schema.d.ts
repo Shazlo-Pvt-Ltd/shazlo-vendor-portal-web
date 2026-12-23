@@ -312,8 +312,8 @@ export interface paths {
         };
         /**
          * List Vendors
-         * @description Vendors, paged. Pending applications come oldest first, so the one that has waited
-         *     longest is on top; other statuses come newest first.
+         * @description Vendors, paged, with the counts by tab and every city. Pending applications come oldest
+         *     first, so the one that has waited longest is on top; other statuses come newest first.
          */
         get: operations["list_vendors_v1_admin_vendors_get"];
         put?: never;
@@ -355,8 +355,10 @@ export interface paths {
         put?: never;
         /**
          * Approve Vendor
-         * @description Approves a pending, rejected or suspended vendor, and tells it by email. `409
-         *     invalid_status_transition` for one that is already approved.
+         * @description Approves a pending, rejected or suspended vendor, and tells it by email. With
+         *     `commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`
+         *     for one that is already approved, or not in `expected_status`; `422` for an `owner_email`
+         *     other than the one the vendor signed up with.
          */
         post: operations["approve_vendor_v1_admin_vendors__vendor_id__approve_post"];
         delete?: never;
@@ -448,6 +450,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/vendors/{vendor_id}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Vendor Products
+         * @description The vendor's submitted and live products, paged: those waiting for review first (the one
+         *     waiting longest on top), then the rest, newest first. Drafts never submitted and archived
+         *     products are left out. `404` for an unknown vendor.
+         */
+        get: operations["list_vendor_products_v1_admin_vendors__vendor_id__products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/vendors/{vendor_id}/reject": {
         parameters: {
             query?: never;
@@ -464,6 +488,27 @@ export interface paths {
          *     is suspended, not rejected.
          */
         post: operations["reject_vendor_v1_admin_vendors__vendor_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/vendors/{vendor_id}/request-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Vendor Info
+         * @description Emails a **pending** applicant a question and records it; the application stays open and
+         *     is listed as `under_review`. `409 invalid_status_transition` otherwise.
+         */
+        post: operations["request_vendor_info_v1_admin_vendors__vendor_id__request_info_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -687,12 +732,26 @@ export interface components {
         /**
          * ApproveVendorRequest
          * @description A reason is optional when approving (for example why a rejection was overturned).
+         *     Approving an application also sends the agreed commission and the agreement's reference.
          * @example {
          *       "reason": "Documents checked."
+         *     }
+         * @example {
+         *       "agreement_ref": "signed_offline",
+         *       "commission_bps": 1200,
+         *       "expected_status": "pending"
          *     }
          * @example {}
          */
         ApproveVendorRequest: {
+            /** Agreement Ref */
+            agreement_ref?: string | null;
+            /** Commission Bps */
+            commission_bps?: number | null;
+            /** Expected Status */
+            expected_status?: ("pending" | "suspended") | null;
+            /** Owner Email */
+            owner_email?: string | null;
             /** Reason */
             reason?: string | null;
         };
@@ -704,6 +763,42 @@ export interface components {
             before: unknown;
             /** Field */
             field: string;
+        };
+        /** CheckOut */
+        CheckOut: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "duplicate_contact" | "gst_format";
+            /** Compared */
+            compared: number | null;
+            /** Ok */
+            ok: boolean;
+            /** Value */
+            value: string | null;
+        };
+        /** CommissionEventOut */
+        CommissionEventOut: {
+            /** Action */
+            action: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /** Actor Type */
+            actor_type: string;
+            /** Agreed Bps */
+            agreed_bps: number | null;
+            /** Agreed Bps Before */
+            agreed_bps_before: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Note */
+            note: string | null;
+            /** Proposed Bps */
+            proposed_bps: number | null;
         };
         /** CommissionOut */
         CommissionOut: {
@@ -1194,6 +1289,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * RequestInfoRequest
+         * @description The question, which the applicant is emailed.
+         * @example {
+         *       "message": "Which pieces do you make yourselves?"
+         *     }
+         */
+        RequestInfoRequest: {
+            /** Message */
+            message: string;
+        };
         /** ReviewDetailOut */
         ReviewDetailOut: {
             base: components["schemas"]["VersionOut"] | null;
@@ -1427,9 +1533,34 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VendorCountsOut */
+        VendorCountsOut: {
+            /** All */
+            all: number;
+            /** Applied */
+            applied: number;
+            /** Approved */
+            approved: number;
+            /** Rate To Review */
+            rate_to_review: number;
+            /** Rejected */
+            rejected: number;
+            /** Suspended */
+            suspended: number;
+            /** Under Review */
+            under_review: number;
+        };
         /** VendorDetailOut */
         VendorDetailOut: {
+            /** Brand Live */
+            brand_live: boolean;
+            /** Checks */
+            checks: components["schemas"]["CheckOut"][];
+            /** City */
+            city: string | null;
             commission: components["schemas"]["CommissionOut"];
+            /** Commission Events */
+            commission_events: components["schemas"]["CommissionEventOut"][];
             /** Contact Name */
             contact_name: string;
             /**
@@ -1446,6 +1577,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Info Requested At */
+            info_requested_at: string | null;
+            /** Live Products */
+            live_products: number;
             /** Name */
             name: string;
             /** Phone */
@@ -1456,6 +1591,8 @@ export interface components {
             price_min_paise: number;
             /** Product Type */
             product_type: string;
+            /** Sells */
+            sells: ("women" | "men" | "both") | null;
             /** Slug */
             slug: string;
             /** Status */
@@ -1466,11 +1603,15 @@ export interface components {
             status_changed_by: string | null;
             /** Status Reason */
             status_reason: string | null;
+            /** Terms Accepted At */
+            terms_accepted_at: string | null;
             /** Website Or Instagram */
             website_or_instagram: string | null;
         };
         /** VendorOut */
         VendorOut: {
+            /** City */
+            city: string | null;
             commission: components["schemas"]["CommissionOut"];
             /** Contact Name */
             contact_name: string;
@@ -1486,6 +1627,10 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Info Requested At */
+            info_requested_at: string | null;
+            /** Live Products */
+            live_products: number;
             /** Name */
             name: string;
             /** Phone */
@@ -1496,6 +1641,8 @@ export interface components {
             price_min_paise: number;
             /** Product Type */
             product_type: string;
+            /** Sells */
+            sells: ("women" | "men" | "both") | null;
             /** Slug */
             slug: string;
             /** Status */
@@ -1511,6 +1658,9 @@ export interface components {
         };
         /** VendorPageOut */
         VendorPageOut: {
+            /** Cities */
+            cities: string[];
+            counts: components["schemas"]["VendorCountsOut"];
             /** Items */
             items: components["schemas"]["VendorOut"][];
             /** Limit */
@@ -1520,6 +1670,40 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** VendorProductOut */
+        VendorProductOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Price Paise */
+            price_paise: number | null;
+            /** Status */
+            status: string;
+            /** Submitted At */
+            submitted_at: string | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Title */
+            title: string;
+        };
+        /** VendorProductsOut */
+        VendorProductsOut: {
+            /** Items */
+            items: components["schemas"]["VendorProductOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * VendorSort
+         * @enum {string}
+         */
+        VendorSort: "name" | "newest" | "products";
         /** VersionOut */
         VersionOut: {
             /** Content */
@@ -1955,10 +2139,14 @@ export interface operations {
     list_vendors_v1_admin_vendors_get: {
         parameters: {
             query?: {
-                /** @description `pending` (default), `approved`, `rejected`, `suspended` or `all` */
-                status?: "pending" | "approved" | "rejected" | "suspended" | "all";
-                /** @description Part of the name, slug or email */
+                /** @description `pending` (default: `applied` and `under_review`), `applied`, `under_review` (asked for more information), `approved`, `rejected`, `suspended` or `all` */
+                status?: "pending" | "applied" | "under_review" | "approved" | "rejected" | "suspended" | "all";
+                /** @description Part of the name, slug, email, contact name or phone */
                 q?: string | null;
+                /** @description Ships from exactly this city */
+                city?: string | null;
+                /** @description `name`, `newest` or `products` (most live first). Without it, pending oldest first and everything else newest first */
+                sort?: components["schemas"]["VendorSort"] | null;
                 /** @description Only brands whose commission is in this state (`proposed`: to review) */
                 commission?: components["schemas"]["CommissionState"] | null;
                 limit?: number;
@@ -2192,6 +2380,40 @@ export interface operations {
             };
         };
     };
+    list_vendor_products_v1_admin_vendors__vendor_id__products_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                vendor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorProductsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reject_vendor_v1_admin_vendors__vendor_id__reject_post: {
         parameters: {
             query?: never;
@@ -2204,6 +2426,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_vendor_info_v1_admin_vendors__vendor_id__request_info_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vendor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestInfoRequest"];
             };
         };
         responses: {
