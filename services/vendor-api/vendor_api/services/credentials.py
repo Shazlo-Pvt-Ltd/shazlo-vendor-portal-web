@@ -141,6 +141,8 @@ class CredentialService:
                 .where(VendorUser.id == user.id)
                 .values(
                     password_hash=password_hash,
+                    # Ends the sessions started with the old password, even if Redis is not told.
+                    session_version=VendorUser.session_version + 1,
                     status=VendorUserStatus.ACTIVE,
                     # The link proved the address, so it counts as verified.
                     email_verified_at=user.email_verified_at or now,

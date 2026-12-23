@@ -165,7 +165,8 @@ class TeamService:
         """Disables or enables a staff user or a pending invite.
 
         Disabling also ends the user's unused invite and reset links, so a disabled user cannot
-        come back through an old email; the caller ends their sessions. Enabling restores
+        come back through an old email, and their sessions (`session_version`; the caller also
+        clears them out of Redis). Enabling restores
         `active`, or `invited` for a user who never set a password (they need a new invite). A
         pending invite is the same: disabling kills its link, enabling makes it `invited` again
         and a resend sends a new link.
@@ -173,7 +174,9 @@ class TeamService:
         invite = await self._invite_of_vendor(db, vendor_id, user_id)
         if invite is not None:
             return await self._set_invite_disabled(db, invite, disabled)
-        user = await self._user_of_vendor(db, vendor_id, user_id)
+        # Locked until the commit, so `session_version` moves on from its latest value and a
+        # login that is under way waits, then sees the change.
+        user = await self._user_of_vendor(db, vendor_id, user_id, lock=True)
         if user.id == actor_id:
             raise CANNOT_DISABLE_SELF
         if user.role == VendorUserRole.OWNER:
@@ -182,10 +185,13 @@ class TeamService:
         try:
             if disabled:
                 user.status = VendorUserStatus.DISABLED
+                user.session_version += 1  # their sessions are over, whatever Redis does
                 await auth_tokens.end_unused(
                     db, user.id, [TokenPurpose.INVITE, TokenPurpose.RESET_PASSWORD], now
                 )
             elif user.status == VendorUserStatus.DISABLED:
+                # Again here, for a user disabled before `session_version` existed.
+                user.session_version += 1
                 user.status = (
                     VendorUserStatus.ACTIVE
                     if user.password_hash is not None
@@ -372,9 +378,12 @@ class TeamService:
         )
 
     async def _user_of_vendor(
-        self, db: AsyncSession, vendor_id: uuid.UUID, user_id: uuid.UUID
+        self, db: AsyncSession, vendor_id: uuid.UUID, user_id: uuid.UUID, *, lock: bool = False
     ) -> VendorUser:
-        return await get_owned_or_404(db, VendorUser, user_id, vendor_id, USER_NOT_FOUND)
+        user = await get_owned_or_404(db, VendorUser, user_id, vendor_id, USER_NOT_FOUND)
+        if lock:
+            await db.refresh(user, with_for_update=True)
+        return user
 
 
 async def email_in_use(db: AsyncSession, email: str) -> bool:
