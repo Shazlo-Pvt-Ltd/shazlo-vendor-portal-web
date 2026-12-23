@@ -796,10 +796,11 @@ export interface paths {
         put?: never;
         /**
          * Invite Staff
-         * @description Invites a staff member by email: an `invited` user with no password and an emailed link.
+         * @description Invites a staff member by email: a pending invite and an emailed link. The user is
+         *     created only when the invite is accepted, so the address is not reserved meanwhile.
          *
-         *     An address that is already used anywhere (any vendor) gets the same answer and no email, so
-         *     the endpoint cannot be used to find out who is registered.
+         *     An address that is already used anywhere (any vendor) gets the same answer, the same entry
+         *     in the list and no email, so the endpoint cannot be used to find out who is registered.
          */
         post: operations["invite_staff_v1_vendor_users_post"];
         delete?: never;
@@ -840,7 +841,8 @@ export interface paths {
         put?: never;
         /**
          * Resend Invite
-         * @description A new invite for a user who has not set a password yet; it ends the older ones.
+         * @description A new invite for a pending invite or a user who has not set a password yet; it ends the
+         *     older links. An address registered elsewhere gets the same answer and no email.
          */
         post: operations["resend_invite_v1_vendor_users__user_id__resend_invite_post"];
         delete?: never;

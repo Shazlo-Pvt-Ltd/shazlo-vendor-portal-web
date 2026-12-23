@@ -5050,7 +5050,7 @@
         ]
       },
       "post": {
-        "description": "Invites a staff member by email: an `invited` user with no password and an emailed link.\n\nAn address that is already used anywhere (any vendor) gets the same answer and no email, so\nthe endpoint cannot be used to find out who is registered.",
+        "description": "Invites a staff member by email: a pending invite and an emailed link. The user is\ncreated only when the invite is accepted, so the address is not reserved meanwhile.\n\nAn address that is already used anywhere (any vendor) gets the same answer, the same entry\nin the list and no email, so the endpoint cannot be used to find out who is registered.",
         "operationId": "invite_staff_v1_vendor_users_post",
         "requestBody": {
           "content": {
@@ -5156,7 +5156,7 @@
     },
     "/v1/vendor/users/{user_id}/resend-invite": {
       "post": {
-        "description": "A new invite for a user who has not set a password yet; it ends the older ones.",
+        "description": "A new invite for a pending invite or a user who has not set a password yet; it ends the\nolder links. An address registered elsewhere gets the same answer and no email.",
         "operationId": "resend_invite_v1_vendor_users__user_id__resend_invite_post",
         "parameters": [
           {
