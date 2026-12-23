@@ -5,7 +5,7 @@ import { useId, type ReactNode } from 'react'
 import type * as M from '../../../api/model'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative, formatStamp } from '../../../lib/format'
-import { outboxPill } from '../../../lib/status'
+import { outboxPillOf } from '../../../lib/status'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.details
@@ -39,7 +39,7 @@ type Props = {
 // The chosen event: what was sent, how it went, and the two things a reviewer can do about it.
 export function EventDetails({ event, retrying, retryError, onRetry, onCopy, onClose }: Props) {
   const headingId = useId()
-  const pill = outboxPill[event.status]
+  const pill = outboxPillOf(event.status)
   return (
     <Card component="section" aria-label={copy.label} sx={{ p: { xs: 2, sm: 2.5 } }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
