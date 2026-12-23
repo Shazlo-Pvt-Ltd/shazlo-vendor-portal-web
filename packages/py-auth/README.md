@@ -94,3 +94,5 @@ cd packages/py-auth
 pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .
 ruff check . && ruff format --check . && mypy && pytest
 ```
+
+`requirements-dev.txt` pins every third-party package to one version with its hashes; `pyproject.toml` keeps the ranges. The services' locks hold this package's dependencies too, so after changing them run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root, which updates every lock, and commit the result with the change.

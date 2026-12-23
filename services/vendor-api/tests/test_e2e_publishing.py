@@ -8,7 +8,8 @@ contract. A recording transport sits between the worker and the stub so a test c
 over the wire, and can make one aggregate fail.
 
 It needs `DATABASE_URL` and `REDIS_URL` (CI sets both) and skips without them, or without the stub
-installed (`pip install -e ../central-stub`, which the CI job does).
+installed (`pip install --no-deps --no-build-isolation --config-settings editable_mode=compat -e
+../central-stub`, as the CI job does: its dependencies are already in requirements-dev.txt).
 """
 
 import json

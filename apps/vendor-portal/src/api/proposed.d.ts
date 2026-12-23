@@ -289,8 +289,17 @@ export interface components {
             delivery?: components["schemas"]["DeliveryIn"];
             returns?: components["schemas"]["ReturnsIn"];
             payment?: components["schemas"]["PaymentIn"];
-            payout?: components["schemas"]["PayoutIn"];
+            payout?: components["schemas"]["SignupPayoutIn"];
             business?: components["schemas"]["BusinessIn"];
+        };
+        /** @description The payout section's PayoutIn without `current_password`. Changing the payout in Store details asks for the owner's password (vendor-api issue 381); a brand signing up has none to confirm yet. */
+        SignupPayoutIn: {
+            /** @enum {string} */
+            method: "bank" | "upi";
+            holder_name?: string | null;
+            account_number?: string | null;
+            ifsc?: string | null;
+            upi_id?: string | null;
         };
         /**
          * @description front, back, detail and worn are the 4 required product photos (one each); extra holds up to 4 more; tryon holds the 5 required try-on photos of real people wearing it.
@@ -536,22 +545,6 @@ export interface components {
             cash: boolean;
             /** Upi */
             upi: boolean;
-        };
-        /** PayoutIn */
-        PayoutIn: {
-            /** Account Number */
-            account_number?: string | null;
-            /** Holder Name */
-            holder_name?: string | null;
-            /** Ifsc */
-            ifsc?: string | null;
-            /**
-             * Method
-             * @enum {string}
-             */
-            method: "bank" | "upi";
-            /** Upi Id */
-            upi_id?: string | null;
         };
         /** BusinessIn */
         BusinessIn: {
