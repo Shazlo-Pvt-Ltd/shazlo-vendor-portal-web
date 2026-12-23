@@ -23,6 +23,10 @@ service-account*.json
 # MSW's service worker: served from the installed msw package in demo mode only (demoOnlyWorker.ts)
 **/public/mockServiceWorker.js
 
+# Android packages: the app ships through the App Store and Play Store only (#387)
+*.apk
+*.aab
+
 # Build output
 dist/
 *.tsbuildinfo
