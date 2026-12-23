@@ -272,7 +272,7 @@ describe('break-it: statuses the admin does not know', () => {
   const noErrorPage = () => expect(screen.queryByRole('heading', { name: 'This page did not load' })).toBeNull()
 
   it('lists a vendor in a status it does not know, with that status and what it sells as sent and only Open in its menu', async () => {
-    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
+    server.use(altered(`${VENDOR_API_URL}/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
       for (const v of page.items) if (v.id === VENDOR_IDS.kalki) Object.assign(v, { status: NEW_STATUS, sells: NEW_SELLS })
     }))
     const { user } = renderModule({ route: '/vendors' })
@@ -288,7 +288,7 @@ describe('break-it: statuses the admin does not know', () => {
   })
 
   it('shows a vendor page for a status it does not know, with that status and no decision to take', async () => {
-    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors/:id`, (vendor: { status: string; sells: string }) => {
+    server.use(altered(`${VENDOR_API_URL}/v1/admin/vendors/:id`, (vendor: { status: string; sells: string }) => {
       Object.assign(vendor, { status: NEW_STATUS, sells: NEW_SELLS })
     }))
     renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
@@ -350,7 +350,7 @@ describe('break-it: statuses the admin does not know', () => {
 
     it('shows a vendor card in a status it does not know, with that status and what it sells as sent and only Open in its menu', async () => {
       setViewport(390)
-      server.use(altered(`${VENDOR_API_URL}/api/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
+      server.use(altered(`${VENDOR_API_URL}/v1/admin/vendors`, (page: { items: { id: string; status: string; sells: string }[] }) => {
         for (const v of page.items) if (v.id === VENDOR_IDS.kalki) Object.assign(v, { status: NEW_STATUS, sells: NEW_SELLS })
       }))
       const { user } = renderModule({ route: '/vendors' })

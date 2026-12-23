@@ -16,6 +16,8 @@ class EmailTemplate(StrEnum):
     VENDOR_APPROVED = "vendor_approved"
     VENDOR_REJECTED = "vendor_rejected"
     VENDOR_SUSPENDED = "vendor_suspended"
+    # An admin asks an applicant a question; the application stays open (#296).
+    VENDOR_INFO_REQUESTED = "vendor_info_requested"
     # Told to the vendor's address whenever the payout destination changes (#381).
     PAYOUT_CHANGED = "payout_changed"
 
@@ -44,6 +46,7 @@ _PATHS = {
     EmailTemplate.VENDOR_APPROVED: "/login",
     EmailTemplate.VENDOR_REJECTED: "/login",
     EmailTemplate.VENDOR_SUSPENDED: "/login",
+    EmailTemplate.VENDOR_INFO_REQUESTED: "/login",
     EmailTemplate.PAYOUT_CHANGED: "/login",
 }
 
@@ -56,6 +59,7 @@ _KEYS: dict[EmailTemplate, frozenset[str]] = {
     EmailTemplate.VENDOR_APPROVED: frozenset({"vendor_name"}),
     EmailTemplate.VENDOR_REJECTED: frozenset({"vendor_name", "reason"}),
     EmailTemplate.VENDOR_SUSPENDED: frozenset({"vendor_name", "reason"}),
+    EmailTemplate.VENDOR_INFO_REQUESTED: frozenset({"vendor_name", "message"}),
     # `destination` is already masked (bank, last four digits, IFSC; or a masked UPI ID).
     EmailTemplate.PAYOUT_CHANGED: frozenset({"vendor_name", "destination"}),
 }
@@ -214,6 +218,15 @@ def render(
             "until it is reinstated.",
             f"Reason: {_reason(context['reason'])}",
             "If you think this is a mistake, please contact Shazlo support.",
+        ]
+        action = "Open the vendor portal"
+    elif template is EmailTemplate.VENDOR_INFO_REQUESTED:
+        vendor = _one_line(context["vendor_name"])
+        subject = "A question about your Shazlo vendor application"
+        paragraphs = [
+            f"Before we decide on {vendor}'s application, we need to know more.",
+            f"Question: {_reason(context['message'])}",
+            "Your application stays open. Please contact Shazlo support with your answer.",
         ]
         action = "Open the vendor portal"
     elif template is EmailTemplate.PAYOUT_CHANGED:

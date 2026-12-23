@@ -6,6 +6,10 @@ type S = components['schemas']
 const API = '*/api/v1/admin'
 const QUEUE_URL = '*/v1/admin/queue'
 const REVIEWS_URL = '*/v1/admin/reviews/:id'
+const VENDORS_URL = '*/v1/admin/vendors'
+const VENDOR_URL = '*/v1/admin/vendors/:id'
+const VENDOR_PRODUCTS_URL = '*/v1/admin/vendors/:id/products'
+const VENDOR_ACTION_URL = '*/v1/admin/vendors/:id/:action'
 const STORE_DETAILS_URL = '*/v1/admin/vendors/:id/store-details'
 const REASON_CODES = ['photos', 'try_on_photos', 'price', 'category', 'prohibited', 'description', 'brand_images', 'contact_details', 'other']
 const COMMISSION_URL = '*/v1/admin/vendors/:id/commission/:step'
@@ -43,11 +47,6 @@ function fail(status: number, code: string, message: string, fields?: Record<str
 }
 
 const ref = (v: VendorRecord): S['VendorRef'] => ({ id: v.id, name: v.brand_name })
-
-function summaryOf(v: VendorRecord): S['VendorSummary'] {
-  const { application: _a, history: _h, ...rest } = v
-  return { ...rest, commission_bps: v.commission.agreed_bps }
-}
 
 // A rate from the admin: whole basis points from 0 to 40%.
 function rateProblem(bps: unknown) {
@@ -210,7 +209,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
 
   // A vendor's delivery as vendor-api's store details answer it (services/vendor_api/services/store_details.py).
   const deliveryOut = (d: S['Delivery']) =>
-    d.by === 'shazlo' ? { mode: 'shazlo', pickup_address: d.pickup_address } : { mode: 'own', areas: { all_india: d.all_india, places: d.places }, delivery_days: d.days }
+    d.by === 'shazlo' ? { mode: 'shazlo', pickup_address: { line1: d.pickup_address.line, area: d.pickup_address.area, city: d.pickup_address.city, pin: d.pickup_address.pin } } : { mode: 'own', areas: { all_india: d.all_india, places: d.places }, delivery_days: d.days }
 
   const findProduct = (db: MockVendorApi, reviewId: string) => db.products.find((p) => productReviewId(p) === reviewId)
   const findBrand = (db: MockVendorApi, reviewId: string) => db.brands.find((b) => brandReviewId(b) === reviewId)
@@ -226,9 +225,77 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     publish(db, 'vendor.commission_changed', v.brand_name, v, { commission_bps: bps })
   }
 
-  function detail(v: VendorRecord, db: MockVendorApi): S['VendorDetail'] {
-    const products = db.products.filter((p) => p.vendorId === v.id).map((p) => ({ id: p.id, title: p.submitted.title, status: p.status, price_paise: p.submitted.price_paise, thumbnail_url: p.submitted.photos[0]?.url ?? null, submitted_at: p.submittedAt, photos_missing: photosMissing(p.submitted) }))
-    return { ...summaryOf(v), application: v.application, checks: checksFor(v), products, brand_live: db.brands.some((b) => b.vendorId === v.id && b.live !== null) || v.status === 'approved', history: v.history }
+  // A rate as the seed's history words it ("12.5%") in basis points.
+  const bpsOf = (percentText: string | undefined) => (percentText === undefined ? null : Math.round(Number(percentText) * 100))
+
+  // The vendor's histories as vendor-api keeps them: status changes (asking for more information is
+  // pending to pending) and commission changes, each oldest first.
+  function historiesOf(v: VendorRecord) {
+    const events: Record<string, unknown>[] = []
+    const commission_events: Record<string, unknown>[] = []
+    for (const e of [...v.history].reverse()) {
+      const actor = e.event === 'applied' || e.event === 'commission_proposed' ? { actor_type: 'vendor', actor_id: uuid(900) } : { actor_type: 'admin', actor_id: reviewerIds.get(e.by) ?? uuid(2) }
+      const status = (from_status: string | null, to_status: string) => events.push({ from_status, to_status, ...actor, reason: e.note ?? null, created_at: e.at })
+      const rate = /^([\d.]+)%/.exec(e.note ?? '')?.[1]
+      const was = /\(was ([\d.]+)%\)/.exec(e.note ?? '')?.[1]
+      const commission = (action: string, agreed: number | null, proposed: number | null, note: string | null) =>
+        commission_events.push({ action, ...actor, agreed_bps_before: bpsOf(was), agreed_bps: agreed, proposed_bps: proposed, note, created_at: e.at })
+      if (e.event === 'applied') status(null, 'pending')
+      else if (e.event === 'info_requested') status('pending', 'pending')
+      else if (e.event === 'invited') status('pending', 'approved')
+      else if (e.event === 'rejected') status('pending', 'rejected')
+      else if (e.event === 'suspended') status('approved', 'suspended')
+      else if (e.event === 'reactivated') status('suspended', 'approved')
+      else if (e.event === 'commission_proposed') commission('proposed', null, bpsOf(rate), null)
+      else if (e.event === 'commission_approved') commission('approved', bpsOf(rate), null, null)
+      else if (e.event === 'commission_sent_back') commission('sent_back', null, null, e.note ?? null)
+      else if (e.event === 'commission_set') commission('set', bpsOf(rate), null, e.note?.split(' · ')[1] ?? null)
+    }
+    return { events, commission_events }
+  }
+
+  // `VendorOut`: a pending vendor that was asked something is "under review".
+  function vendorRow(v: VendorRecord) {
+    const pending = v.status === 'applied' || v.status === 'under_review'
+    const last = (name: string) => v.history.find((e) => e.event === name)
+    const decided = last('invited') ?? last('rejected') ?? last('suspended')
+    return {
+      id: v.id,
+      name: v.brand_name,
+      slug: v.brand_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      contact_name: v.owner_name,
+      email: v.email,
+      phone: v.phone,
+      product_type: 'Clothing',
+      website_or_instagram: v.application.instagram_or_website,
+      price_min_paise: 49_900,
+      price_max_paise: 499_900,
+      status: pending ? 'pending' : v.status,
+      status_reason: v.status === 'rejected' ? (last('rejected')?.note ?? null) : v.status === 'suspended' ? (last('suspended')?.note ?? null) : null,
+      status_changed_at: decided?.at ?? null,
+      status_changed_by: decided ? (reviewerIds.get(decided.by) ?? null) : null,
+      created_at: v.since,
+      commission: v.commission,
+      city: v.city,
+      sells: v.sells,
+      live_products: v.status === 'approved' ? v.live_products : 0,
+      info_requested_at: v.status === 'under_review' ? (last('info_requested')?.at ?? null) : null,
+    }
+  }
+
+  const vendorDetail = (db: MockVendorApi, v: VendorRecord) => ({
+    ...vendorRow(v),
+    ...historiesOf(v),
+    brand_live: v.status === 'approved',
+    checks: checksFor(v, db.vendors),
+    terms_accepted_at: v.application.agreed_terms ? v.application.applied_at : null,
+  })
+
+  // The store details with the payout masked, as vendor-api answers them.
+  function storeDetails(v: VendorRecord) {
+    const a = v.application
+    const payout = a.payout.method === 'bank' ? { method: 'bank', holder_name: a.payout.account_holder, bank_name: a.payout.bank_name, account_last4: a.payout.account_last4, ifsc: a.payout.ifsc } : { method: 'upi', upi_id: a.payout.upi_masked }
+    return { brand_name: v.brand_name, sells: v.sells, city: v.city, instagram_or_website: a.instagram_or_website, contact: null, delivery: deliveryOut(a.delivery), returns: a.returns, pay_on_delivery: a.pay_on_delivery, payout, business: { legal_name: a.legal_name, gstin: a.gst_number }, missing: [], complete: true, updated_at: null }
   }
 
   function decide(db: MockVendorApi, kind: S['ItemKind'], id: string, title: string, vendorId: string, decision: 'approved' | 'rejected', reviewer: string) {
@@ -464,86 +531,102 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       return HttpResponse.json(withCode(brandDetail(page)))
     })),
 
-    // A vendor's store details as the admin reads them: here, only what the brand page needs (returns and delivery).
+    // vendor-api's vendor routes (services/vendor_api/api/admin_vendors.py).
     http.get(STORE_DETAILS_URL, guarded(({ params }) => {
       const v = getDb().vendors.find((x) => x.id === params.id)
-      if (!v) return fail(404, 'vendor_not_found', 'Vendor not found')
-      return HttpResponse.json({ brand_name: v.brand_name, business: {}, city: v.city, complete: true, contact: null, delivery: deliveryOut(v.application.delivery), instagram_or_website: v.application.instagram_or_website, missing: [], pay_on_delivery: v.application.pay_on_delivery, payout: null, returns: v.application.returns, sells: v.sells, updated_at: null })
+      return v ? HttpResponse.json(storeDetails(v)) : fail(404, 'vendor_not_found', 'Vendor not found')
     })),
 
-    http.get(`${API}/vendors`, guarded(({ request }) => {
+    http.get(VENDORS_URL, guarded(({ request }) => {
       const db = getDb()
       const q = new URL(request.url).searchParams
-      let items = db.vendors
-      if (q.get('status')) items = items.filter((v) => v.status === q.get('status'))
+      const limit = Number(q.get('limit') ?? 25)
+      const offset = Number(q.get('offset') ?? 0)
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(422, 'validation_error', 'Check the request.', { limit: 'Input should be at most 100' }, 'query')
+      // Without a status, vendor-api lists the pending ones.
+      const status = q.get('status') ?? 'pending'
+      let items = db.vendors.filter((v) => status === 'all' || (status === 'pending' ? v.status === 'applied' || v.status === 'under_review' : v.status === status))
       const text = q.get('q')?.trim().toLowerCase()
       if (text) items = items.filter((v) => `${v.brand_name} ${v.owner_name} ${v.email} ${v.phone}`.toLowerCase().includes(text))
       if (q.get('city')) items = items.filter((v) => v.city === q.get('city'))
       if (q.get('commission')) items = items.filter((v) => v.commission.state === q.get('commission'))
-      const sort = q.get('sort') ?? 'name'
-      items = [...items].sort((a, b) => (sort === 'newest' ? Date.parse(b.since) - Date.parse(a.since) : sort === 'products' ? b.live_products - a.live_products : a.brand_name.localeCompare(b.brand_name)))
-      const c = { all: db.vendors.length, applied: 0, under_review: 0, approved: 0, rejected: 0, suspended: 0, rate_to_review: 0 }
+      const sort = q.get('sort')
+      const byAge = (a: VendorRecord, b: VendorRecord) => Date.parse(b.since) - Date.parse(a.since)
+      items = [...items].sort((a, b) =>
+        sort === 'name' ? a.brand_name.localeCompare(b.brand_name) : sort === 'products' ? vendorRow(b).live_products - vendorRow(a).live_products || a.brand_name.localeCompare(b.brand_name) : sort === 'newest' || status !== 'pending' ? byAge(a, b) : -byAge(a, b),
+      )
+      const counts = { all: db.vendors.length, applied: 0, under_review: 0, approved: 0, rejected: 0, suspended: 0, rate_to_review: 0 }
       for (const v of db.vendors) {
-        c[v.status] += 1
-        if (v.commission.state === 'proposed') c.rate_to_review += 1
+        counts[v.status] += 1
+        if (v.commission.state === 'proposed') counts.rate_to_review += 1
       }
-      return HttpResponse.json({ items: items.map(summaryOf), counts: c, cities: [...new Set(db.vendors.map((v) => v.city))].sort() } satisfies S['VendorPage'])
+      return HttpResponse.json({ items: items.slice(offset, offset + limit).map(vendorRow), total: items.length, limit, offset, counts, cities: [...new Set(db.vendors.map((v) => v.city))].sort() })
     })),
 
-    http.get(`${API}/vendors/:id`, guarded(({ params }) => {
+    http.get(VENDOR_PRODUCTS_URL, guarded(({ params, request }) => {
       const db = getDb()
-      const v = db.vendors.find((x) => x.id === params.id)
-      return v ? HttpResponse.json(detail(v, db)) : fail(404, 'vendor_not_found', 'We could not find that vendor.')
+      if (!db.vendors.some((x) => x.id === params.id)) return fail(404, 'vendor_not_found', 'Vendor not found')
+      const q = new URL(request.url).searchParams
+      const limit = Number(q.get('limit') ?? 50)
+      const offset = Number(q.get('offset') ?? 0)
+      const items = db.products.filter((p) => p.vendorId === params.id).map((p) => ({ id: p.id, title: p.submitted.title, status: p.status, price_paise: p.submitted.price_paise, thumbnail_url: p.submitted.photos[0]?.url ?? null, submitted_at: p.submittedAt, photos_missing: photosMissing(p.submitted) }))
+      return HttpResponse.json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset })
     })),
 
-    http.post(`${API}/vendors/:id/:action`, guarded(async ({ params, request }, reviewer) => {
+    http.get(VENDOR_URL, guarded(({ params }) => {
       const db = getDb()
       const v = db.vendors.find((x) => x.id === params.id)
-      if (!v) return fail(404, 'vendor_not_found', 'We could not find that vendor.')
+      return v ? HttpResponse.json(vendorDetail(db, v)) : fail(404, 'vendor_not_found', 'Vendor not found')
+    })),
+
+    // approve (which also reactivates), reject, suspend and request-info.
+    http.post(VENDOR_ACTION_URL, guarded(async ({ params, request }, reviewer) => {
+      const db = getDb()
       const action = String(params.action)
+      if (!['approve', 'reject', 'suspend', 'request-info'].includes(action)) return fail(404, 'not_found', 'Not found')
+      const v = db.vendors.find((x) => x.id === params.id)
+      if (!v) return fail(404, 'vendor_not_found', 'Vendor not found')
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-      const open = v.status === 'applied' || v.status === 'under_review'
+      const pending = v.status === 'applied' || v.status === 'under_review'
+      const refuse = () => fail(409, 'invalid_status_transition', `This vendor is ${pending ? 'pending' : v.status}.`)
+      const words = String((action === 'request-info' ? body.message : body.reason) ?? '').trim()
+      if (action !== 'approve' && !words) return fail(422, 'validation_error', 'Check the request.', { [action === 'request-info' ? 'message' : 'reason']: 'Field required' })
       if (action === 'approve') {
-        if (!open) return fail(409, 'invalid_status_transition', 'Only applications can be approved.')
-        // There is no default rate: the reviewer always sends the agreed one.
-        const problem = rateProblem(body.commission_bps)
-        if (problem) return problem
-        if (!body.agreement_ref) return fail(422, 'validation_error', 'Confirm the agreement.', { agreement_ref: 'Tick this once the vendor agreement is signed.' })
-        const bps = Number(body.commission_bps)
+        if (body.expected_status === 'pending' && !pending) return refuse()
+        if (body.expected_status === 'suspended' && v.status !== 'suspended') return refuse()
+        if (v.status === 'approved') return refuse()
+        if (body.commission_bps !== undefined) {
+          const problem = rateProblem(body.commission_bps)
+          if (problem) return problem
+        }
+        if (typeof body.owner_email === 'string' && body.owner_email.trim().toLowerCase() !== v.email.toLowerCase()) {
+          return fail(422, 'owner_email_change_unsupported', 'Check the request.', { owner_email: 'The login email cannot be changed here yet. Approve with the email they signed up with.' })
+        }
+        const was = v.status
         v.status = 'approved'
-        if (typeof body.owner_email === 'string' && body.owner_email) v.email = body.owner_email
-        v.history.unshift({ at: iso(), event: 'invited', by: reviewer, note: `Commission ${percent(bps)} · invite sent to ${v.email}` })
         publish(db, 'vendor.status_changed', v.brand_name, v)
-        agree(db, v, bps, null)
-        decide(db, 'application', v.id, v.brand_name, v.id, 'approved', reviewer)
+        if (body.commission_bps !== undefined) {
+          agree(db, v, Number(body.commission_bps), null)
+          v.history.unshift({ at: iso(), event: 'commission_set', by: reviewer, note: percent(Number(body.commission_bps)) })
+        }
+        v.history.unshift({ at: iso(), event: was === 'suspended' ? 'reactivated' : 'invited', by: reviewer })
+        if (was !== 'suspended') decide(db, 'application', v.id, v.brand_name, v.id, 'approved', reviewer)
       } else if (action === 'reject') {
-        if (!open) return fail(409, 'invalid_status_transition', 'Only applications can be rejected.')
-        if (String(body.reason ?? '').trim().length < REASON_MIN) return fail(422, 'validation_error', 'Give a reason.', { reason: `Write at least ${REASON_MIN} characters; the applicant sees this.` })
+        if (!pending) return refuse()
         v.status = 'rejected'
-        // Rejecting the application closes any rate the brand proposed with it.
-        v.commission = { state: 'not_set', agreed_bps: null, proposed_bps: null, note: null, updated_at: iso() }
-        v.history.unshift({ at: iso(), event: 'rejected', by: reviewer, note: String(body.reason).trim() })
+        v.history.unshift({ at: iso(), event: 'rejected', by: reviewer, note: words })
         decide(db, 'application', v.id, v.brand_name, v.id, 'rejected', reviewer)
       } else if (action === 'request-info') {
-        if (!open) return fail(409, 'invalid_status_transition', 'Only applications can be asked for more information.')
-        if (String(body.message ?? '').trim().length < REASON_MIN) return fail(422, 'validation_error', 'Write your question.', { message: `Write at least ${REASON_MIN} characters.` })
+        if (!pending) return refuse()
         v.status = 'under_review'
-        v.history.unshift({ at: iso(), event: 'info_requested', by: reviewer, note: String(body.message).trim() })
-      } else if (action === 'suspend') {
-        if (v.status !== 'approved') return fail(409, 'invalid_status_transition', 'Only approved vendors can be suspended.')
-        if (String(body.reason ?? '').trim().length < REASON_MIN) return fail(422, 'validation_error', 'Give a reason.', { reason: `Write at least ${REASON_MIN} characters.` })
-        v.status = 'suspended'
-        v.history.unshift({ at: iso(), event: 'suspended', by: reviewer, note: String(body.reason).trim() })
-        publish(db, 'vendor.status_changed', v.brand_name, v)
-      } else if (action === 'reactivate') {
-        if (v.status !== 'suspended') return fail(409, 'invalid_status_transition', 'Only suspended vendors can be reactivated.')
-        v.status = 'approved'
-        v.history.unshift({ at: iso(), event: 'reactivated', by: reviewer })
-        publish(db, 'vendor.status_changed', v.brand_name, v)
+        v.history.unshift({ at: iso(), event: 'info_requested', by: reviewer, note: words })
       } else {
-        return fail(404, 'not_found', 'Unknown action.')
+        if (v.status !== 'approved') return refuse()
+        v.status = 'suspended'
+        v.history.unshift({ at: iso(), event: 'suspended', by: reviewer, note: words })
+        publish(db, 'vendor.status_changed', v.brand_name, v)
       }
-      return HttpResponse.json(detail(v, db))
+      return HttpResponse.json(vendorDetail(db, v))
     })),
 
     // `POST /v1/admin/vendors/{id}/commission/{approve|send-back|set}` as vendor-api serves it

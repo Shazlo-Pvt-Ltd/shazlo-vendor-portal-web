@@ -47,18 +47,18 @@ describe('mock vendor-api: approve several products', () => {
     expect(db.outbox.slice(0, 2).map((e) => e.event)).toEqual(['product.updated', 'product.published'])
   })
 
-  it('gives the version the reviewer saw in the vendor detail', async () => {
-    const response = await fetch(`${VENDOR_API_URL}/api/v1/admin/vendors/${VENDOR_IDS.kalki}`, { headers: { Authorization: `Bearer ${token()}` } })
-    const vendor = (await response.json()) as { products: { id: string; submitted_at: string }[] }
-    expect(vendor.products.find((p) => p.id === 'p_ajrakh')!.submitted_at).toBe(product('p_ajrakh').submittedAt)
+  it('gives the version the reviewer saw in the vendor products list', async () => {
+    const response = await fetch(`${VENDOR_API_URL}/v1/admin/vendors/${VENDOR_IDS.kalki}/products`, { headers: { Authorization: `Bearer ${token()}` } })
+    const page = (await response.json()) as { items: { id: string; submitted_at: string }[] }
+    expect(page.items.find((p) => p.id === 'p_ajrakh')!.submitted_at).toBe(product('p_ajrakh').submittedAt)
   })
 
   // By the review page's rule: front, back, detail and worn photos, and 5 try-on photos.
-  it('counts the required photos each product lacks in the vendor detail', async () => {
+  it('counts the required photos each product lacks in the vendor products list', async () => {
     const photosMissing = async (vendorId: string, id: string) => {
-      const response = await fetch(`${VENDOR_API_URL}/api/v1/admin/vendors/${vendorId}`, { headers: { Authorization: `Bearer ${token()}` } })
-      const vendor = (await response.json()) as { products: { id: string; photos_missing: number }[] }
-      return vendor.products.find((p) => p.id === id)!.photos_missing
+      const response = await fetch(`${VENDOR_API_URL}/v1/admin/vendors/${vendorId}/products`, { headers: { Authorization: `Bearer ${token()}` } })
+      const page = (await response.json()) as { items: { id: string; photos_missing: number }[] }
+      return page.items.find((p) => p.id === id)!.photos_missing
     }
     expect(await photosMissing(VENDOR_IDS.kalki, 'p_ajrakh')).toBe(0)
     // 2 of 5 try-on photos.

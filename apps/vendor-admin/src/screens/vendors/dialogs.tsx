@@ -6,14 +6,13 @@ import { z } from 'zod'
 import { ApiError } from '../../api/http'
 import { useVendorAction } from '../../api/queries'
 import type * as M from '../../api/model'
-import { REASON_MIN, vendorActionsCopy } from '../../copy/vendors'
+import { REASON_MAX, REASON_MIN, vendorActionsCopy } from '../../copy/vendors'
 import { fieldProps, noAsterisk } from '../../lib/forms'
 import { usePhone } from '../../lib/responsive'
 
 const copy = vendorActionsCopy
-type VendorDetail = M.VendorDetail
 
-const reasonSchema = z.object({ text: z.string().trim().min(REASON_MIN, copy.reasonShort) })
+const reasonSchema = z.object({ text: z.string().trim().min(REASON_MIN, copy.reasonShort).max(REASON_MAX, copy.reasonLong) })
 type ReasonValues = z.infer<typeof reasonSchema>
 
 type ReasonProps = {
@@ -112,7 +111,7 @@ type ActionProps = {
   kind: DialogKind
   open: boolean
   onClose: () => void
-  onDone: (kind: DialogKind, vendor: VendorDetail) => void
+  onDone: (kind: DialogKind, vendor: M.VendorSummary) => void
   onFailed: (kind: DialogKind, error: Error) => void
 }
 

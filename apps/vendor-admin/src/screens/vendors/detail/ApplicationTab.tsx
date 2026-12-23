@@ -84,6 +84,13 @@ const NotGiven = () => (
   </Box>
 )
 
+// A topic the brand has not saved.
+const Missing = ({ term }: { term: string }) => (
+  <Row term={term}>
+    <NotGiven />
+  </Row>
+)
+
 // One topic of the sign-up (spec §5): a small heading, with its icon, over its answers.
 function Topic({ title, icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
   const id = useId()
@@ -112,7 +119,8 @@ function Agreed({ ok, children }: { ok: boolean; children?: string }) {
   )
 }
 
-function DeliveryRows({ delivery }: { delivery: M.Delivery }) {
+function DeliveryRows({ delivery }: { delivery: M.Delivery | null }) {
+  if (!delivery) return <Missing term={a.whoDelivers} />
   if (delivery.by === 'shazlo') {
     const p = delivery.pickup_address
     return (
@@ -141,7 +149,8 @@ function DeliveryRows({ delivery }: { delivery: M.Delivery }) {
   )
 }
 
-function ReturnRows({ returns }: { returns: M.Returns }) {
+function ReturnRows({ returns }: { returns: M.Returns | null }) {
+  if (!returns) return <Missing term={a.returnWindow} />
   if (returns.window_days === 0) return <Row term={a.returnWindow}>{a.noReturns}</Row>
   return (
     <>
@@ -152,7 +161,8 @@ function ReturnRows({ returns }: { returns: M.Returns }) {
   )
 }
 
-function PayoutRows({ payout }: { payout: M.Payout }) {
+function PayoutRows({ payout }: { payout: M.Payout | null }) {
+  if (!payout) return <Missing term={a.payoutTo} />
   if (payout.method === 'upi') {
     return (
       <>
@@ -177,7 +187,7 @@ function PayoutRows({ payout }: { payout: M.Payout }) {
   )
 }
 
-function takes({ cash, upi }: M.Application['pay_on_delivery']) {
+function takes({ cash, upi }: NonNullable<M.Application['pay_on_delivery']>) {
   if (cash && upi) return a.cashAndUpi
   if (cash) return a.cashOnly
   return upi ? a.upiOnly : a.neither
@@ -191,7 +201,7 @@ function ApplicationCard({ vendor }: { vendor: Vendor }) {
       <Stack spacing={2.5} divider={<Divider flexItem />}>
         <Topic title={a.sections.brand} icon={Store}>
           <Row term={a.sells}>{sellsText(vendor.sells)}</Row>
-          <Row term={a.shipsFrom}>{vendor.city}</Row>
+          <Row term={a.shipsFrom}>{vendor.city || <NotGiven />}</Row>
           <Row term={a.link}>{app.instagram_or_website ? <ExternalLink href={app.instagram_or_website}>{app.instagram_or_website}</ExternalLink> : <NotGiven />}</Row>
         </Topic>
         <Topic title={a.sections.contact} icon={UserRound}>
@@ -210,7 +220,7 @@ function ApplicationCard({ vendor }: { vendor: Vendor }) {
           <ReturnRows returns={app.returns} />
         </Topic>
         <Topic title={a.sections.payment} icon={Wallet}>
-          <Row term={a.takes}>{takes(app.pay_on_delivery)}</Row>
+          <Row term={a.takes}>{app.pay_on_delivery ? takes(app.pay_on_delivery) : <NotGiven />}</Row>
         </Topic>
         <Topic title={a.sections.payouts} icon={Landmark}>
           <PayoutRows payout={app.payout} />
@@ -231,7 +241,7 @@ function ApplicationCard({ vendor }: { vendor: Vendor }) {
             <Agreed ok={app.agreed_terms} />
           </Row>
           <Row term={a.priceRule}>
-            <Agreed ok={app.agreed_price_rule}>{a.priceRuleText}</Agreed>
+            {app.agreed_price_rule === null ? <NotGiven /> : <Agreed ok={app.agreed_price_rule}>{a.priceRuleText}</Agreed>}
           </Row>
         </Topic>
       </Stack>

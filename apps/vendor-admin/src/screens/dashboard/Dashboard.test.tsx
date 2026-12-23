@@ -244,7 +244,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
   })
 
   it('keeps the rest of the page when the vendor counts fail, and retries them', async () => {
-    server.use(http.get('*/api/v1/admin/vendors', () => forbidden('Vendors are not available to your role.'), { once: true }))
+    server.use(http.get('*/v1/admin/vendors', () => forbidden('Vendors are not available to your role.'), { once: true }))
     const { user } = renderModule({ route: '/dashboard' })
     await onDashboard()
     const card = region('Vendors')

@@ -22,11 +22,13 @@ export const vendorTabs: { key: VendorTabKey; label: string }[] = [
   { key: 'suspended', label: 'Suspended' },
 ]
 
-export const sellsLabel: Record<M.Sells, string> = { women: 'Women', men: 'Men', both: 'Women and men' }
+export const sellsLabel: Record<M.Sells | '', string> = { women: 'Women', men: 'Men', both: 'Women and men', '': 'Not given' }
 // A value vendor-api added before this module knew it is shown as it was sent, never blank or "undefined".
 export const sellsText = (sells: string): string => (Object.hasOwn(sellsLabel, sells) ? sellsLabel[sells as M.Sells] : sells)
 
 export const REASON_MIN = 10
+// vendor-api refuses a longer reason or question.
+export const REASON_MAX = 2000
 
 export const commissionCopy = {
   proposed: (rate: string) => `${rate} proposed`,
@@ -85,6 +87,7 @@ export const vendorActionsCopy = {
   cancel: 'Cancel',
   reasonHint: `At least ${REASON_MIN} characters.`,
   reasonShort: `Write at least ${REASON_MIN} characters.`,
+  reasonLong: `Keep it to ${REASON_MAX} characters.`,
   suspend: {
     title: (brand: string) => `Suspend ${brand}?`,
     body: 'Suspending hides all of their products from the app at once and pauses new orders.',
@@ -208,6 +211,16 @@ export const vendorDetailCopy = {
     needLook: (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} a look`,
     passed: 'Passed:',
     failed: 'Needs a look:',
+    duplicate: {
+      label: 'No other vendor uses this email or phone',
+      ok: (compared: number) => `Checked against ${plural(compared, 'vendor', 'vendors')}`,
+      bad: 'Another vendor uses this email or phone.',
+    },
+    gst: {
+      label: 'GST number format',
+      ok: (gst: string) => `${gst} has the right format`,
+      bad: (gst: string) => `${gst} is not a GST number. It should be 15 characters, like 24AAQFK3912M1Z6.`,
+    },
   },
   approval: {
     title: 'Approval settings',

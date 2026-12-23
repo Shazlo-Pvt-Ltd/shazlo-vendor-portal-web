@@ -9,7 +9,7 @@ import { isSecondary, isSemibold } from '../../test/style'
 type Rendered = ReturnType<typeof renderModule>
 type User = Rendered['user']
 
-const LIST = '*/api/v1/admin/vendors'
+const LIST = '*/v1/admin/vendors'
 
 async function table() {
   return screen.findByRole('table', { name: 'Vendors' })
@@ -200,6 +200,22 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     await waitFor(() => expect(brands(t).slice(0, 3)).toEqual(['Kesariya Prints', 'Nila Handloom', 'Rangrez Studio']))
   })
 
+  // vendor-api takes 100 characters. Cutting in the middle of an emoji leaves half of it, which
+  // cannot be put in an address at all.
+  it('sends a long search cut at a whole character', async () => {
+    const asked: (string | null)[] = []
+    server.use(
+      http.get(LIST, ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get('q'))
+        return HttpResponse.json({ items: [], total: 0, limit: 100, offset: 0, counts: { all: 0, applied: 0, under_review: 0, approved: 0, rejected: 0, suspended: 0, rate_to_review: 0 }, cities: [] })
+      }),
+    )
+    const before = 'a'.repeat(99)
+    renderModule({ route: `/vendors?q=${encodeURIComponent(`${before}\u{1FAA1}tail`)}` })
+    expect(await screen.findByRole('heading', { name: 'No vendors match' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(asked).toEqual([`${before}\u{1FAA1}`])
+  })
+
   it('reads its filters from the URL on load', async () => {
     renderModule({ route: '/vendors?status=approved&city=Jaipur%2C+Rajasthan&sort=newest' })
     await waitForBrands(['Mor Pankh Clothing', 'Kesariya Prints'])
@@ -295,7 +311,7 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
   })
 
   it('tells the shell when an action fails', async () => {
-    server.use(http.post('*/api/v1/admin/vendors/:id/reactivate', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only suspended vendors can be reactivated.', request_id: 'r' } }, { status: 409 })))
+    server.use(http.post('*/v1/admin/vendors/:id/approve', () => HttpResponse.json({ error: { code: 'invalid_status_transition', message: 'Only suspended vendors can be reactivated.', request_id: 'r' } }, { status: 409 })))
     const { user, shell } = renderModule({ route: '/vendors?status=suspended' })
     const t = await waitForBrands(['Trendz Outlet'])
     await user.click(within(row(t, 'Trendz Outlet')).getByRole('button', { name: 'Actions for Trendz Outlet' }))
