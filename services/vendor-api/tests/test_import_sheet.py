@@ -438,7 +438,9 @@ def test_blank_yes_no_is_none() -> None:
 
 def groups_of(rows: list[dict[str, Any]], **kw: Any) -> list[Group]:
     """Everything the import does before it touches the database."""
-    settings = Settings(_env_file=None, database_url="postgresql://u:p@h/d", redis_url="redis://h")
+    settings = Settings(
+        _env_file=None, env="test", database_url="postgresql://u:p@h/d", redis_url="redis://h"
+    )
     service = ProductImportService(settings, ProductService())
     groups = service._group(read(csv_bytes(rows, **kw)).rows)
     for group in groups:
@@ -603,7 +605,9 @@ def test_the_template_columns_are_the_documented_ones() -> None:
 def test_the_template_files_are_a_clean_sheet_the_importer_accepts(
     make_template: Callable[[], bytes],
 ) -> None:
-    settings = Settings(_env_file=None, database_url="postgresql://u:p@h/d", redis_url="redis://h")
+    settings = Settings(
+        _env_file=None, env="test", database_url="postgresql://u:p@h/d", redis_url="redis://h"
+    )
     service = ProductImportService(settings, ProductService())
     sheet = read(make_template())
     assert sheet.ignored_columns == []

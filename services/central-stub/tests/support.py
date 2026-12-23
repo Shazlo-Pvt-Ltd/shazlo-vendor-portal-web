@@ -20,8 +20,15 @@ class Sender:
         self.now = NOW
         self.key = SigningKey("k1", SECRET)
 
-    def headers(self, body: bytes, key: SigningKey | None = None) -> dict[str, str]:
-        return RequestSigner(key or self.key, lambda: self.now).headers(body)
+    def headers(
+        self,
+        body: bytes,
+        key: SigningKey | None = None,
+        *,
+        method: str = "POST",
+        target: bytes = b"/internal/v1/events",
+    ) -> dict[str, str]:
+        return RequestSigner(key or self.key, lambda: self.now).headers(method, target, body)
 
     def post(
         self,
@@ -43,4 +50,6 @@ class Sender:
         return self.client.post("/internal/v1/events", content=body, headers=headers)
 
     def versions(self, **params: str) -> Any:
-        return self.client.get("/internal/v1/versions", params=params, headers=self.headers(b""))
+        request = self.client.build_request("GET", "/internal/v1/versions", params=params)
+        request.headers.update(self.headers(b"", method="GET", target=request.url.raw_path))
+        return self.client.send(request)
