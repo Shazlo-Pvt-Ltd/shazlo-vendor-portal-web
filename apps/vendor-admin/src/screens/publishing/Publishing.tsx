@@ -3,7 +3,7 @@ import { Banner, EmptyState, PageHeader, StatFigure } from '@shazlo/ui'
 import { RefreshCw } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { useOutbox, useRetryEvent, useRetryFailed, useSummary } from '../../api/queries'
+import { useOutbox, useOutboxEvent, useRetryEvent, useRetryFailed, useSummary } from '../../api/queries'
 import type * as M from '../../api/model'
 import { TabLabel, tabSx, tabsSx } from '../../components/tabs'
 import { publishingCopy as copy } from '../../copy/publishing'
@@ -83,16 +83,16 @@ export default function Publishing() {
   const selectedId = search.get('event')
 
   const query = useOutbox(status)
-  // Every event, so a chosen one stays in the panel when it leaves the current tab (a retried
-  // failure becomes delivered). On the All tab this is the same request.
-  const all = useOutbox()
   const { data } = query
   const retryOne = useRetryEvent()
   const retryFailed = useRetryFailed()
   const [retryError, setRetryError] = useState<{ id: string; text: string } | null>(null)
   const [retryAllError, setRetryAllError] = useState<string | null>(null)
 
-  const selected: OutboxEvent | undefined = selectedId ? (data?.items.find((e) => e.id === selectedId) ?? all.data?.items.find((e) => e.id === selectedId)) : undefined
+  // The chosen event is read on its own, so it stays in the panel when it leaves the tab (a retried
+  // failure is waiting again). Until it arrives the card shows what the list knows.
+  const detail = useOutboxEvent(selectedId)
+  const selected: OutboxEvent | undefined = selectedId && !detail.missing ? (detail.data ?? data?.items.find((e) => e.id === selectedId)) : undefined
 
   function setParam(key: 'status' | 'event', value: string | undefined, replace = false) {
     setSearch(
@@ -129,9 +129,9 @@ export default function Publishing() {
     }
   }
 
-  async function copyPayload(event: OutboxEvent) {
+  async function copyPayload() {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(event.payload, null, 2))
+      await navigator.clipboard.writeText(JSON.stringify(detail.data?.payload, null, 2))
       toast('success', copy.details.copied)
     } catch {
       toast('error', copy.details.copyFailed)
@@ -175,13 +175,14 @@ export default function Publishing() {
     table = compact ? <EventCards items={data?.items} fetching={query.isFetching} selectedId={selectedId} onSelect={select} /> : <EventsTable items={data?.items} fetching={query.isFetching} selectedId={selectedId} onSelect={select} />
   }
 
-  const details = selected ? (
+  const details = selectedId ? (
     <EventDetails
       event={selected}
-      retrying={retryOne.isPending && retryOne.variables === selected.id}
-      retryError={retryError?.id === selected.id ? retryError.text : null}
-      onRetry={() => void retry(selected)}
-      onCopy={() => void copyPayload(selected)}
+      detail={detail}
+      retrying={retryOne.isPending && retryOne.variables === selectedId}
+      retryError={retryError?.id === selectedId ? retryError.text : null}
+      onRetry={() => selected && void retry(selected)}
+      onCopy={() => void copyPayload()}
       onClose={closeDetails}
     />
   ) : null
@@ -200,7 +201,21 @@ export default function Publishing() {
           {errorBanner}
           <StatusTabs value={status ?? 'all'} counts={data?.counts} onChange={(key) => setParam('status', key === 'all' ? undefined : key)} />
           <Box sx={{ display: 'grid', gap: 3, alignItems: 'start', gridTemplateColumns: details && !compact ? { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 320px' } : 'minmax(0, 1fr)' }}>
-            <Box sx={{ minWidth: 0 }}>{table}</Box>
+            <Stack spacing={2} sx={{ minWidth: 0 }}>
+              {table}
+              {data && data.items.length > 0 && data.total > data.items.length && (
+                <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <Typography variant="body2" color="textSecondary">
+                    {copy.showing(data.items.length, data.total)}
+                  </Typography>
+                  {query.hasNextPage && (
+                    <Button variant="outlined" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+                      {query.isFetchingNextPage ? copy.showingMore : copy.showMore}
+                    </Button>
+                  )}
+                </Stack>
+              )}
+            </Stack>
             {details && !compact && <Box sx={{ position: { md: 'sticky' }, top: { md: 16 }, minWidth: 0 }}>{details}</Box>}
           </Box>
         </Stack>

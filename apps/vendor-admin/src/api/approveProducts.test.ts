@@ -44,7 +44,7 @@ describe('mock vendor-api: approve several products', () => {
     expect(db.decisions).toHaveLength(decisions + 2)
     expect(db.outbox).toHaveLength(events + 2)
     // A new product is published; an edit to a live one updates it.
-    expect(db.outbox.slice(0, 2).map((e) => e.event)).toEqual(['product.updated', 'product.published'])
+    expect(db.outbox.slice(0, 2).map((e) => e.event_type)).toEqual(['product.published', 'product.published'])
   })
 
   it('gives the version the reviewer saw in the vendor products list', async () => {

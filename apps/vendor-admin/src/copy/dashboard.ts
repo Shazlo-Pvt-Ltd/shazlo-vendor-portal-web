@@ -1,6 +1,6 @@
 // The Vendor dashboard: the module's landing page, what is going on on the vendor side at a glance.
 // All of the screen's words, so Hindi can be added later.
-import type { ItemKind } from '../api/model'
+import type { DecisionKind } from '../api/model'
 
 const count = (n: number) => n.toLocaleString('en-IN')
 const plural = (n: number, one: string, many: string) => `${count(n)} ${n === 1 ? one : many}`
@@ -83,7 +83,7 @@ export const dashboardCopy = {
     loading: 'Loading recent decisions',
     error: 'Recent decisions did not load',
     by: (name: string) => `by ${name}`,
-    kind: { product: 'Product', brand_page: 'Brand page', application: 'Vendor application' } satisfies Record<ItemKind, string>,
+    kind: { product: 'Product', brand_page: 'Brand page', application: 'Vendor application', commission: 'Commission' } satisfies Record<DecisionKind, string>,
     empty: {
       title: 'No decisions yet',
       body: 'Approvals and send-backs show here as reviewers make them.',

@@ -7,6 +7,34 @@ import { chartPhoto, swatch } from './swatch'
 type S = components['schemas']
 export type Version = S['ProductVersion']
 
+/** An outbox event as vendor-api keeps it: its statuses and attempt count, and what happened to it. */
+export interface OutboxRecord {
+  id: string
+  vendor_id: string
+  vendor_name: string
+  subject: string
+  aggregate_type: 'brand_profile' | 'product' | 'vendor'
+  aggregate_id: string
+  event_type: 'product.published' | 'product.unpublished' | 'brand_profile.published' | 'brand_profile.unpublished' | 'vendor.status_changed'
+  version: number
+  status: 'pending' | 'sending' | 'sent' | 'dead'
+  attempts: number
+  next_attempt_at: string
+  locked_at: string | null
+  last_error: string | null
+  last_attempt_at: string | null
+  created_at: string
+  sent_at: string | null
+  payload: Record<string, unknown>
+  /** Oldest first, as vendor-api answers it. */
+  history: { created_at: string; kind: 'attempt' | 'retry'; outcome: string; actor_id: string | null }[]
+  /** When the mock's worker delivers it (set by a retry); an event without one stays as it is. */
+  deliver_at?: number
+}
+
+export const aggregateOf = (event: OutboxRecord['event_type']): OutboxRecord['aggregate_type'] =>
+  event.startsWith('product.') ? 'product' : event.startsWith('brand_profile.') ? 'brand_profile' : 'vendor'
+
 export interface ProductRecord {
   id: string
   sku: string
@@ -63,7 +91,7 @@ export interface MockVendorApi {
   vendors: VendorRecord[]
   products: ProductRecord[]
   brands: BrandRecord[]
-  outbox: S['OutboxEvent'][]
+  outbox: OutboxRecord[]
   decisions: Decision[]
   seq: number
 }
@@ -412,10 +440,10 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
     },
   ]
 
-  const EVENTS: [S['OutboxEvent']['event'], string, string, S['OutboxStatus'], number, string | null][] = [
+  const EVENTS: [OutboxRecord['event_type'], string, string, 'waiting' | 'retrying' | 'failed' | 'delivered', number, string | null][] = [
     ['product.published', 'Phulkari Dupatta — Mustard', VENDOR_IDS.nila, 'failed', 6, 'HTTP 500 from central app: embedding service timed out'],
     ['product.published', 'Linen Co-ord Set — Indigo', VENDOR_IDS.kalki, 'retrying', 2, 'HTTP 503 from central app: try again shortly'],
-    ['product.updated', 'Handloom Cotton Shirt — Rust', VENDOR_IDS.kalki, 'waiting', 0, null],
+    ['product.published', 'Handloom Cotton Shirt — Rust', VENDOR_IDS.kalki, 'waiting', 0, null],
     ['brand_profile.published', 'Nila Handloom', VENDOR_IDS.nila, 'waiting', 0, null],
     ['product.published', 'Bandhani Silk Dupatta', VENDOR_IDS.kalki, 'delivered', 1, null],
     ['brand_profile.published', 'Kalki Studio', VENDOR_IDS.kalki, 'delivered', 1, null],
@@ -423,28 +451,38 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
     ['product.unpublished', 'Kala Cotton Jacket', VENDOR_IDS.kesariya, 'delivered', 1, null],
     ['vendor.status_changed', 'Trendz Outlet', VENDOR_IDS.trendz, 'delivered', 1, null],
     ['product.published', 'Leheriya Cotton Dupatta', VENDOR_IDS.bandhej, 'delivered', 1, null],
-    ['product.updated', 'Bagru Print Palazzo', VENDOR_IDS.kesariya, 'delivered', 2, null],
+    ['product.published', 'Bagru Print Palazzo', VENDOR_IDS.kesariya, 'delivered', 2, null],
     ['product.published', 'Ikat Cotton Wrap Dress', VENDOR_IDS.rangrez, 'delivered', 1, null],
     ['product.published', 'Kantha Stitch Jacket', VENDOR_IDS.kutch, 'delivered', 1, null],
     ['brand_profile.published', 'Sutra Collective', VENDOR_IDS.sutra, 'delivered', 1, null],
     ['product.published', 'Shibori Indigo Scarf', VENDOR_IDS.indigo, 'delivered', 1, null],
     ['product.published', 'Jamdani Cotton Saree', VENDOR_IDS.sutra, 'delivered', 1, null],
   ]
-  const outbox: S['OutboxEvent'][] = EVENTS.map(([event, subject, vendorId, status, tries, error], i) => {
+  const outbox: OutboxRecord[] = EVENTS.map(([event, subject, vendorId, state, attempts, error], i) => {
     const created = at((i * 3 + 1) * H)
+    const attempted = attempts ? at((i * 3 + 1) * H - 2 * 60_000) : null
     const vendor = vendors.find((v) => v.id === vendorId)!
+    const status = state === 'delivered' ? 'sent' : state === 'failed' ? 'dead' : 'pending'
+    const outcome = state === 'delivered' ? 'sent (HTTP 200)' : state === 'failed' ? `failed for good: ${error}` : `failed, will try again in 10 min: ${error}`
     return {
       id: `evt_${String(i + 1).padStart(4, '0')}`,
-      event,
+      vendor_id: vendor.id,
+      vendor_name: vendor.brand_name,
       subject,
-      vendor: { id: vendor.id, name: vendor.brand_name },
+      aggregate_type: aggregateOf(event),
+      aggregate_id: aggregateOf(event) === 'vendor' ? vendor.id : `agg_${i + 1}`,
+      event_type: event,
+      version: 1,
       status,
-      tries,
-      created_at: created,
-      last_attempt_at: tries ? at((i * 3 + 1) * H - 2 * 60_000) : null,
-      next_attempt_at: status === 'retrying' ? new Date(t + 4 * 60_000).toISOString() : status === 'waiting' ? new Date(t + 30_000).toISOString() : null,
+      attempts,
+      next_attempt_at: state === 'retrying' ? new Date(t + 4 * 60_000).toISOString() : state === 'waiting' ? new Date(t + 30_000).toISOString() : created,
+      locked_at: null,
       last_error: error,
+      last_attempt_at: attempted,
+      created_at: created,
+      sent_at: status === 'sent' ? attempted : null,
       payload: { event, idempotency_key: `idem_${i + 1}`, vendor_id: vendor.id, subject, occurred_at: created, schema: 'docs/adr/0003-contract' },
+      history: attempted ? [{ created_at: attempted, kind: 'attempt' as const, outcome, actor_id: null }] : [],
     }
   })
 

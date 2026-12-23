@@ -160,7 +160,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
       ['p_ajrakh', 'approved', 'Priya Mehta'],
     ])
     expect(db.outbox).toHaveLength(events + 2)
-    expect(db.outbox.slice(0, 2).map((e) => [e.event, e.subject])).toEqual([
+    expect(db.outbox.slice(0, 2).map((e) => [e.event_type, e.subject])).toEqual([
       ['product.published', POCHAMPALLY],
       ['product.published', AJRAKH],
     ])
@@ -198,7 +198,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(await screen.findByText('Approved 4 products from Kalki Studio. They are being published to the Shazlo app.')).toBeInTheDocument()
     for (const id of ['p_ajrakh', 'p_dabu_skirt', 'p_handloom', 'p_pochampally']) expect(product(db, id).status).toBe('approved')
     // An edit to a live product updates it; the three new ones are published.
-    expect(db.outbox.slice(0, 4).map((e) => e.event).sort()).toEqual(['product.published', 'product.published', 'product.published', 'product.updated'])
+    expect(db.outbox.slice(0, 4).map((e) => e.event_type).sort()).toEqual(['product.published', 'product.published', 'product.published', 'product.published'])
     expect(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.live_products).toBe(live + 3)
 
     // Nothing waits now: the toolbar and the ticks go, and keyboard focus stays in the list.

@@ -34,8 +34,8 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     const indigo = vendorOf(db, VENDOR_IDS.indigo)
     expect(indigo.commission).toMatchObject({ state: 'agreed', agreed_bps: 1000, proposed_bps: null })
     expect(indigo.history[0]).toMatchObject({ event: 'commission_approved', by: 'Priya Mehta', note: '10% (was 12%)' })
-    expect(db.outbox).toHaveLength(events + 1)
-    expect(db.outbox[0]).toMatchObject({ event: 'vendor.commission_changed', subject: 'Indigo Loom', payload: { commission_bps: 1000 } })
+    // vendor-api sends the app no event for a commission rate.
+    expect(db.outbox).toHaveLength(events)
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Agreed 10% with Indigo Loom' })
 
     await waitFor(() => expect(within(card()).getByText('10%')).toBeInTheDocument())
@@ -117,8 +117,7 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     const kesariya = vendorOf(db, VENDOR_IDS.kesariya)
     expect(kesariya.commission).toMatchObject({ state: 'agreed', agreed_bps: 1250, note: 'Agreed on the call with Meera.' })
     expect(kesariya.history[0]).toMatchObject({ event: 'commission_set', note: '12.5% · Agreed on the call with Meera.' })
-    expect(db.outbox).toHaveLength(events + 1)
-    expect(db.outbox[0]).toMatchObject({ event: 'vendor.commission_changed', payload: { commission_bps: 1250 } })
+    expect(db.outbox).toHaveLength(events)
     await waitFor(() => expect(within(card()).getByText('12.5%')).toBeInTheDocument())
     expect(within(card()).getByText('Agreed on the call with Meera.')).toBeInTheDocument()
   })
@@ -195,7 +194,6 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     expect(within(alert).getByText('There is no proposed rate waiting.')).toBeInTheDocument()
     expect(await within(card()).findByText('10%')).toBeInTheDocument()
     expect(within(card()).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
-    expect(db.outbox.filter((e) => e.event === 'vendor.commission_changed')).toHaveLength(0)
   })
 
   it.each([
@@ -265,7 +263,7 @@ describe('A-09 Approving an application asks for the rate', { timeout: 30_000 },
     await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     expect(await screen.findByText(/^Approved Saanjh Label\./)).toBeInTheDocument()
     expect(vendorOf(db, VENDOR_IDS.saanjh).commission).toMatchObject({ state: 'agreed', agreed_bps: 1000, proposed_bps: null })
-    expect(db.outbox.slice(0, 2).map((e) => e.event)).toEqual(['vendor.commission_changed', 'vendor.status_changed'])
+    expect(db.outbox[0]!.event_type).toBe('vendor.status_changed')
     // Now approved, the brand has a commission card with the agreed rate.
     await waitFor(() => expect(within(card()).getByText('10%')).toBeInTheDocument())
   })

@@ -30,8 +30,8 @@ export type VendorApiPaths = {
 
 /**
  * Every route the admin may call. `/api/v1/admin/*` is the screens' original hand-written API
- * (`legacy.d.ts`, served by `packages/mock-vendor-api`). Each area moves to `/v1/admin/*` through an
- * adapter in #294 to #298; when the last one has moved, delete `legacy.d.ts`, `openapi/vendor-admin.yaml`
- * and the `LegacyPaths` line below.
+ * (`legacy.d.ts`, served by `packages/mock-vendor-api`); only bulk approve is left on it (#337). When
+ * that has moved to `/v1/admin/*`, delete `legacy.d.ts`, `openapi/vendor-admin.yaml` and the
+ * `LegacyPaths` line below.
  */
 export type ApiPaths = VendorApiPaths & LegacyPaths

@@ -148,7 +148,7 @@ describe('A-05 Product review: approving', () => {
     expect(approvals).toEqual([{ version: 2 }])
     expect(db.products.find((p) => p.id === 'p_ajrakh')!.status).toBe('approved')
     expect(db.outbox).toHaveLength(events + 1)
-    expect(db.outbox[0]).toMatchObject({ event: 'product.published', subject: AJRAKH, status: 'waiting' })
+    expect(db.outbox[0]).toMatchObject({ event_type: 'product.published', subject: AJRAKH, status: 'pending', attempts: 0 })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: `Approved ${AJRAKH}. Publishing to the app.` })
     // Last in the queue, so the next item offered is the oldest one still waiting.
     expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', `/review/product/${rev('p_patola')}`)

@@ -3,6 +3,8 @@
 // Written once from the first hand-written spec of the screens; edit them here, not in a spec.
 
 export type ItemKind = "product" | "brand_page" | "application";
+/** @description The dashboard's recent decisions also list commission rates */
+export type DecisionKind = ItemKind | "commission";
 
 export type VendorStatus = "applied" | "under_review" | "approved" | "rejected" | "suspended";
 
@@ -125,9 +127,11 @@ export type Summary = {
     };
     recent: {
         id: string;
-        /** @description Product id, or the vendor id for brand pages and applications */
+        /** @description Product id, or the vendor id for the other kinds */
         subject_id: string;
-        kind: ItemKind;
+        kind: DecisionKind;
+        /** @description The review to open (products and brand pages); null for the other kinds */
+        review_id: string | null;
         title: string;
         vendor: VendorRef;
         /** @enum {string} */
@@ -377,11 +381,12 @@ export type VendorDetail = VendorSummary & {
 
 export type OutboxEvent = {
     id: string;
-    /** @enum {string} */
-    event: "product.published" | "product.updated" | "product.unpublished" | "brand_profile.published" | "vendor.status_changed" | "vendor.commission_changed";
+    /** @description The server's event type, shown as it is */
+    event: string;
     subject: string;
     vendor: VendorRef;
-    status: OutboxStatus;
+    /** @description One of the four, or a status a newer server sent, shown as it is */
+    status: OutboxStatus | (string & {});
     tries: number;
     /** Format: date-time */
     created_at: string;
@@ -390,11 +395,18 @@ export type OutboxEvent = {
     /** Format: date-time */
     next_attempt_at: string | null;
     last_error: string | null;
+};
+/** @description An opened event: what was sent, and what happened to it, newest first */
+export type OutboxDetail = OutboxEvent & {
     payload: {
         [key: string]: unknown;
     };
+    history: {
+        /** Format: date-time */
+        at: string;
+        text: string;
+    }[];
 };
-
 export type OutboxPage = {
     items: OutboxEvent[];
     counts: {

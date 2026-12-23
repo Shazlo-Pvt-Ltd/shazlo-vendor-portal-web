@@ -15,13 +15,11 @@ export const dashboardLinks = {
   publishingWith: (status: S.OutboxStatus) => `${modulePaths.publishing}?status=${status}`,
   // The vendor page's Products tab, where a brand's waiting products can be approved together.
   vendorProducts: (vendorId: string) => `${modulePaths.vendor(vendorId)}?tab=products`,
-  // The review pages are keyed by the review's id, which this summary does not carry (vendor-api's
-  // `GET /v1/admin/summary` does, as `review_id`). Until the dashboard reads it, a brand page decision
-  // opens the vendor's Brand tab, an application the vendor, and a product decision the queue, as on
-  // Shazlo One's home.
+  // The review pages are keyed by the review's id (`review_id`). Applications and commission rates
+  // are decided on the vendor, and so is anything without a review to open.
   decision: (d: Decision) => {
-    if (d.kind === 'brand_page') return `${modulePaths.vendor(d.vendor.id)}?tab=brand`
-    if (d.kind === 'application') return modulePaths.vendor(d.vendor.id)
-    return modulePaths.queue
+    if (d.kind === 'product') return d.review_id ? modulePaths.product(d.review_id) : modulePaths.queue
+    if (d.kind === 'brand_page') return d.review_id ? modulePaths.brand(d.review_id) : `${modulePaths.vendor(d.vendor.id)}?tab=brand`
+    return modulePaths.vendor(d.vendor.id)
   },
 }

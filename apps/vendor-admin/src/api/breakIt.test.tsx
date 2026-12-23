@@ -301,7 +301,7 @@ describe('break-it: statuses the admin does not know', () => {
 
   it('lists an outbox event in a status it does not know, with that status as sent', async () => {
     let subject = ''
-    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/outbox`, (page: { items: { status: string; subject: string }[] }) => {
+    server.use(altered(`${VENDOR_API_URL}/v1/admin/outbox`, (page: { items: { status: string; subject: string }[] }) => {
       subject = page.items[0]!.subject
       page.items[0]!.status = NEW_STATUS
     }))
@@ -315,7 +315,7 @@ describe('break-it: statuses the admin does not know', () => {
 
   it('shows a recent decision it does not know on the dashboard, with that word', async () => {
     let title = ''
-    server.use(altered(`${VENDOR_API_URL}/api/v1/admin/summary`, (summary: { recent: { decision: string; title: string }[] }) => {
+    server.use(altered(`${VENDOR_API_URL}/v1/admin/summary`, (summary: { recent: { decision: string; title: string }[] }) => {
       title = summary.recent[0]!.title
       summary.recent[0]!.decision = 'escalated'
     }))
@@ -327,16 +327,20 @@ describe('break-it: statuses the admin does not know', () => {
   })
 
   // The same values where the page draws them elsewhere: an event's details, and the phone's cards.
-  const outboxWith = (id: string) =>
-    altered(`${VENDOR_API_URL}/api/v1/admin/outbox`, (page: { items: { id: string; status: string }[] }) => {
+  const outboxWith = (id: string) => [
+    altered(`${VENDOR_API_URL}/v1/admin/outbox`, (page: { items: { id: string; status: string }[] }) => {
       for (const e of page.items) if (e.id === id) e.status = NEW_STATUS
-    })
+    }),
+    altered(`${VENDOR_API_URL}/v1/admin/outbox/:id`, (event: { status: string }) => {
+      event.status = NEW_STATUS
+    }),
+  ]
 
   it('opens the details of an outbox event in a status it does not know, with that status as sent', async () => {
-    server.use(outboxWith('evt_0001'))
+    server.use(...outboxWith('evt_0001'))
     renderModule({ route: '/publishing?event=evt_0001' })
     const details = await screen.findByRole('region', { name: 'Event details' }, { timeout: 10_000 })
-    expect(within(details).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
+    expect(await within(details).findByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
     expect(within(details).getByText(NEW_STATUS)).toBeInTheDocument()
     noErrorPage()
   })
@@ -366,7 +370,7 @@ describe('break-it: statuses the admin does not know', () => {
 
     it('shows an outbox event card in a status it does not know, with that status as sent', async () => {
       setViewport(390)
-      server.use(outboxWith('evt_0001'))
+      server.use(...outboxWith('evt_0001'))
       renderModule({ route: '/publishing' })
       const list = await cards('Outbox events')
       const card = (await within(list).findByRole('button', { name: 'Phulkari Dupatta — Mustard' }, { timeout: 10_000 })).closest('li')!

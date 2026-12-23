@@ -1,11 +1,12 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import { checksFor, percent, type BrandRecord, type MockVendorApi, type ProductRecord, type VendorRecord } from './db'
+import { aggregateOf, checksFor, percent, type BrandRecord, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
 import type { components } from './schema'
 
 type S = components['schemas']
 const API = '*/api/v1/admin'
 const QUEUE_URL = '*/v1/admin/queue'
 const REVIEWS_URL = '*/v1/admin/reviews/:id'
+const OUTBOX_URL = '*/v1/admin/outbox'
 const VENDORS_URL = '*/v1/admin/vendors'
 const VENDOR_URL = '*/v1/admin/vendors/:id'
 const VENDOR_PRODUCTS_URL = '*/v1/admin/vendors/:id/products'
@@ -211,18 +212,51 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   const deliveryOut = (d: S['Delivery']) =>
     d.by === 'shazlo' ? { mode: 'shazlo', pickup_address: { line1: d.pickup_address.line, area: d.pickup_address.area, city: d.pickup_address.city, pin: d.pickup_address.pin } } : { mode: 'own', areas: { all_india: d.all_india, places: d.places }, delivery_days: d.days }
 
+  // The review a decision was about, as the queue named it. Some seeded decisions have no record
+  // behind them: they have no review to open.
+  const reviewIdOf = (db: MockVendorApi, d: MockVendorApi['decisions'][number]) => {
+    if (d.kind === 'product') return db.products.some((p) => p.id === d.subjectId) ? `rev_${d.subjectId}` : null
+    if (d.kind === 'brand_page') return db.brands.some((b) => b.vendorId === d.vendorId) ? `rev_brand_${d.vendorId}` : null
+    return null
+  }
+
   const findProduct = (db: MockVendorApi, reviewId: string) => db.products.find((p) => productReviewId(p) === reviewId)
   const findBrand = (db: MockVendorApi, reviewId: string) => db.brands.find((b) => brandReviewId(b) === reviewId)
 
-  function publish(db: MockVendorApi, event: S['OutboxEvent']['event'], subject: string, vendor: VendorRecord, extra: Record<string, unknown> = {}) {
+  function publish(db: MockVendorApi, event: OutboxRecord['event_type'], subject: string, vendor: VendorRecord, extra: Record<string, unknown> = {}) {
     db.seq += 1
-    db.outbox.unshift({ id: `evt_${db.seq}`, event, subject, vendor: ref(vendor), status: 'waiting', tries: 0, created_at: iso(), last_attempt_at: null, next_attempt_at: iso(), last_error: null, payload: { event, idempotency_key: `idem_${db.seq}`, vendor_id: vendor.id, subject, occurred_at: iso(), schema: 'docs/adr/0003-contract', ...extra } })
+    const kind = aggregateOf(event)
+    db.outbox.unshift({ id: `evt_${db.seq}`, vendor_id: vendor.id, vendor_name: vendor.brand_name, subject, aggregate_type: kind, aggregate_id: kind === 'vendor' ? vendor.id : `agg_${db.seq}`, event_type: event, version: 1, status: 'pending', attempts: 0, next_attempt_at: iso(), locked_at: null, last_error: null, last_attempt_at: null, created_at: iso(), sent_at: null, payload: { event, idempotency_key: `idem_${db.seq}`, vendor_id: vendor.id, subject, occurred_at: iso(), schema: 'docs/adr/0003-contract', ...extra }, history: [] })
   }
 
-  // The agreed rate changed: the central app needs it to work out payouts.
-  function agree(db: MockVendorApi, v: VendorRecord, bps: number, note: string | null) {
+  // The agreed rate changed. vendor-api sends the app no event for it.
+  function agree(v: VendorRecord, bps: number, note: string | null) {
     v.commission = { state: 'agreed', agreed_bps: bps, proposed_bps: null, note, updated_at: iso() }
-    publish(db, 'vendor.commission_changed', v.brand_name, v, { commission_bps: bps })
+  }
+
+  // The mock's worker: what a retry put back in the queue is delivered a little later.
+  function deliverDue(db: MockVendorApi) {
+    for (const e of db.outbox) {
+      if (e.deliver_at === undefined || e.deliver_at > db.now().getTime()) continue
+      delete e.deliver_at
+      Object.assign(e, { status: 'sent', attempts: e.attempts + 1, last_attempt_at: iso(), sent_at: iso(), last_error: null })
+      e.history.push({ created_at: iso(), kind: 'attempt', outcome: 'sent (HTTP 200)', actor_id: null })
+    }
+  }
+
+  // The four words the list and the figures count by (services/outbox_admin.state_condition).
+  const stateOf = (e: OutboxRecord) => (e.status === 'dead' ? 'failed' : e.status === 'sent' ? 'delivered' : e.status === 'pending' && e.attempts === 0 ? 'waiting' : 'retrying')
+  const inState = (db: MockVendorApi, state: ReturnType<typeof stateOf>) => db.outbox.filter((e) => stateOf(e) === state).length
+
+  const eventOut = ({ payload: _payload, history: _history, deliver_at: _deliverAt, ...event }: OutboxRecord) => event
+  const eventDetail = (e: OutboxRecord) => ({ ...eventOut(e), payload: e.payload, history: e.history })
+
+  function retryEvent(e: OutboxRecord, adminId: string, db: MockVendorApi) {
+    const dead = e.status === 'dead'
+    if (dead) Object.assign(e, { status: 'pending', attempts: 0 })
+    e.next_attempt_at = iso()
+    e.deliver_at = db.now().getTime() + 10_000
+    e.history.push({ created_at: iso(), kind: 'retry', outcome: dead ? 'put back by an admin' : 'brought forward by an admin', actor_id: adminId })
   }
 
   // A rate as the seed's history words it ("12.5%") in basis points.
@@ -310,36 +344,15 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     p.history.unshift({ at: iso(), event: 'approved', by: reviewer })
     const v = vendorOf(p.vendorId)
     v.live_products += p.change === 'new' ? 1 : 0
-    publish(db, p.change === 'edit' ? 'product.updated' : 'product.published', p.submitted.title, v)
+    publish(db, 'product.published', p.submitted.title, v)
     decide(db, 'product', p.id, p.submitted.title, p.vendorId, 'approved', reviewer)
   }
 
   return [
-    http.get(`${API}/summary`, guarded(() => {
-      const db = getDb()
-      const items = queueItems(db)
-      const day = new Date(db.now()).toISOString().slice(0, 10)
-      const count = (k: S['ItemKind']) => items.filter((i) => i.kind === k).length
-      return HttpResponse.json({
-        queue: { all: items.length, product: count('product'), brand_page: count('brand_page'), application: count('application'), over_24h: items.filter((i) => db.now().getTime() - Date.parse(i.submitted_at) > 24 * 3_600_000).length },
-        decided_today: db.decisions.filter((d) => d.at.slice(0, 10) === day).length,
-        median_minutes: 320,
-        resubmissions: items.filter((i) => i.resubmission > 0).length,
-        commission_proposals: db.vendors.filter((v) => v.commission.state === 'proposed').length,
-        publishing: {
-          waiting: db.outbox.filter((e) => e.status === 'waiting').length,
-          retrying: db.outbox.filter((e) => e.status === 'retrying').length,
-          failed: db.outbox.filter((e) => e.status === 'failed').length,
-          delivered_24h: 312 + db.outbox.filter((e) => e.status === 'delivered').length,
-        },
-        recent: db.decisions.slice(0, 6).map((d) => ({ id: d.id, subject_id: d.subjectId, kind: d.kind, title: d.title, vendor: ref(vendorOf(d.vendorId)), decision: d.decision, at: d.at, reviewer: d.reviewer })),
-      } satisfies S['Summary'])
-    })),
-
-    // Declared after the legacy `/api/v1/admin/summary` above: `*/v1/admin/summary` also matches that path.
-    // The real route (`GET /v1/admin/summary`): the same figures, with the deciding admin's id.
+    // `GET /v1/admin/summary` (services/vendor-api/vendor_api/api/admin_summary.py).
     http.get('*/v1/admin/summary', guarded(() => {
       const db = getDb()
+      deliverDue(db)
       const items = queueItems(db)
       const day = new Date(db.now()).toISOString().slice(0, 10)
       const count = (k: S['ItemKind']) => items.filter((i) => i.kind === k).length
@@ -350,15 +363,15 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         resubmissions: items.filter((i) => i.resubmission > 0).length,
         commission_proposals: db.vendors.filter((v) => v.commission.state === 'proposed').length,
         publishing: {
-          delivered_24h: 312 + db.outbox.filter((e) => e.status === 'delivered').length,
-          waiting: db.outbox.filter((e) => e.status === 'waiting').length,
-          retrying: db.outbox.filter((e) => e.status === 'retrying').length,
-          failed: db.outbox.filter((e) => e.status === 'failed').length,
+          delivered_24h: 312 + inState(db, 'delivered'),
+          waiting: inState(db, 'waiting'),
+          retrying: inState(db, 'retrying'),
+          failed: inState(db, 'failed'),
         },
         recent: db.decisions.slice(0, 5).map((d) => ({
           id: d.id,
           kind: d.kind,
-          review_id: d.kind === 'product' || d.kind === 'brand_page' ? `review_${d.id}` : null,
+          review_id: reviewIdOf(db, d),
           subject_id: d.subjectId,
           title: d.title,
           vendor_id: d.vendorId,
@@ -382,11 +395,17 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const plural = (k: number, one: string, many: string) => (k === 1 ? one : many)
       const waiting = items.length
       const today = db.decisions.filter((d) => d.at.slice(0, 10) === day).length
-      const outbox = (status: string) => db.outbox.filter((e) => e.status === status).length
+      deliverDue(db)
+      const outbox = (state: ReturnType<typeof stateOf>) => inState(db, state)
       const failed = outbox('failed')
       const open = { label: 'Open publishing', path: '/publishing' }
       const kindLabel: Record<string, string> = { product: 'Product', brand_page: 'Brand page', application: 'Application', commission: 'Commission' }
-      const pathOf = (d: MockVendorApi['decisions'][number]) => (d.kind === 'brand_page' ? `/review/brand/${d.vendorId}` : d.kind === 'application' ? `/vendors/${d.vendorId}` : '/queue')
+      const pathOf = (d: MockVendorApi['decisions'][number]) => {
+        const reviewId = reviewIdOf(db, d)
+        if (d.kind === 'product') return reviewId ? `/review/product/${reviewId}` : '/queue'
+        if (d.kind === 'brand_page' && reviewId) return `/review/brand/${reviewId}`
+        return `/vendors/${d.vendorId}`
+      }
       return HttpResponse.json({
         v: 1,
         badge: { count: waiting, label: `${n(waiting)} waiting` },
@@ -606,7 +625,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         v.status = 'approved'
         publish(db, 'vendor.status_changed', v.brand_name, v)
         if (body.commission_bps !== undefined) {
-          agree(db, v, Number(body.commission_bps), null)
+          agree(v, Number(body.commission_bps), null)
           v.history.unshift({ at: iso(), event: 'commission_set', by: reviewer, note: percent(Number(body.commission_bps)) })
         }
         v.history.unshift({ at: iso(), event: was === 'suspended' ? 'reactivated' : 'invited', by: reviewer })
@@ -648,7 +667,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         const proposed = v.commission.proposed_bps
         if (v.commission.state !== 'proposed' || proposed == null) return fail(409, 'no_proposal', 'There is no proposed rate waiting.')
         if (proposed !== seen) return fail(409, 'commission_changed', 'The brand changed its proposal since you looked. Review it again.')
-        agree(db, v, proposed, null)
+        agree(v, proposed, null)
         v.history.unshift({ at: iso(), event: 'commission_approved', by: reviewer, note: `${percent(proposed)}${was}` })
       } else if (step === 'send-back') {
         if (v.commission.state !== 'proposed') return fail(409, 'no_proposal', 'There is no proposed rate waiting.')
@@ -663,7 +682,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim() : null
         if (note && note.length > NOTE_MAX) return fail(422, 'validation_error', 'Shorten the note.', { note: `Keep the note to ${NOTE_MAX} characters.` })
         const bps = Number(body.commission_bps)
-        agree(db, v, bps, note)
+        agree(v, bps, note)
         v.history.unshift({ at: iso(), event: 'commission_set', by: reviewer, note: `${percent(bps)}${was}${note ? ` · ${note}` : ''}` })
       } else {
         return fail(404, 'not_found', 'Unknown action.')
@@ -696,28 +715,52 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       return HttpResponse.json(result)
     })),
 
-    http.get(`${API}/outbox`, guarded(({ request }) => {
+    // `/v1/admin/outbox*` (services/vendor-api/vendor_api/api/admin_outbox.py).
+    http.get(OUTBOX_URL, guarded(({ request }) => {
       const db = getDb()
-      const status = new URL(request.url).searchParams.get('status')
-      const c = { all: db.outbox.length, waiting: 0, retrying: 0, failed: 0, delivered: 0 }
-      for (const e of db.outbox) c[e.status] += 1
-      return HttpResponse.json({ items: status ? db.outbox.filter((e) => e.status === status) : db.outbox, counts: c } satisfies S['OutboxPage'])
+      deliverDue(db)
+      const q = new URL(request.url).searchParams
+      const limit = q.has('limit') ? Number(q.get('limit')) : 25
+      const offset = q.has('offset') ? Number(q.get('offset')) : 0
+      const [status, state, kind, vendor] = [q.get('status'), q.get('state'), q.get('aggregate_type'), q.get('vendor_id')]
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(422, 'validation_error', 'Check the filters.', { limit: 'Use a page size from 1 to 100.' }, 'query')
+      if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return fail(422, 'validation_error', 'Check the filters.', { offset: 'Use an offset from 0 to 100000.' }, 'query')
+      if (status !== null && !['pending', 'sending', 'sent', 'dead'].includes(status)) return fail(422, 'validation_error', 'Check the filters.', { status: 'Use pending, sending, sent or dead.' }, 'query')
+      if (state !== null && !['waiting', 'retrying', 'failed', 'delivered'].includes(state)) return fail(422, 'validation_error', 'Check the filters.', { state: 'Use waiting, retrying, failed or delivered.' }, 'query')
+      const scope = db.outbox.filter((e) => (kind === null || e.aggregate_type === kind) && (vendor === null || e.vendor_id === vendor))
+      const items = scope
+        .filter((e) => (status === null || e.status === status) && (state === null || stateOf(e) === state))
+        .sort((a, b) => Number(b.status === 'dead') - Number(a.status === 'dead') || Date.parse(b.created_at) - Date.parse(a.created_at) || a.id.localeCompare(b.id))
+      const counts = { all: scope.length, waiting: 0, retrying: 0, failed: 0, delivered: 0 }
+      for (const e of scope) counts[stateOf(e)] += 1
+      return HttpResponse.json({ items: items.slice(offset, offset + limit).map(eventOut), total: items.length, limit, offset, counts })
     })),
 
-    http.post(`${API}/outbox/retry-failed`, guarded(() => {
+    http.post(`${OUTBOX_URL}/retry-dead`, guarded(({ request }) => {
       const db = getDb()
-      const failed = db.outbox.filter((e) => e.status === 'failed')
-      for (const e of failed) Object.assign(e, { status: 'delivered', tries: e.tries + 1, last_attempt_at: iso(), next_attempt_at: null, last_error: null })
-      return HttpResponse.json({ retried: failed.length })
+      deliverDue(db)
+      const adminId = reviewerFrom(request.headers.get('authorization'), db.now())!.id
+      const dead = db.outbox.filter((e) => e.status === 'dead')
+      for (const e of dead) retryEvent(e, adminId, db)
+      return HttpResponse.json({ retried: dead.length })
     })),
 
-    http.post(`${API}/outbox/:id/retry`, guarded(({ params }) => {
-      const e = getDb().outbox.find((x) => x.id === params.id)
-      if (!e) return fail(404, 'outbox_event_not_found', 'We could not find that event.')
-      // vendor-api's code for a retry of an event that is not dead; the screens show its message as is.
-      if (e.status === 'delivered') return fail(409, 'invalid_outbox_status', 'This event was already delivered.')
-      Object.assign(e, { status: 'delivered', tries: e.tries + 1, last_attempt_at: iso(), next_attempt_at: null, last_error: null })
-      return HttpResponse.json(e)
+    http.get(`${OUTBOX_URL}/:id`, guarded(({ params }) => {
+      const db = getDb()
+      deliverDue(db)
+      const e = db.outbox.find((x) => x.id === params.id)
+      return e ? HttpResponse.json(eventDetail(e)) : fail(404, 'outbox_event_not_found', 'Outbox event not found')
+    })),
+
+    http.post(`${OUTBOX_URL}/:id/retry`, guarded(({ params, request }) => {
+      const db = getDb()
+      deliverDue(db)
+      const e = db.outbox.find((x) => x.id === params.id)
+      if (!e) return fail(404, 'outbox_event_not_found', 'Outbox event not found')
+      if (e.status === 'sending') return fail(409, 'invalid_outbox_status', 'This event is being sent right now.')
+      if (e.status === 'sent') return fail(409, 'invalid_outbox_status', 'This event was already delivered.')
+      retryEvent(e, reviewerFrom(request.headers.get('authorization'), db.now())!.id, db)
+      return HttpResponse.json(eventDetail(e))
     })),
   ]
 }
