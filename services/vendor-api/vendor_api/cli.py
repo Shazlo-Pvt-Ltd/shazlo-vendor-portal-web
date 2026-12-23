@@ -247,6 +247,10 @@ def _send_test_email(to: str, template: EmailTemplate) -> None:
         EmailTemplate.VENDOR_APPROVED: {"vendor_name": "Atelier"},
         EmailTemplate.VENDOR_REJECTED: {"vendor_name": "Atelier", "reason": "Test message"},
         EmailTemplate.VENDOR_SUSPENDED: {"vendor_name": "Atelier", "reason": "Test message"},
+        EmailTemplate.PAYOUT_CHANGED: {
+            "vendor_name": "Atelier",
+            "destination": "the bank account ending 4821 (HDFC Bank, IFSC HDFC0001234)",
+        },
     }
     context = contexts[template]
     try:
