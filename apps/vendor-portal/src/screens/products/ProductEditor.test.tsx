@@ -828,6 +828,7 @@ describe('V-07 Product editor', () => {
   })
 
   it('creates a new product once the seller types a name and keeps editing it in place', { timeout: LONG }, async () => {
+    completeStore(mockDb())
     const { user, router, db } = await renderApp({ route: '/products/new' })
     await findH1('New product')
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Products›New product')
@@ -1227,6 +1228,7 @@ describe('V-07 Product editor on phones', () => {
   })
 
   it('asks a new product for its name on the Photos step', { timeout: LONG }, async () => {
+    completeStore(mockDb())
     await renderApp({ route: '/products/new', viewport: 'mobile' })
     await findH1('Photos')
     expect(within(part('Photos')).getByLabelText('Name')).toBeInTheDocument()

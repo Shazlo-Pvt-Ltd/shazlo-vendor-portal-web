@@ -1,7 +1,7 @@
 import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { File as NodeFile } from 'node:buffer'
-import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_STAFF, type MockDb } from '../../mocks/db'
 import { IMPORT_COLUMNS } from '../../lib/catalog'
 import { renderApp } from '../../test/render'
@@ -108,6 +108,14 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     await import('../products/ProductList')
     await import('./BulkImportDialog')
   }, 120_000)
+
+  // Bulk import opens only once a payout is saved (screens/payouts/PayoutGates.tsx).
+  beforeEach(() => {
+    for (const vendor of mockDb().vendors) {
+      const store = mockDb().stores.get(vendor.id)
+      if (store) store.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+    }
+  })
 
   it('opens as a wizard over Products with the 10 template columns and the example row', async () => {
     const { user, router, dialog } = await openWizard()

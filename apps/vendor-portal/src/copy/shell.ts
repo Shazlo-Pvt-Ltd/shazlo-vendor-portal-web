@@ -13,6 +13,7 @@ export const shellCopy = {
   reviewCount: (n: number) => `${n} in review`,
   store: 'Store',
   storeDetails: 'Store details',
+  payouts: 'Payouts',
   account: 'Account',
   team: 'Team',
   help: 'Help & support',

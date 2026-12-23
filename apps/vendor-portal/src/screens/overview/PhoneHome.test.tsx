@@ -126,7 +126,8 @@ describe('Home on phones: counts', () => {
 
 describe('Home on phones: a brand-new seller', () => {
   it('shows zeros and the first steps, never an error', async () => {
-    addNewSeller(db())
+    // A payout saved, or Home would send them to Payouts first (screens/payouts).
+    db().stores.get(addNewSeller(db()).id)!.payout = { method: 'upi', upi_id: 'asha@okhdfcbank' }
     await renderApp({ viewport: 'mobile', credentials: NEW_SELLER })
     const card = await region('What to do next')
     expect(await within(card).findByText('Finish your store details', {}, SLOW)).toBeInTheDocument()

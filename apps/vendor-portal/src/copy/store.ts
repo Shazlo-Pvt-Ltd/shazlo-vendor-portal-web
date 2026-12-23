@@ -80,6 +80,10 @@ export const storeCopy = {
     passwordHint: 'To keep your money safe, confirm it is you. We email your account address every time the payout changes.',
     passwordRequired: 'Enter your password to change where we send your money.',
     passwordWrong: 'That password is not right. Type the one you sign in with.',
+    // Until a payout is saved, nothing can be added to the catalogue.
+    neededTitle: 'Save these before you add products',
+    neededBody: 'You can add products, one at a time or in bulk, once your payout details are saved.',
+    neededStaff: 'The account owner needs to save the payout details first. Ask them to open Payouts.',
   },
   business: {
     legalName: 'Legal business name (optional)',

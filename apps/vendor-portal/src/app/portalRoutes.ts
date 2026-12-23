@@ -38,6 +38,7 @@ export const portalRoutes: PortalRoute[] = [
   { path: '/account/password', title: 'Change password', access: 'authenticated' },
   { path: '/help', title: 'Help & support', access: 'authenticated' },
   { path: '/team', title: 'Team', access: 'owner' },
+  { path: '/payouts', title: 'Payouts', access: 'owner' },
 ]
 
 /**

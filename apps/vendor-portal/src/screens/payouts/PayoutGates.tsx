@@ -1,0 +1,55 @@
+import { Button } from '@mui/material'
+import { Banner } from '@shazlo/ui'
+import type { ReactNode } from 'react'
+import { Navigate } from 'react-router'
+import { useMe, useStoreDetails } from '../../api/queries'
+import { paths } from '../../app/paths'
+import { storeCopy as copy } from '../../copy/store'
+import { useSession } from '../../session/AuthProvider'
+import { wasPayoutShown } from '../../shell/memory'
+import { PageFallback } from '../../shell/PageFallback'
+import { touch } from '../store/topics/controls'
+
+// Payouts come before the catalogue. These gates are the screens' only: vendor-api does not check it.
+
+/**
+ * The pages that add products. With `adding` off it only loads the store details, so that
+ * Products and Bulk import share one tree and the list keeps its state between them.
+ */
+export function CatalogGate({ adding, children }: { adding: boolean; children: ReactNode }) {
+  const details = useStoreDetails()
+  const owner = useSession().role === 'owner'
+
+  if (!adding || details.data?.payout) return children
+  if (details.isPending) return <PageFallback />
+  if (!details.data) {
+    return (
+      <Banner
+        tone="error"
+        title={copy.page.loadError}
+        action={
+          <Button variant="outlined" onClick={() => void details.refetch()} disabled={details.isFetching} sx={touch}>
+            {copy.page.retry}
+          </Button>
+        }
+      >
+        {details.error.message}
+      </Banner>
+    )
+  }
+  if (owner) return <Navigate to={paths.payouts} replace />
+  return (
+    <Banner tone="info" title={copy.payout.neededTitle}>
+      {copy.payout.neededStaff}
+    </Banner>
+  )
+}
+
+/** Home: a new owner (no payout, no products) is taken to Payouts once after signing in. */
+export function PayoutFirst({ children }: { children: ReactNode }) {
+  const { role, vendor } = useSession()
+  const details = useStoreDetails().data
+  const me = useMe().data
+  const due = role === 'owner' && vendor && details && !details.payout && me && !me.setup.first_product && !wasPayoutShown(vendor.id)
+  return due ? <Navigate to={paths.payouts} replace /> : children
+}

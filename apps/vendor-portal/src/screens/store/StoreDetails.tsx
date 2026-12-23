@@ -103,7 +103,7 @@ function MissingNotice({ missing }: { missing: readonly StoreTopic[] }) {
 }
 
 // The result of a save, in the page (no toast). Focused on arrival so it is read out.
-function SavedNotice({ saved, complete, onClose }: { saved: SavedState; complete: boolean; onClose: () => void }) {
+export function SavedNotice({ saved, complete, onClose }: { saved: SavedState; complete: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => ref.current?.focus(), [])
   return (

@@ -1,7 +1,7 @@
 import { Avatar, Box, Breadcrumbs, Divider, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
 import { Banner, brand, Logo, neutral, radius } from '@shazlo/ui'
-import { ChevronLeft, CircleUserRound, ExternalLink, FileSpreadsheet, HelpCircle, History, House, LayoutGrid, LogOut, Package, SlidersHorizontal, Store, Users, type LucideIcon } from 'lucide-react'
+import { ChevronLeft, CircleUserRound, ExternalLink, FileSpreadsheet, HelpCircle, History, House, Landmark, LayoutGrid, LogOut, Package, SlidersHorizontal, Store, Users, type LucideIcon } from 'lucide-react'
 import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigationType } from 'react-router'
 import { useSummary } from '../api/queries'
@@ -25,7 +25,7 @@ const under = (path: string, base: string) => path === base || path.startsWith(`
 const isHome = (p: string) => p === paths.overview
 const isProducts = (p: string) => under(p, paths.products) && p !== paths.bulkImport
 const isStoreDetails = (p: string) => under(p, paths.store)
-const isAccount = (p: string) => under(p, paths.account) || under(p, paths.team) || under(p, paths.help)
+const isAccount = (p: string) => under(p, paths.account) || under(p, paths.team) || under(p, paths.payouts) || under(p, paths.help)
 
 // Active state: a navy marker with the label in ink. Never yellow: cream or amber on the off-white
 // bars is under 1.5:1, so it would not read as "you are here" (WCAG 1.4.11).
@@ -54,8 +54,13 @@ function useSidebarNav() {
   ]
   const more: NavItem[] = [
     { to: paths.storeDetails, label: copy.storeDetails, icon: SlidersHorizontal, match: isStoreDetails },
-    // Team is the owner's: staff never see it (the page itself is guarded too).
-    ...(role === 'owner' ? [{ to: paths.team, label: copy.team, icon: Users, match: (p: string) => under(p, paths.team) }] : []),
+    // Payouts and Team are the owner's: staff never see them (the pages themselves are guarded too).
+    ...(role === 'owner'
+      ? [
+          { to: paths.payouts, label: copy.payouts, icon: Landmark, match: (p: string) => under(p, paths.payouts) },
+          { to: paths.team, label: copy.team, icon: Users, match: (p: string) => under(p, paths.team) },
+        ]
+      : []),
     { to: paths.help, label: copy.help, icon: HelpCircle, match: (p) => under(p, paths.help) },
   ]
   return { main, more }

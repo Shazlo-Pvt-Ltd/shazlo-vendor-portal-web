@@ -1,6 +1,6 @@
 import { Box, Card, Skeleton, Stack, Typography } from '@mui/material'
 import { PageHeader } from '@shazlo/ui'
-import { HelpCircle, KeyRound, LogOut, Users } from 'lucide-react'
+import { HelpCircle, KeyRound, Landmark, LogOut, Users } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { useMe } from '../../api/queries'
 import { paths } from '../../app/paths'
@@ -60,13 +60,18 @@ function Profile() {
   )
 }
 
-// The phone Account tab (spec §3): who is signed in, then Team (owners only), password, Help &
+// The phone Account tab (spec §3): who is signed in, then Payouts and Team (owners only), password, Help &
 // support, Sign out. Works at every width.
 export default function AccountHub() {
   const { role } = useSession()
   const signOut = useSignOut()
   const rows: HubRow[] = [
-    ...(role === 'owner' ? [{ key: 'team', title: copy.team.title, body: copy.team.body, icon: Users, to: paths.team }] : []),
+    ...(role === 'owner'
+      ? [
+          { key: 'payouts', title: copy.payouts.title, body: copy.payouts.body, icon: Landmark, to: paths.payouts },
+          { key: 'team', title: copy.team.title, body: copy.team.body, icon: Users, to: paths.team },
+        ]
+      : []),
     { key: 'password', title: copy.password.title, body: copy.password.body, icon: KeyRound, to: paths.accountPassword },
     { key: 'help', title: copy.help.title, body: copy.help.body, icon: HelpCircle, to: paths.help },
     { key: 'sign-out', title: copy.signOut, icon: LogOut, onClick: () => void signOut() },
