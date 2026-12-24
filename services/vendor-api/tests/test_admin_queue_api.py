@@ -252,6 +252,21 @@ async def test_a_brand_page_shows_its_banner_else_its_logo(
     ]
 
 
+async def test_an_application_without_a_product_type(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await application(
+        session,
+        "kala",
+        1,
+        product_type=None,
+        price_min_paise=None,
+        price_max_paise=None,
+    )
+    (item,) = (await page(tenants))["items"]
+    assert item["detail"] == "Vendor application"
+
+
 async def test_an_application_item(tenants: Tenants, session: AsyncSession) -> None:
     vendor = await application(session, "kala", 1, name="Kala House", product_type="kurtas")
 

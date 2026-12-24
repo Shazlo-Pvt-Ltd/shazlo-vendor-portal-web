@@ -40,6 +40,9 @@ SIGNUP: dict[str, Any] = {
     "price_max_paise": 499_900,
     "password": PASSWORD,
     "terms_accepted": True,
+    "price_rule_accepted": True,
+    "sells": "both",
+    "city": "Surat",
 }
 # Every limit is high; a test lowers only the one it is about.
 LIMITED = [

@@ -31,6 +31,7 @@ def brand(**changes: Any) -> dict[str, Any]:
         "categories": ["kurtas", "dupattas"],
         "price_min_paise": 99_900,
         "price_max_paise": 999_900,
+        "based_in": "Jaipur",
     }
     return {**content, **changes}
 
@@ -122,6 +123,7 @@ def test_a_first_submission_lists_every_field_that_has_a_value() -> None:
         "website_url",
         "price_min_paise",
         "price_max_paise",
+        "based_in",
     ]
     assert all(c.before is None for c in changes)
 

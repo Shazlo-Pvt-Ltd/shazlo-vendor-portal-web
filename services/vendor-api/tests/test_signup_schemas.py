@@ -15,6 +15,9 @@ VALID: dict[str, Any] = {
     "price_max_paise": 499_900,
     "password": "correct horse battery",
     "terms_accepted": True,
+    "price_rule_accepted": True,
+    "sells": "both",
+    "city": "Surat",
 }
 
 
@@ -80,7 +83,11 @@ def test_invalid_requests_are_refused(changes: dict[str, Any]) -> None:
         make(**changes)
 
 
-@pytest.mark.parametrize("missing", sorted(set(VALID)))
+# The price range and the product type are optional (#288).
+OPTIONAL = {"product_type", "price_min_paise", "price_max_paise"}
+
+
+@pytest.mark.parametrize("missing", sorted(set(VALID) - OPTIONAL))
 def test_every_field_is_required(missing: str) -> None:
     values = {key: value for key, value in VALID.items() if key != missing}
     with pytest.raises(ValidationError):

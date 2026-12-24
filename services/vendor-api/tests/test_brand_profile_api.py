@@ -21,6 +21,7 @@ from vendor_api.db.models import (
     BrandProfile,
     Review,
     ReviewEvent,
+    StoreDetails,
     Vendor,
 )
 
@@ -535,3 +536,107 @@ async def test_allowed_origin_can_preflight_a_profile_update(
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == origin
     assert "PUT" in response.headers["access-control-allow-methods"]
+
+
+# --- based_in, the optional price range and categories from the store (#288) ---------------
+
+
+async def sells(session: AsyncSession, tenant: Tenant, who: str, city: str = "Jaipur") -> None:
+    await session.refresh(tenant.vendor)
+    session.add(StoreDetails(vendor_id=tenant.vendor.id, sells=who, city=city))
+    await session.commit()
+
+
+async def test_based_in_is_saved_trimmed_and_read_back(tenants: Tenants) -> None:
+    response = await put(tenants, tenants.a, {**CONTENT, "based_in": "  Ahmedabad, Gujarat "})
+    assert response.status_code == 200, response.text
+    assert response.json()["based_in"] == "Ahmedabad, Gujarat"
+    assert (await get(tenants, tenants.a)).json()["based_in"] == "Ahmedabad, Gujarat"
+
+
+@pytest.mark.parametrize("value", ["", "   ", None])
+async def test_an_empty_based_in_is_none(tenants: Tenants, value: str | None) -> None:
+    response = await put(tenants, tenants.a, {**CONTENT, "based_in": value})
+    assert response.json()["based_in"] is None
+
+
+@pytest.mark.parametrize("value", ["x" * 121, "Ja\u202eipur", "Ja\x00ipur", "Jaipur\nIndia", 7])
+async def test_a_bad_based_in_is_refused(tenants: Tenants, value: Any) -> None:
+    response = await put(tenants, tenants.a, {**CONTENT, "based_in": value})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "based_in"]
+
+
+async def test_a_first_draft_is_based_in_the_city_the_store_ships_from(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await sells(session, tenants.a, "women", city="Bhuj")
+    assert (await get(tenants, tenants.a)).json()["based_in"] == "Bhuj"
+
+
+async def test_a_vendor_without_a_price_range_starts_at_zero(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await session.refresh(tenants.a.vendor)
+    tenants.a.vendor.price_min_paise = None
+    tenants.a.vendor.price_max_paise = None
+    await session.commit()
+    body = (await get(tenants, tenants.a)).json()
+    assert (body["price_min_paise"], body["price_max_paise"]) == (0, 0)
+
+
+async def test_prices_left_out_stay_as_they_were(tenants: Tenants) -> None:
+    await put(tenants, tenants.a, CONTENT)
+    body = {k: v for k, v in CONTENT.items() if not k.startswith("price_")}
+    response = await put(tenants, tenants.a, body)
+    assert response.status_code == 200, response.text
+    assert response.json()["price_min_paise"] == 99_900
+    assert response.json()["price_max_paise"] == 999_900
+
+
+@pytest.mark.parametrize("prices", [{"price_min_paise": 1_000_000}, {"price_max_paise": 1}])
+async def test_one_price_cannot_cross_the_one_that_stays(
+    tenants: Tenants, prices: dict[str, int]
+) -> None:
+    await put(tenants, tenants.a, CONTENT)
+    body = {k: v for k, v in CONTENT.items() if not k.startswith("price_")}
+    response = await put(tenants, tenants.a, {**body, **prices})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "price_max_paise"]
+    assert (await get(tenants, tenants.a)).json()["price_min_paise"] == 99_900
+
+
+async def test_a_null_price_is_refused(tenants: Tenants) -> None:
+    response = await put(tenants, tenants.a, {**CONTENT, "price_min_paise": None})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("who", "categories"),
+    [("women", ["women"]), ("men", ["men"]), ("both", ["women", "men"])],
+)
+async def test_submit_takes_the_categories_from_who_the_store_sells_for(
+    tenants: Tenants, session: AsyncSession, who: str, categories: list[str]
+) -> None:
+    await sells(session, tenants.a, who)
+    await put(tenants, tenants.a, {**CONTENT, "categories": []})
+    response = await submit(tenants, tenants.a)
+    assert response.status_code == 200, response.text
+    assert response.json()["categories"] == categories
+
+
+async def test_submit_keeps_the_categories_the_draft_has(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    # The store says men, the page says kurtas: the page's own words win.
+    await sells(session, tenants.a, "men")
+    await put(tenants, tenants.a, CONTENT)
+    response = await submit(tenants, tenants.a)
+    assert response.json()["categories"] == ["kurtas", "dupattas"]
+
+
+async def test_submit_without_categories_or_sells_is_refused(tenants: Tenants) -> None:
+    await put(tenants, tenants.a, {**CONTENT, "categories": []})
+    response = await submit(tenants, tenants.a)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "profile_incomplete"
