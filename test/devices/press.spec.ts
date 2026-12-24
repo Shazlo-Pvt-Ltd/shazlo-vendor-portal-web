@@ -49,6 +49,18 @@ for (const { why, faulty, problem, sound } of cases) {
   })
 }
 
+test('a sheet whose only way out shows the results is not a trap', async ({ page }) => {
+  const sheet = `<button onclick="this.insertAdjacentHTML('afterend', '<div role=dialog><button>Show 18 products</button></div>')">Filters</button>`
+  expect(await problemsOf(page, sheet)).toEqual([])
+})
+
+test('waits for a dialog that is still fading in, and never passes an empty screen', async ({ page }) => {
+  const fading = `<style>@keyframes in { from { opacity: 0 } }</style><div role="dialog" style="opacity: 0"><button onclick="this.after('Chosen')">Choose a file</button></div><script>setTimeout(() => { const d = document.querySelector('[role=dialog]'); d.style.opacity = ''; d.style.animation = 'in 200ms' }, 300)</script>`
+  const { pressed, problems } = await pressEverything(page, { open: open(page, fading), lost: /page not found/i })
+  expect(pressed).toEqual(['button "Choose a file"'])
+  expect(problems).toEqual([])
+})
+
 test('the ring and ripple of a press do not count as doing something', async ({ page }) => {
   const ripple = `<button onclick="this.classList.add('Mui-focusVisible'); this.firstElementChild.append(document.createElement('i'))"><span class="MuiTouchRipple-root"></span>Go</button>`
   expect(await problemsOf(page, ripple)).toEqual(['button "Go" does nothing'])

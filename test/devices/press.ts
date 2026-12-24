@@ -28,8 +28,8 @@ interface Control {
   name: string
 }
 
-/** A button in a dialog that says, in words, that it leaves the dialog. */
-const LEAVES = /close|cancel|back|keep|not now|done|no,|stay/i
+/** A button in a dialog that says, in words, that it leaves the dialog. A sheet of filters is left by showing the results. */
+const LEAVES = /close|cancel|back|keep|not now|done|no,|stay|^show /i
 
 export const describePresses = (problems: PressProblem[]) => problems.map(({ control, problem, detail }) => `${control} ${problem}${detail ? ` (${detail})` : ''}`)
 
@@ -37,7 +37,7 @@ export async function pressEverything(page: Page, { open, lost, skip, bars = fal
   const pressed: string[] = []
   const problems: PressProblem[] = []
   const first = await open()
-  const controls = await first.evaluate(list, { bars })
+  const controls = await controlsOf(first, bars)
   for (const [i, control] of controls.entries()) {
     if (skip?.test(control.name)) continue
     const target = i === 0 ? first : await open()
@@ -51,6 +51,16 @@ export async function pressEverything(page: Page, { open, lost, skip, bars = fal
   return { pressed, problems }
 }
 
+/** What there is to press, once it has arrived: a dialog fades in from nothing, and may come after the page behind it. */
+async function controlsOf(target: Page | Frame, bars: boolean): Promise<Control[]> {
+  const end = Date.now() + 3_000
+  for (;;) {
+    await target.evaluate(arrived)
+    const controls = await target.evaluate(list, { bars })
+    if (controls.length > 0 || Date.now() > end) return controls
+    await target.waitForTimeout(100)
+  }
+}
 
 async function press(page: Page, target: Page | Frame, element: ElementHandle<HTMLElement>, lost: RegExp): Promise<Omit<PressProblem, 'control'> | undefined> {
   let outside = false
@@ -96,6 +106,12 @@ async function press(page: Page, target: Page | Frame, element: ElementHandle<HT
 const DIALOG = '[role="dialog"]:visible, [role="alertdialog"]:visible, dialog[open]:visible'
 
 // ---- in the page: each of these is sent to the browser as text and may use nothing from this file ----
+
+/** Waits for what is fading or sliding in. A spinner or a skeleton never ends, so it is not waited for. */
+async function arrived(): Promise<void> {
+  const ending = document.getAnimations().filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+  await Promise.all(ending.map((a) => a.finished.catch(() => {})))
+}
 
 /** The controls worth pressing, in document order. Of a long list, the first two rows and the last. */
 function list({ bars }: { bars: boolean }): Control[] {

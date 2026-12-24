@@ -66,6 +66,8 @@ for (const [name, path] of [
       async () => {
         await signIn(page, path)
         await drawn(page)
+        // On a laptop this is a dialog, which comes after the list of products behind it.
+        if (path === '/products/import') await expect(page.getByRole('heading', { name: 'Bulk import' })).toBeVisible()
         return page
       },
       path === '/',
