@@ -11,6 +11,7 @@ from alembic.config import Config
 from fakeredis import FakeAsyncRedis
 from shazlo_security.keys import generate_private_key, private_key_pem
 from shazlo_security.passwords import PasswordService
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -18,7 +19,7 @@ from support import IDENTITY_ISSUER, JWKS_URL, PASSWORD, Api, Identity, make_api
 
 from vendor_api.core.security import password_config
 from vendor_api.core.settings import Settings
-from vendor_api.db.models import Vendor, VendorUser, VendorUserRole
+from vendor_api.db.models import StoreDetails, Vendor, VendorUser, VendorUserRole
 from vendor_api.db.session import async_url
 
 SERVICE_DIR = Path(__file__).resolve().parents[1]
@@ -208,3 +209,20 @@ async def tenants(
             identity=identity,
         )
     await redis.aclose()
+
+
+@pytest.fixture
+async def payouts(tenants: Tenants, session: AsyncSession) -> None:
+    """Both tenants have saved a payout and no other store detail: without one no product can be
+    added (`409 payout_required`, test_payout_first.py)."""
+    for tenant in (tenants.a, tenants.b):
+        await session.execute(
+            insert(StoreDetails).values(
+                vendor_id=tenant.vendor.id,
+                payout_method="upi",
+                payout_upi_masked="me•••@okaxis",
+                payout_secret=b"x" * 40,
+                payout_key_id="k1",
+            )
+        )
+    await session.commit()

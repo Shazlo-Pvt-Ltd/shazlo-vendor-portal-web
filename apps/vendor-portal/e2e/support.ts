@@ -19,6 +19,18 @@ export async function signIn(page: Page, next = '/') {
   await page.waitForURL((url) => url.pathname === (next.split('?')[0] ?? '/'))
 }
 
+/**
+ * Saves a UPI payout for the demo store on /payouts (sign in there first). The demo seed has none,
+ * and products cannot be added until one is saved. A reload would forget it: move on by links.
+ */
+export async function savePayout(page: Page) {
+  await page.getByRole('radio', { name: 'UPI ID' }).check()
+  await page.getByRole('textbox', { name: 'UPI ID' }).fill('kalkistudio@okhdfcbank')
+  await page.getByLabel('Your Shazlo password').fill(DEMO.password)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Payouts saved')).toBeVisible()
+}
+
 // Fails on serious or critical WCAG A/AA problems; lists them so the report says what to fix.
 export async function expectAccessible(page: Page, testInfo: TestInfo) {
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()

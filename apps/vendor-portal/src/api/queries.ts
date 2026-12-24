@@ -139,24 +139,27 @@ const notFound = (error: unknown) => error instanceof ApiError && error.status =
 
 // ---- shared reads --------------------------------------------------------------------------------
 
-async function total(status: ProductStatus | null, signal?: AbortSignal): Promise<number> {
-  const page = await callObject(client().GET('/v1/vendor/products', { params: { query: { ...(status ? { status } : {}), limit: 1 } }, signal }))
+async function total(status: ProductStatus | null): Promise<number> {
+  const page = await callObject(client().GET('/v1/vendor/products', { params: { query: { ...(status ? { status } : {}), limit: 1 } } }))
   return Number.isInteger(page.total) ? page.total : 0
 }
 
+// Several hooks wait for one shared read, so none of them passes its own `signal` on: a reader that
+// goes away would cancel it for the others, who would then wait for a retry.
+
 /** Product counts by status, from `?status=…&limit=1` totals (archived ones are never in `all`). */
-function productCounts(qc: QueryClient, signal?: AbortSignal): Promise<StatusCounts> {
+function productCounts(qc: QueryClient): Promise<StatusCounts> {
   return qc.fetchQuery({
     queryKey: keys.counts,
     staleTime: SHARED_MS,
     queryFn: async () => {
       const [all, approved, pending_review, rejected, draft, archived] = await Promise.all([
-        total(null, signal),
-        total('approved', signal),
-        total('pending_review', signal),
-        total('rejected', signal),
-        total('draft', signal),
-        total('archived', signal),
+        total(null),
+        total('approved'),
+        total('pending_review'),
+        total('rejected'),
+        total('draft'),
+        total('archived'),
       ])
       return { all, approved, pending_review, rejected, draft, archived }
     },
@@ -191,19 +194,19 @@ async function inBatches<T, R>(items: readonly T[], size: number, task: (item: T
  * because Shazlo changes it on its side and it used to come with the session (Build 2 refreshed
  * `['me']` to see it). A read already under way is shared, and the result also feeds `useCommission`.
  */
-function commission(qc: QueryClient, signal?: AbortSignal): Promise<Commission> {
+function commission(qc: QueryClient): Promise<Commission> {
   return qc.fetchQuery({
     queryKey: keys.commission,
     staleTime: 0,
-    queryFn: async () => commissionFromApi(await callObject(client().GET('/v1/vendor/commission', { signal }))),
+    queryFn: async () => commissionFromApi(await callObject(client().GET('/v1/vendor/commission'))),
   })
 }
 
-function storeDetails(qc: QueryClient, signal?: AbortSignal): Promise<StoreDetails> {
+function storeDetails(qc: QueryClient): Promise<StoreDetails> {
   return qc.fetchQuery({
     queryKey: keys.storeDetails,
     staleTime: SHARED_MS,
-    queryFn: async () => storeDetailsFromApi(await callObject(client().GET('/v1/vendor/store-details', { signal }))),
+    queryFn: async () => storeDetailsFromApi(await callObject(client().GET('/v1/vendor/store-details'))),
   })
 }
 
@@ -247,12 +250,12 @@ export function useMe(enabled = true) {
       const [me, rate, store, published, counts] = await Promise.all([
         callObject(client().GET('/v1/vendor/me', { signal })),
         // Without the commission there is no rate to show, never a default one.
-        commission(qc, signal).catch((error: unknown) => {
+        commission(qc).catch((error: unknown) => {
           if (isAbort(error)) throw error
           return null
         }),
         // Without the store details, "Store details" stays a to-do on Home.
-        storeDetails(qc, signal).catch((error: unknown) => {
+        storeDetails(qc).catch((error: unknown) => {
           if (isAbort(error)) throw error
           return null
         }),
@@ -260,7 +263,7 @@ export function useMe(enabled = true) {
           if (isAbort(error)) throw error
           return null
         }),
-        productCounts(qc, signal),
+        productCounts(qc),
       ])
       return meFromApi({ me, commission: rate, store, brandLive: published !== null, counts })
     },
@@ -273,7 +276,7 @@ export function useSummary() {
     queryKey: keys.summary,
     queryFn: async ({ signal }) => {
       const [products, pending] = await Promise.all([
-        productCounts(qc, signal),
+        productCounts(qc),
         callObject(client().GET('/v1/vendor/submissions', { params: { query: { status: 'pending', limit: 1 } }, signal })),
       ])
       const waiting = Number.isInteger(pending.total) ? pending.total : 0
@@ -323,7 +326,7 @@ async function productPage(qc: QueryClient, filters: ProductFilters, signal?: Ab
     ...(filters.q ? { q: filters.q } : {}),
     ...(filters.category ? { category: categoryQuery(filters.category) } : {}),
   }
-  const counts = await productCounts(qc, signal)
+  const counts = await productCounts(qc)
   const gender = filters.gender ? genderToApi(filters.gender as Gender) : null
   // A gender the portal does not know matches nothing.
   if (filters.gender && !gender) return { items: [], total: 0, next_cursor: null, counts }

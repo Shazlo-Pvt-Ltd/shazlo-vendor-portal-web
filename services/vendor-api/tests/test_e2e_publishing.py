@@ -37,6 +37,7 @@ from test_e2e_catalog import (  # noqa: F401  (pytest fixtures, used by name)
     photo_set,
     product,
     queue,
+    save_payout,
     upload_image,
     world,
 )
@@ -183,6 +184,7 @@ async def go_live(w: World, session: AsyncSession) -> Ids:
             )
         ]
     )
+    await save_payout(w, vendor)
     imported = await w.http.post(
         "/v1/vendor/products/import?mode=import",
         content=sheet,

@@ -105,6 +105,16 @@ async def onboard(w: World) -> dict[str, str]:
     return bearer(login.json()["access_token"])
 
 
+async def save_payout(w: World, vendor: dict[str, str]) -> None:
+    """The owner says where the money goes: products can be added only after this."""
+    saved = await w.http.put(
+        "/v1/vendor/store-details/payout",
+        json={"method": "upi", "upi_id": "atelier@okaxis", "current_password": PASSWORD},
+        headers=vendor,
+    )
+    assert saved.status_code == 200, saved.text
+
+
 async def upload_image(w: World, vendor: dict[str, str], kind: str) -> str:
     """Signs an upload, "uploads" the file to the fake host, registers it. Returns the asset id."""
     signed = await w.http.post(
@@ -415,6 +425,13 @@ async def test_products_from_import_to_live_and_through_a_revision(
         body: dict[str, Any] = response.json()
         return body
 
+    early = await w.http.post(
+        "/v1/vendor/products/import?mode=validate",
+        content=sheet,
+        headers={**vendor, "Content-Type": CSV},
+    )
+    assert (early.status_code, early.json()["error"]["code"]) == (409, "payout_required")
+    await save_payout(w, vendor)
     checked = await import_sheet("validate")
     assert (checked["summary"]["valid"], checked["summary"]["created"], checked["errors"]) == (
         2,

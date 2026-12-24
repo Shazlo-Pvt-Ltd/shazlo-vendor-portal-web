@@ -19,6 +19,8 @@ export const paths = {
   storeDetails: '/store/details',
   // One topic of the store details (pickup, payouts…), edited as a full-screen task.
   storeSection: (section: string) => `/store/details/${encodeURIComponent(section)}`,
+  // The bank account or UPI ID sales are paid to (owners): the same record as Store details › Payouts.
+  payouts: '/payouts',
   commission: '/store/details#commission',
   // The phone Account tab: Team (owners), password, Help & support and Sign out.
   account: '/account',

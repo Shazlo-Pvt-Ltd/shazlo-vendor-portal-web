@@ -34,21 +34,26 @@ const PAYOUT_CHANGE_ORDER: readonly string[] = [...FIELD_ORDER.payout, PASSWORD]
 // Room for more than vendor-api's 128 characters, so a pasted password that is too long is named, not cut short.
 const passwordSlots = { htmlInput: { maxLength: 256 } }
 
+// A topic shown as a page of its own (Payouts): no link back to Store details, and a save stays on
+// the page, which shows `notice` under its title. `onSubmit` runs at every press of Save, before the
+// answers are checked.
+export type Panel = { topic: Topic; notice: ReactNode; onSubmit: () => void; onSaved: (saved: SavedState) => void }
+
 // Store details › one topic (spec §5): the same fields as sign-up, with Save instead of Continue.
 // On phones it is a full-screen task (the route says so): Back in the top bar, Save in a sticky footer.
-export function StoreSectionPage() {
+export function StoreSectionPage({ panel }: { panel?: Panel }) {
   const { section } = useParams()
-  const topic = isTopic(section) ? section : null
+  const topic = panel ? panel.topic : isTopic(section) ? section : null
   useCrumb(topic ? TOPIC_TITLES[topic] : null)
   const details = useStoreDetails()
   const owner = useSession().role === 'owner'
 
   if (!topic) return <UnknownSection />
   if (!owner && OWNER_ONLY_TOPICS.has(topic)) return <OwnerOnly topic={topic} />
-  if (details.data) return <SectionForm key={topic} topic={topic} details={details.data} />
+  if (details.data) return <SectionForm key={topic} topic={topic} details={details.data} panel={panel} />
   if (details.isError) {
     return (
-      <Frame>
+      <Frame standalone={Boolean(panel)}>
         <PageHeader title={TOPIC_TITLES[topic]} />
         <Banner
           tone="error"
@@ -65,7 +70,7 @@ export function StoreSectionPage() {
     )
   }
   return (
-    <Frame>
+    <Frame standalone={Boolean(panel)}>
       <PageHeader title={TOPIC_TITLES[topic]} />
       <Stack role="status" aria-label={copy.page.loading} aria-busy="true" spacing={3}>
         {[0, 1, 2].map((i) => (
@@ -80,12 +85,12 @@ export function StoreSectionPage() {
 }
 
 // Forms are one column, at most 680 px: centred on tablets, on the left beside the desktop sidebar.
-function Frame({ children, onSubmit }: { children: ReactNode; onSubmit?: (e: FormEvent) => void }) {
+function Frame({ children, onSubmit, standalone }: { children: ReactNode; onSubmit?: (e: FormEvent) => void; standalone?: boolean }) {
   const mode = useNavMode()
   return (
     <Box component={onSubmit ? 'form' : 'div'} noValidate={onSubmit ? true : undefined} onSubmit={onSubmit} sx={{ maxWidth: FORM_MAX_WIDTH, mx: mode === 'tablet' ? 'auto' : 0 }}>
       {/* Phones have Back in the top bar. */}
-      {mode !== 'phone' && (
+      {mode !== 'phone' && !standalone && (
         <Link component={RouterLink} to={paths.storeDetails} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 44, mb: 1, typography: 'body1' }}>
           <ChevronLeft size={18} strokeWidth={1.75} aria-hidden="true" />
           {copy.section.back}
@@ -119,7 +124,7 @@ function UnknownSection() {
   )
 }
 
-function SectionForm({ topic, details }: { topic: Topic; details: Schemas['StoreDetails'] }) {
+function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas['StoreDetails']; panel?: Panel }) {
   const navigate = useNavigate()
   const save = useSaveStoreSection()
   const email = useSession().user?.email ?? ''
@@ -133,6 +138,12 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
   useEffect(() => registerSensitiveReset(() => setPassword('')), [])
   // Saved once: a second press before the page moves on (isPending is a render late) sends nothing.
   const saving = useRef(false)
+  const refusal = useRef<HTMLDivElement>(null)
+  // Why it was not saved is said at the top; Save is at the end of the page.
+  const refused = failure !== null || wait.active
+  useEffect(() => {
+    if (refused) refusal.current?.scrollIntoView?.({ block: 'center' })
+  }, [refused])
   const payout = answers.payout
   const ifsc = useIfsc(topic === 'payout' && payout.method === 'bank' ? payout.ifsc : null)
 
@@ -156,6 +167,7 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     setFailure(null)
+    panel?.onSubmit()
     const values = answers[topic]
     const problems = problemsOf(values, password)
     const lookup = topic === 'payout' && payout.method === 'bank' && !problems.ifsc ? unknownIfsc(ifsc.error) : {}
@@ -171,7 +183,11 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
       setAnswers((all) => ({ ...all, delivery: { ...d, areas: { ...d.areas, places: d.areas.all_india === false ? placesOf(d) : d.areas.places }, place: '' } }))
     }
     save.mutate(sectionBody(topic, answers, password), {
-      onSuccess: () => navigate(paths.storeDetails, { state: { saved: topic, wasIncomplete: !details.complete } satisfies SavedState }),
+      onSuccess: () => {
+        const saved: SavedState = { saved: topic, wasIncomplete: !details.complete }
+        if (panel) panel.onSaved(saved)
+        else navigate(paths.storeDetails, { state: saved })
+      },
       onError: (error) => {
         saving.current = false
         // A failed call keeps no copy of the password or the account number.
@@ -194,15 +210,16 @@ function SectionForm({ topic, details }: { topic: Topic; details: Schemas['Store
   }
 
   return (
-    <Frame onSubmit={onSubmit}>
+    <Frame onSubmit={onSubmit} standalone={Boolean(panel)}>
       <PageHeader title={TOPIC_TITLES[topic]} subtitle={copy.section.intro[topic]} />
+      {panel?.notice && <Box sx={{ mb: 3 }}>{panel.notice}</Box>}
       {failure && (
-        <Box sx={{ mb: 3 }}>
+        <Box ref={refusal} sx={{ mb: 3 }}>
           <Banner tone="error" title={failure} />
         </Box>
       )}
       {wait.active && (
-        <Box sx={{ mb: 3 }}>
+        <Box ref={refusal} sx={{ mb: 3 }}>
           <WaitBanner seconds={wait.remaining} />
         </Box>
       )}

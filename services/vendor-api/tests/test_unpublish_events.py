@@ -21,6 +21,9 @@ from vendor_api.services import outbox as outbox_module
 from vendor_api.services.central_contract import contract
 from vendor_api.services.outbox import OutboxWriter
 
+# Every product here is added by a vendor that has saved its payout.
+pytestmark = pytest.mark.usefixtures("payouts")
+
 PRODUCTS = "/v1/vendor/products"
 VENDORS = "/v1/admin/vendors"
 

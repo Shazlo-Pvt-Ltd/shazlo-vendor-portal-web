@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api.core.errors import FieldProblems
+from vendor_api.core.errors import ApiError, FieldProblems
 from vendor_api.core.validation import VisibleText
 from vendor_api.db.models import (
     ActorType,
@@ -43,6 +43,14 @@ Section = Literal["brand", "contact", "delivery", "returns", "payment", "payout"
 # details are optional and never missing.
 TOPICS = ("brand", "contact", "delivery", "returns", "pay_on_delivery", "payout")
 OWNER_ONLY_SECTIONS = frozenset({"payout", "business"})
+
+# Payouts come before the catalogue: products are added only once the owner has said where the
+# money goes. Products that already exist can still be edited.
+PAYOUT_REQUIRED = ApiError.kind(
+    409,
+    "payout_required",
+    "Save your payout details before you add products. Only the account owner can save them",
+)
 
 CITY_MAX = 80
 NAME_MAX = 200
@@ -443,6 +451,15 @@ async def stored_row(db: AsyncSession, vendor_id: uuid.UUID) -> StoreDetails | N
         .where(StoreDetails.vendor_id == vendor_id)
         .execution_options(populate_existing=True)
     )
+
+
+async def require_payout(db: AsyncSession, vendor_id: uuid.UUID) -> None:
+    """Refuses (`409 payout_required`) until the vendor has saved a bank account or a UPI ID."""
+    saved = await db.scalar(
+        select(StoreDetails.payout_method).where(StoreDetails.vendor_id == vendor_id)
+    )
+    if saved is None:
+        raise PAYOUT_REQUIRED
 
 
 async def read_store_details(db: AsyncSession, vendor: Vendor) -> StoreDetailsView:

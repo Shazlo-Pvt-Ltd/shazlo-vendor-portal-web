@@ -7,11 +7,22 @@ import { registerSensitiveReset } from '../security/sensitiveState'
  */
 const dismissedSetup = new Set<string>()
 const seenNotifications = new Map<string, number>()
+const shownPayouts = new Set<string>()
 
 registerSensitiveReset(() => {
   dismissedSetup.clear()
   seenNotifications.clear()
+  shownPayouts.clear()
 })
+
+/** Whether this store's owner has been shown the Payouts page since signing in. */
+export function wasPayoutShown(vendorId: string): boolean {
+  return shownPayouts.has(vendorId)
+}
+
+export function markPayoutShown(vendorId: string): void {
+  shownPayouts.add(vendorId)
+}
 
 export function isSetupDismissed(vendorId: string): boolean {
   return dismissedSetup.has(vendorId)

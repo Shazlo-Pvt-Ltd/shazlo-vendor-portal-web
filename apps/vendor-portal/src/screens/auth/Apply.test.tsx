@@ -134,6 +134,18 @@ describe('V-02 Apply to sell: the pages', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Apply to sell' })).toHaveFocus()
   })
 
+  it('goes back through every step after an answer was changed from Check your answers', async () => {
+    const { user } = await openAt(8)
+    await user.click(screen.getAllByRole('button', { name: /^Change/ })[0]!)
+    await screen.findByRole('heading', { level: 1, name: TITLES[1] })
+    await next(user)
+    await screen.findByRole('heading', { level: 1, name: TITLES[8] })
+    for (const step of [7, 6, 5]) {
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      expect(await screen.findByRole('heading', { level: 1, name: TITLES[step] })).toBeInTheDocument()
+    }
+  })
+
   it('moves one page on a double click of Start or Continue, without checking the next page', async () => {
     const { user } = await openAt(3)
     await user.dblClick(screen.getByRole('button', { name: 'Continue' }))
@@ -716,10 +728,20 @@ describe('V-02 Apply to sell: sending', () => {
 
   it('counts down after too many attempts and does not send until it ends', async () => {
     const { user } = await openAt(8, { change: upi })
+    const shown: Element[] = []
+    const before = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this)
+    }
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = before
+    })
     server.use(http.post('*/v1/auth/signup', () => HttpResponse.json({ error: { code: 'rate_limited', message: 'slow down' } }, { status: 429, headers: { 'Retry-After': '42' } }), { once: true }))
     const countdown = countdownClock(42)
     await sendWithSecrets(user, { account: false })
     countdown((await screen.findByText(/Too many attempts. Try again in \d+ s\./)).textContent, /Try again in (\d+) s\./)
+    // It is at the top of a long page, and Send at its end.
+    expect(shown.some((el) => /Too many attempts/.test(el.textContent ?? ''))).toBe(true)
     expect(screen.getByRole('button', { name: 'Send application' })).toBeDisabled()
   })
 

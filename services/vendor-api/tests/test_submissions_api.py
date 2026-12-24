@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 from conftest import Tenant, Tenants
 from factories import saved_asset, saved_image, saved_revision, saved_revision_variant
 from review_builders import (
@@ -24,6 +25,9 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.db.models import ProductVariant, Vendor
+
+# Every product here is added by a vendor that has saved its payout.
+pytestmark = pytest.mark.usefixtures("payouts")
 
 PATH = "/v1/vendor/submissions"
 BRAND = "/v1/vendor/brand-profile"

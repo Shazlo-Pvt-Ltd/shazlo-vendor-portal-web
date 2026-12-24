@@ -232,6 +232,15 @@ describe('the mock API against the contract', () => {
     ok((await send('get', '/v1/vendor/products?gender=women&in_stock=true&sort=price_desc&limit=5')).status)
     expect((await send('get', '/v1/vendor/products?sort=cheapest')).status).toBe(422)
     expect((await send('get', '/v1/vendor/products?limit=500')).status).toBe(422)
+    // Nothing is added before a payout is saved, one at a time or in bulk.
+    const saved = db.stores.get(db.vendors.find((v) => v.name === 'Kalki Studio')!.id)!
+    const payout = saved.payout
+    saved.payout = null
+    for (const early of [await send('post', '/v1/vendor/products', { body: { title: 'Early' } }), await send('post', '/v1/vendor/products/import?mode=validate', { raw: 'x', type: 'text/csv' })]) {
+      expect(early.status).toBe(409)
+      expect((early.body.error as unknown as { code: string }).code).toBe('payout_required')
+    }
+    saved.payout = payout
     const created = await send('post', '/v1/vendor/products', { body: { sku: 'CT-1', title: 'Contract Kurta', category: null, gender: null, variants: [{ size: 'M', stock: 2 }] } })
     expect(created.status).toBe(201)
     const id = created.body.id as unknown as string

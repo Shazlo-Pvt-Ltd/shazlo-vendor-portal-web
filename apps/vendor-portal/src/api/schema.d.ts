@@ -469,7 +469,7 @@ export interface paths {
          * Create Product
          * @description A new `draft` product. Only a title is needed; a submit needs the rest.
          *     `409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep
-         *     theirs).
+         *     theirs). `409 payout_required` until the owner has saved the payout details.
          */
         post: operations["create_product_v1_vendor_products_post"];
         delete?: never;
@@ -495,6 +495,7 @@ export interface paths {
          *     the server makes the codes. Download the template for the columns. Imported products are
          *     drafts without photos. A product whose name is already used is left as it is (`unchanged`),
          *     so uploading the same file again creates nothing new. Limited per vendor.
+         *     `409 payout_required`, in every mode, until the owner has saved the payout details.
          */
         post: operations["import_products_v1_vendor_products_import_post"];
         delete?: never;

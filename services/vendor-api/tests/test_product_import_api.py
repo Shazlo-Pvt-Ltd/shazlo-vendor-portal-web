@@ -29,6 +29,9 @@ from vendor_api.db.models import Product, ProductVariant
 from vendor_api.services.product_import import ProductImportService
 from vendor_api.services.products import ProductContent, ProductService
 
+# Every product here is added by a vendor that has saved its payout.
+pytestmark = pytest.mark.usefixtures("payouts")
+
 URL = "/v1/vendor/products/import"
 CSV = "text/csv"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

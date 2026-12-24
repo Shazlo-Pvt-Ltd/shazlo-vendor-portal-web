@@ -45,6 +45,6 @@ export const frameCopy = {
   sessionEnded: 'Your session ended. Sign in again to carry on where you were.',
   pending: {
     title: 'Your application is in review',
-    body: 'You can set up your brand page and add products now. Shoppers see nothing until we approve your store.',
+    body: 'You can set up your brand page now, and add products once your payout details are saved. Shoppers see nothing until we approve your store.',
   },
 } as const

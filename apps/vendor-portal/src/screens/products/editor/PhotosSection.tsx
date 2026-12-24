@@ -376,7 +376,7 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
       {disabled && !readOnly && (
         <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
           {copy.needsName}{' '}
-          <Link component="button" type="button" variant="body2" onClick={onAddName} sx={{ verticalAlign: 'baseline' }}>
+          <Link component="button" type="button" variant="body2" onClick={onAddName} sx={{ verticalAlign: 'baseline', py: '13px', my: '-13px' }}>
             {copy.needsNameLink}
           </Link>
         </Typography>

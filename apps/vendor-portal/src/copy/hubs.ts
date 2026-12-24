@@ -25,6 +25,7 @@ export const hubsCopy = {
     owner: 'Owner',
     staff: 'Staff',
     team: { title: 'Team', body: 'People who manage this store with you.' },
+    payouts: { title: 'Payouts', body: 'The bank account or UPI ID we send your money to.' },
     password: { title: 'Password', body: 'Change the password you sign in with.' },
     help: { title: 'Help & support', body: 'Answers about reviews, photos and payouts.' },
     signOut: 'Sign out',

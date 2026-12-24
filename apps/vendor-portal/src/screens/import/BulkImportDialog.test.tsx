@@ -2,7 +2,7 @@ import { onlineManager } from '@tanstack/react-query'
 import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { File as NodeFile } from 'node:buffer'
-import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_STAFF, type MockDb } from '../../mocks/db'
 import { IMPORT_COLUMNS } from '../../lib/catalog'
 import { renderApp } from '../../test/render'
@@ -102,6 +102,15 @@ function captureDownloads() {
   const names = () => click.mock.contexts.map((a) => (a as HTMLAnchorElement).download)
   return { blobs, names }
 }
+
+// Bulk import opens only once a payout is saved (screens/payouts/PayoutGates.tsx): every test here
+// starts with one, whichever describe it is in.
+beforeEach(() => {
+  for (const vendor of mockDb().vendors) {
+    const store = mockDb().stores.get(vendor.id)
+    if (store) store.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+  }
+})
 
 describe('V-08 Bulk import', { timeout: 60_000 }, () => {
   // The route and the wizard are lazy chunks; load them before the first test is timed.

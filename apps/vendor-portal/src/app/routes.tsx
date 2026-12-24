@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation, type RouteObject } from 'react-router'
 import { NotFound } from '../components/NotFound'
 import { RouteError } from '../components/RouteError'
 import { ComingSoon } from '../screens/misc/Misc'
+import { CatalogGate, PayoutFirst } from '../screens/payouts/PayoutGates'
 import { OpenLink, PublicOnly, RequireAuth, RequireRole } from '../session/guards'
 import { AppShell } from '../shell/AppShell'
 import { PageFallback } from '../shell/PageFallback'
@@ -30,6 +31,7 @@ const StoreHub = lazy(() => import('../screens/hubs/StoreHub'))
 const AccountHub = lazy(() => import('../screens/hubs/AccountHub'))
 const ChangePassword = lazy(() => import('../screens/account/ChangePassword'))
 const Team = lazy(() => import('../screens/team/Team'))
+const Payouts = lazy(() => import('../screens/payouts/Payouts'))
 const StoreDetails = lazy(() => import('../screens/store/StoreDetails').then((m) => ({ default: m.StoreDetailsPage })))
 const StoreSection = lazy(() => import('../screens/store/StoreSection').then((m) => ({ default: m.StoreSectionPage })))
 
@@ -64,14 +66,15 @@ export const screens: Record<string, Screen> = {
   '/set-password': { element: <SetPassword /> },
   '/reset-password': { element: <SetPassword /> },
   '/accept-invite': { element: <SetPassword /> },
-  '/': { element: <Overview />, handle: { crumbs: [{ label: 'Overview' }] } },
+  '/': { element: <PayoutFirst><Overview /></PayoutFirst>, handle: { crumbs: [{ label: 'Overview' }] } },
   '/brand': { element: <BrandEditor />, handle: { crumbs: [{ label: 'Brand page' }], back: back.store } },
-  '/products': { element: <ProductList />, handle: { crumbs: [{ label: 'Products' }] } },
+  '/products': { element: <CatalogGate adding={false}><ProductList /></CatalogGate>, handle: { crumbs: [{ label: 'Products' }] } },
   // Bulk import opens as a dialog over Products; the address stays so links keep working.
-  '/products/import': { element: <ProductList importOpen />, handle: { crumbs: [productsCrumb, { label: 'Bulk import' }], back: back.products } },
-  '/products/new': { element: <ProductEditor />, handle: { crumbs: [productsCrumb, { label: 'New product' }], back: back.products, fullScreen: true } },
+  '/products/import': { element: <CatalogGate adding><ProductList importOpen /></CatalogGate>, handle: { crumbs: [productsCrumb, { label: 'Bulk import' }], back: back.products } },
+  '/products/new': { element: <CatalogGate adding><ProductEditor /></CatalogGate>, handle: { crumbs: [productsCrumb, { label: 'New product' }], back: back.products, fullScreen: true } },
   // The editor names its last crumb (the product) once it has loaded.
-  '/products/:id': { element: <ProductEditor />, handle: { crumbs: [productsCrumb], back: back.products, fullScreen: true } },
+  // The same wrapper as /products/new, so the editor stays mounted when a new product gets its address.
+  '/products/:id': { element: <CatalogGate adding={false}><ProductEditor /></CatalogGate>, handle: { crumbs: [productsCrumb], back: back.products, fullScreen: true } },
   '/review': { element: <ReviewStatus />, handle: { crumbs: [{ label: 'Review status' }], back: back.home } },
   '/store': { element: <StoreHub />, handle: { crumbs: [{ label: 'Store' }] } },
   '/store/details': { element: <StoreDetails />, handle: { crumbs: [{ label: 'Store details' }], back: back.store } },
@@ -81,6 +84,8 @@ export const screens: Record<string, Screen> = {
   '/account/password': { element: <ChangePassword />, handle: { crumbs: [{ label: 'Account', to: paths.account }, { label: 'Change password' }], back: back.account } },
   '/help': { element: <ComingSoon page="help" />, handle: { crumbs: [{ label: 'Help & support' }], back: back.account } },
   '/team': { element: <Team />, handle: { crumbs: [{ label: 'Team' }], back: back.account } },
+  // A form, so a full-screen task on phones. The page names its own crumb.
+  '/payouts': { element: <Payouts />, handle: { back: back.account, fullScreen: true } },
 }
 
 /** A route's screen with its page title; signed-out pages load inside their own Suspense. */

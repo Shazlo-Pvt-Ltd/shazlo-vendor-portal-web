@@ -26,8 +26,8 @@ describe('the route table', () => {
     }
   })
 
-  it('makes Team the only owner-only page', () => {
-    expect(portalRoutes.filter((route) => route.access === 'owner').map((route) => route.path)).toEqual(['/team'])
+  it('makes Team and Payouts the only owner-only pages', () => {
+    expect(portalRoutes.filter((route) => route.access === 'owner').map((route) => route.path)).toEqual(['/team', '/payouts'])
   })
 
   it('has a screen for every route and no screen without a route', () => {

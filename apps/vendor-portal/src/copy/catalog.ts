@@ -149,6 +149,7 @@ export const catalogCopy = {
     payout: {
       methodRequired: 'Choose a bank account or a UPI ID.',
       holderRequired: 'Add the account holder name, as the bank has it.',
+      holderLong: 'Keep the name to 200 characters.',
       accountRequired: 'Enter the account number.',
       accountFormat: 'Enter the account number: 9 to 18 digits.',
       ifscRequired: 'Enter the IFSC code.',
