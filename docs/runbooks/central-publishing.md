@@ -35,8 +35,8 @@ still written and queue up, so turning it on later sends everything.
 
 - One process: `python -m vendor_api.worker` (compose: `vendor-worker`). It reads the API's settings
   (the same `Settings` class), so it needs `ENV`, `DATABASE_URL` and `REDIS_URL` and the `CENTRAL_*` settings, and
-  nothing else in development. With `ENV=prod` it also needs what the API needs in prod (for example
-  `RATE_LIMIT_HMAC_KEY`, `JWT_ISSUER` and the `IDENTITY_*` pair), because those checks run on every start.
+  nothing else in development. With `ENV=prod` it also needs what the API needs in prod (`JWT_ISSUER`,
+  `EMAIL_BACKEND=smtp`, `SMTP_HOST` and an https `PORTAL_BASE_URL`), because those checks run on every start.
 - **Run more than one if you like.** They claim rows with `FOR UPDATE SKIP LOCKED` and never send
   one row twice at the same moment, and an aggregate's events go out one at a time, in version order.
   One worker handles a few hundred events a minute; the limit that matters is the central app's.
