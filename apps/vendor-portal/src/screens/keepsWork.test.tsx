@@ -23,6 +23,12 @@ const content = (sku: string) => (record(sku).working ?? record(sku).live)!.cont
 const productRoute = (sku: string) => `/products/${record(sku).id}`
 const store = () => db().stores.get(db().vendors.find((v) => v.name === 'Kalki Studio')!.id)!
 
+/** Adding a product waits for the store details; everything but the payout is filled in the demo. */
+const newProduct = (options: { viewport?: Viewport } = {}) => {
+  store().payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+  return renderApp({ route: '/products/new', ...options })
+}
+
 /** The crumb, the sidebar row or the phone's Back: any link inside the app. */
 const goToProducts = (user: User) => user.click(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Products'))
 const sidebar = (user: User, name: string) => user.click(within(screen.getAllByRole('navigation').find((n) => within(n).queryByText('Review status'))!).getByText(name))
@@ -84,7 +90,7 @@ describe('the product editor', () => {
   })
 
   it('asks before leaving a new product that has no name yet', async () => {
-    const { user, router } = await renderApp({ route: '/products/new' })
+    const { user, router } = await newProduct()
     await user.type(await screen.findByLabelText('Description'), 'Block printed in Bhuj')
     await goToProducts(user)
     const ask = await leaveDialog('Leave this product?')
@@ -95,7 +101,7 @@ describe('the product editor', () => {
   })
 
   it('lets an untouched new product go without a word', async () => {
-    const { user, router } = await renderApp({ route: '/products/new' })
+    const { user, router } = await newProduct()
     await screen.findByLabelText('Description')
     await goToProducts(user)
     await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
@@ -104,8 +110,8 @@ describe('the product editor', () => {
   it('does not pull the seller back when the draft is created after they left', async () => {
     const release = hold('post', '*/v1/vendor/products')
     const before = db().products.length
-    const { user, router } = await renderApp({ route: '/products/new' })
-    await user.type(await screen.findByLabelText('Product name'), 'Bagru dupatta')
+    const { user, router } = await newProduct()
+    await user.type(await screen.findByLabelText('Name'), 'Bagru dupatta')
     await waitFor(() => expect(screen.getByText('Saving…')).toBeInTheDocument())
     await goToProducts(user)
     await user.click(within(await leaveDialog('Leave this product?')).getByRole('button', { name: 'Leave anyway' }))
@@ -146,7 +152,7 @@ describe('the product editor', () => {
     await user.type(await screen.findByLabelText('Bust for XL, in cm'), '101')
     await next()
     await screen.findByText(/^Step 4 of 4/)
-    await user.click(screen.getByText('Sizes and stock', { selector: 'button' }))
+    await user.click(screen.getByText('Back', { selector: 'button' }))
     const toggle = await screen.findByText('Size chart (optional)', { selector: 'button' })
     if (toggle.getAttribute('aria-expanded') !== 'true') await user.click(toggle)
     expect(await screen.findByLabelText('Bust for XL, in cm')).toHaveValue('101')
