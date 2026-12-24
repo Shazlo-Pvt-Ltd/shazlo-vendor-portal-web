@@ -22,6 +22,7 @@ export default defineConfig({
     baseURL: E2E.portalUrl,
     locale: 'en-IN',
     timezoneId: 'Asia/Kolkata',
+    actionTimeout: 20_000,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

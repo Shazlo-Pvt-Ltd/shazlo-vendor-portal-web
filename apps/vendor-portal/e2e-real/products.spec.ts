@@ -25,13 +25,13 @@ test('@phone a product is sent back with a reason, fixed, resubmitted and approv
   await expect(page.getByText(`“${reason}”`)).toBeInViewport()
 
   if (phone) {
-    // To the "About the product" step, from whichever screen the editor opened on.
-    await page.getByRole('button', { name: 'Change about the product' }).click()
+    // A product opened again starts on Photos; "About the product" is the next screen.
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
   }
   await page.getByRole('textbox', { name: 'Material' }).fill('100% cotton, cotton voile lining')
   await expect(page.getByText(/^Saved · /).first()).toBeVisible()
   if (phone) {
-    for (const name of ['Next', 'Next', 'Check and send']) await page.getByRole('button', { name, exact: true }).click()
+    for (const name of ['Next', 'Next', 'Check and send'] as const) await page.getByRole('button', { name, exact: true }).click()
   }
   await page.getByRole('button', { name: 'Send for review again' }).click()
   await expect(page.getByText(SENT)).toBeInViewport()
@@ -79,7 +79,7 @@ test('@phone a bulk import with errors gives a report, and the fixed file makes 
   await page.getByLabel('Spreadsheet file').setInputFiles(csv([row(good), row(second)]))
   await expect(page.getByText('All 2 rows are ready')).toBeVisible()
   await page.getByRole('button', { name: 'Save 2 drafts' }).click()
-  await expect(page.getByRole('heading', { name: '2 drafts saved' })).toBeInViewport()
+  await expect(page.getByText('2 drafts saved')).toBeInViewport()
 
   await page.goto('/products')
   for (const name of [good.product_name, second.product_name]) {

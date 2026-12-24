@@ -44,7 +44,7 @@ test('a double click on submit sends one submission', async ({ page, request }) 
   expect(sends).toBe(1)
 })
 
-test('a product changed in another tab is not overwritten, and the seller is told', async ({ page, context, request }) => {
+test('a save from one tab keeps what another tab changed', async ({ page, context, request }) => {
   test.slow()
   const seller = await makeSeller(request, 'tabs')
   await signIn(page, seller.email, '/products/new')
@@ -58,10 +58,13 @@ test('a product changed in another tab is not overwritten, and the seller is tol
   await expect(other.getByText(/^Saved · /).first()).toBeVisible()
   await other.close()
 
-  await page.getByRole('textbox', { name: 'Material' }).fill('Cotton, from the first tab')
-  await expect(page.getByText(/changed somewhere else/)).toBeInViewport()
-  await page.getByRole('button', { name: 'Load the latest' }).click()
+  // A save sends only what this tab changed, on top of the product as it is now.
+  const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.ok())
+  await page.getByRole('textbox', { name: 'Description' }).fill('From the first tab')
+  await saved
+  await page.reload()
   await expect(page.getByRole('textbox', { name: 'Material' })).toHaveValue('Silk, from the second tab')
+  await expect(page.getByRole('textbox', { name: 'Description' })).toHaveValue('From the first tab')
 })
 
 test('a seller cannot open another seller’s product', async ({ page, request }) => {
@@ -109,6 +112,6 @@ test('a suspended seller is stopped, signed in or not', async ({ page, request }
   await page.getByLabel('Work email').fill(seller.email)
   await page.getByLabel('Password', { exact: true }).fill('e2e seller passphrase 4821')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { level: 1 }).or(page.getByRole('alert')).filter({ hasText: /suspend|cannot|not active|closed/i }).first()).toBeVisible()
+  await expect(page.getByText("This account can't use Shazlo Seller")).toBeInViewport()
   await expect(page.getByRole('navigation', { name: 'Seller sections' })).toHaveCount(0)
 })
