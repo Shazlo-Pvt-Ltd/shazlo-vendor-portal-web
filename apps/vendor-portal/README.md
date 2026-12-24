@@ -14,7 +14,7 @@ It talks to vendor-api at `VITE_VENDOR_API_URL` (required). For a demo without v
 `VITE_MOCK_API=on VITE_VENDOR_API_URL=http://localhost:8002 npm run dev -w @shazlo/vendor-portal`: a Mock
 Service Worker answers vendor-api's routes from memory, seeded with the wireframes'
 seller, Kalki Studio: 27 products, two sent back, a brand-page draft, store details complete except payouts
-(so products cannot be sent for review until a payout is saved; saving one asks for the owner's password,
+(so products cannot be added, or sent for review, until a payout is saved; saving one asks for the owner's password,
 as vendor-api does since #381), commission agreed at 12%, and a size chart
 for dresses and kurtas. The seed is described at the top of `src/mocks/db.ts`. Nothing is stored on the
 device: a reload starts the demo again and asks to sign in. Demo sign-in, mock data only:
