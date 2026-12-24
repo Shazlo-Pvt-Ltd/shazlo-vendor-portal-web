@@ -424,6 +424,22 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
+  it('keeps the typed reason in the dialog when the server fails, and sends it on the next try', async () => {
+    server.use(http.post('*/v1/admin/vendors/:id/suspend', () => new HttpResponse(null, { status: 500 }), { once: true }))
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    await heading('Kalki Studio')
+    await user.click(screen.getByRole('button', { name: 'Suspend' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Suspend Kalki Studio?' })
+    const reason = within(dialog).getByRole('textbox', { name: 'Reason for suspending' })
+    await user.type(reason, 'Orders are not being shipped.')
+    await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
+    expect(await within(dialog).findByText('That did not go through')).toBeInTheDocument()
+    expect(reason).toHaveValue('Orders are not being shipped.')
+    await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
+    await waitFor(() => expect(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status).toBe('suspended'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('stops a reason past 2000 characters in the dialog, in plain words, and sends nothing', async () => {
     let sent = 0
     server.use(http.post('*/v1/admin/vendors/:id/suspend', () => { sent += 1; return new HttpResponse(null, { status: 500 }) }))
