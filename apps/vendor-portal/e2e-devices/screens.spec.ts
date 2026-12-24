@@ -23,11 +23,13 @@ const signedIn = [
   { name: 'review status', path: '/review', heading: 'Review status' },
   { name: 'store', path: '/store', heading: 'Store' },
   { name: 'store details', path: '/store/details', heading: 'Store details' },
-  { name: 'pickup address', path: '/store/details/pickup', heading: /./ },
+  { name: 'store: delivery', path: '/store/details/delivery', heading: 'Delivery' },
+  { name: 'store: returns', path: '/store/details/returns', heading: 'Returns' },
+  { name: 'store: business details', path: '/store/details/business', heading: 'Business details' },
   { name: 'payouts', path: '/payouts', heading: 'Payouts' },
   { name: 'account', path: '/account', heading: 'Account' },
   { name: 'change password', path: '/account/password', heading: 'Change password' },
-  { name: 'help', path: '/help', heading: /./ },
+  { name: 'help', path: '/help', heading: 'Help & support' },
   { name: 'team', path: '/team', heading: 'Team' },
 ]
 
