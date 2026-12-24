@@ -1,0 +1,226 @@
+# Going live: what is left
+
+Checked against `main` at `f7b40d38` (24 December 2026) by reading the code and docs. Nothing was deployed for this page. Anything marked **not verified** could not be checked from the repository. Example addresses such as `https://vendors.example.com` are placeholders.
+
+Razorpay and online payments are out of scope for this launch.
+
+## Do first
+
+1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). Old values are in the public git history and nobody has confirmed they were changed. Do not reuse them for the new services.
+2. **Merge [PR 433](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/pull/433).** Without it the seller portal cannot create or save a product on the real vendor-api: it sends `main_colour`, `other_colours`, `stock` and photo `angle`, and the API refuses unknown fields.
+3. **Fix bulk import** ([#288](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/288)), or hide it. The portal tells sellers to use other columns than vendor-api and its downloaded template use. PR 433 does not change this.
+
+## 1. What is ready
+
+| Piece | Ready | Still lacks |
+|---|---|---|
+| Seller portal (`apps/vendor-portal`) | Screens built; sign-up, brand page and store details on real routes | Product save (PR 433), bulk import, list filters and sorts (#288); end-to-end test on the real API (#223) |
+| Shazlo One and its Vendors module (`apps/shazlo-one`, `apps/vendor-admin`) | Built on real routes; browser tests of the shell on the real stack | Production module registry (#350); full run on the real services (#300, #321) |
+| identity-api | Built, with CLI and Docker image | Hosting and settings only. No Microsoft single sign-on (#402) |
+| vendor-api: seller app, admin app, worker | Built, one Docker image for all three | Hosting and settings; PR 433 |
+| Publishing to the central app | Outbox, worker and reconciliation built, tested against `central-stub` | The central app's receiver and sign-off ([ADR 0003](adr/0003-central-app-publishing-contract.md), #179) |
+| Legacy `app/` and `backend/` | Stay as they are | Credential rotation; the `backend/` settings in step 8. Moving old brands and products to Postgres (roadmap Phase 8) is not built |
+
+No GitHub workflow deploys anything. GitHub lists Vercel deployments from October 2026; which projects are connected today is **not verified**.
+
+## 2. Decide or provide before deploying
+
+| What | Who | Notes |
+|---|---|---|
+| Rotate old credentials | Owner of the Atlas, Cloudinary and Render accounts (Naman to confirm who) | Steps in #286 |
+| Hosting for four processes (identity-api, seller app, admin app, worker) and three static sites | Naman | Not chosen ([roadmap](ROADMAP.md), open items). Each front end has a `vercel.json` |
+| Domains, with HTTPS | Naman | Six addresses: three sites, three APIs. The portal and seller API must be **same-site** (share a parent domain), and so must Shazlo One and identity-api, or the `SameSite=Strict` sign-in cookie is not sent. Shazlo One and the Vendors module must be on different origins |
+| Postgres 16 and Redis 7 | Naman | Redis with a password, persistence and no public port. The vendor database owner needs `CREATEROLE` |
+| Email provider (SMTP) | Naman | `starttls` or `ssl`. The sender address must be one the provider lets you use |
+| Cloudinary account and keys | Naman | Without them product and brand images cannot be uploaded |
+| Signing keys, payout key, rate-limit keys, database passwords | Whoever deploys | Make new ones; keep them in the host's secret store; back up the payout key (lose it and saved payout numbers cannot be opened) |
+| First super admin's email and password | Naman | Step 6 |
+| Central app address, key id and shared secret | Central app's owner, with Naman | Can wait: events queue until publishing is on |
+| Admin settings on GitHub (#422, #349) | A repository admin | Dependency graph, Dependabot alerts, branch rules. Secret scanning and push protection are listed in #286 |
+
+## 3. Deploy steps
+
+Run from the repository root. `-e NAME` passes the value from your shell, so secrets are not typed into the command.
+
+### Step 1: build the images
+
+```sh
+docker build -f services/identity-api/Dockerfile -t identity-api .
+docker build -f services/vendor-api/Dockerfile -t vendor-api .
+```
+
+### Step 2: databases
+
+Create two databases, one for identity-api and one for vendor-api, each with its own owner login. Do not use the local `docker-compose.yml` for production: it sets `ENV: dev`.
+
+Connecting to a Postgres that requires TLS parameters in the URL is **not verified** (the apps and the migrations use different drivers); test it before launch.
+
+### Step 3: migrations
+
+With `DATABASE_URL` set to the **owner** of that database:
+
+```sh
+docker run --rm -e DATABASE_URL identity-api alembic upgrade head
+docker run --rm -e DATABASE_URL vendor-api alembic upgrade head
+```
+
+### Step 4: separate logins for the three vendor processes
+
+Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different.
+
+```sh
+docker run --rm -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
+```
+
+It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. Each process then uses its own login in `DATABASE_URL`. identity-api has no such command.
+
+### Step 5: keys
+
+Two separate signing keys, one per service:
+
+```sh
+python -m identity_api.cli generate-key --dir <secure dir>
+python -m vendor_api.cli generate-key --dir <other secure dir>
+python -m vendor_api.cli generate-payout-key
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Give a key to its service as `JWT_KEYS` (JSON) or `JWT_KEYS_DIR` (files; they must be readable by the container user, uid 10001, and by nobody else). Run the last command twice: each service gets its own `RATE_LIMIT_HMAC_KEY`. See [key rotation](runbooks/jwt-key-rotation.md).
+
+### Step 6: first super admin
+
+```sh
+docker run --rm -e ENV -e DATABASE_URL -e REDIS_URL -e JWT_ISSUER -e RATE_LIMIT_HMAC_KEY -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-api python -m identity_api.cli seed
+```
+
+The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
+
+### Step 7: start the four processes
+
+| Process | Image and command | Port |
+|---|---|---|
+| identity-api | `identity-api` (default command) | 8001 |
+| Seller app | `vendor-api` (default command) | 8002 |
+| Admin app | `vendor-api`, `uvicorn vendor_api.admin_main:app --host 0.0.0.0 --port 8004 --no-proxy-headers`; point the healthcheck at 8004 | 8004 |
+| Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
+
+Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
+
+**identity-api**
+
+| Setting | What it is | Example | Without it |
+|---|---|---|---|
+| `ENV` | `prod` | `prod` | Does not start |
+| `DATABASE_URL` | identity database | `postgresql://<user>:<password>@db.example.com:5432/identity` | Does not start |
+| `REDIS_URL` | Sessions and rate limits | `rediss://:<password>@redis.example.com:6379/0` | Does not start |
+| `JWT_ISSUER` | Its own public https address | `https://identity.example.com` | Does not start |
+| `JWT_KEYS` or `JWT_KEYS_DIR` | Its signing key(s) | `/run/keys` | Does not start |
+| `JWT_SIGNING_KID` | Which key signs | `<kid>` | Needed only with more than one key |
+| `RATE_LIMIT_HMAC_KEY` | 32+ random characters | `<random>` | Does not start |
+| `CORS_ALLOWED_ORIGINS` | Shazlo One's address | `https://one.example.com` | Only localhost is allowed: admins cannot sign in |
+| `TRUSTED_PROXIES` | Your proxy's network | `10.0.0.0/8` | All users share one rate limit |
+
+**Seller app**
+
+| Setting | What it is | Example | Without it |
+|---|---|---|---|
+| `ENV` | `prod` | `prod` | Does not start |
+| `DATABASE_URL` | The `vendor_seller_app` login | `postgresql://vendor_seller_app:<password>@db.example.com:5432/vendor` | Does not start; with another login `/ready` fails |
+| `REDIS_URL` | **Same value as the admin app** | `rediss://:<password>@redis.example.com:6379/1` | Does not start; if different, suspending a vendor ends no session |
+| `JWT_ISSUER` | Its own public https address | `https://api.example.com` | Does not start |
+| `JWT_KEYS` or `JWT_KEYS_DIR` | Its own key, never identity-api's | `/run/keys` | Does not start |
+| `JWT_SIGNING_KID` | Which key signs | `<kid>` | Needed only with more than one key |
+| `PAYOUT_ENCRYPTION_KEYS` | Keys that seal payout numbers | `{"<kid>": "<base64 key>"}` | Does not start |
+| `PAYOUT_ENCRYPTION_KID` | The key in use | `<kid>` | Does not start |
+| `RATE_LIMIT_HMAC_KEY` | 32+ random characters, not identity-api's | `<random>` | Does not start |
+| `CORS_ALLOWED_ORIGINS` | The portal's address | `https://vendors.example.com` | Only localhost is allowed: the portal cannot call it |
+| `EMAIL_BACKEND` | `smtp` | `smtp` | Does not start |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | Mail server; port defaults to `587`, security to `starttls` | `smtp.example.com` | Does not start without the host |
+| `SMTP_USER`, `SMTP_PASSWORD` | Mail login, both or neither | `<user>` | Mail may be refused |
+| `EMAIL_FROM` | Sender | `Shazlo <no-reply@example.com>` | A default address is used; the provider may refuse it |
+| `PORTAL_BASE_URL` | Where email links point | `https://vendors.example.com` | Does not start |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Image uploads, all or none | `<value>` | Uploads answer 503 |
+| `CLOUDINARY_ROOT_FOLDER` | A folder for this environment | `shazlo-prod` | `shazlo` |
+| `TRUSTED_PROXIES` | Your proxy's network | `10.0.0.0/8` | All users share one rate limit |
+
+**Admin app**
+
+| Setting | What it is | Example | Without it |
+|---|---|---|---|
+| `ENV` | `prod` | `prod` | Does not start |
+| `DATABASE_URL` | The `vendor_admin_app` login | `postgresql://vendor_admin_app:<password>@db.example.com:5432/vendor` | Does not start; with another login `/ready` fails |
+| `REDIS_URL` | **Same as the seller app** | `rediss://:<password>@redis.example.com:6379/1` | See the seller app |
+| `IDENTITY_JWKS_URL` | identity-api's public keys | `https://identity.example.com/.well-known/jwks.json` | Does not start |
+| `IDENTITY_ISSUER` | identity-api's `JWT_ISSUER`, exactly | `https://identity.example.com` | Does not start; if different, admins get 401 |
+| `JWT_ISSUER` | The seller app's value | `https://api.example.com` | Does not start |
+| `ADMIN_CORS_ALLOWED_ORIGINS` | The Vendors module **and** Shazlo One | `https://vendor-admin.example.com,https://one.example.com` | Does not start (the default is plain http) |
+| `EMAIL_BACKEND`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`, `PORTAL_BASE_URL` | As on the seller app (it emails vendors) | as above | As above |
+
+**Worker**
+
+| Setting | What it is | Example | Without it |
+|---|---|---|---|
+| `ENV` | `prod` | `prod` | Does not start |
+| `DATABASE_URL` | The `vendor_worker_app` login | `postgresql://vendor_worker_app:<password>@db.example.com:5432/vendor` | Does not start (also refuses an over-powered login when publishing) |
+| `REDIS_URL`, `JWT_ISSUER`, `EMAIL_BACKEND`, `SMTP_HOST`, `PORTAL_BASE_URL` | As on the seller app: the same start-up checks run | as above | Does not start |
+| `CENTRAL_PUBLISHING_ENABLED` | Turns sending on (default `false`) | `true` | Nothing is sent; events queue |
+| `CENTRAL_API_URL` | The central app, https | `https://central.example.com` | With publishing on, does not start |
+| `CENTRAL_SIGNING_KEY_ID`, `CENTRAL_SIGNING_SECRET` | Agreed with the central app; secret 32+ characters | `<key id>`, `<secret>` | With publishing on, does not start |
+
+`OUTBOX_EVENTS_ENABLED` defaults to `true`. Leave it on, and the same on both web apps. More on publishing: [runbook](runbooks/central-publishing.md).
+
+### Step 8: legacy backend (already hosted)
+
+After rotating, update `MONGODB_URI` and the `CLOUDINARY_*` values, set `TRUST_PROXY` and `CORS_ORIGIN`, and keep `LEGACY_ADMIN_ENABLED` unset. See [backend/README.md](../backend/README.md). For `app/`, `VITE_PORTAL_URL` is the portal link on the seller page.
+
+### Step 9: module registry
+
+Copy `apps/shazlo-one/registry/example.production.json` to `apps/shazlo-one/registry/production.json`, put your addresses in `url` (the Vendors module) and `summaryUrl` (the admin app), and commit it.
+
+### Step 10: the three front ends
+
+Each is built with `npm run build` in its folder (the repository is an npm workspace; Node versions are in `package.json`). The host's project settings are not in the repository (**not verified**).
+
+| Site | Setting | What it is | Example | Without it |
+|---|---|---|---|---|
+| `apps/vendor-portal` | `VITE_VENDOR_API_URL` | Seller app | `https://api.example.com` | Build fails on Vercel; page says it is not set up |
+| `apps/vendor-portal` | `VITE_MOCK_API` | Leave unset or `off` | `off` | `on` shows demo data |
+| `apps/shazlo-one` | `VITE_IDENTITY_API_URL` | identity-api | `https://identity.example.com` | Build fails |
+| `apps/shazlo-one` | `VITE_SHELL_REGISTRY` | The file from step 9 | `registry/production.json` | Build fails |
+| `apps/vendor-admin` | `VITE_SHELL_ORIGIN` | Shazlo One | `https://one.example.com` | Build fails |
+| `apps/vendor-admin` | `VITE_VENDOR_API_URL` | **Admin app**, not the seller app | `https://vendor-admin-api.example.com` | Build fails |
+
+**Check the security header after the first deploy.** The build rewrites `vercel.json` with your addresses; whether Vercel applies a file changed during the build is **not verified**. Open each site and look at the `Content-Security-Policy` response header. If it still names `example.com`, generate the file with the settings above and commit it (in the app's folder, with `VERCEL=1` set: `node scripts/write-vercel-headers.mjs`).
+
+## 4. After deploying
+
+### Checks
+
+1. `/health` on all three APIs answers `{"status": "ok"}`.
+2. `/ready` on all three answers 200. On the vendor apps in production it also checks the database login and that both apps have the same `REDIS_URL` and `OUTBOX_EVENTS_ENABLED`. Check it again once **both** apps have started. Gate deploys on `/health`, not `/ready`.
+3. The worker's log says `publisher started`, or that `CENTRAL_PUBLISHING_ENABLED` is off.
+4. Sign in to Shazlo One as the super admin, change the password, open Vendors. Reload: you stay signed in.
+5. Sign up as a test vendor in the portal, follow the email link, sign in and reload. Approve the vendor in Shazlo One.
+6. One product from draft to published (needs PR 433): save store details, create a product with a photo, submit it, approve it in the review queue, and see it approved in the portal. In Vendors, Publishing, its event is pending (publishing off) or sent.
+
+### Rolling back
+
+- **Code:** redeploy the previous images and front-end builds. Whether older code runs on a newer database is **not verified**, so test it before relying on it.
+- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. PR 433's migration loses colours, stock, photo angles and more.
+- **Publishing:** set `CENTRAL_PUBLISHING_ENABLED=false` and restart the worker; events keep queueing. After restoring a database, see "Resyncing" in the [runbook](runbooks/central-publishing.md).
+
+## 5. Known limits at launch
+
+- No online payments, orders, statements or payouts to vendors (payout details are only stored).
+- The central app has not signed off the contract; until it receives events, approved content reaches no shoppers through it (#179).
+- Bulk import creates drafts without photos.
+- The product list cannot yet be filtered or sorted by everything the portal shows, and submissions lack the product link (#288).
+- Reviews cannot be compared with the sent-back version; commission precision is undecided (#351, #295).
+- Images that were signed but never registered are not cleaned up ([vendor-api README](../services/vendor-api/README.md)).
+- One database login serves every vendor: the database does not separate one vendor's rows from another's (the application does).
+- A module token already issued lives up to 5 minutes after an admin is deactivated ([identity-api README](../services/identity-api/README.md)).
+- Still open: #300, #321, #324, #223; the module summary format needs @suryaraj09's agreement (#338).
+
+## Docs that are out of date
+
+Not fixed here: the database section of the [vendor-api README](../services/vendor-api/README.md) describes migrations only up to `0010`.

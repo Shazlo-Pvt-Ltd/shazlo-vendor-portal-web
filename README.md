@@ -41,7 +41,7 @@ The Vendor Portal and Shazlo One's Vendors module are two microservices over one
 | `test/contracts/` | JavaScript contract tests for the ADR 0003 schemas, the shared-package install files, the secret-file ignore rules and the compose file's published ports |
 | `app/`, `backend/` | **Legacy** consumer landing/waitlist, Express + MongoDB. Untouched until Phase 8, apart from security fixes |
 
-The three Python services and the two Python packages are built. Of the web apps, `apps/shazlo-one/` is the admin shell (sign-in, Home, admins and roles, the module registry and the iframe host; Phase 6), `apps/vendor-admin/` is its Vendors module (Phase 7; some screens still run on proposed routes that only the mock serves), and `apps/vendor-portal/` is being built (Phase 5: sign-in, the dashboard, the brand page editor, the products list, the product form, the bulk import, the team and account pages and submission status are merged); see the roadmap and the app's README.
+The three Python services and the two Python packages are built. Of the web apps, `apps/shazlo-one/` is the admin shell (sign-in, Home, admins and roles, the module registry and the iframe host; Phase 6), `apps/vendor-admin/` is its Vendors module (Phase 7, on vendor-api's admin routes), and `apps/vendor-portal/` is being built (Phase 5: sign-in, the dashboard, the brand page editor, the products list, the product form, the bulk import, the team and account pages and submission status are merged); see the roadmap and the app's README.
 
 ## Local development
 
