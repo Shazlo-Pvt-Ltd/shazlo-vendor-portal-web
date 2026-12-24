@@ -79,11 +79,11 @@ jobs:
         if: matrix.device == 'pixel-7'
         run: npx playwright test -c test/devices/playwright.config.ts --project=chromium
       - name: Vendor Portal
-        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE"
+        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" screens
         working-directory: apps/vendor-portal
       - name: Shazlo One and the Vendors module
         if: always()
-        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE"
+        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" screens
         working-directory: apps/shazlo-one
       - name: Keep the pictures and reports
         if: always()
@@ -93,6 +93,42 @@ jobs:
           path: |
             apps/*/test-results/
             test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Everything that can be pressed on every screen, pressed: once on a phone, once on a laptop.
+  buttons:
+    name: every button, ${{ matrix.app }} on ${{ matrix.device }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [vendor-portal, shazlo-one]
+        device: [pixel-7, windows-chrome]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEVICE: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+        timeout-minutes: 8
+      - run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" --workers=4 --retries=0 buttons
+        working-directory: apps/${{ matrix.app }}
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: buttons-${{ matrix.app }}-${{ matrix.device }}
+          path: apps/*/test-results/
           retention-days: 7
           if-no-files-found: ignore
 

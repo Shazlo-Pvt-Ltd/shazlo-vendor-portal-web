@@ -32,8 +32,7 @@ export const authCopy = {
       current: 'Temporary password',
       differs: 'Different from the temporary password',
       submit: 'Save password and continue',
-      currentRequired: 'Enter the temporary password you signed in with.',
-      same: 'Use a different password from the temporary one.',
+      errors: { currentRequired: 'Enter the temporary password you signed in with.', same: 'Use a different password from the temporary one.' },
     },
     // By choice, from the sidebar.
     own: {
@@ -42,8 +41,7 @@ export const authCopy = {
       current: 'Current password',
       differs: 'Different from the current password',
       submit: 'Save password',
-      currentRequired: 'Enter your current password.',
-      same: 'Use a different password from your current one.',
+      errors: { currentRequired: 'Enter your current password.', same: 'Use a different password from your current one.' },
     },
     next: 'New password',
     confirm: 'Confirm new password',

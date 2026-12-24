@@ -23,10 +23,10 @@ const schemaFor = (words: Words) =>
   z
     .object({ current: z.string(), next: z.string(), confirm: z.string() })
     .superRefine(({ current, next, confirm }, ctx) => {
-      if (!current) ctx.addIssue({ code: 'custom', path: ['current'], message: words.currentRequired })
+      if (!current) ctx.addIssue({ code: 'custom', path: ['current'], message: words.errors.currentRequired })
       if (!next) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.nextRequired })
       else if (Array.from(next).length < MIN) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.nextShort })
-      else if (next === current) ctx.addIssue({ code: 'custom', path: ['next'], message: words.same })
+      else if (next === current) ctx.addIssue({ code: 'custom', path: ['next'], message: words.errors.same })
       if (!confirm) ctx.addIssue({ code: 'custom', path: ['confirm'], message: copy.errors.confirmRequired })
       else if (next && confirm !== next) ctx.addIssue({ code: 'custom', path: ['confirm'], message: copy.errors.mismatch })
     })

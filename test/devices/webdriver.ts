@@ -33,8 +33,10 @@ export class Safari {
     return this.until(`an element ${css}`, () => call<Element>('POST', `${this.session}/element`, { using: 'css selector', value: css }))
   }
   async type(css: string, text: string): Promise<void> {
-    const element = await this.find(css)
-    await call('POST', `${this.session}/element/${element[ELEMENT]}/value`, { text })
+    const element = `${this.session}/element/${(await this.find(css))[ELEMENT]}`
+    await call('POST', `${element}/value`, { text })
+    const typed = await call<string>('GET', `${element}/property/value`)
+    if (typed !== text) throw new Error(`Typed ${text.length} letters into ${css} and ${typed.length} arrived`)
   }
   async click(css: string): Promise<void> {
     const element = await this.find(css)

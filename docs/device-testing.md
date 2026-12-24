@@ -9,6 +9,7 @@ CI: [device-tests.yml](../.github/workflows/device-tests.yml).
 | 13 phone, tablet and laptop sizes ([matrix.ts](../test/devices/matrix.ts)) | Playwright's Chromium, WebKit and Firefox, and Edge and Chrome on Windows | Real engines at the device's size, touch and pixel ratio. Playwright's WebKit is not Safari. |
 | Safari on a Mac, an iPhone and an iPad ([safari.spec.ts](../test/devices/safari.spec.ts)) | A macOS runner: Safari itself, and Safari in the iOS Simulator | Real Safari, driven by Apple's `safaridriver`. |
 | Chrome on Android 14, 15 and 16 | An Android emulator | Real Chrome on real Android. |
+| Everything that can be pressed, pressed ([press.ts](../test/devices/press.ts)) | Playwright's Chromium, once as a phone and once as a laptop | Finds a control that does nothing, breaks the page, leads nowhere, or opens a dialog with no way out. Not links that open the mail app. |
 | A phone in the hand | Nobody's machine: [the checklist issue](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/454) | The camera, the photo picker, a slow network and the keyboard's own bar need one. |
 
 ## What is checked on every screen

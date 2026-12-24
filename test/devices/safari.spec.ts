@@ -28,6 +28,9 @@ const quiet = () => safari.until('the page to settle', () => safari.run<boolean>
 
 async function signIn(url: string, who: { email: string; password: string }, arrived: string) {
   await safari.go(url)
+  // Letters typed while the page is still drawing itself are lost.
+  await heading()
+  await quiet()
   await safari.type('input[type="email"], input[autocomplete="username"]', who.email)
   await safari.type('input[type="password"]', who.password)
   // The iPhone's keyboard covers the lower half of the page until the field loses focus.
