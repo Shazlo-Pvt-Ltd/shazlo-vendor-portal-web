@@ -17,7 +17,7 @@ export function ComingSoon({ page }: { page: Page }) {
         title={p.emptyTitle}
         body={p.emptyBody}
         action={
-          <Button variant="outlined" component={RouterLink} to={paths.overview}>
+          <Button variant="outlined" component={RouterLink} to={paths.overview} sx={{ minHeight: 44 }}>
             {copy.backToOverview}
           </Button>
         }

@@ -88,7 +88,8 @@ export default function Apply() {
   }, [arrival])
 
   function go(next: number, { patch, client = {}, server = {}, field }: { patch?: Partial<ApplyDraft>; client?: FieldErrors; server?: FieldErrors; field?: string } = {}) {
-    const nextDraft = { ...draft, ...patch, page: next }
+    // Back on Check your answers, the change is over: Back walks through the steps again.
+    const nextDraft = { ...draft, ...patch, page: next, ...(next === CHECK && { checking: false }) }
     setDraft(nextDraft)
     setFailure(null)
     setTaken(null)

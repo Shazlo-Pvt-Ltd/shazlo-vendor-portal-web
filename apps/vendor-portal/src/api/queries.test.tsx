@@ -88,6 +88,15 @@ const savePayout = () => {
 }
 
 describe('reads', () => {
+  it('a reader that goes away does not cancel what the others share', async () => {
+    const { wrapper } = await signedIn()
+    // Strict mode mounts, unmounts and mounts again: the first read is cancelled under way.
+    const { result } = renderHook(() => ({ me: useMe(), store: useStoreDetails() }), { wrapper, reactStrictMode: true })
+    await waitFor(() => expect(result.current.me.isSuccess).toBe(true))
+    expect(result.current.store.isSuccess).toBe(true)
+    expect(result.current.me.data?.vendor.commission_bps).toBe(1200)
+  })
+
   it('useMe puts the session, store details, brand page and counts together', async () => {
     const { wrapper } = await signedIn()
     const { result } = renderHook(() => useMe(), { wrapper })

@@ -242,6 +242,13 @@ export function CheckAnswersPage({
   onChange: (step: number, field: string) => void
   onSend: () => void
 }) {
+  // The wait is said at the top; Send is at the end of a long page.
+  const wait = useRef<HTMLDivElement>(null)
+  const waiting = waitSeconds > 0
+  useEffect(() => {
+    if (waiting) wait.current?.scrollIntoView?.({ block: 'center' })
+  }, [waiting])
+
   return (
     <>
       <BackButton onClick={onBack} label={copy.back} />
@@ -250,8 +257,8 @@ export function CheckAnswersPage({
         {copy.check.subtitle}
       </Typography>
       {notice}
-      {waitSeconds > 0 && (
-        <Box sx={{ mb: 3 }}>
+      {waiting && (
+        <Box ref={wait} sx={{ mb: 3 }}>
           <WaitBanner seconds={waitSeconds} />
         </Box>
       )}
@@ -277,7 +284,7 @@ export function CheckAnswersPage({
         })}
       </Stack>
       <TaskFooter>
-        <Button variant="contained" size="large" onClick={(event) => event.detail > 1 || onSend()} disabled={pending || waitSeconds > 0} sx={{ minHeight: 44 }}>
+        <Button variant="contained" size="large" onClick={(event) => event.detail > 1 || onSend()} disabled={pending || waiting} sx={{ minHeight: 44 }}>
           {pending ? copy.submitting : copy.submit}
         </Button>
       </TaskFooter>

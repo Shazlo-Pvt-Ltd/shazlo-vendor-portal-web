@@ -425,7 +425,7 @@ function BrandForm({
               {/* Returns and delivery are store details now (spec §5); the preview reads them from there. */}
               <Typography variant="body1" color="textSecondary">
                 {copy.shopping.fromStore}{' '}
-                <Link component={RouterLink} to={paths.storeDetails}>
+                <Link component={RouterLink} to={paths.storeDetails} sx={{ display: 'inline-block', py: '14px', my: '-14px' }}>
                   {copy.shopping.fromStoreLink}
                 </Link>
               </Typography>

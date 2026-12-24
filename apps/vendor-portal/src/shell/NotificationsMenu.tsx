@@ -55,7 +55,8 @@ export function NotificationsMenu() {
         aria-haspopup="menu"
         aria-expanded={anchor ? 'true' : undefined}
         onClick={(e) => open(e.currentTarget)}
-        sx={{ color: neutral.ink }}
+        // 44 px to tap on phones; the margin keeps the bell where it was.
+        sx={{ color: neutral.ink, width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, mr: { xs: -0.5, sm: 0 } }}
       >
         <Badge variant="dot" color="error" invisible={!fresh} overlap="circular">
           <Bell size={20} strokeWidth={1.75} aria-hidden="true" />

@@ -34,6 +34,8 @@ export function PasswordField({ purpose, slotProps, ...rest }: Props) {
                 aria-pressed={visible}
                 aria-label={visible ? 'Hide password' : 'Show password'}
                 onClick={() => setVisible((current) => !current)}
+                // 44 px to tap on phones; the margin keeps the eye where it was.
+                sx={{ width: { xs: 44, sm: 34 }, height: { xs: 44, sm: 34 }, '&.MuiIconButton-edgeEnd': { mr: { xs: '-17px', sm: '-12px' } } }}
               >
                 {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
               </IconButton>
