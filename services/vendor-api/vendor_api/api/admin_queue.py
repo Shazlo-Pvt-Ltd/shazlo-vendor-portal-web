@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,9 +20,11 @@ from vendor_api.core.validation import DatabaseText
 from vendor_api.db.session import get_session
 from vendor_api.services.admin_queue import (
     DEFAULT_PAGE_SIZE,
+    MAX_CURSOR,
     MAX_PAGE_SIZE,
     MAX_TEXT,
     AdminQueueService,
+    Cursor,
     QueuePage,
 )
 
@@ -81,6 +84,14 @@ class QueuePageOut(BaseModel):
     # the filters, so the tabs and the vendor filter keep every choice.
     counts: QueueCountsOut
     vendors: list[QueueVendorOut]
+    # Send as `after` for the next page; null on the last one.
+    next_after: str | None
+
+
+def bad_cursor(message: str) -> RequestValidationError:
+    return RequestValidationError(
+        [{"type": "value_error", "loc": ("query", "after"), "msg": message}]
+    )
 
 
 def page_out(page: QueuePage) -> QueuePageOut:
@@ -105,11 +116,13 @@ def page_out(page: QueuePage) -> QueuePageOut:
         offset=page.offset,
         counts=QueueCountsOut(**page.counts),
         vendors=[QueueVendorOut(id=v.id, name=v.name) for v in page.vendors],
+        next_after=page.next_after,
     )
 
 
 @router.get("")
 async def list_queue(
+    request: Request,
     response: Response,
     db: Db,
     queue: Queue,
@@ -142,10 +155,26 @@ async def list_queue(
     ] = "oldest",
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    after: Annotated[
+        str | None,
+        Query(
+            description="The `next_after` of the previous page: the items after it, by time and "
+            "id, so a decision made meanwhile skips and repeats nothing. Not with `offset`",
+            json_schema_extra={"maxLength": MAX_CURSOR},
+        ),
+    ] = None,
 ) -> QueuePageOut:
     """Everything waiting for a reviewer in one list: products and brand pages under review and
     vendor applications. Filtered, sorted and paged on the server."""
     no_store(response)
+    cursor = None
+    if after is not None:
+        if "offset" in request.query_params:
+            raise bad_cursor("Send `after` or `offset`, not both")
+        try:
+            cursor = Cursor.decode(after)
+        except ValueError:
+            raise bad_cursor("Use the `next_after` of the previous page") from None
     page = await queue.list_queue(
         db,
         kind=kind,
@@ -156,5 +185,6 @@ async def list_queue(
         sort=sort,
         limit=limit,
         offset=offset,
+        after=cursor,
     )
     return page_out(page)
