@@ -110,12 +110,17 @@ class PaymentIn(_Body):
     upi: StrictBool
 
 
-class PayoutIn(_Body):
+class SignupPayoutIn(_Body):
+    """Where the money goes, as sign-up takes it: the account has no password to confirm yet."""
+
     method: Literal["bank", "upi"]
     holder_name: Short | None = None
     account_number: Code | None = None
     ifsc: Code | None = None
     upi_id: Short | None = None
+
+
+class PayoutIn(SignupPayoutIn):
     # The owner's current password, asked again because this decides where the money goes: a
     # stolen access token alone cannot redirect payouts (#381). Checked by the route, used as
     # typed (never trimmed), never stored, audited or shown.
@@ -127,7 +132,42 @@ class BusinessIn(_Body):
     gstin: Code | None = None
 
 
-SectionBody = BrandIn | ContactIn | DeliveryIn | ReturnsIn | PaymentIn | PayoutIn | BusinessIn
+class SignupStoreDetails(_Body):
+    """The sections a brand may fill in at sign-up, each the body of its `PUT`. The brand and
+    contact sections come from the sign-up's own fields."""
+
+    delivery: DeliveryIn | None = None
+    returns: ReturnsIn | None = None
+    payment: PaymentIn | None = None
+    payout: SignupPayoutIn | None = None
+    business: BusinessIn | None = None
+
+
+SectionBody = (
+    BrandIn
+    | ContactIn
+    | DeliveryIn
+    | ReturnsIn
+    | PaymentIn
+    | SignupPayoutIn
+    | PayoutIn
+    | BusinessIn
+)
+
+
+def signup_sections(
+    brand: BrandIn, contact: ContactIn, details: SignupStoreDetails | None
+) -> list[tuple[Section, SectionBody]]:
+    """The sections a sign-up saves. The contact section holds an Indian mobile number only, and
+    sign-up takes any phone: a contact that does not fit is left for the brand to fill in."""
+    sections: list[tuple[Section, SectionBody]] = [("brand", brand)]
+    if not check_contact(contact):
+        sections.append(("contact", contact))
+    for section in ("delivery", "returns", "payment", "payout", "business"):
+        body = getattr(details, section, None)
+        if body is not None:
+            sections.append((section, body))
+    return sections
 
 
 def _blank(value: str | None) -> bool:
@@ -233,7 +273,7 @@ def check_payment(body: PaymentIn) -> dict[str, str]:
     return {"pay_on_delivery": "Choose at least one way to pay on delivery."}
 
 
-def check_payout(body: PayoutIn) -> dict[str, str]:
+def check_payout(body: SignupPayoutIn) -> dict[str, str]:
     out: dict[str, str] = {}
     if body.method == "bank":
         if _blank(body.holder_name):
@@ -446,12 +486,25 @@ class StoreDetailsService:
         problems = check_section(body)
         if problems:
             raise FieldProblems(problems)
-        row = await self._locked_row(db, vendor.id)
-        detail = self._apply(row, vendor.id, section, body)
+        await self.write(db, vendor.id, user_id, section, body)
+        await db.commit()
+        return view_of(vendor, await self._row(db, vendor.id))
+
+    async def write(
+        self,
+        db: AsyncSession,
+        vendor_id: uuid.UUID,
+        user_id: uuid.UUID,
+        section: Section,
+        body: SectionBody,
+    ) -> None:
+        """Saves a section already checked, with its audit event, in the caller's transaction."""
+        row = await self._locked_row(db, vendor_id)
+        detail = self._apply(row, vendor_id, section, body)
         row.updated_by = user_id
         db.add(
             VendorChangeEvent(
-                vendor_id=vendor.id,
+                vendor_id=vendor_id,
                 subject=ChangeSubject(section),
                 action="saved",
                 actor_type=ActorType.VENDOR,
@@ -459,8 +512,7 @@ class StoreDetailsService:
                 detail=detail,
             )
         )
-        await db.commit()
-        return view_of(vendor, await self._row(db, vendor.id))
+        await db.flush()
 
     def _apply(
         self, row: StoreDetails, vendor_id: uuid.UUID, section: Section, body: SectionBody
@@ -482,7 +534,7 @@ class StoreDetailsService:
             row.refund_days = body.refund_days if body.window_days else None
         elif isinstance(body, PaymentIn):
             row.pod_cash, row.pod_upi = body.cash, body.upi
-        elif isinstance(body, PayoutIn):
+        elif isinstance(body, SignupPayoutIn):
             return self._apply_payout(row, vendor_id, body)
         elif isinstance(body, BusinessIn):
             row.legal_name = (body.legal_name or "").strip() or None
@@ -491,7 +543,7 @@ class StoreDetailsService:
         return None
 
     def _apply_payout(
-        self, row: StoreDetails, vendor_id: uuid.UUID, body: PayoutIn
+        self, row: StoreDetails, vendor_id: uuid.UUID, body: SignupPayoutIn
     ) -> dict[str, Any]:
         # Clear the other method's columns first: a payout is one method, never a mix.
         row.payout_holder_name = row.payout_account_last4 = row.payout_ifsc = None
@@ -560,6 +612,6 @@ def check_section(body: SectionBody) -> dict[str, str]:
         return check_returns(body)
     if isinstance(body, PaymentIn):
         return check_payment(body)
-    if isinstance(body, PayoutIn):
+    if isinstance(body, SignupPayoutIn):
         return check_payout(body)
     return check_business(body)

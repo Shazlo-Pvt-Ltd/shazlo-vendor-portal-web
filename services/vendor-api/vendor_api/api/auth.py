@@ -1,11 +1,19 @@
 import unicodedata
 import uuid
 from datetime import datetime
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 from redis.exceptions import RedisError
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from shazlo_security.rate_limit import Check
@@ -19,9 +27,10 @@ from vendor_api.api.deps import (
     current_vendor_user,
     get_sessions,
 )
-from vendor_api.core.errors import ApiError, error_response
+from vendor_api.core.errors import ApiError, FieldProblems, error_response
 from vendor_api.core.settings import Settings
-from vendor_api.db.models import Vendor, VendorUser
+from vendor_api.core.validation import VisibleText
+from vendor_api.db.models import COMMISSION_MAX_BPS, Vendor, VendorUser
 from vendor_api.db.session import get_session
 from vendor_api.services.auth import (
     INVALID_CURRENT_PASSWORD,
@@ -32,6 +41,14 @@ from vendor_api.services.auth import (
 )
 from vendor_api.services.credentials import CredentialService
 from vendor_api.services.signup import SignupData, SignupService
+from vendor_api.services.store_details import (
+    BrandIn,
+    ContactIn,
+    SignupStoreDetails,
+    check_brand,
+    check_section,
+    signup_sections,
+)
 
 # The refresh cookie. Host-only (no Domain attribute), so the browser sends it back only to this
 # service, and only to the auth endpoints. Its own name (identity-api's is `identity_refresh`)
@@ -103,16 +120,23 @@ class SignupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     brand_name: str = Field(min_length=1, max_length=200)
-    contact_name: str = Field(min_length=1, max_length=200)
+    # Also the store details' contact name, so held to that section's rule for typed text.
+    contact_name: VisibleText = Field(min_length=1, max_length=200)
     email: str = Field(min_length=3, max_length=320, pattern=EMAIL_PATTERN)
     phone: str = Field(pattern=PHONE_PATTERN)
-    product_type: str = Field(min_length=1, max_length=100)
-    website_or_instagram: str | None = Field(default=None, max_length=300)
+    product_type: str | None = Field(default=None, min_length=1, max_length=100)
+    # The store details' Instagram handle or website, held to that section's rule.
+    website_or_instagram: VisibleText | None = Field(default=None, max_length=300)
     # Strict: a JSON integer only (lax parsing would take `false` as 0 and "999" as 999).
-    price_min_paise: int = Field(ge=0, le=MAX_PAISE, strict=True)
-    price_max_paise: int = Field(ge=0, le=MAX_PAISE, strict=True)
+    price_min_paise: int | None = Field(default=None, ge=0, le=MAX_PAISE, strict=True)
+    price_max_paise: int | None = Field(default=None, ge=0, le=MAX_PAISE, strict=True)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
     terms_accepted: bool
+    sells: Literal["women", "men", "both"]
+    city: VisibleText = Field(max_length=400)
+    store_details: SignupStoreDetails | None = None
+    proposed_commission_bps: StrictInt | None = None
+    price_rule_accepted: StrictBool
 
     @field_validator(
         "brand_name",
@@ -121,6 +145,7 @@ class SignupRequest(BaseModel):
         "phone",
         "product_type",
         "website_or_instagram",
+        "city",
         mode="before",
     )
     @classmethod
@@ -134,7 +159,7 @@ class SignupRequest(BaseModel):
             raise ValueError("use an email address with plain letters and digits")
         return value
 
-    @field_validator("brand_name", "contact_name", "product_type", "website_or_instagram")
+    @field_validator("brand_name", "product_type")
     @classmethod
     def _printable(cls, value: str | None) -> str | None:
         # Postgres refuses NUL and lone surrogates; refusing them here keeps a registered and an
@@ -148,9 +173,38 @@ class SignupRequest(BaseModel):
 
     @model_validator(mode="after")
     def _price_range(self) -> "SignupRequest":
-        if self.price_max_paise < self.price_min_paise:
+        low, high = self.price_min_paise, self.price_max_paise
+        if (low is None) != (high is None):
+            raise ValueError("give both prices of the range, or neither")
+        if low is not None and high is not None and high < low:
             raise ValueError("price_max_paise must not be below price_min_paise")
         return self
+
+    def brand_section(self) -> BrandIn:
+        return BrandIn(
+            sells=self.sells, city=self.city, instagram_or_website=self.website_or_instagram
+        )
+
+    def rule_problems(self) -> dict[str, str]:
+        """Every store-details and commission rule broken, by field, with the messages of
+        Store details. Depends on the request alone, never on who is registered."""
+        out = {
+            "website_or_instagram" if key == "instagram_or_website" else key: message
+            for key, message in check_brand(self.brand_section()).items()
+        }
+        rate = self.proposed_commission_bps
+        if rate is not None and not 0 <= rate <= COMMISSION_MAX_BPS:
+            out["proposed_commission_bps"] = "Enter a commission between 0% and 40%."
+        details = self.store_details
+        for section in ("delivery", "returns", "payment", "payout", "business"):
+            body = getattr(details, section, None)
+            if body is None:
+                continue
+            for key, message in check_section(body).items():
+                # The payment section's one rule names the pair, not a field of its body.
+                field = "" if key == "pay_on_delivery" else f".{key}"
+                out[f"store_details.{section}{field}"] = message
+        return out
 
 
 class VerifyEmailRequest(BaseModel):
@@ -182,9 +236,15 @@ async def signup(
     limits: Limits,
     ip: ClientIp,
 ) -> Message:
-    """Creates a pending vendor and its owner, and emails a verification link.
+    """Creates a pending vendor, its owner and what it told us about its store (the brand and
+    contact sections, any `store_details` sections and a proposed commission), all or nothing,
+    and emails a verification link.
 
-    A registered email gets the same answer, and an "you already have an account" email.
+    The store details follow the rules and messages of
+    `PUT /v1/vendor/store-details/{section}`; a payout needs no current password here and sends
+    no "payout changed" email. `price_rule_accepted` must be true
+    (422 `price_rule_not_accepted`). A registered email gets the same answer, and an "you already
+    have an account" email: nothing of it is changed.
     """
     no_store(response)
     settings = _settings(request)
@@ -197,8 +257,14 @@ async def signup(
             Check("email", body.email.strip().lower(), settings.rate_limit_signup_email),
         ],
     )
+    problems = body.rule_problems()
+    if problems:
+        raise FieldProblems(problems)
     if not body.terms_accepted:
         raise ApiError(422, "terms_not_accepted", "You must accept the terms to sign up")
+    if not body.price_rule_accepted:
+        raise ApiError(422, "price_rule_not_accepted", "Agree to the price rule to sign up")
+    contact = ContactIn(name=body.contact_name, phone=body.phone, email=body.email)
     outgoing = await service.signup(
         db,
         SignupData(
@@ -211,6 +277,8 @@ async def signup(
             price_min_paise=body.price_min_paise,
             price_max_paise=body.price_max_paise,
             password=body.password,
+            sections=signup_sections(body.brand_section(), contact, body.store_details),
+            proposed_commission_bps=body.proposed_commission_bps,
         ),
     )
     emails.queue(background, outgoing)

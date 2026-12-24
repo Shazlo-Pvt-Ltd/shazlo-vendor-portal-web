@@ -178,10 +178,14 @@ class Vendor(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)
     phone: Mapped[str] = mapped_column(String(32))
     contact_name: Mapped[str] = mapped_column(String(200))
-    product_type: Mapped[str] = mapped_column(String(100))
+    # Sign-up no longer asks for these (#288): null for brands that signed up without them.
+    product_type: Mapped[str | None] = mapped_column(String(100))
     website_or_instagram: Mapped[str | None] = mapped_column(String(300))
-    price_min_paise: Mapped[int] = mapped_column(BigInteger)
-    price_max_paise: Mapped[int] = mapped_column(BigInteger)
+    price_min_paise: Mapped[int | None] = mapped_column(BigInteger)
+    price_max_paise: Mapped[int | None] = mapped_column(BigInteger)
+    # When the brand agreed that its price on Shazlo is never higher than elsewhere; null for
+    # brands that signed up before that was asked.
+    price_rule_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(
         String(16), server_default=text(f"'{VendorStatus.PENDING}'")
     )
@@ -488,6 +492,8 @@ class BrandProfile(Base):
     brand_name: Mapped[str] = mapped_column(String(120))
     tagline: Mapped[str | None] = mapped_column(String(160))
     about: Mapped[str | None] = mapped_column(String(4000))
+    # Where the brand is based ("Ahmedabad, Gujarat"). Not in the central app's contract.
+    based_in: Mapped[str | None] = mapped_column(String(120))
     logo_asset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     banner_asset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     website_url: Mapped[str | None] = mapped_column(String(500))

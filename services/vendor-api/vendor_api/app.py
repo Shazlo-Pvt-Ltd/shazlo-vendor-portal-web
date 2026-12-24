@@ -31,6 +31,7 @@ from vendor_api.api import (
     vendor,
 )
 from vendor_api.app_common import add_common_state, add_middleware, new_app
+from vendor_api.core.middleware import BodyLimitMiddleware
 from vendor_api.core.security import (
     RATE_LIMIT_KEY_PREFIX,
     key_ring_config,
@@ -54,6 +55,9 @@ from vendor_api.services.store_details import StoreDetailsService
 from vendor_api.services.submissions import SubmissionService
 from vendor_api.services.team import TeamService
 from vendor_api.services.tokens import VendorTokens
+
+# Far above the longest real sign-up (every text at its limit is under 100 KB).
+SIGNUP_MAX_BYTES = 256 * 1024
 
 
 def check_seller_settings(settings: Settings) -> None:
@@ -90,7 +94,6 @@ def create_seller_app(
         RedisRateLimiter(app.state.redis, RATE_LIMIT_KEY_PREFIX), rate_limit_config(settings)
     )
     app.state.trusted_proxies = parse_networks(settings.trusted_proxies)
-    app.state.signup = SignupService(settings, app.state.passwords)
     app.state.credentials = CredentialService(settings, app.state.passwords)
     app.state.team = TeamService(settings)
     app.state.brand_profiles = BrandProfileService()
@@ -122,8 +125,11 @@ def create_seller_app(
     assert payout_keys is not None and payout_kid is not None  # noqa: S101 (checked above)
     app.state.payout_cipher = PayoutCipher(parse_keys(payout_keys.get_secret_value()), payout_kid)
     app.state.store_details = StoreDetailsService(app.state.payout_cipher)
+    app.state.signup = SignupService(settings, app.state.passwords, app.state.store_details)
     app.state.size_charts = SizeChartService()
 
+    # Added first, so it runs inside CORS and the request ID: its refusal carries both.
+    app.add_middleware(BodyLimitMiddleware, limits={"/v1/auth/signup": SIGNUP_MAX_BYTES})
     # Credentials on: the refresh token is the HttpOnly `vendor_refresh` cookie.
     add_middleware(
         app,

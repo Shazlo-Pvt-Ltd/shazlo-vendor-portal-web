@@ -790,6 +790,10 @@ FORBIDDEN_TO_THE_SELLER = {
         "asha@acme.test",
         " ON CONFLICT (email) DO UPDATE SET vendor_id = '{other}'",
     ),
+    # A vendor agreed to the price rule when it signed up, not before.
+    "backdates the price rule": new_vendor(
+        ", price_rule_accepted_at", ", now() - interval '1 year'"
+    ),
     # A spent token stays spent, and stays whose and what it was.
     "unspends a token": change_of("auth_tokens", "used_at = NULL", "token"),
     "extends a token": change_of("auth_tokens", "expires_at = now() + interval '1 year'", "token"),

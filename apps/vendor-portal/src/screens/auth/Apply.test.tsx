@@ -1,6 +1,7 @@
+import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_LOGIN } from '../../mocks/db'
 import { clearSensitiveState } from '../../security/sensitiveState'
 import { countdownClock } from '../../test/countdown'
@@ -670,6 +671,24 @@ describe('V-02 Apply to sell: sending', () => {
     expect(readDraft()?.brand.brand_name).toBe('Neel Threads')
     await user.click(screen.getByRole('button', { name: 'Send application' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Application received' })).toBeInTheDocument()
+  })
+
+  it('says so at once when the phone is offline, and never sends later by itself', async () => {
+    const { user } = await openAt(8, { change: upi })
+    let calls = 0
+    server.use(http.post('*/v1/auth/signup', () => void (calls += 1)))
+    onTestFinished(() => onlineManager.setOnline(true))
+    act(() => onlineManager.setOnline(false))
+    db().faults.push({ path: '/v1/auth/signup', network: true })
+    await sendWithSecrets(user, { account: false })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the server. Check your connection and try again.')
+    const before = calls
+    act(() => onlineManager.setOnline(true))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(calls).toBe(before)
+    await user.click(screen.getByRole('button', { name: 'Send application' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Application received' })).toBeInTheDocument()
+    expect(db().users.filter((u) => u.email === EMAIL)).toHaveLength(1)
   })
 
   it('counts down after too many attempts and does not send until it ends', async () => {

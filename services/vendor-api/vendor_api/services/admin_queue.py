@@ -223,9 +223,12 @@ def _waiting_applications() -> Any:
             _kind("application").label("kind"),
             Vendor.id.label("subject_id"),
             Vendor.name.label("title"),
-            (literal_column("'Vendor application · '", String) + Vendor.product_type).label(
-                "detail"
-            ),
+            # `concat_ws` skips a null product type, leaving no separator behind.
+            func.concat_ws(
+                literal_column("' · '", String),
+                literal_column("'Vendor application'", String),
+                Vendor.product_type,
+            ).label("detail"),
             Vendor.id.label("vendor_id"),
             Vendor.name.label("vendor_name"),
             Vendor.created_at.label("submitted_at"),

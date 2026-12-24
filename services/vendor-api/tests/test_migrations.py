@@ -445,3 +445,42 @@ def test_the_staff_invite_migration_moves_pending_staff_out_of_vendor_users(
             connection.execute(text("DELETE FROM vendor_users WHERE email LIKE '%@mig.test'"))
             connection.execute(text("DELETE FROM vendors WHERE slug = 'mig-v'"))
         engine.dispose()
+
+
+def test_downgrading_0019_keeps_vendors_that_have_no_product_type_or_prices(
+    alembic_config: Config, migrated_db: str
+) -> None:
+    engine = create_engine(sync_url(migrated_db))
+    emails = ("bare@downgrade.test", "half@downgrade.test")
+    query = text(
+        "SELECT email, product_type, price_min_paise, price_max_paise FROM vendors "
+        "WHERE email = ANY(:emails) ORDER BY email"
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO vendors (name, slug, email, phone, contact_name, "
+                    "price_min_paise, price_max_paise) VALUES "
+                    "('Bare', 'bare-downgrade', :bare, '1', 'c', NULL, NULL), "
+                    "('Half', 'half-downgrade', :half, '1', 'c', 500, NULL)"
+                ),
+                {"bare": emails[0], "half": emails[1]},
+            )
+        try:
+            command.downgrade(alembic_config, "0018")
+            with engine.connect() as connection:
+                rows = [tuple(r) for r in connection.execute(query, {"emails": list(emails)})]
+            assert rows == [
+                (emails[0], "not given", 0, 0),
+                (emails[1], "not given", 500, 500),
+            ]
+        finally:
+            command.upgrade(alembic_config, "head")
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(
+                text("DELETE FROM vendors WHERE email = ANY(:emails)"), {"emails": list(emails)}
+            )
+        engine.dispose()

@@ -45,6 +45,9 @@ SIGNUP: dict[str, Any] = {
     "price_max_paise": 499_900,
     "password": PASSWORD,
     "terms_accepted": True,
+    "price_rule_accepted": True,
+    "sells": "both",
+    "city": "Surat",
 }
 
 
@@ -242,7 +245,7 @@ async def test_every_field_at_its_maximum_length_is_saved(api: Api, session: Asy
         email="m" * 64 + "@" + "d" * 63 + "." + "e" * 63 + ".test",
         phone="+" + "1" * 31,
         product_type="p" * 100,
-        website_or_instagram="w" * 300,
+        website_or_instagram="https://atelier.test/".ljust(300, "w"),
     )
     assert response.status_code == 202
     assert await count(session, Vendor) == 1

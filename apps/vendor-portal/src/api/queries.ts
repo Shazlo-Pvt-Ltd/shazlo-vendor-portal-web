@@ -561,8 +561,10 @@ async function signUp(application: VendorApplication): Promise<ApplicationReceip
 /**
  * Calls that carry a password (or a bank account number) are dropped from the mutation cache as
  * soon as nothing watches them (`gcTime: 0`): with the screen's `reset()`, no copy outlives the call.
+ * Offline they fail at once (`networkMode: 'always'`): by default the call would wait with the
+ * password, showing no error, and send itself when the connection is back.
  */
-const FORGET_AT_ONCE = { gcTime: 0 } as const
+const FORGET_AT_ONCE = { gcTime: 0, networkMode: 'always' } as const
 
 /** Sign-up with the store details (`POST /v1/auth/signup`). A 422's fields are named as the steps name them. */
 export function useSignUp() {
@@ -661,18 +663,11 @@ export function useDiscardBrandDraft() {
 }
 
 /**
- * vendor-api sends a brand page for review only with a category (422 `profile_incomplete`), and
- * Build 2 no longer asks for categories: "who you sell for" in the store details replaced them. A
- * draft without one takes that answer (women, men or both) before it is sent. Without store
- * details the submit is refused as before, and the editor says to fill them in.
- * The same PUT clears an old tagline the draft may still carry (the brand page has none now).
+ * Clears an old tagline the draft may still carry before it is sent (the brand page has none now).
+ * The categories vendor-api asks for need nothing here: it takes them from who the store sells for.
  */
-async function readyBrandDraft(qc: QueryClient): Promise<void> {
-  const draft = await brandDraft()
-  const hasCategories = Array.isArray(draft.categories) && draft.categories.length > 0
-  const sells = hasCategories ? undefined : (await storeDetails(qc).catch(() => null))?.sells
-  const categories = !sells ? null : sells === 'both' ? ['women', 'men'] : [sells]
-  const body = draftReadyForReview(draft, categories)
+async function readyBrandDraft(): Promise<void> {
+  const body = draftReadyForReview(await brandDraft())
   if (body) await callObject(client().PUT('/v1/vendor/brand-profile', { body }))
 }
 
@@ -680,7 +675,7 @@ export function useSubmitBrandPage() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async () => {
-      await readyBrandDraft(qc)
+      await readyBrandDraft()
       await callObject(client().POST('/v1/vendor/brand-profile/submit'))
       return brandPage()
     },

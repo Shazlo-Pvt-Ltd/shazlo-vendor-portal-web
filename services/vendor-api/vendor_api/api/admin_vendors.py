@@ -144,10 +144,11 @@ class VendorOut(BaseModel):
     email: str
     phone: str
     contact_name: str
-    product_type: str
+    # Null for a brand that signed up without them.
+    product_type: str | None
     website_or_instagram: str | None
-    price_min_paise: int
-    price_max_paise: int
+    price_min_paise: int | None
+    price_max_paise: int | None
     status: str
     # Why the vendor is in this status (rejection and suspension; optional on approval).
     status_reason: str | None
@@ -229,6 +230,8 @@ class VendorDetailOut(VendorOut):
     checks: list[CheckOut]
     # When the owner accepted the seller terms.
     terms_accepted_at: datetime | None
+    # When the brand agreed to the price rule; null if it signed up before that was asked.
+    price_rule_accepted_at: datetime | None
 
 
 class VendorProductOut(BaseModel):
@@ -309,6 +312,7 @@ def detail_out(detail: VendorDetail, commission: CommissionView) -> VendorDetail
         brand_live=detail.brand_live,
         checks=[CheckOut(**asdict(check)) for check in detail.checks],
         terms_accepted_at=detail.terms_accepted_at,
+        price_rule_accepted_at=detail.vendor.price_rule_accepted_at,
     )
 
 
