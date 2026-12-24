@@ -11,8 +11,8 @@ import { swatch, type SwatchVariant } from './swatch'
 // Demo facts the screens and tests rely on:
 // - Kiran (owner) signs in with DEMO_LOGIN; Meera (staff) with DEMO_STAFF; Asha is invited and has
 //   no password yet. Ruchi Prints is suspended: DEMO_BLOCKED gets 403 vendor_not_allowed.
-// - Store details are complete except payouts: missing = ['payout'], so no product can be
-//   submitted until a payout is saved.
+// - Store details are complete except payouts: missing = ['payout'], so no product can be added
+//   or submitted until a payout is saved.
 // - Commission is agreed at 12% (1200 bps); nothing is proposed.
 // - 27 products: live, in review, drafts and two sent back. The sent-back Ajrakh kurta has no back
 //   photo and only 2 try-on photos. The rust shirt is live with a change in review.
