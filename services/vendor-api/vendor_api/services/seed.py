@@ -14,6 +14,8 @@ from vendor_api.db.models import (
     AssetStatus,
     BrandProfile,
     BrandProfileState,
+    OutboxEvent,
+    OutboxStatus,
     Product,
     ProductImage,
     ProductRevision,
@@ -39,7 +41,8 @@ from vendor_api.services.central_events import (
     load_product_snapshot,
     product_published,
 )
-from vendor_api.services.outbox import outbox_row
+from vendor_api.services.commission import CommissionService
+from vendor_api.services.outbox import OutboxWriter, outbox_row
 
 SEED_SLUG = "demo-brand"
 SEED_OWNER_EMAIL = "owner@demo-brand.test"
@@ -560,3 +563,184 @@ async def seed_demo_catalog(
         pending_reviews=4,
         outbox_events=events,
     )
+
+
+# --- Work for one browser test: `seed-dev --work` --------------------------------------------
+
+
+@dataclass(frozen=True)
+class SeededVendor:
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class WorkSeed:
+    """Things nobody has decided yet, all new, for one test to spend."""
+
+    # Approved, with a product and a brand page in review and a proposed commission waiting.
+    vendor: SeededVendor
+    # An application waiting to be approved.
+    pending_vendor: SeededVendor
+    # Approved, with no commission.
+    unset_vendor: SeededVendor
+    product_review_id: str
+    brand_review_id: str
+    # A status event of `vendor` that the worker gave up on.
+    failed_event_id: str
+    product_title: str
+
+
+async def _work_vendor(
+    db: AsyncSession, password_hash: str, tag: str, part: str, status: VendorStatus
+) -> tuple[Vendor, VendorUser, VendorStatusEvent]:
+    email = f"owner-{part}-{tag}@e2e-work.test"
+    now = datetime.now(UTC)
+    vendor = Vendor(
+        name=f"Work {tag} {part}",
+        slug=f"work-{tag}-{part}",
+        email=email,
+        phone="+919666666666",
+        contact_name="Work Owner",
+        product_type="apparel",
+        price_min_paise=49_900,
+        price_max_paise=499_900,
+        status=status,
+        status_changed_at=now,
+        status_reason="dev seed",
+    )
+    db.add(vendor)
+    await db.flush()
+    owner = await _owner(db, vendor, email, password_hash, now)
+    event = _status_event(vendor, status)
+    db.add(event)
+    await db.flush()
+    return vendor, owner, event
+
+
+async def seed_review_work(
+    db: AsyncSession, passwords: PasswordService, password: str, tag: str
+) -> WorkSeed:
+    """A batch of undecided work under its own `tag`, so it can be run any number of times: an
+    earlier batch is never read or changed. The commission is proposed through
+    `CommissionService`, as the brand's owner; the failed event takes the worker's own path
+    (pending, sending, dead), which the database enforces."""
+    password_hash = await passwords.hash(password)
+    now = datetime.now(UTC)
+
+    vendor, owner, approval = await _work_vendor(
+        db, password_hash, tag, "approved", VendorStatus.APPROVED
+    )
+    live = await _profile(db, vendor, owner, 1, BrandProfileState.PUBLISHED, now)
+    await _review(db, vendor, owner, profile=live, submitted=now, decided=now)
+    edit = await _profile(
+        db, vendor, owner, 2, BrandProfileState.PENDING_REVIEW, now, tagline="A new tagline"
+    )
+    brand_review = await _review(db, vendor, owner, profile=edit, submitted=now)
+
+    image = await _asset(db, vendor, owner, AssetKind.PRODUCT_IMAGE, "product-1")
+    product, variants = await _product(db, vendor, f"WORK-{tag}".upper(), ["M"])
+    title = f"Work {tag} kurta"
+    first = await _revision(
+        db, product, owner, 1, title, [(variants[0], 149_900, 199_900)], [image], now
+    )
+    product_review = await _review(db, vendor, owner, revision=first, submitted=now)
+    product.pending_revision_id = first.id
+    product.status = ProductStatus.PENDING_REVIEW
+    await db.flush()
+
+    pending, pending_owner, _ = await _work_vendor(
+        db, password_hash, tag, "pending", VendorStatus.PENDING
+    )
+    application = await _profile(
+        db, pending, pending_owner, 1, BrandProfileState.PENDING_REVIEW, now
+    )
+    await _review(db, pending, pending_owner, profile=application, submitted=now)
+    unset, _, _ = await _work_vendor(db, password_hash, tag, "unset", VendorStatus.APPROVED)
+
+    await OutboxWriter(True).vendor_status_changed(
+        db, vendor, approval.id, VendorStatus.APPROVED, None, now
+    )
+    await db.flush()
+    failed = await db.scalar(select(OutboxEvent).where(OutboxEvent.aggregate_id == vendor.id))
+    if failed is None:
+        raise RuntimeError("the status event of the work vendor was not written")
+    failed.status, failed.locked_at = OutboxStatus.SENDING, now
+    await db.flush()
+    failed.status, failed.locked_at = OutboxStatus.DEAD, None
+    failed.attempts, failed.last_error = 10, "HTTP 500 from the central app (dev seed)"
+    await db.flush()
+
+    # Commits the whole batch with the proposal.
+    await CommissionService().propose(db, vendor.id, owner.id, 1500)
+    return WorkSeed(
+        vendor=SeededVendor(str(vendor.id), vendor.name),
+        pending_vendor=SeededVendor(str(pending.id), pending.name),
+        unset_vendor=SeededVendor(str(unset.id), unset.name),
+        product_review_id=str(product_review.id),
+        brand_review_id=str(brand_review.id),
+        failed_event_id=str(failed.id),
+        product_title=title,
+    )
+
+
+# --- Photos for the portal's browser tests -----------------------------------------------------
+
+
+class SeedError(Exception):
+    """The seed cannot run. The message is safe to print."""
+
+
+@dataclass(frozen=True)
+class SeededPhoto:
+    """One asset, with the fields the seller API answers with (`AssetOut`)."""
+
+    id: str
+    kind: str
+    status: str
+    public_id: str
+    url: str
+    format: str
+    bytes: int
+    width: int
+    height: int
+    created_at: str
+
+
+# Enough for a product's photos, a second product and the brand page.
+SEEDED_PHOTOS = [
+    *[AssetKind.PRODUCT_IMAGE] * 24,
+    AssetKind.BRAND_LOGO,
+    AssetKind.BRAND_BANNER,
+    AssetKind.SIZE_CHART,
+]
+
+
+async def seed_photos(db: AsyncSession, email: str, tag: str) -> list[SeededPhoto]:
+    """`ready` assets of the brand of the seller with this email, under their own `tag`. Nothing is
+    sent to Cloudinary: vendor-api would ask it what was uploaded, which the browser tests cannot
+    fake, so they hand back these assets in place of the upload."""
+    user = await db.scalar(select(VendorUser).where(VendorUser.email == email.strip().lower()))
+    if user is None:
+        raise SeedError(f"there is no seller {email!r}")
+    vendor = await db.get_one(Vendor, user.vendor_id)
+    made = []
+    for number, kind in enumerate(SEEDED_PHOTOS):
+        asset = await _asset(db, vendor, user, kind, f"e2e-{tag}-{number}")
+        await db.refresh(asset, ["created_at"])
+        made.append(
+            SeededPhoto(
+                id=str(asset.id),
+                kind=kind.value,
+                status=AssetStatus.READY.value,
+                public_id=asset.public_id,
+                url=asset.url,
+                format="jpg",
+                bytes=120_000,
+                width=1200,
+                height=1500,
+                created_at=asset.created_at.isoformat(),
+            )
+        )
+    await db.commit()
+    return made

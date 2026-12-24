@@ -7,6 +7,7 @@ import os
 import secrets
 import sys
 import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,8 +35,13 @@ from vendor_api.services.seed import (
     SEED_OWNER_EMAIL,
     SEED_STAFF_EMAIL,
     CatalogSeed,
+    SeededPhoto,
+    SeedError,
+    WorkSeed,
     seed_demo_catalog,
     seed_demo_vendor,
+    seed_photos,
+    seed_review_work,
 )
 from vendor_api.services.team import TeamError, TeamService
 
@@ -184,6 +190,28 @@ async def _seed_catalog(password: str) -> CatalogSeed | None:
                 password,
                 outbox_events=settings.outbox_events_enabled,
             )
+    finally:
+        await engine.dispose()
+
+
+async def _seed_work(password: str, tag: str) -> WorkSeed:
+    settings = get_settings()
+    engine = create_engine(settings.database_url)
+    try:
+        async with create_sessionmaker(engine)() as db:
+            return await seed_review_work(
+                db, PasswordService(password_config(settings)), password, tag
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _seed_photos(email: str, tag: str) -> list[SeededPhoto]:
+    settings = get_settings()
+    engine = create_engine(settings.database_url)
+    try:
+        async with create_sessionmaker(engine)() as db:
+            return await seed_photos(db, email, tag)
     finally:
         await engine.dispose()
 
@@ -428,6 +456,18 @@ def main(argv: list[str] | None = None) -> int:
         help="the password of both users; default: SEED_VENDOR_PASSWORD, else a documented "
         "local-only default",
     )
+    seed.add_argument(
+        "--work",
+        action="store_true",
+        help="instead: make a new batch of undecided reviews, applications, a commission "
+        "proposal and a failed event, and print its ids as one line of JSON (the browser tests)",
+    )
+    seed.add_argument(
+        "--photos",
+        metavar="EMAIL",
+        help="instead: make ready photos for this seller's brand and print them as one line of "
+        "JSON (the portal's browser tests, which cannot upload to Cloudinary)",
+    )
     resync = commands.add_parser(
         "resync",
         help="write the current state of a vendor, a product or everything to the outbox, again "
@@ -467,6 +507,17 @@ def main(argv: list[str] | None = None) -> int:
                 raise CommandError(
                     f"the password must have at least {settings.password_min_length} characters"
                 )
+            if args.photos:
+                try:
+                    photos = asyncio.run(_seed_photos(args.photos, secrets.token_hex(4)))
+                except SeedError as error:
+                    raise CommandError(str(error)) from error
+                print(json.dumps({"photos": [asdict(photo) for photo in photos]}))
+                return 0
+            if args.work:
+                batch = asyncio.run(_seed_work(chosen, secrets.token_hex(4)))
+                print(json.dumps(asdict(batch)))
+                return 0
             if asyncio.run(_seed_dev(chosen)):
                 print("Created the demo vendor (approved) with two users:")
                 print(f"  owner  {SEED_OWNER_EMAIL}")

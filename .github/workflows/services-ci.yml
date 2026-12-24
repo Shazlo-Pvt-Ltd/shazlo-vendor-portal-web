@@ -18,7 +18,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     # vendor-api's pytest step takes about 4 minutes, and measuring branch coverage slows it down.
-    timeout-minutes: 15
+    # vendor-api takes 10 to 14 minutes (3,300 tests); a slow runner needs room.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

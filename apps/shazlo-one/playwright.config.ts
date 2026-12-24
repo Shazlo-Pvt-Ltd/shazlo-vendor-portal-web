@@ -32,8 +32,12 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'off',
   },
-  // Desktop only: the sidebar the helpers use is the desktop one (below 900 px it is a drawer).
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } }],
+  // Desktop for everything; the admin's work (work.spec.ts) also at a phone's width, where the other
+  // specs' helpers, which use the desktop sidebar (a drawer below 900 px), do not apply.
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
+    { name: 'phone', testMatch: '**/work.spec.ts', use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, hasTouch: true } },
+  ],
   webServer: [
     {
       command: 'npm run dev',

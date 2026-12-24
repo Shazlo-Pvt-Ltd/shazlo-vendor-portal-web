@@ -51,3 +51,28 @@ The invite link `/accept-invite?token=invite-kalki-demo` sets a password for the
 
 Screenshot baselines are kept per platform. CI (Linux) writes missing ones and uploads them as an artifact;
 commit them under `e2e/__screenshots__/linux/` to turn on comparison.
+
+### Tests against the real services
+
+`e2e-real/` runs the portal against vendor-api, vendor-admin-api, identity-api, Postgres, Redis and Mailpit:
+sign-up with the emailed link, the brand page, review decisions, products, bulk import, the session,
+accessibility and failure cases, at 1440 px and (the main journeys) 390 px. CI: `e2e-vendor-portal.yml`.
+
+**Cloudinary itself is not covered.** The browser's upload calls are answered by the test with `ready`
+assets made by `seed-dev --photos <email>` (`ENV=dev` only). The portal is built with
+`NODE_ENV=development`, because a production build refuses an `http://` API.
+
+To start the stack, follow the steps of `.github/workflows/e2e-vendor-portal.yml` from the repository root
+(`.env`, keys, migrations, `db-logins`, the admin seed, `docker compose up -d --wait`, with its
+`COMPOSE_PROFILES` and `COMPOSE_FILE`), then `npm run e2e:real -w @shazlo/vendor-portal`. The same stack and
+`npm run dev -w @shazlo/vendor-portal` are enough to walk the journey by hand; the emails are at
+http://localhost:8025.
+
+## Add a screen
+
+1. Add the address to `src/app/paths.ts` and the route, title and access to `src/app/portalRoutes.ts`.
+2. Put the screen in `src/screens/<area>/`, its words in `src/copy/<area>.ts`, and its reads and writes in
+   `src/api/queries.ts` (screens see `src/api/model.ts`, never the wire types).
+3. Give the mock API the route it needs (`src/mocks`), so tests and the demo work.
+4. Test it first through the real router (`src/session/renderPortal.tsx`), then add it to the axe list in
+   `e2e/screens.spec.ts` and, if it is part of a journey, to `e2e-real/`.

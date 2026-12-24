@@ -1,5 +1,5 @@
 import { Box, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material'
-import { Banner, emphasis, neutral, PageHeader, radius, SectionCard, StatusPill } from '@shazlo/ui'
+import { emphasis, neutral, PageHeader, radius, SectionCard, StatusPill } from '@shazlo/ui'
 import { GitCompareArrows, Smartphone } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useParams } from 'react-router'
@@ -13,7 +13,7 @@ import { decisionPill, queuePill } from '../../lib/status'
 import { useModuleTitle } from '../../runtime/runtime'
 import { DecisionBar, DecisionCard, useChecklist } from './DecisionCard'
 import { StackedCompare } from './ProductDetails'
-import { decidedOf, HistoryCard, LoadError, NotFound, OutcomeBanner, QueueNav, ReviewColumns, ReviewSkeleton, submittedLine, submitterOf } from './parts'
+import { decidedOf, DecisionResult, HistoryCard, LoadError, NotFound, QueueNav, ReviewColumns, ReviewSkeleton, submittedLine, submitterOf } from './parts'
 import { PhonePreview } from './PhonePreview'
 import { SendBackDialog } from './SendBackDialog'
 import { useDecision } from './useDecision'
@@ -150,8 +150,7 @@ function Review({ id }: { id: string }) {
       <QueueNav prev={data.prev} next={data.next} />
       <PageHeader title={copy.heading(vendor)} status={pills} subtitle={`${vendor} · ${submittedLine(data.submitted_at)}`} />
       <Stack spacing={3}>
-        <OutcomeBanner decided={decided} decision={decision} history={data.history} next={data.next} seller={seller} where="brand page" />
-        {decision.failure && <Banner tone="error" title={decision.failure} />}
+        <DecisionResult decided={decided} decision={decision} history={data.history} next={data.next} seller={seller} where="brand page" />
         <ReviewColumns
           main={
             <>

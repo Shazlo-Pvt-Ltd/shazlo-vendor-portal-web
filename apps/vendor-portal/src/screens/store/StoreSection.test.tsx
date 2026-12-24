@@ -71,7 +71,8 @@ describe('Store details: changing one topic', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
     const saved = await screen.findByText('Returns saved', {}, SLOW)
-    expect(saved.closest('[tabindex="-1"]')).toHaveFocus()
+    // The page moves the focus just after it shows the message.
+    await waitFor(() => expect(saved.closest('[tabindex="-1"]')).toHaveFocus())
     expect(store().returns).toEqual({ window_days: 0, condition: null, refund_days: null })
     expect(value(screen.getByRole('region', { name: 'Returns' }), 'Returns')).toHaveTextContent('No returns')
     // In the page, not a toast.
