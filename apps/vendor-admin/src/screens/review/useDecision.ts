@@ -1,5 +1,5 @@
 import type { UseMutationResult } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ApiError } from '../../api/http'
 import type * as M from '../../api/model'
 import { useRuntime } from '../../runtime/runtime'
@@ -29,6 +29,8 @@ export function useDecision({
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [conflict, setConflict] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  // Set while an approval is out: a second click that lands before the button redraws sends nothing.
+  const busy = useRef(false)
 
   const onConflict = () => {
     setConflict(true)
@@ -36,6 +38,8 @@ export function useDecision({
   }
 
   const runApprove = () => {
+    if (busy.current) return
+    busy.current = true
     setFailure(null)
     approve.mutate(undefined, {
       onSuccess: (d) => {
@@ -45,6 +49,9 @@ export function useDecision({
       onError: (error) => {
         if (isConflict(error)) onConflict()
         else setFailure(messageOf(error))
+      },
+      onSettled: () => {
+        busy.current = false
       },
     })
   }

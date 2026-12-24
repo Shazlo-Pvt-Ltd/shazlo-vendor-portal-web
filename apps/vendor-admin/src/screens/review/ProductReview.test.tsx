@@ -1,5 +1,5 @@
 import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderModule, VENDOR_API_URL } from '../../test/render'
@@ -213,6 +213,21 @@ describe('A-05 Product review: approving', () => {
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong on our side.')
     expect(screen.getByRole('button', { name: 'Approve and publish' })).toBeEnabled()
+  })
+
+  it('sends one approval for two clicks that land before it redraws, and blames nobody else', async () => {
+    let approvals = 0
+    server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/approve`, () => void (approvals += 1)))
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    await tickAll(user)
+    const button = screen.getByRole('button', { name: 'Approve and publish' })
+    act(() => {
+      button.click()
+      button.click()
+    })
+    expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
+    expect(approvals).toBe(1)
+    expect(screen.queryByText('Someone else decided this while you were reviewing.')).not.toBeInTheDocument()
   })
 
   it('does not decide twice when Approve is clicked twice', async () => {
