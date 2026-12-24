@@ -335,14 +335,14 @@ function Trail() {
   const crumbs = matches.flatMap((m) => (m.handle as RouteHandle | undefined)?.crumbs ?? [])
   const trail = pageCrumb ? [...crumbs, { label: pageCrumb }] : crumbs
   return (
-    <Breadcrumbs aria-label="Breadcrumb" separator="›" sx={{ flex: 1, minWidth: 0, '& ol': { flexWrap: 'nowrap' } }}>
+    <Breadcrumbs aria-label="Breadcrumb" separator="›" sx={{ flex: 1, minWidth: 0, '& ol': { flexWrap: 'nowrap' }, '& li': { flexShrink: 0 }, '& li:last-of-type': { flexShrink: 1, minWidth: 0 } }}>
       {trail.map((c, i) =>
         i < trail.length - 1 && 'to' in c && c.to ? (
           <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2">
             {c.label}
           </Link>
         ) : (
-          <Typography key={c.label} variant="h3" component="span" noWrap aria-current={i === trail.length - 1 ? 'page' : undefined} sx={display('body2')}>
+          <Typography key={c.label} variant="h3" component="span" noWrap title={c.label} aria-current={i === trail.length - 1 ? 'page' : undefined} sx={[display('body2'), { display: 'block' }]}>
             {c.label}
           </Typography>
         ),
