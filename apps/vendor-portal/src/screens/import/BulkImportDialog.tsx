@@ -1,7 +1,7 @@
 import { Box, Dialog, IconButton, Stack, Step, StepLabel, Stepper, Typography } from '@mui/material'
 import { Banner, neutral } from '@shazlo/ui'
 import { X } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { Schemas } from '../../api/model'
 import { useCommitImport, useImportJob, useStartImport } from '../../api/queries'
@@ -11,7 +11,7 @@ import { srOnly } from '../../lib/a11y'
 import { useNavMode } from '../../shell/layout'
 import { PhotosStep } from './PhotosStep'
 import { ReviewStep } from './ReviewStep'
-import { checkImportFile, failedFileMessage, fileErrorMessage, rowNames, withRowNames } from './rules'
+import { checkImportFile, failedFileMessage, fileErrorMessage } from './rules'
 import { TemplateStep } from './TemplateStep'
 import { UploadStep } from './UploadStep'
 
@@ -35,16 +35,13 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
   const [created, setCreated] = useState<Schemas['ImportCommit']['products']>([])
   // Refused before anything was sent (main's import rules): wrong type, empty, too large.
   const [fileProblem, setFileProblem] = useState<string | null>(null)
-  // A CSV's product names by row, so the rows to fix say which product (vendor-api gives the row only).
-  const [names, setNames] = useState<ReadonlyMap<number, string>>(new Map())
   const start = useStartImport()
   const commit = useCommitImport()
   const job = useImportJob(stage === 'review' ? jobId : null)
   // Saving makes drafts: a second press before the first is done must not save them twice.
   const saving = useRef(false)
 
-  const ready = stage === 'review' && job.data?.status === 'ready' ? job.data : null
-  const checked = useMemo(() => (ready ? { ...ready, errors: withRowNames(ready.errors, names) } : null), [ready, names])
+  const checked = stage === 'review' && job.data?.status === 'ready' ? job.data : null
   const active = stage === 'template' ? 0 : stage === 'upload' || (stage === 'review' && !checked) ? 1 : stage === 'review' ? 2 : 3
   const stepLabel = copy.steps[active]!
 
@@ -73,14 +70,8 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
     setFileProblem(problem ?? null)
     if (problem) return
     setFileName(file.name)
-    setNames(new Map())
     try {
-      const [{ job_id }, sheetNames] = await Promise.all([
-        start.mutateAsync(file),
-        // Only a CSV can be read here; a name that cannot be read just leaves the column blank.
-        /\.csv$/i.test(file.name) || file.type === 'text/csv' ? file.text().then(rowNames, () => new Map<number, string>()) : Promise.resolve(new Map<number, string>()),
-      ])
-      setNames(sheetNames)
+      const { job_id } = await start.mutateAsync(file)
       setJobId(job_id)
       setStage('review')
     } catch {

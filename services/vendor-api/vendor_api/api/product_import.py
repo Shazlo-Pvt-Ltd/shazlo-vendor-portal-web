@@ -69,12 +69,17 @@ class RowErrorOut(BaseModel):
 
 
 class ProductResultOut(BaseModel):
+    """One row of the file: one product."""
+
+    # The product's code; "" when there is no product (checked or rejected).
     sku: str
     rows: list[int]
-    # created, unchanged (already exists with the same details), valid (checked, nothing written)
-    # or rejected (see `errors`).
+    # created, unchanged (you already have a product of this name), valid (checked, nothing
+    # written) or rejected (see `errors`).
     status: str
     product_id: uuid.UUID | None
+    # The name on the row, to match photos to the new drafts.
+    title: str
 
 
 class SummaryOut(BaseModel):
@@ -96,33 +101,37 @@ class ImportReportOut(BaseModel):
                     "file_format": "csv",
                     "committed": True,
                     "summary": {
-                        "products": 3,
-                        "created": 2,
+                        "products": 2,
+                        "created": 1,
                         "unchanged": 0,
                         "valid": 0,
                         "rejected": 1,
-                        "rows_read": 4,
+                        "rows_read": 2,
                         "rows_with_errors": 1,
                     },
                     "ignored_columns": [],
                     "products": [
                         {
-                            "sku": "KURTA-001",
-                            "rows": [2, 3],
+                            "sku": "P-3F2B8C1E",
+                            "rows": [2],
                             "status": "created",
                             "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+                            "title": "Relaxed Linen Shirt",
                         },
-                        {"sku": "BAD-002", "rows": [4], "status": "rejected", "product_id": None},
+                        {
+                            "sku": "",
+                            "rows": [3],
+                            "status": "rejected",
+                            "product_id": None,
+                            "title": "Linen Trousers",
+                        },
                     ],
                     "errors": [
                         {
-                            "row": 4,
-                            "column": "price",
+                            "row": 3,
+                            "column": "selling_price",
                             "code": "invalid_number",
-                            "message": (
-                                "Use an amount in rupees such as 999 or 999.50 "
-                                "(no symbols or commas)"
-                            ),
+                            "message": 'Must be a number above 0, like 1299. Found "1,299".',
                         }
                     ],
                     "errors_truncated": False,
@@ -159,7 +168,13 @@ def report_out(report: ImportReport) -> ImportReportOut:
         ),
         ignored_columns=report.ignored_columns,
         products=[
-            ProductResultOut(sku=p.sku, rows=p.rows, status=p.status, product_id=p.product_id)
+            ProductResultOut(
+                sku=p.sku,
+                rows=[p.number],
+                status=p.status,
+                product_id=p.product_id,
+                title=p.name,
+            )
             for p in report.products
         ],
         errors=[
@@ -200,9 +215,10 @@ async def import_products(
 ) -> ImportReportOut:
     """Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-    or `422`. One row is one variant; rows with the same `sku` are one product. Download the
-    template for the columns. Imported products are drafts without images. Uploading the same
-    file again creates nothing new. Limited per vendor."""
+    or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
+    the server makes the codes. Download the template for the columns. Imported products are
+    drafts without photos. A product whose name is already used is left as it is (`unchanged`),
+    so uploading the same file again creates nothing new. Limited per vendor."""
     no_store(response)
     settings = cast(Settings, request.app.state.settings)
     await limits.check(
@@ -219,14 +235,26 @@ async def import_products(
     return report_out(report)
 
 
-@router.get("/template")
+@router.get(
+    "/template",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The template file.",
+            "content": {
+                "text/csv": {"schema": {"type": "string"}},
+                XLSX_TYPE: {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
+    },
+)
 async def import_template(
     current: Current,
     file_format: Annotated[Literal["xlsx", "csv"], Query(alias="format")] = "xlsx",
 ) -> Response:
-    """The sample file: the columns, three example rows (two products, three variants) and, in
-    the Excel version, an instructions sheet. Uploading it untouched with `mode=validate` shows what
-    a clean report looks like."""
+    """The sample file: the columns, two example products and, in the Excel version, an
+    instructions sheet. Uploading it untouched with `mode=validate` shows what a clean report
+    looks like."""
     del current  # only here to require a signed-in vendor
     if file_format == "csv":
         content, media_type = csv_template(), "text/csv; charset=utf-8"
@@ -237,7 +265,7 @@ async def import_template(
         media_type=media_type,
         headers={
             "Content-Disposition": (
-                f'attachment; filename="shazlo-product-import-template.{file_format}"'
+                f'attachment; filename="shazlo-products-template.{file_format}"'
             ),
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",

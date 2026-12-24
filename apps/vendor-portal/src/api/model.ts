@@ -420,7 +420,7 @@ export interface ImportReport {
     rowsWithErrors: number
   }
   ignoredColumns: string[]
-  products: { productId: string | null; code: string; rows: number[]; status: 'created' | 'unchanged' | 'valid' | 'rejected' | 'unknown' }[]
+  products: { productId: string | null; code: string; rows: number[]; status: 'created' | 'unchanged' | 'valid' | 'rejected' | 'unknown'; title: string }[]
   errors: { row: number; column: string | null; code: string; message: string }[]
   errorsTruncated: boolean
 }

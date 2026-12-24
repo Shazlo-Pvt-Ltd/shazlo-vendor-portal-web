@@ -908,7 +908,7 @@ export function useUploadImage() {
 
 /** The template (CSV), as text. */
 export function useImportTemplate() {
-  return useMutation({ mutationFn: async () => (await downloadImportTemplate({ format: 'csv' })).text() })
+  return useMutation({ mutationFn: async () => (await downloadImportTemplate({ format: 'csv' })).text(), networkMode: 'always' })
 }
 
 /** The template as a file to save, for main's import screen. */
@@ -922,6 +922,8 @@ const FILE_PROBLEMS = new Set(['missing_columns', 'duplicate_columns', 'too_many
 export function useStartImport() {
   const qc = useQueryClient()
   return useMutation({
+    // Offline the request fails and the screen says so, instead of waiting without a word.
+    networkMode: 'always',
     mutationFn: async (file: File) => {
       importSeq += 1
       const id = `import-${importSeq}`
@@ -944,21 +946,16 @@ export function useStartImport() {
 export function useCommitImport() {
   const qc = useQueryClient()
   return useMutation({
+    networkMode: 'always',
     mutationFn: async (jobId: string): Promise<ImportCommit> => {
       const found = importJobs.get(jobId)
       if (!found) throw new ApiError({ status: 404, code: 'import_not_found', message: 'That import has ended. Upload the file again.' })
       if (found.job.status === 'committed') throw new ApiError({ status: 409, code: 'already_imported', message: 'These products were imported already.' })
       const report: ImportReportOut = await importProducts(found.file, { mode: 'import' })
-      const made = (report.products ?? []).flatMap((p) => (p.status === 'created' && p.product_id ? [p.product_id] : []))
-      const titles = new Map<string, string>()
-      await inBatches(made, DETAIL_BATCH, async (productId) => {
-        const product = await productDetail(qc, productId).catch(() => null)
-        if (product) titles.set(productId, product.title)
-      })
       const job = { ...importJobFromReport(jobId, found.file.name, report), status: 'committed' as const }
       importJobs.set(jobId, { ...found, job })
       qc.setQueryData(keys.importJob(jobId), job)
-      return importCommitFromReport(report, titles)
+      return importCommitFromReport(report)
     },
     onSuccess: () => {
       // Counts first: the list's refetch reads them, and must not reuse the old ones.

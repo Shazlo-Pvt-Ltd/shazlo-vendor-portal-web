@@ -1336,9 +1336,9 @@
             "errors": [
               {
                 "code": "invalid_number",
-                "column": "price",
-                "message": "Use an amount in rupees such as 999 or 999.50 (no symbols or commas)",
-                "row": 4
+                "column": "selling_price",
+                "message": "Must be a number above 0, like 1299. Found \"1,299\".",
+                "row": 3
               }
             ],
             "errors_truncated": false,
@@ -1349,25 +1349,26 @@
               {
                 "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
                 "rows": [
-                  2,
-                  3
+                  2
                 ],
-                "sku": "KURTA-001",
-                "status": "created"
+                "sku": "P-3F2B8C1E",
+                "status": "created",
+                "title": "Relaxed Linen Shirt"
               },
               {
                 "rows": [
-                  4
+                  3
                 ],
-                "sku": "BAD-002",
-                "status": "rejected"
+                "sku": "",
+                "status": "rejected",
+                "title": "Linen Trousers"
               }
             ],
             "summary": {
-              "created": 2,
-              "products": 3,
+              "created": 1,
+              "products": 2,
               "rejected": 1,
-              "rows_read": 4,
+              "rows_read": 2,
               "rows_with_errors": 1,
               "unchanged": 0,
               "valid": 0
@@ -1930,6 +1931,7 @@
         "type": "object"
       },
       "ProductResultOut": {
+        "description": "One row of the file: one product.",
         "properties": {
           "product_id": {
             "anyOf": [
@@ -1957,13 +1959,18 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
           }
         },
         "required": [
           "sku",
           "rows",
           "status",
-          "product_id"
+          "product_id",
+          "title"
         ],
         "title": "ProductResultOut",
         "type": "object"
@@ -4590,7 +4597,7 @@
     },
     "/v1/vendor/products/import": {
       "post": {
-        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`. One row is one variant; rows with the same `sku` are one product. Download the\ntemplate for the columns. Imported products are drafts without images. Uploading the same\nfile again creates nothing new. Limited per vendor.",
+        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);\nthe server makes the codes. Download the template for the columns. Imported products are\ndrafts without photos. A product whose name is already used is left as it is (`unchanged`),\nso uploading the same file again creates nothing new. Limited per vendor.",
         "operationId": "import_products_v1_vendor_products_import_post",
         "parameters": [
           {
@@ -4658,7 +4665,7 @@
     },
     "/v1/vendor/products/import/template": {
       "get": {
-        "description": "The sample file: the columns, three example rows (two products, three variants) and, in\nthe Excel version, an instructions sheet. Uploading it untouched with `mode=validate` shows what\na clean report looks like.",
+        "description": "The sample file: the columns, two example products and, in the Excel version, an\ninstructions sheet. Uploading it untouched with `mode=validate` shows what a clean report\nlooks like.",
         "operationId": "import_template_v1_vendor_products_import_template_get",
         "parameters": [
           {
@@ -4679,11 +4686,19 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "The template file."
           },
           "422": {
             "content": {

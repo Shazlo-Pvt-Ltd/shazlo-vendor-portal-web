@@ -1242,11 +1242,11 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       for (const row of sheet.rows) {
         const code = `P-${nextToken(db, 'c').slice(2, 10).toUpperCase()}`
         if (existing.has(row.name.toLowerCase())) {
-          products.push({ product_id: null, sku: code, rows: [row.row], status: 'unchanged' })
+          products.push({ product_id: null, sku: code, rows: [row.row], status: 'unchanged', title: row.name })
           continue
         }
         if (!write) {
-          products.push({ product_id: null, sku: code, rows: [row.row], status: 'valid' })
+          products.push({ product_id: null, sku: code, rows: [row.row], status: 'valid', title: row.name })
           continue
         }
         const id = nextId(db)
@@ -1284,9 +1284,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
           },
           ever_submitted: false,
         })
-        products.push({ product_id: id, sku: code, rows: [row.row], status: 'created' })
+        products.push({ product_id: id, sku: code, rows: [row.row], status: 'created', title: row.name })
       }
-      for (const row of rejected) products.push({ product_id: null, sku: '', rows: [row], status: 'rejected' })
+      for (const row of rejected) products.push({ product_id: null, sku: '', rows: [row], status: 'rejected', title: sheet.names.get(row) ?? '' })
       const count = (status: string) => products.filter((p) => p.status === status).length
       const report: ImportReportOut = {
         mode,

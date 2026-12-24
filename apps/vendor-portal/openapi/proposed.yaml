@@ -31,7 +31,8 @@ info:
     Shipped by #288 and removed too: sign-up with the store details, and the brand page's
     `based_in`, optional price range and categories taken from `sells`; and product content (colours,
     stock, photo slots, drafts without category, gender or price, server-made codes, the submit
-    requirements and the `version` check on the product `PUT`).
+    requirements and the `version` check on the product `PUT`); and the bulk import and its
+    template with the requirements PDF's columns.
 servers:
   - url: http://localhost:8002
 
@@ -76,49 +77,6 @@ paths:
         '200': { description: A page of submissions, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedSubmissionPageOut' } } } }
         '401': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
-
-  # ---- 6. Bulk import -------------------------------------------------------------------------
-  /v1/vendor/products/import:
-    post:
-      operationId: importProducts
-      x-proposal: true
-      summary: Imports products with the requirements PDF's columns
-      description: |
-        As today (raw `.csv` or `.xlsx` body, `mode`, always 200 with a report, file problems 413,
-        415 or 422), but one row is one product with exactly these columns, in this order:
-        `product_name, gender, product_type, main_colour, other_colours, selling_price, sizes_stock,
-        description, material, mrp`. `other_colours` (up to 2, comma separated) and `mrp` are
-        optional; colours are any name or hex code, as in `main_colour`; `sizes_stock` reads like
-        `S:4, M:6, L:3, XL:0`; prices are in rupees. Codes are
-        made by the server (`products[].sku`). `RowErrorOut.column` names a column from that list,
-        or is null for a problem with the whole row. Imported products are drafts without photos.
-      parameters:
-        - { name: mode, in: query, required: false, schema: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ImportMode' } }
-      requestBody:
-        required: true
-        content:
-          text/csv: { schema: { type: string, format: binary } }
-          application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
-      responses:
-        '200': { description: Report, content: { application/json: { schema: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ImportReportOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-  /v1/vendor/products/import/template:
-    get:
-      operationId: importTemplate
-      x-proposal: true
-      summary: The template with the PDF's columns
-      parameters:
-        - { name: format, in: query, required: false, schema: { type: string, enum: [xlsx, csv], default: xlsx } }
-      responses:
-        '200':
-          description: The template
-          content:
-            text/csv: { schema: { type: string } }
-            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
-        '401': { $ref: '#/components/responses/Error' }
 
 components:
   responses:

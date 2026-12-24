@@ -1,8 +1,8 @@
 """The downloadable sample files for the bulk product import (CSV and Excel).
 
-The examples are valid, so a vendor can upload the untouched template to see how the report
-looks (use `mode=validate`: nothing is written). The Excel file has a second sheet with the
-instructions; the importer only reads the first sheet.
+The examples are the portal's (its wizard shows the first one) and are valid, so a vendor can
+upload the untouched template to see how the report looks (`mode=validate` writes nothing). The
+Excel file has a second sheet with the instructions; the importer only reads the first sheet.
 """
 
 import csv
@@ -10,83 +10,53 @@ import io
 
 from openpyxl import Workbook
 from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 
-from vendor_api.services.product_import import COLUMNS
+from vendor_api.services.import_rules import COLUMNS
 
 EXAMPLES: list[list[object]] = [
     [
-        "KURTA-001",
-        "Block-print cotton kurta",
-        "Hand block printed on soft cotton.",
-        "kurtas",
-        "",
-        "women",
-        "cotton",
-        350,
-        "yes",
-        7,
-        "KURTA-001-M",
-        "M",
-        "Indigo",
-        1499,
-        1999,
-        "yes",
+        "Relaxed Linen Shirt",
+        "Men",
+        "Shirts",
+        "Beige",
+        "White",
+        1899,
+        "S:4, M:6, L:3, XL:0",
+        "Relaxed shirt in washed linen with a camp collar. Machine wash cold.",
+        "100% linen",
+        2499,
     ],
     [
-        "KURTA-001",
+        "Linen Wide-Leg Trousers",
+        "Women",
+        "Trousers",
+        "Beige",
         "",
+        1899,
+        "28:3, 30:5, 32:4",
+        "Relaxed trousers in washed linen with an elastic back.",
+        "100% linen",
         "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "KURTA-001-L",
-        "L",
-        "Indigo",
-        1499,
-        1999,
-        "yes",
-    ],
-    [
-        "SCARF-014",
-        "Silk scarf",
-        "",
-        "accessories",
-        "scarves",
-        "unisex",
-        "silk",
-        "",
-        "no",
-        "",
-        "SCARF-014-OS",
-        "",
-        "Red",
-        899.5,
-        1199,
-        "yes",
     ],
 ]
 
 INSTRUCTIONS = [
-    "One row is one variant (a size and colour). Rows with the same sku are one product.",
-    "Write the product's details (title, category, ...) on its first row. On its other rows, "
-    "repeat them or leave them blank.",
-    "Required: sku, title, category, gender (women, men or unisex), variant_sku and price.",
-    "Prices are in rupees, for example 1499 or 899.50. No currency symbols or commas. "
-    "mrp is the printed price; leave it blank to use the price.",
-    "returnable and is_active take yes or no. A returnable product needs return_window_days "
-    "(0 to 30).",
-    "A SKU is unique across your products, ignoring capitals. A variant_sku is unique across "
-    "all your variants.",
-    "Text may not start with = + - or @ (a spreadsheet would run it as a formula). "
-    "Do not use formulas: paste values.",
-    "Images cannot be imported. Products are created as drafts: add images in the portal, "
-    "then submit them for review.",
-    "Uploading the same file again changes nothing: a product that already exists with the same "
-    "details is reported as unchanged. An import never changes an existing product.",
+    "One row is one product, with all its sizes in sizes_stock. Keep the first row (the column "
+    "names).",
+    "Required: product_name, gender (Women, Men or Unisex), product_type, main_colour, "
+    "selling_price, sizes_stock, description and material. Optional: other_colours and mrp.",
+    "sizes_stock: each size and how many you have, like S:4, M:6, L:3, XL:0. Use 0 for a "
+    "sold-out size.",
+    "Sizes are XS to 3XL, One size, or a waist size from 26 to 40.",
+    "Colours are any colour name, like Rust orange, or a hex code. Separate other colours (up to "
+    "2) with commas.",
+    "Prices are in rupees, for example 1899 or 899.50. No currency symbols or commas.",
+    "The server makes the product codes. Text may not start with = + - or @ (a spreadsheet would "
+    "run it as a formula). Do not use formulas: paste values.",
+    "Photos are not in the sheet. Products are saved as drafts: add photos in the portal, then "
+    "send them for review.",
+    "A product whose name you already use is left as it is: an import never changes a product.",
     "Columns the importer does not know are ignored.",
 ]
 
@@ -100,7 +70,7 @@ def csv_template() -> bytes:
     return b"\xef\xbb\xbf" + out.getvalue().encode("utf-8")
 
 
-def xlsx_template() -> bytes:
+def xlsx_template(rows: int = 1000) -> bytes:
     workbook = Workbook()
     products = workbook.active
     if products is None:  # a new workbook always has its first sheet
@@ -111,8 +81,11 @@ def xlsx_template() -> bytes:
         products.append(row)
     for cell in products[1]:
         cell.font = Font(bold=True)
-    for cell in products[1]:
         products.column_dimensions[cell.column_letter].width = max(14, len(str(cell.value)) + 4)
+    # Kept as text, or Excel reads "28:3" as a time of day.
+    sizes = get_column_letter(COLUMNS.index("sizes_stock") + 1)
+    for number in range(2, rows + 2):
+        products[f"{sizes}{number}"].number_format = "@"
     notes = workbook.create_sheet("Instructions")
     notes.column_dimensions["A"].width = 110
     for line in INSTRUCTIONS:

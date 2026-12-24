@@ -1,4 +1,5 @@
-import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { File as NodeFile } from 'node:buffer'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -481,4 +482,38 @@ describe('planImportPhotos', () => {
     expect(full.matched.map((m) => m.angle)).toEqual(['front', 'back', 'detail', 'worn', 'extra', 'extra', 'extra', 'extra'])
     expect(full.noRoom).toHaveLength(1)
   })
+  it('says at once when there is no connection, for the check and for saving', async () => {
+    onTestFinished(() => onlineManager.setOnline(true))
+    const { user, dialog, db } = await openWizard()
+    await toUpload(user, dialog)
+    act(() => onlineManager.setOnline(false))
+    db.faults.push({ path: '/v1/vendor/products/import', method: 'POST', network: true })
+    await upload(user, sheet(CLEAN_CSV))
+    expect(await within(dialog).findByText('We could not reach Shazlo. Check your connection and try again.')).toBeInTheDocument()
+
+    act(() => onlineManager.setOnline(true))
+    await upload(user, sheet(CLEAN_CSV))
+    const save = await within(dialog).findByRole('button', { name: 'Save 2 drafts' })
+    act(() => onlineManager.setOnline(false))
+    db.faults.push({ path: '/v1/vendor/products/import', method: 'POST', network: true })
+    await user.click(save)
+    expect(await within(dialog).findByText('We could not reach Shazlo. Check your connection and try again.')).toBeInTheDocument()
+    // The checked file is still there, and saving works once the connection is back.
+    act(() => onlineManager.setOnline(true))
+    await user.click(within(dialog).getByRole('button', { name: 'Save 2 drafts' }))
+    expect(await within(dialog).findByText('2 drafts saved')).toBeInTheDocument()
+  })
+
+  it('saves once on a fast double press', async () => {
+    const modes = importRequests()
+    const { user, dialog } = await openWizard()
+    await toUpload(user, dialog)
+    await upload(user, sheet(CLEAN_CSV))
+    const save = await within(dialog).findByRole('button', { name: 'Save 2 drafts' })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect(await within(dialog).findByText('2 drafts saved')).toBeInTheDocument()
+    expect(modes).toEqual(['validate', 'import'])
+  })
+
 })

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import delete, exists, func, insert, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -292,7 +292,7 @@ class ProductService:
         db: AsyncSession,
         vendor: Vendor,
         user_id: uuid.UUID,
-        sku: str,
+        sku: str | None,
         content: ProductContent,
     ) -> Product:
         """`create` without the commit or the rollback, for a caller that creates many products in
@@ -609,6 +609,23 @@ class ProductService:
             if taken:
                 raise SKU_TAKEN
         used = {*existing, *keys}
+        # The plain code of every size that needs one, looked up in one query.
+        plain = {
+            _variant_code(product.sku, item.size, 1).lower()
+            for item in content.variants
+            if item.sku is None and (item.size.lower(), item.color.lower()) not in looks
+        }
+        if plain:
+            used.update(
+                await db.scalars(
+                    select(ProductVariant.sku_key).where(
+                        ProductVariant.vendor_id == product.vendor_id,
+                        ProductVariant.sku_key.in_(plain),
+                    )
+                )
+            )
+        chosen: list[tuple[VariantInput, uuid.UUID]] = []
+        new: list[dict[str, object]] = []
         for item in content.variants:
             if item.sku is None:
                 found = looks.get((item.size.lower(), item.color.lower()))
@@ -621,22 +638,30 @@ class ProductService:
                         f"Variant {found.sku} is {found.size or '-'}/{found.color or '-'}; "
                         "a size or colour cannot change. Use a new SKU for a different variant",
                     )
-            if found is None:
-                sku = item.sku or await self._free_code(db, product, item.size, used)
-                used.add(sku.lower())
-                found = ProductVariant(
-                    product_id=product.id,
-                    vendor_id=product.vendor_id,
-                    sku=sku,
-                    size=item.size,
-                    color=item.color,
-                )
-                db.add(found)
-                await db.flush()
+            if found is not None:
+                chosen.append((item, found.id))
+                continue
+            sku = item.sku or await self._free_code(db, product, item.size, used)
+            used.add(sku.lower())
+            variant_id = uuid.uuid4()  # ours, so the new variants can go in one statement
+            new.append(
+                {
+                    "id": variant_id,
+                    "product_id": product.id,
+                    "vendor_id": product.vendor_id,
+                    "sku": sku,
+                    "size": item.size,
+                    "color": item.color,
+                }
+            )
+            chosen.append((item, variant_id))
+        if new:
+            await db.execute(insert(ProductVariant), new)
+        for item, variant_id in chosen:
             db.add(
                 ProductRevisionVariant(
                     revision_id=revision.id,
-                    variant_id=found.id,
+                    variant_id=variant_id,
                     product_id=product.id,
                     price_paise=item.price_paise,
                     mrp_paise=item.mrp_paise,
@@ -659,21 +684,24 @@ class ProductService:
     async def _free_code(
         self, db: AsyncSession, product: Product, size: str, used: set[str]
     ) -> str:
-        """`<product code>-<size>` (`-OS` for One size), numbered if that is already used."""
-        part = "OS" if size == "One size" else _CODE_UNSAFE.sub("-", size).strip()
-        number = 1
+        """`<product code>-<size>` (`-OS` for One size), numbered if that is already used. `used`
+        holds the codes known to be taken, the plain one among them if it is."""
+        code = _variant_code(product.sku, size, 1)
+        if code.lower() not in used:
+            return code
+        number = 2
         while True:
-            suffix = (f"-{part}" if part else "") + (f"-{number}" if number > 1 else "")
-            code = f"{product.sku[: 64 - len(suffix)].rstrip()}{suffix}"
+            code = _variant_code(product.sku, size, number)
             number += 1
             if code.lower() in used:
                 continue
-            elsewhere = await db.scalar(
-                select(ProductVariant.id).where(
-                    ProductVariant.vendor_id == product.vendor_id,
-                    ProductVariant.sku_key == code.lower(),
+            with db.no_autoflush:
+                elsewhere = await db.scalar(
+                    select(ProductVariant.id).where(
+                        ProductVariant.vendor_id == product.vendor_id,
+                        ProductVariant.sku_key == code.lower(),
+                    )
                 )
-            )
             if elsewhere is None:
                 return code
 
@@ -808,6 +836,12 @@ class ProductService:
             .execution_options(populate_existing=True)
         )
         return RevisionView(revision, variants, images, review)
+
+
+def _variant_code(product_code: str, size: str, number: int) -> str:
+    part = "OS" if size == "One size" else _CODE_UNSAFE.sub("-", size).strip()
+    suffix = (f"-{part}" if part else "") + (f"-{number}" if number > 1 else "")
+    return f"{product_code[: 64 - len(suffix)].rstrip()}{suffix}"
 
 
 def missing_requirements(

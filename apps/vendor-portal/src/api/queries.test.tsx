@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http } from 'msw'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
@@ -343,11 +343,19 @@ describe('bulk import', () => {
     expect(job.result.current.data).toMatchObject({ total_rows: 2, ok_rows: 1, ok_products: 1, error_rows: 1, errors: [{ row: 3, field: 'product_type', column: 'Product type' }] })
     expect(db().products.some((p) => p.working?.content.title === 'Relaxed Linen Shirt')).toBe(false)
     const commit = renderHook(() => useCommitImport(), { wrapper })
+    // The report names the drafts: none of them is read back one by one.
+    const reads: string[] = []
+    const listener = ({ request }: { request: Request }) => {
+      if (request.method === 'GET') reads.push(new URL(request.url).pathname)
+    }
+    server.events.on('request:start', listener)
+    onTestFinished(() => server.events.removeListener('request:start', listener))
     let made: Awaited<ReturnType<typeof commit.result.current.mutateAsync>> | undefined
     await act(async () => {
       made = await commit.result.current.mutateAsync(jobId)
     })
     expect(made).toMatchObject({ created: 1, products: [{ title: 'Relaxed Linen Shirt' }] })
+    expect(reads.filter((path) => path.startsWith('/v1/vendor/products/'))).toEqual([])
   })
 
   it('a file without the template\'s columns is a failed check, not an error', async () => {

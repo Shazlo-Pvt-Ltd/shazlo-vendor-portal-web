@@ -16,8 +16,9 @@ Nothing here knows about products: it returns the rows of the first sheet, keyed
 import csv
 import io
 import logging
+import re
 import zipfile
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from xml.parsers import expat
 
@@ -110,13 +111,10 @@ def invalid_file(message: str) -> ApiError:
 
 
 def column_name(value: object) -> str:
-    """`Variant SKU`, `variant-sku` and `variant_sku` are the same column."""
-    text = str(value if value is not None else "").replace("﻿", "").strip().lower()
-    for separator in (" ", "-", " "):
-        text = text.replace(separator, "_")
-    while "__" in text:
-        text = text.replace("__", "_")
-    return text.strip("_")
+    """`Product name`, `product-name` and `MRP (optional)` are read as `product_name` and `mrp`,
+    as the portal reads them."""
+    text = str(value if value is not None else "").lower().replace("(optional)", "")
+    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")
 
 
 def is_blank(cells: list[Cell]) -> bool:
@@ -127,12 +125,19 @@ def is_blank(cells: list[Cell]) -> bool:
 
 
 def read_sheet(
-    data: bytes, *, max_rows: int, known: Collection[str], required: Collection[str]
+    data: bytes,
+    *,
+    max_rows: int,
+    known: Collection[str],
+    required: Sequence[str],
+    check_header: Callable[[list[str]], None] | None = None,
 ) -> Sheet:
     """The first sheet of an `.xlsx` or the whole `.csv`, as rows keyed by column name.
 
     `known` are the column names that are read (others are listed as ignored) and `required` the
-    ones the header must contain. Raises `ApiError` (422) for a file that cannot be used.
+    ones the header must contain, named in that order when missing. `check_header` sees the
+    column names first, to refuse a file with its own message. Raises `ApiError` (422) for a file
+    that cannot be used.
     """
     if data.startswith(XLSX_MAGIC):
         file_format, records = "xlsx", _read_xlsx(data, max_rows)
@@ -149,6 +154,8 @@ def read_sheet(
         raise invalid_file(f"The file has more than {MAX_COLUMNS} columns")
 
     names = [column_name(cell.value) for cell in header]
+    if check_header is not None:
+        check_header(names)
     wanted = set(known)
     seen: dict[str, int] = {}
     for index, name in enumerate(names):
@@ -158,13 +165,11 @@ def read_sheet(
             seen[name] = index
     missing = [name for name in required if name not in seen]
     if missing:
-        raise ApiError(
-            422, "missing_columns", "The file has no column named " + ", ".join(sorted(missing))
-        )
+        raise ApiError(422, "missing_columns", "The file has no column named " + ", ".join(missing))
     ignored = [
         str(cell.value).strip()
         for name, cell in zip(names, header, strict=False)
-        if name and name not in wanted
+        if name not in wanted and not is_blank([cell])
     ]
     rows = [
         SheetRow(

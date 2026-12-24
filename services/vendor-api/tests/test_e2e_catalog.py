@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 import pytest
-from import_files import csv_bytes, good_row, more_variant
+from import_files import product_csv, product_row
 from product_content import REQUIRED_ANGLES, complete_store
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -379,19 +379,28 @@ async def test_products_from_import_to_live_and_through_a_revision(
     assert w.sender.sent[-1][:2] == (OWNER, EmailTemplate.VENDOR_APPROVED)
 
     # --- Bulk import: check the file, import it, import it again
-    sheet = csv_bytes(
+    sheet = product_csv(
         [
-            good_row(sku="KURTA-001", title="Block-print cotton kurta", variant_sku="KURTA-001-M"),
-            more_variant(sku="KURTA-001", variant_sku="KURTA-001-L"),
-            good_row(
-                sku="SCARF-014",
-                title="Silk scarf",
-                category="accessories",
-                gender="unisex",
-                returnable="no",
-                return_window_days="",
-                variant_sku="SCARF-014-OS",
-                size="",
+            product_row(
+                product_name="Block-print cotton kurta",
+                gender="Women",
+                product_type="Kurtas",
+                main_colour="Indigo",
+                other_colours="",
+                selling_price="1499",
+                sizes_stock="M:2, L:2",
+                description="Hand block printed.",
+                material="cotton",
+                mrp="1999",
+            ),
+            product_row(
+                product_name="Silk scarf",
+                gender="Unisex",
+                product_type="Stoles",
+                selling_price="899.50",
+                sizes_stock="One size:3",
+                material="silk",
+                mrp="",
             ),
         ]
     )
@@ -416,14 +425,17 @@ async def test_products_from_import_to_live_and_through_a_revision(
     assert listing["total"] == 0  # validating wrote nothing
     imported = await import_sheet("import")
     assert (imported["summary"]["created"], imported["committed"]) == (2, True)
-    ids = {p["sku"]: p["product_id"] for p in imported["products"]}
+    ids = {p["title"]: p["product_id"] for p in imported["products"]}
+    codes = {p["title"]: p["sku"] for p in imported["products"]}
     again = await import_sheet("import")
     assert (again["summary"]["created"], again["summary"]["unchanged"]) == (0, 2)
-    assert {p["sku"]: p["product_id"] for p in again["products"]} == ids  # no duplicates
+    assert {p["title"]: p["product_id"] for p in again["products"]} == ids  # no duplicates
     listing = (await w.http.get("/v1/vendor/products", headers=vendor)).json()
     assert (listing["total"], {i["status"] for i in listing["items"]}) == (2, {"draft"})
 
-    kurta, scarf = ids["KURTA-001"], ids["SCARF-014"]
+    kurta, scarf = ids["Block-print cotton kurta"], ids["Silk scarf"]
+    kurta_code, scarf_code = codes["Block-print cotton kurta"], codes["Silk scarf"]
+    medium = f"{kurta_code}-M"
 
     # --- A product needs its colour, photos and the store details before it can be submitted
     bare = await product(w, vendor, kurta)
@@ -444,7 +456,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
     (waiting,) = await queue(w)
     assert (waiting["subject"], waiting["sku"], waiting["title"]) == (
         "product",
-        "KURTA-001",
+        kurta_code,
         "Block-print cotton kurta",
     )
     first = await review_detail(w, waiting["id"])
@@ -497,7 +509,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
         json={
             **live_body,
             "title": "Block-print cotton kurta, new cut",
-            "variants": repriced(live_body, "KURTA-001-M", 129_900),
+            "variants": repriced(live_body, medium, 129_900),
         },
         headers=vendor,
     )
@@ -513,7 +525,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
 
     (waiting,) = await queue(w)
     revision = await review_detail(w, waiting["id"])
-    assert fields_of(revision) == ["title", "variants[KURTA-001-M].price_paise"]  # exactly these
+    assert fields_of(revision) == ["title", f"variants[{medium}].price_paise"]  # exactly these
     assert revision["base"]["version"] == 1
     assert (await decide(w, waiting, "reject", "Price too low for the fabric")).status_code == 200
     after_reject = await product(w, vendor, kurta)
@@ -524,7 +536,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
     rejected_body = body_of(after_reject)
     third_edit = await w.http.put(
         f"/v1/vendor/products/{kurta}",
-        json={**rejected_body, "variants": repriced(rejected_body, "KURTA-001-M", 139_900)},
+        json={**rejected_body, "variants": repriced(rejected_body, medium, 139_900)},
         headers=vendor,
     )
     assert (third_edit.json()["working"]["version"], third_edit.json()["live"]) == (3, before)
@@ -534,7 +546,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
     final = await product(w, vendor, kurta)
     assert (final["status"], final["version"]) == ("approved", 10)
     assert final["live"]["title"] == "Block-print cotton kurta, new cut"
-    assert {v["sku"]: v["price_paise"] for v in final["live"]["variants"]}["KURTA-001-M"] == 139_900
+    assert {v["sku"]: v["price_paise"] for v in final["live"]["variants"]}[medium] == 139_900
     assert final["working"] is None
 
     # --- The audit trail of the products: five reviews, in the order they happened
@@ -544,7 +556,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
         )
     ).all()
     assert len(reviews) == 5  # kurta x3, scarf x2
-    assert await session.scalar(select(Product.version).where(Product.sku == "KURTA-001")) == 10
+    assert await session.scalar(select(Product.version).where(Product.sku == kurta_code)) == 10
 
     # --- Three approvals, three events; the two rejections wrote none (the vendor's own
     # approval at the start wrote its status event)
@@ -556,7 +568,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
     for event in (e for e in events if e.aggregate_type != "vendor"):
         assert event.event_type == "product.published"
         versions.setdefault(event.payload["sku"], []).append(event.version)
-    assert versions == {"KURTA-001": [4, 10], "SCARF-014": [7]}
+    assert versions == {kurta_code: [4, 10], scarf_code: [7]}
 
 
 # --- A vendor account --------------------------------------------------------------------

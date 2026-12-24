@@ -491,9 +491,10 @@ export interface paths {
          * Import Products
          * @description Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
          *     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-         *     or `422`. One row is one variant; rows with the same `sku` are one product. Download the
-         *     template for the columns. Imported products are drafts without images. Uploading the same
-         *     file again creates nothing new. Limited per vendor.
+         *     or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
+         *     the server makes the codes. Download the template for the columns. Imported products are
+         *     drafts without photos. A product whose name is already used is left as it is (`unchanged`),
+         *     so uploading the same file again creates nothing new. Limited per vendor.
          */
         post: operations["import_products_v1_vendor_products_import_post"];
         delete?: never;
@@ -511,9 +512,9 @@ export interface paths {
         };
         /**
          * Import Template
-         * @description The sample file: the columns, three example rows (two products, three variants) and, in
-         *     the Excel version, an instructions sheet. Uploading it untouched with `mode=validate` shows what
-         *     a clean report looks like.
+         * @description The sample file: the columns, two example products and, in the Excel version, an
+         *     instructions sheet. Uploading it untouched with `mode=validate` shows what a clean report
+         *     looks like.
          */
         get: operations["import_template_v1_vendor_products_import_template_get"];
         put?: never;
@@ -1295,9 +1296,9 @@ export interface components {
          *       "errors": [
          *         {
          *           "code": "invalid_number",
-         *           "column": "price",
-         *           "message": "Use an amount in rupees such as 999 or 999.50 (no symbols or commas)",
-         *           "row": 4
+         *           "column": "selling_price",
+         *           "message": "Must be a number above 0, like 1299. Found \"1,299\".",
+         *           "row": 3
          *         }
          *       ],
          *       "errors_truncated": false,
@@ -1308,25 +1309,26 @@ export interface components {
          *         {
          *           "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
          *           "rows": [
-         *             2,
-         *             3
+         *             2
          *           ],
-         *           "sku": "KURTA-001",
-         *           "status": "created"
+         *           "sku": "P-3F2B8C1E",
+         *           "status": "created",
+         *           "title": "Relaxed Linen Shirt"
          *         },
          *         {
          *           "rows": [
-         *             4
+         *             3
          *           ],
-         *           "sku": "BAD-002",
-         *           "status": "rejected"
+         *           "sku": "",
+         *           "status": "rejected",
+         *           "title": "Linen Trousers"
          *         }
          *       ],
          *       "summary": {
-         *         "created": 2,
-         *         "products": 3,
+         *         "created": 1,
+         *         "products": 2,
          *         "rejected": 1,
-         *         "rows_read": 4,
+         *         "rows_read": 2,
          *         "rows_with_errors": 1,
          *         "unchanged": 0,
          *         "valid": 0
@@ -1541,7 +1543,10 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** ProductResultOut */
+        /**
+         * ProductResultOut
+         * @description One row of the file: one product.
+         */
         ProductResultOut: {
             /** Product Id */
             product_id: string | null;
@@ -1551,6 +1556,8 @@ export interface components {
             sku: string;
             /** Status */
             status: string;
+            /** Title */
+            title: string;
         };
         /** ProductReviewOut */
         ProductReviewOut: {
@@ -2868,13 +2875,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description The template file. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
                 };
             };
             /** @description Validation Error */

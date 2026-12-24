@@ -9,7 +9,6 @@ import random
 import re
 import time
 import zipfile
-from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -19,12 +18,12 @@ import openpyxl.xml
 import pytest
 from import_files import (
     MAIN_NS,
+    SHEET_COLUMNS,
     bloated_strings,
     bloated_stylesheet,
     csv_bytes,
     formatted_sheet,
     good_row,
-    more_variant,
     shared_string_book,
     wide_row_sheet,
     with_parts,
@@ -35,22 +34,12 @@ from openpyxl.chart import BarChart, Reference
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from vendor_api.core.errors import ApiError
-from vendor_api.core.settings import Settings
 from vendor_api.services import import_sheet
 from vendor_api.services.import_sheet import Cell, read_sheet
-from vendor_api.services.import_template import csv_template, xlsx_template
-from vendor_api.services.product_import import (
-    COLUMNS,
-    REQUIRED,
-    CellError,
-    Group,
-    ProductImportService,
-    read_bool,
-    read_int,
-    read_paise,
-    read_text,
-)
-from vendor_api.services.products import ProductService
+from vendor_api.services.product_import import CellError, read_text
+
+COLUMNS = SHEET_COLUMNS
+REQUIRED = ("sku", "title", "category", "gender", "variant_sku", "price")
 
 
 def read(data: bytes, max_rows: int = 100) -> import_sheet.Sheet:
@@ -447,307 +436,6 @@ def test_dates_and_other_objects_are_not_text(value: object) -> None:
 
 def test_overlong_text_is_refused() -> None:
     assert error_of(lambda: text("x" * 5001)).code == "too_long"
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("999", 99_900),
-        ("999.5", 99_950),
-        ("999.50", 99_950),
-        ("0.99", 99),
-        ("1499", 149_900),
-        (1499, 149_900),
-        (899.5, 89_950),
-        (1999.99, 199_999),
-        (Decimal("12.30"), 1_230),
-        ("0", 0),
-        ("  250  ", 25_000),
-    ],
-)
-def test_money_is_read_as_exact_paise(value: object, expected: int) -> None:
-    assert read_paise(Cell(value)) == expected
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "1,000",
-        "₹500",
-        "Rs 500",
-        "500.999",
-        "1e3",
-        "-5",
-        "+5",
-        "abc",
-        "12.",
-        ".5",
-        "NaN",
-        "Infinity",
-        "12345678901234",
-        500.999,
-        float("nan"),
-        float("inf"),
-        True,
-        "5 0",
-    ],
-)
-def test_money_that_is_not_a_plain_amount_is_refused(value: object) -> None:
-    error = error_of(lambda: read_paise(Cell(value)))
-    assert error.code == "invalid_number"
-
-
-def test_money_blank_is_none() -> None:
-    assert read_paise(Cell(None)) is None and read_paise(Cell("  ")) is None
-
-
-def test_a_negative_amount_gets_the_money_message_not_the_formula_one() -> None:
-    assert error_of(lambda: read_paise(Cell("-5"))).code == "invalid_number"
-    assert error_of(lambda: read_int(Cell("-5"), 1, 10)).code == "out_of_range"
-
-
-@pytest.mark.parametrize(("value", "expected"), [("350", 350), (350, 350), (350.0, 350), ("0", 0)])
-def test_whole_numbers(value: object, expected: int) -> None:
-    assert read_int(Cell(value), 0, 1_000_000) == expected
-
-
-@pytest.mark.parametrize("value", ["3.5", 3.5, "1e2", "ten", "1,000", "NaN", "Infinity"])
-def test_numbers_that_are_not_whole_are_refused(value: object) -> None:
-    assert error_of(lambda: read_int(Cell(value), 0, 1_000_000)).code == "invalid_number"
-
-
-def test_numbers_outside_the_range_are_refused() -> None:
-    assert error_of(lambda: read_int(Cell("31"), 0, 30)).code == "out_of_range"
-    assert error_of(lambda: read_int(Cell(0), 1, 10)).code == "out_of_range"
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("yes", True),
-        ("YES", True),
-        ("Y", True),
-        ("true", True),
-        ("1", True),
-        (True, True),
-        ("no", False),
-        ("No", False),
-        ("n", False),
-        ("false", False),
-        ("0", False),
-        (False, False),
-        (1, True),
-        (0, False),
-        (1.0, True),
-    ],
-)
-def test_yes_and_no(value: object, expected: bool) -> None:
-    assert read_bool(Cell(value)) is expected
-
-
-@pytest.mark.parametrize("value", ["maybe", "2", "yes please", 2])
-def test_anything_else_is_not_a_yes_or_no(value: object) -> None:
-    assert error_of(lambda: read_bool(Cell(value))).code == "invalid_choice"
-
-
-def test_blank_yes_no_is_none() -> None:
-    assert read_bool(Cell(None)) is None
-
-
-# --- Rows into products ------------------------------------------------------------------
-
-
-def groups_of(rows: list[dict[str, Any]], **kw: Any) -> list[Group]:
-    """Everything the import does before it touches the database."""
-    settings = Settings(
-        _env_file=None, env="test", database_url="postgresql://u:p@h/d", redis_url="redis://h"
-    )
-    service = ProductImportService(settings, ProductService())
-    groups = service._group(read(csv_bytes(rows, **kw)).rows)
-    for group in groups:
-        service._validate(group)
-    service._check_duplicates_in_file(groups)
-    return groups
-
-
-def problems(groups: list[Group]) -> list[tuple[int, str | None, str]]:
-    return sorted((e.row, e.column, e.code) for group in groups for e in group.errors)
-
-
-def test_a_good_row_is_a_valid_product_with_one_variant() -> None:
-    (group,) = groups_of([good_row()])
-    assert group.status == "valid" and group.errors == []
-    content = group.content
-    assert content is not None
-    assert (content.title, content.category, content.gender) == (
-        "Block-print kurta",
-        "kurtas",
-        "women",
-    )
-    assert (content.weight_grams, content.returnable, content.return_window_days) == (350, True, 7)
-    (variant,) = content.variants
-    assert (variant.sku, variant.size, variant.color) == ("KURTA-001-M", "M", "Indigo")
-    assert (variant.price_paise, variant.mrp_paise, variant.is_active) == (149_900, 199_900, True)
-    assert content.images == []
-
-
-def test_rows_with_the_same_sku_are_one_product_with_several_variants() -> None:
-    (group,) = groups_of(
-        [good_row(), more_variant(), more_variant(variant_sku="KURTA-001-S", size="S")]
-    )
-    assert group.status == "valid"
-    assert group.numbers == [2, 3, 4]
-    assert group.content is not None
-    assert [v.sku for v in group.content.variants] == ["KURTA-001-M", "KURTA-001-L", "KURTA-001-S"]
-
-
-def test_the_sku_that_groups_rows_ignores_letter_case() -> None:
-    groups = groups_of([good_row(), more_variant(sku="kurta-001")])
-    assert len(groups) == 1 and groups[0].status == "valid"
-
-
-def test_mrp_defaults_to_the_price_and_is_active_to_yes() -> None:
-    (group,) = groups_of([good_row(mrp="", is_active="")])
-    assert group.content is not None
-    variant = group.content.variants[0]
-    assert (variant.mrp_paise, variant.is_active) == (149_900, True)
-
-
-def test_a_product_can_have_an_inactive_variant() -> None:
-    (group,) = groups_of([good_row(is_active="no")])
-    assert group.content is not None and group.content.variants[0].is_active is False
-
-
-def test_details_repeated_on_later_rows_must_match_the_first() -> None:
-    (group,) = groups_of(
-        [
-            good_row(),
-            more_variant(title="Block-print kurta"),
-            more_variant(variant_sku="K-S", size="S", title="Another title"),
-        ]
-    )
-    assert group.status == "rejected"
-    assert problems([group]) == [(4, "title", "conflicting_value")]
-
-
-def test_every_required_cell_is_reported_with_its_row_and_column() -> None:
-    row = good_row(sku="", title="", category="", gender="", variant_sku="", price="")
-    assert problems(groups_of([row])) == [
-        (2, "category", "required"),
-        (2, "gender", "required"),
-        (2, "price", "required"),
-        (2, "sku", "required"),
-        (2, "title", "required"),
-        (2, "variant_sku", "required"),
-    ]
-
-
-def test_a_returnable_product_needs_its_window() -> None:
-    assert problems(groups_of([good_row(return_window_days="")])) == [
-        (2, "return_window_days", "required")
-    ]
-    (group,) = groups_of([good_row(returnable="no", return_window_days="")])
-    assert group.status == "valid"
-
-
-def test_the_apis_own_limits_are_applied_and_mapped_to_a_column() -> None:
-    cases = [
-        (good_row(title="x" * 201), "title"),
-        (good_row(gender="kids"), "gender"),
-        (good_row(variant_sku="bad;sku"), "variant_sku"),
-        (good_row(sku="bad;sku", variant_sku="V1"), "sku"),
-        (good_row(price="0"), "price"),
-        (good_row(price="1500", mrp="1000"), "mrp"),
-        (good_row(color="x" * 33), "color"),
-        (good_row(fabric="x" * 81), "fabric"),
-    ]
-    for row, column in cases:
-        found = problems(groups_of([row]))
-        assert found and {c for _, c, _ in found} == {column}, (column, found)
-        assert all(r == 2 for r, _, _ in found)
-
-
-def test_an_error_on_a_later_variant_is_reported_on_that_row() -> None:
-    found = problems(groups_of([good_row(), more_variant(price="0")]))
-    assert found == [(3, "price", "invalid_value")]
-
-
-def test_a_variant_sku_used_twice_in_a_product_is_reported_on_the_later_row() -> None:
-    found = problems(groups_of([good_row(), more_variant(variant_sku="KURTA-001-M", size="L")]))
-    assert (3, "variant_sku", "duplicate_variant_sku") in found
-
-
-def test_two_variants_with_the_same_size_and_colour_are_reported() -> None:
-    found = problems(groups_of([good_row(), more_variant(size="m", color="indigo")]))
-    assert (3, "size", "duplicate_variant") in found
-
-
-def test_a_variant_sku_used_by_two_products_is_reported_on_the_later_one() -> None:
-    groups = groups_of([good_row(), good_row(sku="SCARF", variant_sku="kurta-001-m")])
-    assert groups[0].status == "valid"
-    assert groups[1].status == "rejected"
-    assert problems(groups) == [(3, "variant_sku", "duplicate_variant_sku")]
-
-
-def test_a_bad_product_does_not_stop_the_others_being_checked() -> None:
-    groups = groups_of(
-        [
-            good_row(),
-            good_row(sku="BAD", variant_sku="B1", price="x"),
-            good_row(sku="OK2", variant_sku="V2"),
-        ]
-    )
-    assert [g.status for g in groups] == ["valid", "rejected", "valid"]
-    assert problems(groups) == [(3, "price", "invalid_number")]
-
-
-def test_formulas_and_formula_like_text_never_become_a_product() -> None:
-    for text_value in ['=HYPERLINK("http://evil")', "+1+1", "-2+3", "@SUM(1)"]:
-        (group,) = groups_of([good_row(title=text_value)])
-        assert group.status == "rejected" and group.content is None
-        assert problems([group])[0][:2] == (2, "title")
-
-
-def test_a_row_without_a_sku_is_its_own_rejected_product() -> None:
-    groups = groups_of([good_row(sku=""), good_row(sku="", variant_sku="V9")])
-    assert [g.status for g in groups] == ["rejected", "rejected"]
-    assert [g.numbers for g in groups] == [[2], [3]]
-
-
-def test_the_template_columns_are_the_documented_ones() -> None:
-    assert COLUMNS[:3] == ("sku", "title", "description")
-    assert set(REQUIRED) <= set(COLUMNS)
-
-
-# --- The template ------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("make_template", [csv_template, xlsx_template])
-def test_the_template_files_are_a_clean_sheet_the_importer_accepts(
-    make_template: Callable[[], bytes],
-) -> None:
-    settings = Settings(
-        _env_file=None, env="test", database_url="postgresql://u:p@h/d", redis_url="redis://h"
-    )
-    service = ProductImportService(settings, ProductService())
-    sheet = read(make_template())
-    assert sheet.ignored_columns == []
-    groups = service._group(sheet.rows)
-    for group in groups:
-        service._validate(group)
-    service._check_duplicates_in_file(groups)
-    assert [g.sku for g in groups] == ["KURTA-001", "SCARF-014"]
-    assert [g.status for g in groups] == ["valid", "valid"]
-    assert [g.numbers for g in groups] == [[2, 3], [4]]
-    assert all(g.errors == [] for g in groups)
-    scarf = groups[1].content
-    assert scarf is not None and scarf.variants[0].price_paise == 89_950
-
-
-def test_the_excel_template_has_an_instructions_sheet_the_importer_ignores() -> None:
-    book = openpyxl.load_workbook(io.BytesIO(xlsx_template()))
-    assert book.sheetnames == ["Products", "Instructions"]
-    assert book["Products"]["A1"].value == "sku"
 
 
 # --- What openpyxl would do with the rest of a workbook ----------------------------------
