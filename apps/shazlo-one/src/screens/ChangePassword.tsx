@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Box, Button, Card, IconButton, InputAdornment, Link, Stack, TextField, Typography } from '@mui/material'
-import { Banner, fontFamily, Logo, neutral, status, useSnackbar } from '@shazlo/ui'
-import { Circle, CircleCheck, Eye, EyeOff } from 'lucide-react'
-import { useId, useState } from 'react'
+import { Banner, fontFamily, Logo, neutral, roomToPress, status, useSnackbar } from '@shazlo/ui'
+import { ChevronLeft, Circle, CircleCheck, Eye, EyeOff } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { useNavigate } from 'react-router'
+import { Link as RouterLink, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { ApiError } from '../api/http'
 import { paths } from '../app/paths'
@@ -16,27 +16,31 @@ import { useSession } from '../session/useSession'
 const copy = authCopy.changePassword
 const MIN = 12
 
-const schema = z
-  .object({ current: z.string(), next: z.string(), confirm: z.string() })
-  .superRefine(({ current, next, confirm }, ctx) => {
-    if (!current) ctx.addIssue({ code: 'custom', path: ['current'], message: copy.errors.currentRequired })
-    if (!next) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.nextRequired })
-    else if (Array.from(next).length < MIN) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.nextShort })
-    else if (next === current) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.same })
-    if (!confirm) ctx.addIssue({ code: 'custom', path: ['confirm'], message: copy.errors.confirmRequired })
-    else if (next && confirm !== next) ctx.addIssue({ code: 'custom', path: ['confirm'], message: copy.errors.mismatch })
-  })
-type Values = z.infer<typeof schema>
+// The words differ between replacing a temporary password and changing your own.
+type Words = typeof copy.temporary | typeof copy.own
+
+const schemaFor = (words: Words) =>
+  z
+    .object({ current: z.string(), next: z.string(), confirm: z.string() })
+    .superRefine(({ current, next, confirm }, ctx) => {
+      if (!current) ctx.addIssue({ code: 'custom', path: ['current'], message: words.currentRequired })
+      if (!next) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.nextRequired })
+      else if (Array.from(next).length < MIN) ctx.addIssue({ code: 'custom', path: ['next'], message: copy.errors.nextShort })
+      else if (next === current) ctx.addIssue({ code: 'custom', path: ['next'], message: words.same })
+      if (!confirm) ctx.addIssue({ code: 'custom', path: ['confirm'], message: copy.errors.confirmRequired })
+      else if (next && confirm !== next) ctx.addIssue({ code: 'custom', path: ['confirm'], message: copy.errors.mismatch })
+    })
+type Values = z.infer<ReturnType<typeof schemaFor>>
 
 // Nothing is met until something is typed.
 const checkRules = (current: string, next: string) => [Array.from(next).length >= MIN, next.length > 0 && next !== current]
 
-function RuleList({ id, rules }: { id: string; rules: boolean[] }) {
+function RuleList({ id, texts, rules }: { id: string; texts: string[]; rules: boolean[] }) {
   const met = rules.filter(Boolean).length
   return (
     <>
       <Box component="ul" role="list" aria-label={copy.rulesLabel} sx={{ listStyle: 'none', p: 0, m: 0, mt: -1, display: 'grid', gap: 0.75 }}>
-        {copy.rules.map((text, i) => {
+        {texts.map((text, i) => {
           const ok = rules[i]
           const Icon = ok ? CircleCheck : Circle
           return (
@@ -59,9 +63,15 @@ function RuleList({ id, rules }: { id: string; rules: boolean[] }) {
   )
 }
 
-// Reached after signing in with a temporary password: no sidebar until the admin has their own.
+// Reached after signing in with a temporary password (no sidebar and no way back until the admin has
+// their own), or from the sidebar to change one's own password.
 export default function ChangePassword() {
   const { admin, changePassword, signOut } = useSession()
+  // Fixed when the page opens: saving clears the flag a moment before the page is left.
+  const [temporary] = useState(() => admin?.must_change_password ?? false)
+  const words: Words = temporary ? copy.temporary : copy.own
+  const schema = useMemo(() => schemaFor(words), [words])
+  const ruleTexts = [copy.length, words.differs]
   const navigate = useNavigate()
   const notify = useSnackbar()
   const [show, setShow] = useState(false)
@@ -102,18 +112,24 @@ export default function ChangePassword() {
         <Logo product="One" tone="navy" />
       </Box>
       <Card component="main" sx={{ width: '100%', maxWidth: 440, p: { xs: 3, sm: 5 }, borderRadius: '12px' }}>
+        {!temporary && (
+          <Link component={RouterLink} to={paths.home} underline="hover" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 44, mt: -1.5, mb: 0.5, ml: -0.5, color: 'text.primary' }}>
+            <ChevronLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+            {copy.back}
+          </Link>
+        )}
         <Typography variant="h1" component="h1" sx={{ fontFamily: fontFamily.display, fontSize: { xs: '1.75rem', sm: '2.25rem' }, fontWeight: 400, lineHeight: 1.15, textWrap: 'balance' }}>
-          {copy.title}
+          {words.title}
         </Typography>
         <Typography variant="body1" color="textSecondary" sx={{ mt: 1.5, mb: 4 }}>
-          {copy.subtitle(firstName)}
+          {words.subtitle(firstName)}
         </Typography>
         <Box component="form" noValidate onSubmit={onSubmit}>
           {/* Lets password managers save the new password against the right account. */}
           <input type="email" name="username" autoComplete="username" value={admin?.email ?? ''} readOnly hidden />
           <Stack spacing={2.5}>
             {failure && <Banner tone="error" title={failure} />}
-            <TextField label={copy.current} type={type} autoComplete="current-password" {...fieldProps(register('current'), errors.current)} slotProps={{ htmlInput: { autoCapitalize: 'none', spellCheck: false } }} />
+            <TextField label={words.current} type={type} autoComplete="current-password" {...fieldProps(register('current'), errors.current)} slotProps={{ htmlInput: { autoCapitalize: 'none', spellCheck: false } }} />
             <TextField
               id={nextId}
               label={copy.next}
@@ -121,23 +137,25 @@ export default function ChangePassword() {
               autoComplete="new-password"
               {...fieldProps(register('next'), errors.next)}
               slotProps={{
-                htmlInput: { 'aria-describedby': [errors.next ? `${nextId}-helper-text` : null, ...copy.rules.map((_, i) => `${rulesId}-${i}`)].filter(Boolean).join(' '), autoCapitalize: 'none', spellCheck: false },
+                htmlInput: { 'aria-describedby': [errors.next ? `${nextId}-helper-text` : null, ...ruleTexts.map((_, i) => `${rulesId}-${i}`)].filter(Boolean).join(' '), autoCapitalize: 'none', spellCheck: false },
                 input: { endAdornment: toggle },
               }}
             />
-            <RuleList id={rulesId} rules={rules} />
+            <RuleList id={rulesId} texts={ruleTexts} rules={rules} />
             <TextField label={copy.confirm} type={type} autoComplete="new-password" {...fieldProps(register('confirm'), errors.confirm)} slotProps={{ htmlInput: { autoCapitalize: 'none', spellCheck: false } }} />
             <Button type="submit" variant="contained" size="large" fullWidth disabled={formState.isSubmitting} sx={{ minHeight: 44 }}>
-              {formState.isSubmitting ? copy.submitting : copy.submit}
+              {formState.isSubmitting ? copy.submitting : words.submit}
             </Button>
           </Stack>
         </Box>
-        <Typography variant="body2" color="textSecondary" sx={{ mt: 3 }}>
-          {copy.notYou}{' '}
-          <Link component="button" type="button" variant="body2" onClick={() => void signOut().then(() => navigate(paths.signIn, { replace: true }))} sx={{ verticalAlign: 'baseline' }}>
-            {copy.signOut}
-          </Link>
-        </Typography>
+        {temporary && (
+          <Typography variant="body2" color="textSecondary" sx={{ mt: 3 }}>
+            {copy.notYou}{' '}
+            <Link component="button" type="button" variant="body2" onClick={() => void signOut().then(() => navigate(paths.signIn, { replace: true }))} sx={{ verticalAlign: 'baseline', ...roomToPress }}>
+              {copy.signOut}
+            </Link>
+          </Typography>
+        )}
       </Card>
     </Box>
   )

@@ -1,6 +1,6 @@
 import { Box, Card, Link, Stack, Typography, useMediaQuery } from '@mui/material'
 import { type Theme } from '@mui/material/styles'
-import { Banner, brand, Logo, neutral } from '@shazlo/ui'
+import { Banner, brand, Logo, neutral, roomToPress } from '@shazlo/ui'
 import { ChevronLeft, HelpCircle } from 'lucide-react'
 import type { ReactNode, Ref } from 'react'
 import { useLocation } from 'react-router'
@@ -29,7 +29,7 @@ function Footer() {
   return (
     <Stack component="footer" direction="row" spacing={3} sx={{ justifyContent: 'center', flexWrap: 'wrap', rowGap: 1, py: 3, px: 2 }}>
       {copy.footer.map((l) => (
-        <Link key={l.label} href={l.href} target="_blank" rel="noreferrer" variant="caption" color="text.secondary" underline="hover">
+        <Link key={l.label} href={l.href} target="_blank" rel="noreferrer" variant="caption" color="text.secondary" underline="hover" sx={roomToPress}>
           {l.label}
         </Link>
       ))}

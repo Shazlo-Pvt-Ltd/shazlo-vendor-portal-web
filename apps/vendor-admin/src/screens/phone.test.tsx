@@ -20,11 +20,18 @@ async function cardList(name: string) {
 
 const card = (list: HTMLElement, name: string) => within(list).getByRole('link', { name }).closest('li')!
 
+// The cover (stretchSx) is laid out against the nearest positioned box. That must be the card: if the
+// link or button were positioned itself, the cover would be no bigger than its words.
+function expectCoversCard(control: Element) {
+  expect(getComputedStyle(control).position).toBe('static')
+}
+
 // A card is pressable as a whole: its one main link covers it, a chevron says it opens, and the
 // pointer shows over all of it.
 function expectWholeCardLink(item: HTMLElement) {
   const link = item.querySelector('a[data-stretch]')!
   expect(link).not.toBeNull()
+  expectCoversCard(link)
   expect(isSemibold(link)).toBe(true)
   expect(getComputedStyle(item).cursor).toBe('pointer')
   expect(getComputedStyle(item).position).toBe('relative')
@@ -132,6 +139,7 @@ describe('Phone layout', { timeout: 40_000 }, () => {
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(16))
 
     const failed = within(list).getByRole('button', { name: 'Phulkari Dupatta — Mustard' }).closest('li')!
+    for (const item of within(list).getAllByRole('listitem')) expectCoversCard(item.querySelector('button[data-stretch]')!)
     expect(within(failed).getByText('product.published')).toBeInTheDocument()
     expect(within(failed).getByText('Nila Handloom')).toBeInTheDocument()
     expect(within(failed).getByText('Failed')).toBeInTheDocument()

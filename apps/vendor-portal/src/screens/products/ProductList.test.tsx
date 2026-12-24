@@ -537,7 +537,9 @@ describe('V-06 Products', SLOW, () => {
   })
 
   it('shows skeleton rows while the first page loads', async () => {
+    let asked = false
     server.use(http.get(LIST, async () => {
+      asked = true
       await new Promise(() => {})
     }))
     await renderApp({ route: '/products' })
@@ -545,6 +547,8 @@ describe('V-06 Products', SLOW, () => {
     expect(table).toHaveAttribute('aria-busy', 'true')
     expect(rows(table).length).toBeGreaterThan(0)
     expect(within(table).queryAllByRole('link')).toHaveLength(0)
+    // A request still on its way when this test ends would reach the next one, and use up its fault.
+    await waitFor(() => expect(asked).toBe(true))
   })
 
   it('says when the list did not load and tries again', async () => {
