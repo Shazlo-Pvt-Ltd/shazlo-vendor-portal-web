@@ -11,8 +11,7 @@ type VendorOut = components['schemas']['VendorOut']
 type PageOut = components['schemas']['VendorPageOut']
 type DetailOut = components['schemas']['VendorDetailOut']
 type StoreOut = components['schemas']['StoreDetailsOut']
-// `photos_missing` is proposed (openapi/proposed.yaml): vendor-api cannot tell until it has named photo slots.
-type ProductOut = components['schemas']['VendorProductOut'] & { photos_missing?: number }
+type ProductOut = components['schemas']['VendorProductOut']
 type Rec = Record<string, unknown>
 
 // Admins are ids here, not names (identity-api holds them), as on the review pages.
@@ -95,8 +94,8 @@ export function toApplication(vendor: DetailOut, store: StoreOut): M.Application
     // The brand's first proposal; vendor-api takes none at sign-up, so it is the first one made.
     proposed_commission_bps: vendor.commission_events.find((e) => e.action === 'proposed')?.proposed_bps ?? toCommission(vendor.commission).proposed_bps,
     agreed_terms: vendor.terms_accepted_at !== null,
-    // vendor-api does not record the price rule yet (openapi/proposed.yaml).
-    agreed_price_rule: null,
+    // Null for a brand that signed up before the rule was asked: "Not given", never "refused".
+    agreed_price_rule: vendor.price_rule_accepted_at ? true : null,
     applied_at: vendor.created_at,
   }
 }
@@ -148,8 +147,7 @@ export function toHistory(vendor: DetailOut): M.History {
 }
 
 export function toProduct(wire: ProductOut): M.VendorDetail['products'][number] {
-  // Without `photos_missing` nothing is reported missing.
-  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing ?? 0 }
+  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing, review_id: wire.review_id, version: wire.version }
 }
 
 export function toVendorDetail(vendor: DetailOut, store: StoreOut, products: ProductOut[]): M.VendorDetail {

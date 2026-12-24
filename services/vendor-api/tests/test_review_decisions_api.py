@@ -518,7 +518,7 @@ async def test_approving_the_first_revision_puts_the_product_live(
     product = await reload(session, Product, product_id)
     assert product.status == "approved"
     assert product.live_revision_id == revision_id and product.pending_revision_id is None
-    assert product.version == 1  # it was never live before: the first live content is version 1
+    assert product.version == 2  # every change raises it, the approval too
     approved = response.json()["events"][-1]
     assert approved["detail"] == {
         "subject": "product",
@@ -527,7 +527,7 @@ async def test_approving_the_first_revision_puts_the_product_live(
         "revision_id": str(revision_id),
         "version": 1,
         "before": {"status": "pending_review", "product_version": 1, "live_revision_version": None},
-        "after": {"status": "approved", "product_version": 1, "live_revision_version": 1},
+        "after": {"status": "approved", "product_version": 2, "live_revision_version": 1},
     }
 
 
@@ -577,13 +577,13 @@ async def test_rejecting_an_edit_leaves_the_live_product_live(
     response = await decide(tenants, review_id, "reject", {"version": 2, "reason": "Wrong price"})
     assert response.status_code == 200
     product = await reload(session, Product, product_id)
-    assert (product.status, product.version) == ("approved", 1)
+    assert (product.status, product.version) == ("approved", 2)  # the decision is a change
     assert product.live_revision_id == first_id  # shoppers still see revision 1
     assert product.pending_revision_id == second_id
     detail = response.json()["events"][-1]["detail"]
     assert detail["after"] == {
         "status": "approved",
-        "product_version": 1,
+        "product_version": 2,
         "live_revision_version": 1,
     }
 

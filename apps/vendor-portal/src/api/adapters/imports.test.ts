@@ -10,9 +10,9 @@ function report(overrides: Partial<ImportReportOut> = {}): ImportReportOut {
     summary: { products: 3, created: 0, unchanged: 0, valid: 2, rejected: 1, rows_read: 3, rows_with_errors: 1 },
     ignored_columns: [],
     products: [
-      { product_id: null, sku: 'P-1', rows: [2], status: 'valid' },
-      { product_id: null, sku: 'P-2', rows: [3], status: 'valid' },
-      { product_id: null, sku: 'P-3', rows: [4], status: 'rejected' },
+      { product_id: null, sku: 'P-1', rows: [2], status: 'valid', title: 'Linen Shirt' },
+      { product_id: null, sku: 'P-2', rows: [3], status: 'valid', title: 'Ikat Dress' },
+      { product_id: null, sku: 'P-3', rows: [4], status: 'rejected', title: 'Bagru Palazzo' },
     ],
     errors: [
       { row: 4, column: 'sizes_stock', code: 'invalid_value', message: 'Write sizes like S:4, M:6.' },
@@ -35,8 +35,8 @@ describe('importJobFromReport', () => {
       unchanged: 0,
       error_rows: 1,
       errors: [
-        { row: 4, product: null, column: 'Sizes and stock', field: 'sizes_stock', code: 'invalid_value', message: 'Write sizes like S:4, M:6.' },
-        { row: 4, product: null, column: 'Whole row', field: null, code: 'duplicate_row', message: 'This row repeats row 2.' },
+        { row: 4, product: 'Bagru Palazzo', column: 'Sizes and stock', field: 'sizes_stock', code: 'invalid_value', message: 'Write sizes like S:4, M:6.' },
+        { row: 4, product: 'Bagru Palazzo', column: 'Whole row', field: null, code: 'duplicate_row', message: 'This row repeats row 2.' },
       ],
       ignored_columns: [],
       errors_truncated: false,
@@ -74,13 +74,12 @@ describe('importCommitFromReport', () => {
       committed: true,
       summary: { products: 3, created: 2, unchanged: 0, valid: 0, rejected: 1, rows_read: 3, rows_with_errors: 1 },
       products: [
-        { product_id: 'id-2', sku: 'P-2', rows: [3], status: 'created' },
-        { product_id: 'id-1', sku: 'P-1', rows: [2], status: 'created' },
-        { product_id: null, sku: 'P-3', rows: [4], status: 'rejected' },
+        { product_id: 'id-2', sku: 'P-2', rows: [3], status: 'created', title: 'Ikat Dress' },
+        { product_id: 'id-1', sku: 'P-1', rows: [2], status: 'created', title: 'Linen Shirt' },
+        { product_id: null, sku: 'P-3', rows: [4], status: 'rejected', title: 'Bagru Palazzo' },
       ],
     })
-    const titles = new Map([['id-1', 'Linen Shirt'], ['id-2', 'Ikat Dress']])
-    expect(importCommitFromReport(done, titles)).toEqual({
+    expect(importCommitFromReport(done)).toEqual({
       created: 2,
       products: [
         { id: 'id-1', title: 'Linen Shirt' },
@@ -96,7 +95,7 @@ describe('importReportFromApi', () => {
     expect(r.summary).toEqual({ products: 3, created: 0, unchanged: 0, valid: 2, rejected: 1, rowsRead: 3, rowsWithErrors: 1 })
     expect(r.errorsTruncated).toBe(true)
     expect(r.ignoredColumns).toEqual(['notes'])
-    expect(r.products[0]).toEqual({ productId: null, code: 'P-1', rows: [2], status: 'valid' })
+    expect(r.products[0]).toEqual({ productId: null, code: 'P-1', rows: [2], status: 'valid', title: 'Linen Shirt' })
     expect(r.errors[1]).toEqual({ row: 4, column: null, code: 'duplicate_row', message: 'This row repeats row 2.' })
   })
 

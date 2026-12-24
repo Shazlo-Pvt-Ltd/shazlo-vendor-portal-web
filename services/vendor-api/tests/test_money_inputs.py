@@ -28,6 +28,9 @@ SIGNUP: dict[str, Any] = {
     "price_max_paise": 499_900,
     "password": "correct horse battery",
     "terms_accepted": True,
+    "price_rule_accepted": True,
+    "sells": "both",
+    "city": "Surat",
 }
 BRAND: dict[str, Any] = {"brand_name": "Atelier", "price_min_paise": 0, "price_max_paise": 99_900}
 VARIANT: dict[str, Any] = {"sku": "KURTA-01-M", "price_paise": 149_900, "mrp_paise": 199_900}
@@ -55,6 +58,17 @@ def test_the_valid_bodies_are_accepted(
 def test_an_amount_that_is_not_an_integer_is_refused(
     model: type[BaseModel], valid: dict[str, Any], field: str, amount: Any
 ) -> None:
+    if model is VariantBody and amount is None:
+        # A draft may have no price yet; submit asks for it.
+        assert getattr(model.model_validate({**valid, field: None}), field) is None
+        return
+    if model is SignupRequest and amount is None:
+        # Sign-up's range is optional: null is "not given", but never one end only.
+        both = {**valid, "price_min_paise": None, "price_max_paise": None}
+        assert getattr(model.model_validate(both), field) is None
+        with pytest.raises(ValidationError, match="both prices"):
+            model.model_validate({**valid, field: None})
+        return
     with pytest.raises(ValidationError) as error:
         model.model_validate({**valid, field: amount})
     assert any(e["loc"][-1] == field for e in error.value.errors())

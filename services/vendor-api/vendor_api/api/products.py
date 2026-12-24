@@ -1,22 +1,35 @@
 import re
 import uuid
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated, Literal, Self, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.common import no_store
 from vendor_api.api.deps import CurrentVendorUser, current_vendor_user
-from vendor_api.core.validation import DatabaseText
+from vendor_api.core.colours import MAX_OTHER_COLOURS, REPEATED, TOO_MANY, tidy_colour
+from vendor_api.core.validation import DatabaseText, MultilineText, VisibleText
 from vendor_api.db.models import Gender, ProductStatus
 from vendor_api.db.session import get_session
 from vendor_api.services.products import (
     MAX_PAGE_SIZE,
+    MAX_TRYON_PHOTOS,
+    NAMED_ANGLES,
     ImageInput,
     ProductContent,
     ProductService,
+    ProductSort,
     ProductSummary,
     ProductView,
     RevisionView,
@@ -31,7 +44,8 @@ Current = Annotated[CurrentVendorUser, Depends(current_vendor_user)]
 # Money is integer paise. The cap (about 10 billion rupees) only keeps absurd values out.
 MAX_PAISE = 1_000_000_000_000
 MAX_VARIANTS = 100
-MAX_IMAGES = 10  # the database allows positions 1 to 10
+MAX_IMAGES = 13  # 4 named, 4 extra, 5 try-on; the database allows positions 1 to 13
+MAX_STOCK = 1_000_000
 SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/ -]*$")
 
 
@@ -56,19 +70,34 @@ def _clean_sku(value: str) -> str:
     return value
 
 
+class PhotoAngle(StrEnum):
+    """The slot a photo fills: one each of front, back, detail and worn, up to 4 extras and up
+    to 5 try-on photos of real people wearing it."""
+
+    FRONT = "front"
+    BACK = "back"
+    DETAIL = "detail"
+    WORN = "worn"
+    EXTRA = "extra"
+    TRYON = "tryon"
+
+
 class VariantBody(BaseModel):
     """A sellable variant. Its `sku` is its identity: the same SKU in a later edit is the same
-    variant, so its size and colour cannot change (use a new SKU instead)."""
+    variant, so its size and colour cannot change (use a new SKU instead). Without a `sku`, the
+    product's variant of that size and colour is meant, or a code is made for a new one. A draft
+    may have no price yet."""
 
     model_config = ConfigDict(extra="forbid")
 
-    sku: str = Field(min_length=1, max_length=64)
-    size: DatabaseText = Field(default="", max_length=32)
-    color: DatabaseText = Field(default="", max_length=32)
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
+    size: VisibleText = Field(default="", max_length=32)
+    color: VisibleText = Field(default="", max_length=32)
     # Strict: a JSON integer only. Lax parsing would take `true` as 1 paise and "1499" as 1499.
-    price_paise: int = Field(gt=0, le=MAX_PAISE, strict=True)
-    mrp_paise: int = Field(gt=0, le=MAX_PAISE, strict=True)
+    price_paise: int | None = Field(default=None, gt=0, le=MAX_PAISE, strict=True)
+    mrp_paise: int | None = Field(default=None, gt=0, le=MAX_PAISE, strict=True)
     is_active: bool = True
+    stock: int = Field(default=0, ge=0, le=MAX_STOCK, strict=True)
 
     @field_validator("sku", mode="before")
     @classmethod
@@ -77,26 +106,29 @@ class VariantBody(BaseModel):
 
     @field_validator("sku")
     @classmethod
-    def _sku_format(cls, value: str) -> str:
-        return _clean_sku(value)
+    def _sku_format(cls, value: str | None) -> str | None:
+        return None if value is None else _clean_sku(value)
 
     @field_validator("size", "color", mode="before")
     @classmethod
     def _trim(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
 
-    @model_validator(mode="after")
-    def _mrp(self) -> Self:
-        if self.mrp_paise < self.price_paise:
+    @field_validator("mrp_paise")
+    @classmethod
+    def _mrp(cls, value: int | None, info: ValidationInfo) -> int | None:
+        price = info.data.get("price_paise")
+        if value is not None and price is not None and value < price:
             raise ValueError("mrp_paise must not be below price_paise")
-        return self
+        return value
 
 
 class ImageBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     asset_id: uuid.UUID
-    alt_text: DatabaseText | None = Field(default=None, max_length=200)
+    alt_text: VisibleText | None = Field(default=None, max_length=200)
+    angle: PhotoAngle = PhotoAngle.EXTRA
 
     @field_validator("alt_text", mode="before")
     @classmethod
@@ -122,6 +154,8 @@ class ProductContentBody(BaseModel):
                     "weight_grams": 350,
                     "returnable": True,
                     "return_window_days": 7,
+                    "main_colour": "Indigo",
+                    "other_colours": ["Ivory"],
                     "variants": [
                         {
                             "sku": "KURTA-001-M",
@@ -130,12 +164,14 @@ class ProductContentBody(BaseModel):
                             "price_paise": 149900,
                             "mrp_paise": 199900,
                             "is_active": True,
+                            "stock": 4,
                         }
                     ],
                     "images": [
                         {
                             "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
                             "alt_text": "Front view",
+                            "angle": "front",
                         }
                     ],
                 }
@@ -143,12 +179,17 @@ class ProductContentBody(BaseModel):
         },
     )
 
-    title: DatabaseText = Field(min_length=1, max_length=200)
-    description: DatabaseText | None = Field(default=None, max_length=4000)
-    category: DatabaseText = Field(min_length=1, max_length=100)
-    subcategory: DatabaseText | None = Field(default=None, max_length=100)
-    gender: Gender
-    fabric: DatabaseText | None = Field(default=None, max_length=80)
+    title: VisibleText = Field(min_length=1, max_length=200)
+    description: MultilineText | None = Field(default=None, max_length=4000)
+    category: VisibleText | None = Field(default=None, min_length=1, max_length=100)
+    subcategory: VisibleText | None = Field(default=None, max_length=100)
+    gender: Gender | None = None
+    fabric: VisibleText | None = Field(default=None, max_length=80)
+    # A colour name or a hex code (core/colours.py); the bound here only keeps huge text out.
+    main_colour: str | None = Field(default=None, max_length=200)
+    other_colours: list[str] = Field(
+        default_factory=list, max_length=20, description="Up to 2, as `main_colour`."
+    )
     weight_grams: int | None = Field(default=None, gt=0, le=1_000_000)
     returnable: bool = False
     return_window_days: int | None = Field(default=None, ge=0, le=30)
@@ -161,13 +202,56 @@ class ProductContentBody(BaseModel):
             "from 1. To reorder them, send the list in the new order."
         ),
     )
+    version: int | None = Field(
+        default=None,
+        ge=1,
+        strict=True,
+        description=(
+            "The product's `version` this edit is based on. When it is not the current one, "
+            "nothing is saved (`409 version_conflict`). Not used on create."
+        ),
+    )
 
-    @field_validator("title", "category", mode="before")
+    @field_validator("title", mode="before")
     @classmethod
     def _trim_required(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("description", "subcategory", "fabric", mode="before")
+    @field_validator("main_colour")
+    @classmethod
+    def _main_colour(cls, value: str | None) -> str | None:
+        return tidy_colour(value) if value and not value.isspace() else None
+
+    @field_validator("other_colours")
+    @classmethod
+    def _other_colours(cls, values: list[str], info: ValidationInfo) -> list[str]:
+        if len(values) > MAX_OTHER_COLOURS:
+            raise PydanticCustomError("too_many_colours", TOO_MANY)
+        main = info.data.get("main_colour")
+        seen = {main.lower()} if main else set()
+        tidied: list[str] = []
+        for value in values:
+            colour = tidy_colour(value)
+            if colour.lower() in seen:
+                raise PydanticCustomError("repeated_colour", REPEATED)
+            seen.add(colour.lower())
+            tidied.append(colour)
+        return tidied
+
+    @field_validator("images")
+    @classmethod
+    def _slots(cls, images: list[ImageBody]) -> list[ImageBody]:
+        angles = [image.angle for image in images]
+        for named in NAMED_ANGLES:
+            if angles.count(PhotoAngle(named)) > 1:
+                raise PydanticCustomError("photo_slot", f"Only one {named} photo.")
+        if angles.count(PhotoAngle.TRYON) > MAX_TRYON_PHOTOS:
+            raise PydanticCustomError(
+                "photo_slot", f"You can add up to {MAX_TRYON_PHOTOS} try-on photos."
+            )
+        return images  # the limit on extras depends on the product (services/products.py)
+
+    @field_validator("description", "category", "subcategory", "fabric", mode="before")
     @classmethod
     def _trim_optional(cls, value: object) -> object:
         return _blank_to_none(value)
@@ -178,7 +262,7 @@ class ProductContentBody(BaseModel):
             raise ValueError("return_window_days is required when the product is returnable")
         if not self.returnable:
             self.return_window_days = None  # a window means nothing for a non-returnable product
-        skus = [v.sku.lower() for v in self.variants]
+        skus = [v.sku.lower() for v in self.variants if v.sku is not None]
         if len(set(skus)) != len(skus):
             raise ValueError("variant SKUs must not repeat (letter case is ignored)")
         looks = [(v.size.lower(), v.color.lower()) for v in self.variants]
@@ -202,11 +286,14 @@ class ProductContentBody(BaseModel):
             return_window_days=self.return_window_days,
             variants=[VariantInput(**v.model_dump()) for v in self.variants],
             images=[ImageInput(**i.model_dump()) for i in self.images],
+            main_colour=self.main_colour,
+            other_colours=self.other_colours,
         )
 
 
 class CreateProductBody(ProductContentBody):
-    """A new product. The `sku` is its identity and cannot be changed afterwards."""
+    """A new product. The `sku` is its identity and cannot be changed afterwards; the server
+    makes one when it is left out."""
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -222,6 +309,8 @@ class CreateProductBody(ProductContentBody):
                     "weight_grams": 350,
                     "returnable": True,
                     "return_window_days": 7,
+                    "main_colour": "Indigo",
+                    "other_colours": ["Ivory"],
                     "variants": [
                         {
                             "sku": "KURTA-001-M",
@@ -230,12 +319,14 @@ class CreateProductBody(ProductContentBody):
                             "price_paise": 149900,
                             "mrp_paise": 199900,
                             "is_active": True,
+                            "stock": 4,
                         }
                     ],
                     "images": [
                         {
                             "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
                             "alt_text": "Front view",
+                            "angle": "front",
                         }
                     ],
                 }
@@ -243,7 +334,7 @@ class CreateProductBody(ProductContentBody):
         },
     )
 
-    sku: str = Field(min_length=1, max_length=64)
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("sku", mode="before")
     @classmethod
@@ -252,8 +343,8 @@ class CreateProductBody(ProductContentBody):
 
     @field_validator("sku")
     @classmethod
-    def _sku_format(cls, value: str) -> str:
-        return _clean_sku(value)
+    def _sku_format(cls, value: str | None) -> str | None:
+        return None if value is None else _clean_sku(value)
 
 
 class VariantOut(BaseModel):
@@ -261,9 +352,10 @@ class VariantOut(BaseModel):
     sku: str
     size: str
     color: str
-    price_paise: int
-    mrp_paise: int
+    price_paise: int | None
+    mrp_paise: int | None
     is_active: bool
+    stock: int
 
 
 class ImageOut(BaseModel):
@@ -273,6 +365,7 @@ class ImageOut(BaseModel):
         description="Place in the display order, from 1. `images` is sorted by it."
     )
     alt_text: str | None
+    angle: PhotoAngle
 
 
 class ProductReviewOut(BaseModel):
@@ -289,13 +382,15 @@ class RevisionOut(BaseModel):
     state: str
     title: str
     description: str | None
-    category: str
+    category: str | None
     subcategory: str | None
-    gender: str
+    gender: str | None
     fabric: str | None
     weight_grams: int | None
     returnable: bool
     return_window_days: int | None
+    main_colour: str | None
+    other_colours: list[str]
     variants: list[VariantOut]
     images: list[ImageOut]
     submitted_at: datetime | None
@@ -307,7 +402,7 @@ class ProductOut(BaseModel):
     id: uuid.UUID
     sku: str
     status: str
-    version: int
+    version: int = Field(description="Raised by every change to the product.")
     created_at: datetime
     updated_at: datetime
     # What shoppers see: the approved revision. Null until the product is approved.
@@ -322,9 +417,20 @@ class ProductSummaryOut(BaseModel):
     status: str
     version: int
     title: str
-    category: str
+    category: str | None
     has_pending_changes: bool
     updated_at: datetime
+    # The price and MRP of the first priced size on offer, in paise, and the stock of all sizes
+    # on offer. Null on a product without one.
+    price_paise: int | None
+    mrp_paise: int | None
+    stock: int | None
+    # The front photo, or else the first one.
+    thumbnail_url: str | None
+    main_colour: str | None
+    gender: str | None
+    # `editing`, `in_review`, `rejected` or `withdrawn`; null when there is only the live version.
+    working_state: str | None
 
 
 class ProductPageOut(BaseModel):
@@ -350,8 +456,10 @@ def _revision_out(view: RevisionView, state: str | None = None) -> RevisionOut:
         weight_grams=revision.weight_grams,
         returnable=revision.returnable,
         return_window_days=revision.return_window_days,
+        main_colour=revision.main_colour,
+        other_colours=list(revision.other_colours),
         variants=[VariantOut(**vars_of(v)) for v in view.variants],
-        images=[ImageOut(**vars_of(i)) for i in view.images],
+        images=[ImageOut.model_validate(vars_of(i)) for i in view.images],
         submitted_at=revision.submitted_at,
         review=(
             ProductReviewOut(
@@ -396,6 +504,13 @@ def summary_out(item: ProductSummary) -> ProductSummaryOut:
         category=item.category,
         has_pending_changes=product.pending_revision_id is not None,
         updated_at=product.updated_at,
+        price_paise=item.price_paise,
+        mrp_paise=item.mrp_paise,
+        stock=item.stock,
+        thumbnail_url=item.thumbnail_url,
+        main_colour=item.main_colour,
+        gender=item.gender,
+        working_state=item.working_state,
     )
 
 
@@ -413,10 +528,24 @@ async def list_products(
     q: Annotated[
         DatabaseText | None, Query(max_length=100, description="Part of the SKU or title")
     ] = None,
+    gender: Literal["women", "men", "unisex"] | None = None,
+    in_stock: Annotated[
+        bool | None,
+        Query(
+            description=(
+                "true: some stock (total above 0); false: sold out (every size 0). Products "
+                "with no sizes match neither."
+            )
+        ),
+    ] = None,
+    sort: Annotated[
+        ProductSort,
+        Query(description="Products without a price come last in both price orders."),
+    ] = ProductSort.UPDATED_DESC,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> ProductPageOut:
-    """The vendor's products, most recently changed first."""
+    """The vendor's products, most recently changed first unless `sort` says otherwise."""
     no_store(response)
     page = await products.list_products(
         db,
@@ -424,6 +553,9 @@ async def list_products(
         status=ProductStatus(status) if status else None,
         category=category.strip() if category else None,
         search=q.strip() if q else None,
+        gender=gender,
+        in_stock=in_stock,
+        sort=sort,
         limit=limit,
         offset=offset,
     )
@@ -439,7 +571,7 @@ async def list_products(
 async def create_product(
     body: CreateProductBody, response: Response, db: Db, products: Products, current: Current
 ) -> ProductOut:
-    """A new `draft` product. Images and variants can be added later, but are needed to submit.
+    """A new `draft` product. Only a title is needed; a submit needs the rest.
     `409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep
     theirs)."""
     no_store(response)
@@ -467,9 +599,12 @@ async def update_product(
 ) -> ProductOut:
     """Replaces the content of the revision being edited. Editing an approved product leaves
     what is live untouched: it creates a new pending revision (`working`) that goes live only
-    when approved. `409 product_in_review` while a version is in review. The SKU cannot change."""
+    when approved. `409 product_in_review` while a version is in review, `409 version_conflict`
+    when the `version` sent is not the current one. The SKU cannot change."""
     no_store(response)
-    view = await products.update(db, current.vendor, current.user.id, product_id, body.to_content())
+    view = await products.update(
+        db, current.vendor, current.user.id, product_id, body.to_content(), body.version
+    )
     return product_out(view)
 
 
@@ -477,8 +612,10 @@ async def update_product(
 async def submit_product(
     product_id: uuid.UUID, response: Response, db: Db, products: Products, current: Current
 ) -> ProductOut:
-    """Sends the revision being edited for review. It needs at least one active variant and one
-    image (`422 product_incomplete`). The submitted revision is frozen."""
+    """Sends the revision being edited for review. `422 product_incomplete` lists everything
+    missing in `details`, one item each, with `loc: [<requirement>]`: gender, category,
+    main_colour, fabric, description, photos, tryon_photos, variants, price_paise,
+    store_details. The submitted revision is frozen."""
     no_store(response)
     return product_out(await products.submit(db, current.vendor, current.user.id, product_id))
 

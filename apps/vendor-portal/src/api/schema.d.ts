@@ -217,9 +217,15 @@ export interface paths {
         put?: never;
         /**
          * Signup
-         * @description Creates a pending vendor and its owner, and emails a verification link.
+         * @description Creates a pending vendor, its owner and what it told us about its store (the brand and
+         *     contact sections, any `store_details` sections and a proposed commission), all or nothing,
+         *     and emails a verification link.
          *
-         *     A registered email gets the same answer, and an "you already have an account" email.
+         *     The store details follow the rules and messages of
+         *     `PUT /v1/vendor/store-details/{section}`; a payout needs no current password here and sends
+         *     no "payout changed" email. `price_rule_accepted` must be true
+         *     (422 `price_rule_not_accepted`). A registered email gets the same answer, and an "you already
+         *     have an account" email: nothing of it is changed.
          */
         post: operations["signup_v1_auth_signup_post"];
         delete?: never;
@@ -373,7 +379,8 @@ export interface paths {
         put?: never;
         /**
          * Submit
-         * @description Sends the draft for review. It needs at least one category, and only one version can be in
+         * @description Sends the draft for review. It needs at least one category (a draft with none takes them
+         *     from who the store details say the brand sells for), and only one version can be in
          *     review at a time (409 `review_pending`). While it waits, the vendor can keep editing a new
          *     draft. The submitted version can no longer be changed.
          */
@@ -454,13 +461,13 @@ export interface paths {
         };
         /**
          * List Products
-         * @description The vendor's products, most recently changed first.
+         * @description The vendor's products, most recently changed first unless `sort` says otherwise.
          */
         get: operations["list_products_v1_vendor_products_get"];
         put?: never;
         /**
          * Create Product
-         * @description A new `draft` product. Images and variants can be added later, but are needed to submit.
+         * @description A new `draft` product. Only a title is needed; a submit needs the rest.
          *     `409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep
          *     theirs).
          */
@@ -484,9 +491,10 @@ export interface paths {
          * Import Products
          * @description Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
          *     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-         *     or `422`. One row is one variant; rows with the same `sku` are one product. Download the
-         *     template for the columns. Imported products are drafts without images. Uploading the same
-         *     file again creates nothing new. Limited per vendor.
+         *     or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
+         *     the server makes the codes. Download the template for the columns. Imported products are
+         *     drafts without photos. A product whose name is already used is left as it is (`unchanged`),
+         *     so uploading the same file again creates nothing new. Limited per vendor.
          */
         post: operations["import_products_v1_vendor_products_import_post"];
         delete?: never;
@@ -504,9 +512,9 @@ export interface paths {
         };
         /**
          * Import Template
-         * @description The sample file: the columns, three example rows (two products, three variants) and, in
-         *     the Excel version, an instructions sheet. Uploading it untouched with `mode=validate` shows what
-         *     a clean report looks like.
+         * @description The sample file: the columns, two example products and, in the Excel version, an
+         *     instructions sheet. Uploading it untouched with `mode=validate` shows what a clean report
+         *     looks like.
          */
         get: operations["import_template_v1_vendor_products_import_template_get"];
         put?: never;
@@ -530,7 +538,8 @@ export interface paths {
          * Update Product
          * @description Replaces the content of the revision being edited. Editing an approved product leaves
          *     what is live untouched: it creates a new pending revision (`working`) that goes live only
-         *     when approved. `409 product_in_review` while a version is in review. The SKU cannot change.
+         *     when approved. `409 product_in_review` while a version is in review, `409 version_conflict`
+         *     when the `version` sent is not the current one. The SKU cannot change.
          */
         put: operations["update_product_v1_vendor_products__product_id__put"];
         post?: never;
@@ -556,8 +565,10 @@ export interface paths {
         put?: never;
         /**
          * Submit Product
-         * @description Sends the revision being edited for review. It needs at least one active variant and one
-         *     image (`422 product_incomplete`). The submitted revision is frozen.
+         * @description Sends the revision being edited for review. `422 product_incomplete` lists everything
+         *     missing in `details`, one item each, with `loc: [<requirement>]`: gender, category,
+         *     main_colour, fabric, description, photos, tryon_photos, variants, price_paise,
+         *     store_details. The submitted revision is frozen.
          */
         post: operations["submit_product_v1_vendor_products__product_id__submit_post"];
         delete?: never;
@@ -935,6 +946,7 @@ export interface components {
          *     contract (ADR 0003), so what is saved here can always be published.
          * @example {
          *       "about": "A small studio in Jaipur.",
+         *       "based_in": "Jaipur, Rajasthan",
          *       "brand_name": "Atelier Rao",
          *       "categories": [
          *         "kurtas",
@@ -953,6 +965,8 @@ export interface components {
             about?: string | null;
             /** Banner Asset Id */
             banner_asset_id?: string | null;
+            /** Based In */
+            based_in?: string | null;
             /** Brand Name */
             brand_name: string;
             /** Categories */
@@ -962,9 +976,9 @@ export interface components {
             /** Logo Asset Id */
             logo_asset_id?: string | null;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise?: number;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise?: number;
             /** Tagline */
             tagline?: string | null;
             /** Website Url */
@@ -978,6 +992,8 @@ export interface components {
             banner_asset_id: string | null;
             /** Banner Url */
             banner_url: string | null;
+            /** Based In */
+            based_in: string | null;
             /** Brand Name */
             brand_name: string;
             /** Categories */
@@ -1073,7 +1089,8 @@ export interface components {
         };
         /**
          * CreateProductBody
-         * @description A new product. The `sku` is its identity and cannot be changed afterwards.
+         * @description A new product. The `sku` is its identity and cannot be changed afterwards; the server
+         *     makes one when it is left out.
          * @example {
          *       "category": "kurtas",
          *       "description": "Hand block printed on soft cotton.",
@@ -1082,8 +1099,13 @@ export interface components {
          *       "images": [
          *         {
          *           "alt_text": "Front view",
+         *           "angle": "front",
          *           "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
          *         }
+         *       ],
+         *       "main_colour": "Indigo",
+         *       "other_colours": [
+         *         "Ivory"
          *       ],
          *       "return_window_days": 7,
          *       "returnable": true,
@@ -1096,7 +1118,8 @@ export interface components {
          *           "mrp_paise": 199900,
          *           "price_paise": 149900,
          *           "size": "M",
-         *           "sku": "KURTA-001-M"
+         *           "sku": "KURTA-001-M",
+         *           "stock": 4
          *         }
          *       ],
          *       "weight_grams": 350
@@ -1104,17 +1127,24 @@ export interface components {
          */
         CreateProductBody: {
             /** Category */
-            category: string;
+            category?: string | null;
             /** Description */
             description?: string | null;
             /** Fabric */
             fabric?: string | null;
-            gender: components["schemas"]["Gender"];
+            gender?: components["schemas"]["Gender"] | null;
             /**
              * Images
              * @description The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.
              */
             images?: components["schemas"]["ImageBody"][];
+            /** Main Colour */
+            main_colour?: string | null;
+            /**
+             * Other Colours
+             * @description Up to 2, as `main_colour`.
+             */
+            other_colours?: string[];
             /** Return Window Days */
             return_window_days?: number | null;
             /**
@@ -1123,13 +1153,18 @@ export interface components {
              */
             returnable: boolean;
             /** Sku */
-            sku: string;
+            sku?: string | null;
             /** Subcategory */
             subcategory?: string | null;
             /** Title */
             title: string;
             /** Variants */
             variants?: components["schemas"]["VariantBody"][];
+            /**
+             * Version
+             * @description The product's `version` this edit is based on. When it is not the current one, nothing is saved (`409 version_conflict`). Not used on create.
+             */
+            version?: number | null;
             /** Weight Grams */
             weight_grams?: number | null;
         };
@@ -1153,6 +1188,8 @@ export interface components {
             banner_asset_id: string | null;
             /** Banner Url */
             banner_url: string | null;
+            /** Based In */
+            based_in: string | null;
             /** Brand Name */
             brand_name: string;
             /** Categories */
@@ -1221,6 +1258,8 @@ export interface components {
         ImageBody: {
             /** Alt Text */
             alt_text?: string | null;
+            /** @default extra */
+            angle: components["schemas"]["PhotoAngle"];
             /**
              * Asset Id
              * Format: uuid
@@ -1231,6 +1270,7 @@ export interface components {
         ImageOut: {
             /** Alt Text */
             alt_text: string | null;
+            angle: components["schemas"]["PhotoAngle"];
             /**
              * Asset Id
              * Format: uuid
@@ -1256,9 +1296,9 @@ export interface components {
          *       "errors": [
          *         {
          *           "code": "invalid_number",
-         *           "column": "price",
-         *           "message": "Use an amount in rupees such as 999 or 999.50 (no symbols or commas)",
-         *           "row": 4
+         *           "column": "selling_price",
+         *           "message": "Must be a number above 0, like 1299. Found \"1,299\".",
+         *           "row": 3
          *         }
          *       ],
          *       "errors_truncated": false,
@@ -1269,25 +1309,26 @@ export interface components {
          *         {
          *           "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
          *           "rows": [
-         *             2,
-         *             3
+         *             2
          *           ],
-         *           "sku": "KURTA-001",
-         *           "status": "created"
+         *           "sku": "P-3F2B8C1E",
+         *           "status": "created",
+         *           "title": "Relaxed Linen Shirt"
          *         },
          *         {
          *           "rows": [
-         *             4
+         *             3
          *           ],
-         *           "sku": "BAD-002",
-         *           "status": "rejected"
+         *           "sku": "",
+         *           "status": "rejected",
+         *           "title": "Linen Trousers"
          *         }
          *       ],
          *       "summary": {
-         *         "created": 2,
-         *         "products": 3,
+         *         "created": 1,
+         *         "products": 2,
          *         "rejected": 1,
-         *         "rows_read": 4,
+         *         "rows_read": 2,
          *         "rows_with_errors": 1,
          *         "unchanged": 0,
          *         "valid": 0
@@ -1366,6 +1407,13 @@ export interface components {
             /** Upi Id */
             upi_id?: string | null;
         };
+        /**
+         * PhotoAngle
+         * @description The slot a photo fills: one each of front, back, detail and worn, up to 4 extras and up
+         *     to 5 try-on photos of real people wearing it.
+         * @enum {string}
+         */
+        PhotoAngle: "front" | "back" | "detail" | "worn" | "extra" | "tryon";
         /** PickupAddressIn */
         PickupAddressIn: {
             /** Area */
@@ -1389,8 +1437,13 @@ export interface components {
          *       "images": [
          *         {
          *           "alt_text": "Front view",
+         *           "angle": "front",
          *           "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
          *         }
+         *       ],
+         *       "main_colour": "Indigo",
+         *       "other_colours": [
+         *         "Ivory"
          *       ],
          *       "return_window_days": 7,
          *       "returnable": true,
@@ -1402,7 +1455,8 @@ export interface components {
          *           "mrp_paise": 199900,
          *           "price_paise": 149900,
          *           "size": "M",
-         *           "sku": "KURTA-001-M"
+         *           "sku": "KURTA-001-M",
+         *           "stock": 4
          *         }
          *       ],
          *       "weight_grams": 350
@@ -1410,17 +1464,24 @@ export interface components {
          */
         ProductContentBody: {
             /** Category */
-            category: string;
+            category?: string | null;
             /** Description */
             description?: string | null;
             /** Fabric */
             fabric?: string | null;
-            gender: components["schemas"]["Gender"];
+            gender?: components["schemas"]["Gender"] | null;
             /**
              * Images
              * @description The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.
              */
             images?: components["schemas"]["ImageBody"][];
+            /** Main Colour */
+            main_colour?: string | null;
+            /**
+             * Other Colours
+             * @description Up to 2, as `main_colour`.
+             */
+            other_colours?: string[];
             /** Return Window Days */
             return_window_days?: number | null;
             /**
@@ -1434,6 +1495,11 @@ export interface components {
             title: string;
             /** Variants */
             variants?: components["schemas"]["VariantBody"][];
+            /**
+             * Version
+             * @description The product's `version` this edit is based on. When it is not the current one, nothing is saved (`409 version_conflict`). Not used on create.
+             */
+            version?: number | null;
             /** Weight Grams */
             weight_grams?: number | null;
         };
@@ -1459,7 +1525,10 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Version */
+            /**
+             * Version
+             * @description Raised by every change to the product.
+             */
             version: number;
             working: components["schemas"]["RevisionOut"] | null;
         };
@@ -1474,7 +1543,10 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** ProductResultOut */
+        /**
+         * ProductResultOut
+         * @description One row of the file: one product.
+         */
         ProductResultOut: {
             /** Product Id */
             product_id: string | null;
@@ -1484,6 +1556,8 @@ export interface components {
             sku: string;
             /** Status */
             status: string;
+            /** Title */
+            title: string;
         };
         /** ProductReviewOut */
         ProductReviewOut: {
@@ -1496,10 +1570,17 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ProductSort
+         * @enum {string}
+         */
+        ProductSort: "updated_desc" | "price_asc" | "price_desc" | "stock_asc";
         /** ProductSummaryOut */
         ProductSummaryOut: {
             /** Category */
-            category: string;
+            category: string | null;
+            /** Gender */
+            gender: string | null;
             /** Has Pending Changes */
             has_pending_changes: boolean;
             /**
@@ -1507,10 +1588,20 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Main Colour */
+            main_colour: string | null;
+            /** Mrp Paise */
+            mrp_paise: number | null;
+            /** Price Paise */
+            price_paise: number | null;
             /** Sku */
             sku: string;
             /** Status */
             status: string;
+            /** Stock */
+            stock: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
             /** Title */
             title: string;
             /**
@@ -1520,6 +1611,8 @@ export interface components {
             updated_at: string;
             /** Version */
             version: number;
+            /** Working State */
+            working_state: string | null;
         };
         /**
          * ProposalIn
@@ -1558,13 +1651,13 @@ export interface components {
         /** RevisionOut */
         RevisionOut: {
             /** Category */
-            category: string;
+            category: string | null;
             /** Description */
             description: string | null;
             /** Fabric */
             fabric: string | null;
             /** Gender */
-            gender: string;
+            gender: string | null;
             /**
              * Id
              * Format: uuid
@@ -1572,6 +1665,10 @@ export interface components {
             id: string;
             /** Images */
             images: components["schemas"]["ImageOut"][];
+            /** Main Colour */
+            main_colour: string | null;
+            /** Other Colours */
+            other_colours: string[];
             /** Return Window Days */
             return_window_days: number | null;
             /** Returnable */
@@ -1697,10 +1794,31 @@ export interface components {
             /** Upload Url */
             upload_url: string;
         };
+        /**
+         * SignupPayoutIn
+         * @description Where the money goes, as sign-up takes it: the account has no password to confirm yet.
+         */
+        SignupPayoutIn: {
+            /** Account Number */
+            account_number?: string | null;
+            /** Holder Name */
+            holder_name?: string | null;
+            /** Ifsc */
+            ifsc?: string | null;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank" | "upi";
+            /** Upi Id */
+            upi_id?: string | null;
+        };
         /** SignupRequest */
         SignupRequest: {
             /** Brand Name */
             brand_name: string;
+            /** City */
+            city: string;
             /** Contact Name */
             contact_name: string;
             /** Email */
@@ -1710,15 +1828,37 @@ export interface components {
             /** Phone */
             phone: string;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise?: number | null;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise?: number | null;
+            /** Price Rule Accepted */
+            price_rule_accepted: boolean;
             /** Product Type */
-            product_type: string;
+            product_type?: string | null;
+            /** Proposed Commission Bps */
+            proposed_commission_bps?: number | null;
+            /**
+             * Sells
+             * @enum {string}
+             */
+            sells: "women" | "men" | "both";
+            store_details?: components["schemas"]["SignupStoreDetails"] | null;
             /** Terms Accepted */
             terms_accepted: boolean;
             /** Website Or Instagram */
             website_or_instagram?: string | null;
+        };
+        /**
+         * SignupStoreDetails
+         * @description The sections a brand may fill in at sign-up, each the body of its `PUT`. The brand and
+         *     contact sections come from the sign-up's own fields.
+         */
+        SignupStoreDetails: {
+            business?: components["schemas"]["BusinessIn"] | null;
+            delivery?: components["schemas"]["DeliveryIn"] | null;
+            payment?: components["schemas"]["PaymentIn"] | null;
+            payout?: components["schemas"]["SignupPayoutIn"] | null;
+            returns?: components["schemas"]["ReturnsIn"] | null;
         };
         /** SizeChartIn */
         SizeChartIn: {
@@ -1800,6 +1940,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Product Id */
+            product_id: string | null;
             /** Reason */
             reason: string | null;
             /** Reason Code */
@@ -1825,6 +1967,8 @@ export interface components {
             title: string | null;
             /** Version */
             version: number;
+            /** Was Live */
+            was_live: boolean;
         };
         /**
          * SubmissionPageOut
@@ -1833,6 +1977,7 @@ export interface components {
          *         {
          *           "decided_at": "2026-11-11T12:00:00Z",
          *           "id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+         *           "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
          *           "reason": "The photos are too dark to see the print.",
          *           "reason_code": "photos",
          *           "sku": "KRT-001",
@@ -1840,14 +1985,16 @@ export interface components {
          *           "subject": "product",
          *           "submitted_at": "2026-11-10T09:30:00Z",
          *           "title": "Indigo block-print kurta",
-         *           "version": 2
+         *           "version": 2,
+         *           "was_live": true
          *         },
          *         {
          *           "id": "7a1c2d3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d",
          *           "status": "pending",
          *           "subject": "brand_profile",
          *           "submitted_at": "2026-11-09T08:00:00Z",
-         *           "version": 3
+         *           "version": 3,
+         *           "was_live": false
          *         }
          *       ],
          *       "limit": 25,
@@ -1941,7 +2088,9 @@ export interface components {
         /**
          * VariantBody
          * @description A sellable variant. Its `sku` is its identity: the same SKU in a later edit is the same
-         *     variant, so its size and colour cannot change (use a new SKU instead).
+         *     variant, so its size and colour cannot change (use a new SKU instead). Without a `sku`, the
+         *     product's variant of that size and colour is meant, or a code is made for a new one. A draft
+         *     may have no price yet.
          */
         VariantBody: {
             /**
@@ -1955,16 +2104,21 @@ export interface components {
              */
             is_active: boolean;
             /** Mrp Paise */
-            mrp_paise: number;
+            mrp_paise?: number | null;
             /** Price Paise */
-            price_paise: number;
+            price_paise?: number | null;
             /**
              * Size
              * @default
              */
             size: string;
             /** Sku */
-            sku: string;
+            sku?: string | null;
+            /**
+             * Stock
+             * @default 0
+             */
+            stock: number;
         };
         /** VariantOut */
         VariantOut: {
@@ -1978,13 +2132,15 @@ export interface components {
             /** Is Active */
             is_active: boolean;
             /** Mrp Paise */
-            mrp_paise: number;
+            mrp_paise: number | null;
             /** Price Paise */
-            price_paise: number;
+            price_paise: number | null;
             /** Size */
             size: string;
             /** Sku */
             sku: string;
+            /** Stock */
+            stock: number;
         };
         /** VendorSummary */
         VendorSummary: {
@@ -2634,6 +2790,11 @@ export interface operations {
                 category?: string | null;
                 /** @description Part of the SKU or title */
                 q?: string | null;
+                gender?: ("women" | "men" | "unisex") | null;
+                /** @description true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither. */
+                in_stock?: boolean | null;
+                /** @description Products without a price come last in both price orders. */
+                sort?: components["schemas"]["ProductSort"];
                 limit?: number;
                 offset?: number;
             };
@@ -2745,13 +2906,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description The template file. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
                 };
             };
             /** @description Validation Error */

@@ -43,7 +43,7 @@ export function toQueueItem(wire: WireItem): M.QueueItem | null {
 }
 
 /** One page of the queue, plus where it sits in the whole list. */
-export type QueueSlice = M.QueuePage & { total: number; limit: number; offset: number }
+export type QueueSlice = M.QueuePage & { total: number; limit: number; offset: number; next_after: string | null }
 
 const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0)
 
@@ -60,17 +60,23 @@ export function toQueueSlice(wire: WirePage): QueueSlice {
     total: count(wire.total),
     limit: count(wire.limit),
     offset: count(wire.offset),
+    next_after: wire.next_after || null,
   }
 }
 
-/** Where the next request starts, or `undefined` when this was the last page. */
+/** The `after` of the next request, or `undefined` when this was the last page. */
+export function nextCursor(slice: Pick<QueueSlice, 'next_after'>): string | undefined {
+  return slice.next_after ?? undefined
+}
+
+/** For a list paged by offset (the outbox): where the next request starts, or `undefined` on the last page. */
 export function nextOffset(slice: Pick<QueueSlice, 'total' | 'limit' | 'offset'>): number | undefined {
   if (slice.limit <= 0) return undefined
   const next = slice.offset + slice.limit
   return next < slice.total ? next : undefined
 }
 
-/** Pages joined into one list. An item that moved to another page while the list was open is shown once. */
+/** Pages joined into one list; an item that two pages both sent is shown once. */
 export function joinSlices(slices: readonly QueueSlice[]): QueueSlice & { loaded: number } {
   const last = slices[slices.length - 1]!
   const seen = new Set<string>()

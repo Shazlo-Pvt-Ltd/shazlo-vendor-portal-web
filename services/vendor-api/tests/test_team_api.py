@@ -173,6 +173,9 @@ def signup_body(email: str) -> dict[str, Any]:
         "price_max_paise": 499_900,
         "password": STAFF_PASSWORD,
         "terms_accepted": True,
+        "price_rule_accepted": True,
+        "sells": "both",
+        "city": "Surat",
     }
 
 

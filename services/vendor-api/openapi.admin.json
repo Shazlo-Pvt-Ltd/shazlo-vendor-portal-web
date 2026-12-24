@@ -497,6 +497,137 @@
         "title": "ApproveVendorRequest",
         "type": "object"
       },
+      "BulkApproveOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BulkResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "BulkApproveOut",
+        "type": "object"
+      },
+      "BulkApproveRequest": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "reviews": [
+              {
+                "review_id": "9f1c2b9e-6f3a-4b7e-9d0a-1c2d3e4f5a6b",
+                "version": 1
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/BulkReviewItem"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Reviews",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reviews"
+        ],
+        "title": "BulkApproveRequest",
+        "type": "object"
+      },
+      "BulkResultOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "outcome": {
+            "enum": [
+              "approved",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id",
+          "outcome",
+          "code",
+          "message",
+          "at"
+        ],
+        "title": "BulkResultOut",
+        "type": "object"
+      },
+      "BulkReviewItem": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "version": 3
+          }
+        ],
+        "properties": {
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "review_id"
+        ],
+        "title": "BulkReviewItem",
+        "type": "object"
+      },
       "ChangeOut": {
         "properties": {
           "after": {
@@ -987,6 +1118,39 @@
         "title": "ModuleSummaryOut",
         "type": "object"
       },
+      "OutboxCountsOut": {
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "retrying": {
+            "title": "Retrying",
+            "type": "integer"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "waiting",
+          "retrying",
+          "failed",
+          "delivered"
+        ],
+        "title": "OutboxCountsOut",
+        "type": "object"
+      },
       "OutboxEventDetailOut": {
         "examples": [
           {
@@ -1009,6 +1173,7 @@
               }
             ],
             "id": "d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35",
+            "last_attempt_at": "2026-11-10T09:29:00Z",
             "last_error": "HTTP 503 (after 8 attempts)",
             "next_attempt_at": "2026-11-10T09:30:00Z",
             "payload": {
@@ -1016,7 +1181,9 @@
               "title": "Block-print cotton kurta"
             },
             "status": "dead",
+            "subject": "Block-print cotton kurta",
             "vendor_id": "3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10",
+            "vendor_name": "Jaipur Prints",
             "version": 2
           }
         ],
@@ -1054,6 +1221,18 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
           },
           "last_error": {
             "anyOf": [
@@ -1104,9 +1283,17 @@
             "title": "Status",
             "type": "string"
           },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
           "vendor_id": {
             "format": "uuid",
             "title": "Vendor Id",
+            "type": "string"
+          },
+          "vendor_name": {
+            "title": "Vendor Name",
             "type": "string"
           },
           "version": {
@@ -1128,6 +1315,9 @@
           "last_error",
           "created_at",
           "sent_at",
+          "subject",
+          "vendor_name",
+          "last_attempt_at",
           "payload",
           "history"
         ],
@@ -1162,6 +1352,18 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
           },
           "last_error": {
             "anyOf": [
@@ -1207,9 +1409,17 @@
             "title": "Status",
             "type": "string"
           },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
           "vendor_id": {
             "format": "uuid",
             "title": "Vendor Id",
+            "type": "string"
+          },
+          "vendor_name": {
+            "title": "Vendor Name",
             "type": "string"
           },
           "version": {
@@ -1230,7 +1440,10 @@
           "locked_at",
           "last_error",
           "created_at",
-          "sent_at"
+          "sent_at",
+          "subject",
+          "vendor_name",
+          "last_attempt_at"
         ],
         "title": "OutboxEventOut",
         "type": "object"
@@ -1238,6 +1451,13 @@
       "OutboxPageOut": {
         "examples": [
           {
+            "counts": {
+              "all": 1,
+              "delivered": 0,
+              "failed": 1,
+              "retrying": 0,
+              "waiting": 0
+            },
             "items": [
               {
                 "aggregate_id": "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
@@ -1246,10 +1466,13 @@
                 "created_at": "2026-11-08T09:00:00Z",
                 "event_type": "product.published",
                 "id": "d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35",
+                "last_attempt_at": "2026-11-10T09:29:00Z",
                 "last_error": "HTTP 503 (after 8 attempts)",
                 "next_attempt_at": "2026-11-10T09:30:00Z",
                 "status": "dead",
+                "subject": "Block-print cotton kurta",
                 "vendor_id": "3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10",
+                "vendor_name": "Jaipur Prints",
                 "version": 2
               }
             ],
@@ -1259,6 +1482,9 @@
           }
         ],
         "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/OutboxCountsOut"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/OutboxEventOut"
@@ -1283,7 +1509,8 @@
           "items",
           "total",
           "limit",
-          "offset"
+          "offset",
+          "counts"
         ],
         "title": "OutboxPageOut",
         "type": "object"
@@ -1480,6 +1707,17 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -1502,7 +1740,8 @@
           "limit",
           "offset",
           "counts",
-          "vendors"
+          "vendors",
+          "next_after"
         ],
         "title": "QueuePageOut",
         "type": "object"
@@ -1694,6 +1933,24 @@
           "message"
         ],
         "title": "RequestInfoRequest",
+        "type": "object"
+      },
+      "RetryDeadOut": {
+        "examples": [
+          {
+            "retried": 2
+          }
+        ],
+        "properties": {
+          "retried": {
+            "title": "Retried",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "retried"
+        ],
+        "title": "RetryDeadOut",
         "type": "object"
       },
       "ReviewDetailOut": {
@@ -2568,16 +2825,49 @@
             "type": "string"
           },
           "price_max_paise": {
-            "title": "Price Max Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max Paise"
           },
           "price_min_paise": {
-            "title": "Price Min Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min Paise"
+          },
+          "price_rule_accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Rule Accepted At"
           },
           "product_type": {
-            "title": "Product Type",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
           },
           "sells": {
             "anyOf": [
@@ -2687,7 +2977,8 @@
           "commission_events",
           "brand_live",
           "checks",
-          "terms_accepted_at"
+          "terms_accepted_at",
+          "price_rule_accepted_at"
         ],
         "title": "VendorDetailOut",
         "type": "object"
@@ -2751,16 +3042,37 @@
             "type": "string"
           },
           "price_max_paise": {
-            "title": "Price Max Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max Paise"
           },
           "price_min_paise": {
-            "title": "Price Min Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min Paise"
           },
           "product_type": {
-            "title": "Product Type",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
           },
           "sells": {
             "anyOf": [
@@ -2908,6 +3220,10 @@
             "title": "Id",
             "type": "string"
           },
+          "photos_missing": {
+            "title": "Photos Missing",
+            "type": "integer"
+          },
           "price_paise": {
             "anyOf": [
               {
@@ -2918,6 +3234,18 @@
               }
             ],
             "title": "Price Paise"
+          },
+          "review_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Id"
           },
           "status": {
             "title": "Status",
@@ -2949,6 +3277,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -2957,7 +3296,10 @@
           "status",
           "price_paise",
           "thumbnail_url",
-          "submitted_at"
+          "submitted_at",
+          "photos_missing",
+          "review_id",
+          "version"
         ],
         "title": "VendorProductOut",
         "type": "object"
@@ -3244,6 +3586,30 @@
             }
           },
           {
+            "description": "waiting (not tried), retrying (tried, or being sent), failed (dead) or delivered (sent); with `status`, both apply",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "waiting",
+                    "retrying",
+                    "failed",
+                    "delivered"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "waiting (not tried), retrying (tried, or being sent), failed (dead) or delivered (sent); with `status`, both apply",
+              "title": "State"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -3296,6 +3662,33 @@
           }
         ],
         "summary": "List Outbox",
+        "tags": [
+          "admin-outbox"
+        ]
+      }
+    },
+    "/v1/admin/outbox/retry-dead": {
+      "post": {
+        "description": "Puts every `dead` event back to `pending` in one transaction, as the single retry does, and\nsays how many. The worker sends them in its turn.",
+        "operationId": "retry_dead_v1_admin_outbox_retry_dead_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryDeadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Dead",
         "tags": [
           "admin-outbox"
         ]
@@ -3379,7 +3772,7 @@
     },
     "/v1/admin/outbox/{event_id}/retry": {
       "post": {
-        "description": "Puts a `dead` event back to `pending` (its attempts start again, and the log records the\nadmin). The worker sends it in its turn: it never overtakes an earlier version of the same\naggregate that is still waiting. `409 invalid_outbox_status` for any other status.",
+        "description": "A `dead` event goes back to `pending` with its attempts counted from zero; a `pending` one\nbecomes due now and keeps its attempts. The log records the admin. The worker sends it in its\nturn: it never overtakes an earlier version of the same aggregate that is still waiting.\n`409 invalid_outbox_status` while it is `sending` or once it is `sent`.",
         "operationId": "retry_event_v1_admin_outbox__event_id__retry_post",
         "parameters": [
           {
@@ -3566,6 +3959,25 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "description": "The `next_after` of the previous page: the items after it, by time and id, so a decision made meanwhile skips and repeats nothing. Not with `offset`",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_after` of the previous page: the items after it, by time and id, so a decision made meanwhile skips and repeats nothing. Not with `offset`",
+              "maxLength": 128,
+              "title": "After"
+            }
           }
         ],
         "responses": {
@@ -3711,6 +4123,53 @@
           }
         ],
         "summary": "List Reviews",
+        "tags": [
+          "admin-reviews"
+        ]
+      }
+    },
+    "/v1/admin/reviews/bulk-approve": {
+      "post": {
+        "description": "Approves up to 100 pending **product** reviews. Each is its own transaction with the same\nrules, audit event and publishing as approving it alone, so one that fails neither undoes nor\nstops the others: the answer is `200` with a result per review, in the order sent.",
+        "operationId": "approve_reviews_v1_admin_reviews_bulk_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkApproveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve Reviews",
         "tags": [
           "admin-reviews"
         ]

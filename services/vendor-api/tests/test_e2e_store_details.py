@@ -77,7 +77,8 @@ async def test_store_details_commission_and_size_charts_end_to_end(
 
     # --- the brand, while its application is pending ---------------------------------------
     details = seen(await w.http.get("/v1/vendor/store-details", headers=vendor))
-    assert details["complete"] is False and len(details["missing"]) == 6
+    # Sign-up gave the brand and contact sections; the other four are still to fill in.
+    assert details["missing"] == ["delivery", "returns", "pay_on_delivery", "payout"]
     for section, body in SECTIONS:
         details = seen(
             await w.http.put(f"/v1/vendor/store-details/{section}", json=body, headers=vendor)
@@ -189,6 +190,7 @@ async def test_store_details_commission_and_size_charts_end_to_end(
         .select_from(VendorChangeEvent)
         .where(VendorChangeEvent.vendor_id == vendor_id)
     )
-    assert audited == len(SECTIONS) + 4 + 1  # sections, four commission steps, the chart
+    # Sign-up's brand and contact, the sections, four commission steps and the chart.
+    assert audited == 2 + len(SECTIONS) + 4 + 1
     events = (await session.scalars(select(OutboxEvent.event_type))).all()
     assert all("commission" not in t and "payout" not in t for t in events)

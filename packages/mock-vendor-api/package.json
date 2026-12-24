@@ -2,15 +2,14 @@
   "name": "@shazlo/mock-vendor-api",
   "private": true,
   "version": "0.1.0",
-  "description": "Stand-in for vendor-api's /api/v1/admin routes until they ship: MSW handlers for tests and a local HTTP server for the browser",
+  "description": "Stand-in for vendor-api's admin routes: MSW handlers for tests and a local HTTP server for the browser",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
     "serve": "tsx src/serve.ts",
-    "typecheck": "tsc -p tsconfig.json",
-    "api:types": "openapi-typescript ../../apps/vendor-admin/openapi/vendor-admin.yaml -o src/schema.d.ts"
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "msw": "^3.0.8"

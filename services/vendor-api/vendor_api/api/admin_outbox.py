@@ -16,11 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.admin import Reviewer, reviewer_dependency
 from vendor_api.api.common import no_store
-from vendor_api.db.models import OutboxEvent, OutboxEventLog
+from vendor_api.db.models import OutboxEventLog
 from vendor_api.db.session import get_session
 from vendor_api.services.outbox_admin import (
     MAX_PAGE_SIZE,
     OutboxAdminService,
+    OutboxDetail,
+    OutboxItem,
+    OutboxState,
     outbox_stats,
 )
 
@@ -53,6 +56,11 @@ class OutboxEventOut(BaseModel):
     last_error: str | None
     created_at: datetime
     sent_at: datetime | None
+    # What it is about (a product title or a brand name) and whose it is; never empty.
+    subject: str
+    vendor_name: str
+    # When the worker last tried to deliver it; null if it never has.
+    last_attempt_at: datetime | None
 
 
 _EVENT: dict[str, JsonValue] = {
@@ -69,18 +77,53 @@ _EVENT: dict[str, JsonValue] = {
     "last_error": "HTTP 503 (after 8 attempts)",
     "created_at": "2026-11-08T09:00:00Z",
     "sent_at": None,
+    "subject": "Block-print cotton kurta",
+    "vendor_name": "Jaipur Prints",
+    "last_attempt_at": "2026-11-10T09:29:00Z",
 }
+
+
+class OutboxCountsOut(BaseModel):
+    all: int
+    waiting: int
+    retrying: int
+    failed: int
+    delivered: int
+
+
+class RetryDeadOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"retried": 2}]})
+
+    retried: int
 
 
 class OutboxPageOut(BaseModel):
     model_config = ConfigDict(
-        json_schema_extra={"examples": [{"items": [_EVENT], "total": 1, "limit": 25, "offset": 0}]}
+        json_schema_extra={
+            "examples": [
+                {
+                    "items": [_EVENT],
+                    "total": 1,
+                    "limit": 25,
+                    "offset": 0,
+                    "counts": {
+                        "all": 1,
+                        "waiting": 0,
+                        "retrying": 0,
+                        "failed": 1,
+                        "delivered": 0,
+                    },
+                }
+            ]
+        }
     )
 
     items: list[OutboxEventOut]
     total: int
     limit: int
     offset: int
+    # Over the whole outbox (only `aggregate_type` and `vendor_id` narrow them).
+    counts: OutboxCountsOut
 
 
 class LogEntryOut(BaseModel):
@@ -136,7 +179,8 @@ class OutboxStatsOut(BaseModel):
     oldest_due_age_seconds: int | None
 
 
-def event_out(event: OutboxEvent) -> OutboxEventOut:
+def event_out(item: OutboxItem) -> OutboxEventOut:
+    event = item.event
     return OutboxEventOut(
         id=event.id,
         vendor_id=event.vendor_id,
@@ -151,6 +195,9 @@ def event_out(event: OutboxEvent) -> OutboxEventOut:
         last_error=event.last_error,
         created_at=event.created_at,
         sent_at=event.sent_at,
+        subject=item.subject,
+        vendor_name=item.vendor_name,
+        last_attempt_at=item.last_attempt_at,
     )
 
 
@@ -160,6 +207,14 @@ def _log(entry: OutboxEventLog) -> LogEntryOut:
         kind=cast(Literal["attempt", "retry"], entry.kind),
         outcome=entry.outcome,
         actor_id=entry.actor_id,
+    )
+
+
+def detail_out(detail: OutboxDetail) -> OutboxEventDetailOut:
+    return OutboxEventDetailOut(
+        **event_out(detail.item).model_dump(),
+        payload=detail.item.event.payload,
+        history=[_log(entry) for entry in detail.history],
     )
 
 
@@ -174,6 +229,13 @@ async def list_outbox(
     ] = None,
     aggregate_type: Annotated[Literal["brand_profile", "product", "vendor"] | None, Query()] = None,
     vendor_id: Annotated[uuid.UUID | None, Query()] = None,
+    state: Annotated[
+        OutboxState | None,
+        Query(
+            description="waiting (not tried), retrying (tried, or being sent), failed (dead) or "
+            "delivered (sent); with `status`, both apply"
+        ),
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> OutboxPageOut:
@@ -183,6 +245,7 @@ async def list_outbox(
     page = await outbox.list_events(
         db,
         status=status,
+        state=state,
         aggregate_type=aggregate_type,
         vendor_id=vendor_id,
         limit=limit,
@@ -193,6 +256,7 @@ async def list_outbox(
         total=page.total,
         limit=page.limit,
         offset=page.offset,
+        counts=OutboxCountsOut(**page.counts),
     )
 
 
@@ -210,32 +274,32 @@ async def get_stats(response: Response, db: Db) -> OutboxStatsOut:
     )
 
 
+# Declared before the `/{event_id}` routes, so `retry-dead` is never read as an id.
+@router.post("/retry-dead")
+async def retry_dead(response: Response, db: Db, outbox: Outbox, admin: Reviewer) -> RetryDeadOut:
+    """Puts every `dead` event back to `pending` in one transaction, as the single retry does, and
+    says how many. The worker sends them in its turn."""
+    no_store(response)
+    return RetryDeadOut(retried=await outbox.retry_dead(db, admin.id))
+
+
 @router.get("/{event_id}")
 async def get_event(
     event_id: uuid.UUID, response: Response, db: Db, outbox: Outbox
 ) -> OutboxEventDetailOut:
     """One event with its body and what happened to it."""
     no_store(response)
-    detail = await outbox.get_event(db, event_id)
-    return OutboxEventDetailOut(
-        **event_out(detail.event).model_dump(),
-        payload=detail.event.payload,
-        history=[_log(entry) for entry in detail.history],
-    )
+    return detail_out(await outbox.get_event(db, event_id))
 
 
 @router.post("/{event_id}/retry")
 async def retry_event(
     event_id: uuid.UUID, response: Response, db: Db, outbox: Outbox, admin: Reviewer
 ) -> OutboxEventDetailOut:
-    """Puts a `dead` event back to `pending` (its attempts start again, and the log records the
-    admin). The worker sends it in its turn: it never overtakes an earlier version of the same
-    aggregate that is still waiting. `409 invalid_outbox_status` for any other status."""
+    """A `dead` event goes back to `pending` with its attempts counted from zero; a `pending` one
+    becomes due now and keeps its attempts. The log records the admin. The worker sends it in its
+    turn: it never overtakes an earlier version of the same aggregate that is still waiting.
+    `409 invalid_outbox_status` while it is `sending` or once it is `sent`."""
     no_store(response)
     await outbox.retry(db, event_id, admin.id)
-    detail = await outbox.get_event(db, event_id)
-    return OutboxEventDetailOut(
-        **event_out(detail.event).model_dump(),
-        payload=detail.event.payload,
-        history=[_log(entry) for entry in detail.history],
-    )
+    return detail_out(await outbox.get_event(db, event_id))

@@ -19,7 +19,8 @@ from typing import Any
 
 import httpx
 import pytest
-from import_files import csv_bytes, good_row, more_variant
+from import_files import product_csv, product_row
+from product_content import REQUIRED_ANGLES, complete_store
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -319,17 +320,35 @@ def body_of(product: dict[str, Any], **changes: Any) -> dict[str, Any]:
             "weight_grams",
             "returnable",
             "return_window_days",
+            "main_colour",
+            "other_colours",
         )
     }
     body["variants"] = [
-        {k: v[k] for k in ("sku", "size", "color", "price_paise", "mrp_paise", "is_active")}
+        {
+            k: v[k]
+            for k in ("sku", "size", "color", "price_paise", "mrp_paise", "is_active", "stock")
+        }
         for v in working["variants"]
     ]
     body["images"] = [
-        {"asset_id": i["asset_id"], "alt_text": i["alt_text"]} for i in working["images"]
+        {"asset_id": i["asset_id"], "alt_text": i["alt_text"], "angle": i["angle"]}
+        for i in working["images"]
     ]
     body.update(changes)
     return body
+
+
+async def photo_set(w: World, vendor: dict[str, str]) -> list[dict[str, Any]]:
+    """The 4 named and 5 try-on photos a submit needs, uploaded."""
+    return [
+        {
+            "asset_id": await upload_image(w, vendor, "product_image"),
+            "alt_text": "Front" if angle == "front" else None,
+            "angle": angle,
+        }
+        for angle in REQUIRED_ANGLES
+    ]
 
 
 def repriced(body: dict[str, Any], sku: str, price_paise: int) -> list[dict[str, Any]]:
@@ -360,19 +379,28 @@ async def test_products_from_import_to_live_and_through_a_revision(
     assert w.sender.sent[-1][:2] == (OWNER, EmailTemplate.VENDOR_APPROVED)
 
     # --- Bulk import: check the file, import it, import it again
-    sheet = csv_bytes(
+    sheet = product_csv(
         [
-            good_row(sku="KURTA-001", title="Block-print cotton kurta", variant_sku="KURTA-001-M"),
-            more_variant(sku="KURTA-001", variant_sku="KURTA-001-L"),
-            good_row(
-                sku="SCARF-014",
-                title="Silk scarf",
-                category="accessories",
-                gender="unisex",
-                returnable="no",
-                return_window_days="",
-                variant_sku="SCARF-014-OS",
-                size="",
+            product_row(
+                product_name="Block-print cotton kurta",
+                gender="Women",
+                product_type="Kurtas",
+                main_colour="Indigo",
+                other_colours="",
+                selling_price="1499",
+                sizes_stock="M:2, L:2",
+                description="Hand block printed.",
+                material="cotton",
+                mrp="1999",
+            ),
+            product_row(
+                product_name="Silk scarf",
+                gender="Unisex",
+                product_type="Stoles",
+                selling_price="899.50",
+                sizes_stock="One size:3",
+                material="silk",
+                mrp="",
             ),
         ]
     )
@@ -397,26 +425,30 @@ async def test_products_from_import_to_live_and_through_a_revision(
     assert listing["total"] == 0  # validating wrote nothing
     imported = await import_sheet("import")
     assert (imported["summary"]["created"], imported["committed"]) == (2, True)
-    ids = {p["sku"]: p["product_id"] for p in imported["products"]}
+    ids = {p["title"]: p["product_id"] for p in imported["products"]}
+    codes = {p["title"]: p["sku"] for p in imported["products"]}
     again = await import_sheet("import")
     assert (again["summary"]["created"], again["summary"]["unchanged"]) == (0, 2)
-    assert {p["sku"]: p["product_id"] for p in again["products"]} == ids  # no duplicates
+    assert {p["title"]: p["product_id"] for p in again["products"]} == ids  # no duplicates
     listing = (await w.http.get("/v1/vendor/products", headers=vendor)).json()
     assert (listing["total"], {i["status"] for i in listing["items"]}) == (2, {"draft"})
 
-    kurta, scarf = ids["KURTA-001"], ids["SCARF-014"]
+    kurta, scarf = ids["Block-print cotton kurta"], ids["Silk scarf"]
+    kurta_code, scarf_code = codes["Block-print cotton kurta"], codes["Silk scarf"]
+    medium = f"{kurta_code}-M"
 
-    # --- A product needs an image before it can be submitted
+    # --- A product needs its colour, photos and the store details before it can be submitted
     bare = await product(w, vendor, kurta)
     refused = await w.http.post(f"/v1/vendor/products/{kurta}/submit", headers=vendor)
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "product_incomplete")
-    image = await upload_image(w, vendor, "product_image")
-    with_image = body_of(bare, images=[{"asset_id": image, "alt_text": "Front"}])
+    await complete_store(session, uuid.UUID(me["vendor"]["id"]))
+    with_image = body_of(bare, main_colour="Indigo", images=await photo_set(w, vendor))
     assert (
         await w.http.put(f"/v1/vendor/products/{kurta}", json=with_image, headers=vendor)
     ).status_code == 200
     submitted = await w.http.post(f"/v1/vendor/products/{kurta}/submit", headers=vendor)
-    assert (submitted.status_code, submitted.json()["status"]) == (200, "pending_review")
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["status"] == "pending_review"
     in_review = await w.http.put(f"/v1/vendor/products/{kurta}", json=with_image, headers=vendor)
     assert (in_review.status_code, in_review.json()["error"]["code"]) == (409, "product_in_review")
 
@@ -424,7 +456,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
     (waiting,) = await queue(w)
     assert (waiting["subject"], waiting["sku"], waiting["title"]) == (
         "product",
-        "KURTA-001",
+        kurta_code,
         "Block-print cotton kurta",
     )
     first = await review_detail(w, waiting["id"])
@@ -433,17 +465,16 @@ async def test_products_from_import_to_live_and_through_a_revision(
     live = await product(w, vendor, kurta)
     assert (live["status"], live["version"], live["live"]["title"], live["working"]) == (
         "approved",
-        1,
+        4,
         "Block-print cotton kurta",
         None,
     )
 
     # --- A rejected product is reworked and approved
-    scarf_image = await upload_image(w, vendor, "product_image")
     bare_scarf = await product(w, vendor, scarf)
     await w.http.put(
         f"/v1/vendor/products/{scarf}",
-        json=body_of(bare_scarf, images=[{"asset_id": scarf_image, "alt_text": None}]),
+        json=body_of(bare_scarf, main_colour="Ivory", images=await photo_set(w, vendor)),
         headers=vendor,
     )
     await w.http.post(f"/v1/vendor/products/{scarf}/submit", headers=vendor)
@@ -465,7 +496,10 @@ async def test_products_from_import_to_live_and_through_a_revision(
     (waiting,) = await queue(w)
     assert (await decide(w, waiting, "approve")).status_code == 200
     scarf_live = await product(w, vendor, scarf)
-    assert (scarf_live["status"], scarf_live["version"]) == ("approved", 1)  # first time live
+    assert (scarf_live["status"], scarf_live["version"]) == (
+        "approved",
+        7,
+    )  # edited and reviewed twice
 
     # --- Editing a live product leaves it live until the edit is approved
     before = (await product(w, vendor, kurta))["live"]
@@ -475,7 +509,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
         json={
             **live_body,
             "title": "Block-print cotton kurta, new cut",
-            "variants": repriced(live_body, "KURTA-001-M", 129_900),
+            "variants": repriced(live_body, medium, 129_900),
         },
         headers=vendor,
     )
@@ -491,18 +525,18 @@ async def test_products_from_import_to_live_and_through_a_revision(
 
     (waiting,) = await queue(w)
     revision = await review_detail(w, waiting["id"])
-    assert fields_of(revision) == ["title", "variants[KURTA-001-M].price_paise"]  # exactly these
+    assert fields_of(revision) == ["title", f"variants[{medium}].price_paise"]  # exactly these
     assert revision["base"]["version"] == 1
     assert (await decide(w, waiting, "reject", "Price too low for the fabric")).status_code == 200
     after_reject = await product(w, vendor, kurta)
-    assert (after_reject["status"], after_reject["version"]) == ("approved", 1)
+    assert (after_reject["status"], after_reject["version"]) == ("approved", 7)
     assert after_reject["live"] == before  # a rejected edit never touches what is live
     assert after_reject["working"]["state"] == "rejected"
 
     rejected_body = body_of(after_reject)
     third_edit = await w.http.put(
         f"/v1/vendor/products/{kurta}",
-        json={**rejected_body, "variants": repriced(rejected_body, "KURTA-001-M", 139_900)},
+        json={**rejected_body, "variants": repriced(rejected_body, medium, 139_900)},
         headers=vendor,
     )
     assert (third_edit.json()["working"]["version"], third_edit.json()["live"]) == (3, before)
@@ -510,9 +544,9 @@ async def test_products_from_import_to_live_and_through_a_revision(
     (waiting,) = await queue(w)
     assert (await decide(w, waiting, "approve")).status_code == 200
     final = await product(w, vendor, kurta)
-    assert (final["status"], final["version"]) == ("approved", 2)  # live content changed once
+    assert (final["status"], final["version"]) == ("approved", 10)
     assert final["live"]["title"] == "Block-print cotton kurta, new cut"
-    assert {v["sku"]: v["price_paise"] for v in final["live"]["variants"]}["KURTA-001-M"] == 139_900
+    assert {v["sku"]: v["price_paise"] for v in final["live"]["variants"]}[medium] == 139_900
     assert final["working"] is None
 
     # --- The audit trail of the products: five reviews, in the order they happened
@@ -522,7 +556,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
         )
     ).all()
     assert len(reviews) == 5  # kurta x3, scarf x2
-    assert await session.scalar(select(Product.version).where(Product.sku == "KURTA-001")) == 2
+    assert await session.scalar(select(Product.version).where(Product.sku == kurta_code)) == 10
 
     # --- Three approvals, three events; the two rejections wrote none (the vendor's own
     # approval at the start wrote its status event)
@@ -534,7 +568,7 @@ async def test_products_from_import_to_live_and_through_a_revision(
     for event in (e for e in events if e.aggregate_type != "vendor"):
         assert event.event_type == "product.published"
         versions.setdefault(event.payload["sku"], []).append(event.version)
-    assert versions == {"KURTA-001": [1, 2], "SCARF-014": [1]}
+    assert versions == {kurta_code: [4, 10], scarf_code: [7]}
 
 
 # --- A vendor account --------------------------------------------------------------------

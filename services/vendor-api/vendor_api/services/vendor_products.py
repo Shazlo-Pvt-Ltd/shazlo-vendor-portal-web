@@ -20,6 +20,7 @@ from vendor_api.db.models import (
     ReviewSubject,
     Vendor,
 )
+from vendor_api.services.products import NAMED_ANGLES, TRYON_REQUIRED
 from vendor_api.services.vendor_accounts import VENDOR_NOT_FOUND
 
 
@@ -31,6 +32,10 @@ class VendorProduct:
     price_paise: int | None
     thumbnail_url: str | None
     submitted_at: datetime | None
+    photos_missing: int
+    # The waiting review and the version it is about: what approving it takes.
+    review_id: uuid.UUID | None
+    version: int | None
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,8 @@ class VendorProductService:
                 ProductRevision.product_id.label("product_id"),
                 ProductRevision.id.label("revision_id"),
                 Review.submitted_at.label("submitted_at"),
+                Review.id.label("review_id"),
+                ProductRevision.version.label("version"),
             )
             .join(Review, Review.product_revision_id == ProductRevision.id)
             .where(
@@ -77,10 +84,28 @@ class VendorProductService:
             .select_from(ProductImage)
             .join(Asset, Asset.id == ProductImage.asset_id)
             .where(ProductImage.revision_id == ProductRevision.id)
-            .order_by(ProductImage.position)
+            # The front photo when there is one, else the first.
+            .order_by(func.coalesce(ProductImage.angle, "") != "front", ProductImage.position)
             .limit(1)
             .correlate(ProductRevision)
             .scalar_subquery()
+        )
+
+        def of_photos(value: Any) -> Any:
+            return (
+                select(value)
+                .where(ProductImage.revision_id == ProductRevision.id)
+                .correlate(ProductRevision)
+                .scalar_subquery()
+            )
+
+        named = of_photos(func.count().filter(ProductImage.angle.in_(NAMED_ANGLES)))
+        tryon = of_photos(func.count().filter(ProductImage.angle == "tryon"))
+        # Of the 4 named and 5 try-on photos; 0 for photos from before slots existed, which
+        # cannot be told apart.
+        photos_missing = case(
+            (of_photos(func.count(ProductImage.angle)) == 0, 0),
+            else_=len(NAMED_ANGLES) - named + func.greatest(TRYON_REQUIRED - tryon, 0),
         )
         conditions: tuple[Any, ...] = (
             Product.vendor_id == vendor_id,
@@ -107,6 +132,9 @@ class VendorProductService:
                 price,
                 photo,
                 func.coalesce(waiting.c.submitted_at, ProductRevision.submitted_at),
+                photos_missing,
+                waiting.c.review_id,
+                waiting.c.version,
             )
             .outerjoin(waiting, joined)
             .join(ProductRevision, ProductRevision.id == shown)

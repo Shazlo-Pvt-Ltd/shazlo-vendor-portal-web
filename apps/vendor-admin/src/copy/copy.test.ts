@@ -17,6 +17,8 @@ const SENTENCES = [
   /^rateErrors\./,
   /\.(empty|none|notFoundBody|nothingToExport|copyFailed|exportFailed|changed|withdrawnBody|retriedAll|conflict|alreadyBody|noReason|notLive|noProposal|priceRuleText|proposedHint|noProposalHint|noteHint|noteLong|reasonHint|reasonShort|reasonLong|tryOnHint|shows|showsOnly|aboveMrp|forType|forTypePhoto|missingProduct|missingTryOn|blockedCommission|blockedAgreement|blockedFields)$/,
   /^reviewCopy\.decided\.(approved|sentBack)$/,
+  // A toast and a banner's message on the Publishing page.
+  /^publishingCopy\.details\.(retried|notFound)$/,
   /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|approveBanner)$/,
   /^vendorDetailCopy\.brand\.(live|notLive|waiting|nothingWaiting|error)$/,
   /^vendorDetailCopy\.checks\.(duplicate|gst)\.bad$/,

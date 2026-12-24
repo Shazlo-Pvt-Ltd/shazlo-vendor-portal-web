@@ -146,7 +146,7 @@ describe('mock auth behaves like vendor-api', () => {
   })
 })
 
-describe('the three later proposals, on or off', () => {
+describe('list fields, submissions and the product version', () => {
   async function signedIn(db = createDb()) {
     const a = api(db)
     a.use((await a.send('POST', '/v1/auth/login', DEMO_LOGIN)).body.access_token)
@@ -162,23 +162,11 @@ describe('the three later proposals, on or off', () => {
     expect(Object.keys(page.items[0]!)).toEqual(expect.arrayContaining(['price_paise', 'mrp_paise', 'stock', 'thumbnail_url', 'main_colour', 'gender', 'working_state']))
   })
 
-  it('off, the list is today\'s: plain rows, and the new filters are ignored', async () => {
-    const db = createDb()
-    db.proposals.productSummaries = false
-    const { send } = await signedIn(db)
-    const page = (await send('GET', '/v1/vendor/products?gender=unisex&limit=100')).body as unknown as { items: Record<string, unknown>[]; total: number }
-    expect(page.total).toBe(27)
-    expect(Object.keys(page.items[0]!).sort()).toEqual(['category', 'has_pending_changes', 'id', 'sku', 'status', 'title', 'updated_at', 'version'])
-  })
-
-  it('submissions name their product, unless the proposal is off', async () => {
+  it('submissions name their product', async () => {
     const db = createDb()
     const { send } = await signedIn(db)
-    const withIds = (await send('GET', '/v1/vendor/submissions?subject=product&limit=1')).body as unknown as { items: Record<string, unknown>[] }
-    expect(withIds.items[0]!.product_id).toBe(db.products.find((p) => p.sku === withIds.items[0]!.sku)!.id)
-    db.proposals.submissionProductIds = false
-    const without = (await send('GET', '/v1/vendor/submissions?subject=product&limit=1')).body as unknown as { items: Record<string, unknown>[] }
-    expect(without.items[0]).not.toHaveProperty('product_id')
+    const page = (await send('GET', '/v1/vendor/submissions?subject=product&limit=1')).body as unknown as { items: Record<string, unknown>[] }
+    expect(page.items[0]!.product_id).toBe(db.products.find((p) => p.sku === page.items[0]!.sku)!.id)
   })
 
   it('a save with an old version is refused with 409 version_conflict; every change raises the version', async () => {
@@ -194,8 +182,6 @@ describe('the three later proposals, on or off', () => {
     expect(stale.body.error.code).toBe('version_conflict')
     expect(coord.working!.content.title).toBe('New title')
     expect((await send('PUT', `/v1/vendor/products/${coord.id}`, { title: 'No version sent' })).status).toBe(200)
-    db.proposals.productVersions = false
-    expect((await send('PUT', `/v1/vendor/products/${coord.id}`, { title: 'Old version, check off', version: 1 })).status).toBe(200)
   })
 })
 

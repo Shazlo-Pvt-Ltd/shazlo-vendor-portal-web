@@ -2,23 +2,22 @@
 import { parseYaml } from '@redocly/openapi-core'
 import Ajv2020 from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
-import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi, VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi, VENDOR_IDS, ADMIN_IDS, PRODUCT_IDS, brandReviewId, eventId, productReviewId } from '@shazlo/mock-vendor-api'
 import { getResponse, http, HttpResponse, type RequestHandler } from 'msw'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // Every answer packages/mock-vendor-api gives must be what the specs document, or a screen works on
-// the mock and breaks on the real service. Three documents; the first that has an operation wins:
+// the mock and breaks on the real service. Two documents; the first that has an operation wins:
 //   1. openapi/proposed.yaml: what vendor-api still has to build (#294 to #298 add theirs here)
 //   2. services/vendor-api/openapi.admin.json: the routes vendor-api serves under /v1/admin
-//   3. openapi/vendor-admin.yaml: the screens' original /api/v1/admin routes (retired area by area)
 // The scenario below calls every mock route with success and the main refusals. A route that
 // proposed.yaml documents but the mock does not answer, or answers unlike the proposal, fails.
 
 type Operation = { responses?: Record<string, { content?: Record<string, { schema?: unknown }> }> }
 type Doc = { paths: Record<string, Record<string, Operation>> }
-type Name = 'proposed.yaml' | 'openapi.admin.json' | 'vendor-admin.yaml'
+type Name = 'proposed.yaml' | 'openapi.admin.json'
 type Info = { method: string; path: string }
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
@@ -40,16 +39,11 @@ const real = JSON.parse(read('../../../../services/vendor-api/openapi.admin.json
 const docs: Record<Name, Doc> = {
   'proposed.yaml': parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join(`${OPEN_REAL}#`)) as Doc,
   'openapi.admin.json': closed(real),
-  'vendor-admin.yaml': parseYaml(read('../../openapi/vendor-admin.yaml')) as Doc,
 }
-const ORDER: Name[] = ['proposed.yaml', 'openapi.admin.json', 'vendor-admin.yaml']
+const ORDER: Name[] = ['proposed.yaml', 'openapi.admin.json']
 
 const ajv = new Ajv2020({ strict: false, allErrors: true })
 addFormats(ajv)
-// Known gap, not an oversight: the mock's vendor ids are UUIDs (#336), but its review, product and event
-// ids are still readable ('rev_p_handloom', 'evt_1') where the real service sends UUIDs, so `format: uuid`
-// is not checked. Everything else about an id (a string, required, nullable) still is.
-ajv.addFormat('uuid', true)
 // A well-formed vendor id that no seed vendor has: the real service answers 404 for it (422 for a non-UUID).
 const UNKNOWN_VENDOR = '5a2e0000-0000-4000-8000-00000000ffff'
 for (const name of ORDER) ajv.addSchema({ ...docs[name], $id: name })
@@ -118,7 +112,7 @@ const infoOf = (handlers: RequestHandler[]) => handlers.map((h) => (h as unknown
 function harness(db: MockVendorApi, first: RequestHandler[] = []) {
   const handlers: RequestHandler[] = [...first, ...createVendorApiHandlers(() => db)]
   const exchanges: Exchange[] = []
-  const token = mockModuleToken({ id: 'a_priya', name: 'Priya Mehta' }, Math.floor(db.now().getTime() / 1000) + 300)
+  const token = mockModuleToken({ id: ADMIN_IDS.priya, name: 'Priya Mehta' }, Math.floor(db.now().getTime() / 1000) + 300)
   async function send(method: string, path: string, options: { body?: unknown; auth?: boolean } = {}) {
     const headers = new Headers()
     if (options.auth !== false) headers.set('Authorization', `Bearer ${token}`)
@@ -161,23 +155,37 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   ok((await send('get', '/v1/admin/module-summary')).status)
   ok((await send('get', '/v1/admin/queue?limit=5&kind=product&sort=newest')).status)
   expect((await send('get', '/v1/admin/queue?limit=0')).status).toBe(422)
-  const review = await send('get', '/v1/admin/reviews/rev_p_handloom')
+  const review = await send('get', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}`)
   ok(review.status)
-  ok((await send('get', `/v1/admin/reviews/rev_brand_${VENDOR_IDS.nila}`)).status)
+  ok((await send('get', `/v1/admin/reviews/${brandReviewId(VENDOR_IDS.nila)}`)).status)
   expect((await send('get', '/v1/admin/reviews/rev_nope')).status).toBe(404)
   ok((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/store-details`)).status)
   expect((await send('get', `/v1/admin/vendors/${UNKNOWN_VENDOR}/store-details`)).status).toBe(404)
-  expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: 99 } })).status).toBe(409)
-  expect((await send('post', '/v1/admin/reviews/rev_p_handloom/reject', { body: { version: 1 } })).status).toBe(422)
-  ok((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status)
-  expect((await send('post', '/v1/admin/reviews/rev_p_handloom/approve', { body: { version: review.body.version } })).status).toBe(409)
-  const dabu = await send('get', '/v1/admin/reviews/rev_p_dabu_skirt')
-  ok((await send('post', '/v1/admin/reviews/rev_p_dabu_skirt/reject', { body: { version: dabu.body.version, reason: 'The photos are too dark to judge the fabric.', reason_code: 'photos' } })).status)
+  expect((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/approve`, { body: { version: 99 } })).status).toBe(409)
+  expect((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/reject`, { body: { version: 1 } })).status).toBe(422)
+  ok((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/approve`, { body: { version: review.body.version } })).status)
+  expect((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/approve`, { body: { version: review.body.version } })).status).toBe(409)
+  const dabu = await send('get', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSkirt)}`)
+  ok((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSkirt)}/reject`, { body: { version: dabu.body.version, reason: 'The photos are too dark to judge the fabric.', reason_code: 'photos' } })).status)
   ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 1500 } })).status)
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/set`, { body: { commission_bps: 9999 } })).status).toBe(422)
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/approve`, { body: { proposed_bps: 1500 } })).status).toBe(409)
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/send-back`, { body: { note: 'Too short' } })).status).toBe(409)
   expect((await send('post', `/v1/admin/vendors/${UNKNOWN_VENDOR}/commission/set`, { body: { commission_bps: 1000 } })).status).toBe(404)
+
+  // The outbox: the list and its filters, one event, and the two retries.
+  ok((await send('get', '/v1/admin/outbox?state=failed&limit=100&offset=0')).status)
+  ok((await send('get', `/v1/admin/outbox?status=sent&aggregate_type=product&vendor_id=${VENDOR_IDS.kalki}`)).status)
+  for (const query of ['state=dead', 'status=failed', 'limit=101', 'offset=-1']) expect((await send('get', `/v1/admin/outbox?${query}`)).status).toBe(422)
+  const failed = db.outbox.find((e) => e.status === 'dead')!
+  ok((await send('get', `/v1/admin/outbox/${failed.id}`)).status)
+  expect((await send('get', '/v1/admin/outbox/nope')).status).toBe(404)
+  ok((await send('post', `/v1/admin/outbox/${failed.id}/retry`)).status)
+  ok((await send('post', `/v1/admin/outbox/${failed.id}/retry`)).status) // waiting now: brought forward
+  const delivered = db.outbox.find((e) => e.status === 'sent')!
+  expect((await send('post', `/v1/admin/outbox/${delivered.id}/retry`)).status).toBe(409)
+  expect((await send('post', '/v1/admin/outbox/nope/retry')).status).toBe(404)
+  ok((await send('post', '/v1/admin/outbox/retry-dead')).status)
 
   // The vendor list, page and actions.
   ok((await send('get', '/v1/admin/vendors?status=approved&sort=products')).status)
@@ -197,19 +205,17 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kalki}/approve`, { body: { expected_status: 'suspended' } })).status)
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kalki}/archive`, { body: {} })).status).toBe(404)
 
-  // The screens' original /api/v1/admin routes.
-  ok((await send('get', '/api/v1/admin/summary')).status)
+  // Several products at once: one approved, one already decided, and a request refused.
   const waiting = db.products.find((p) => p.vendorId === VENDOR_IDS.nila && p.status === 'pending_review')
   expect(waiting, 'the seed keeps a waiting product for Nila Handloom').toBeDefined()
-  ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
-  expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [] } })).status).toBe(422)
-  ok((await send('get', '/api/v1/admin/outbox?status=failed')).status)
-  const failed = db.outbox.find((e) => e.status === 'failed')!
-  ok((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status)
-  expect((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status).toBe(409)
-  expect((await send('post', '/api/v1/admin/outbox/nope/retry')).status).toBe(404)
-  ok((await send('post', '/api/v1/admin/outbox/retry-failed')).status)
+  const reviews = [{ review_id: productReviewId(waiting!.id), version: waiting!.resubmission + 1 }, { review_id: productReviewId(PRODUCT_IDS.handloom), version: 1 }]
+  ok((await send('post', '/v1/admin/reviews/bulk-approve', { body: { reviews } })).status)
+  expect((await send('post', '/v1/admin/reviews/bulk-approve', { body: { reviews: [] } })).status).toBe(422)
 
+  // A second page of the queue, and a bad cursor.
+  const first = await send('get', '/v1/admin/queue?limit=2')
+  ok((await send('get', `/v1/admin/queue?limit=2&after=${first.body.next_after}`)).status)
+  expect((await send('get', '/v1/admin/queue?after=nonsense')).status).toBe(422)
   return { exchanges, handlers }
 }
 
@@ -268,9 +274,9 @@ describe('the mock vendor-api against the contract', () => {
         found: 'content type text/plain is not documented for GET /v1/admin/module-summary 200',
       },
       {
-        what: 'a legacy route sends a status its spec does not list',
-        drift: changed('get', '*/api/v1/admin/outbox', onSuccess((a) => (a.body.items[0].status = 'on_hold'))),
-        found: 'GET /api/v1/admin/outbox 200 (vendor-admin.yaml): data/items/0/status must be equal to one of the allowed values',
+        what: 'the outbox list sends a field its spec does not have',
+        drift: changed('get', '*/v1/admin/outbox', onSuccess((a) => (a.body.items[0].mock_only = true))),
+        found: 'GET /v1/admin/outbox 200 (openapi.admin.json): data/items/0 must NOT have additional properties',
       },
       {
         what: 'an error is not vendor-api’s envelope',
@@ -296,6 +302,32 @@ describe('the mock vendor-api against the contract', () => {
     })
   })
 
+  // vendor-api's ids are UUIDs and it answers 422 for anything else (#336), so a mock with readable ids
+  // would let a screen work that the real service refuses.
+  it('gives every vendor, product, review, actor and event a UUID', async () => {
+    const { exchanges } = await scenario()
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    const KEYS = new Set(['id', 'vendor_id', 'product_id', 'review_id', 'subject_id', 'actor_id', 'reviewer_id', 'aggregate_id', 'submitted_by', 'status_changed_by'])
+    const bad: string[] = []
+    let seen = 0
+    const walk = (value: unknown, where: string) => {
+      if (Array.isArray(value)) return value.forEach((v) => walk(v, where))
+      if (!value || typeof value !== 'object') return
+      for (const [key, v] of Object.entries(value)) {
+        // The shell's module summary and a recent application decision are named, not numbered by vendor-api.
+        const named = key === 'id' && typeof v === 'string' && /^(application|commission)-\d+$/.test(v)
+        if (KEYS.has(key) && typeof v === 'string' && !named) {
+          seen += 1
+          if (!UUID.test(v)) bad.push(`${where}: ${key} = ${v}`)
+        }
+        walk(v, where)
+      }
+    }
+    for (const x of exchanges) if (x.status < 300) walk(x.body, `${x.method} ${x.path}`)
+    expect(seen).toBeGreaterThan(100)
+    expect([...new Set(bad)]).toEqual([])
+  })
+
   it('catches an answer that breaks the contract', () => {
     const base = { contentType: 'application/json', requestId: 'req-1' }
     // A field missing, a field of the wrong type, an undocumented status, an envelope that is not vendor-api's.
@@ -306,6 +338,26 @@ describe('the mock vendor-api against the contract', () => {
     expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 401, body: { error: { code: 'unauthorized', message: 'x', request_id: 'other' } } })).not.toEqual([])
     expect(problems({ ...base, method: 'get', path: '/api/v1/admin/vendors', status: 200, body: { items: [] } })).not.toEqual([])
     expect(problems({ ...base, method: 'get', path: '/v1/admin/nothing-here', status: 200, body: {} })).not.toEqual([])
+  })
+
+  it('retries the way the server does: back in the queue at once, delivered a little later', async () => {
+    let now = new Date('2026-11-21T10:00:00Z')
+    const db = createMockVendorApi({ now: () => now })
+    const handlers = createVendorApiHandlers(() => db)
+    const call = async (method: string, path: string) => {
+      const token = mockModuleToken({ id: ADMIN_IDS.priya, name: 'Priya Mehta' }, Math.floor(now.getTime() / 1000) + 300)
+      const response = await getResponse(handlers, new Request(`https://api.test${path}`, { method, headers: { Authorization: `Bearer ${token}` } }))
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return (await response!.json()) as any
+    }
+    const retried = await call('POST', `/v1/admin/outbox/${eventId(1)}/retry`)
+    expect([retried.status, retried.attempts, retried.history.at(-1).kind]).toEqual(['pending', 0, 'retry'])
+    expect((await call('GET', `/v1/admin/outbox/${eventId(1)}`)).status).toBe('pending')
+    now = new Date(now.getTime() + 60_000)
+    const after = await call('GET', `/v1/admin/outbox/${eventId(1)}`)
+    expect([after.status, after.attempts]).toEqual(['sent', 1])
+    // Nothing else moved on its own: a waiting event nobody touched is still waiting.
+    expect((await call('GET', `/v1/admin/outbox/${eventId(3)}`)).status).toBe('pending')
   })
 
   it('documents every proposed operation as a proposal, and the mock answers each one', () => {

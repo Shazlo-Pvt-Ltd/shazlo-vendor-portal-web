@@ -1,13 +1,10 @@
 /**
- * vendor-api's shapes, as the adapters and the mock API use them: the real ones from
- * `openapi.json` (`schema.d.ts`) and the proposed ones from `openapi/proposed.yaml`
- * (`proposed.d.ts`). Screens never import this file; they use `model.ts`.
+ * vendor-api's shapes, as the adapters and the mock API use them: from `openapi.json`
+ * (`schema.d.ts`). Screens never import this file; they use `model.ts`.
  */
-import type { components as ProposedComponents } from './proposed'
 import type { components as RealComponents } from './schema'
 
 type Real = RealComponents['schemas']
-type Proposed = ProposedComponents['schemas']
 
 // ---- session, me and commission ------------------------------------------------------------------
 export type SessionOut = Real['SessionResponse']
@@ -22,8 +19,8 @@ export type CommissionProposalIn = Real['ProposalIn']
 export type MessageOut = Real['Message']
 
 // ---- sign-up -------------------------------------------------------------------------------------
-export type SignupBody = Proposed['ProposedSignupRequest']
-export type SignupStoreDetails = Proposed['SignupStoreDetails']
+export type SignupBody = Real['SignupRequest']
+export type SignupStoreDetails = Real['SignupStoreDetails']
 
 // ---- store details (real since PR 281) ----------------------------------------------------------
 /** Flat, as Build 2 drew it; the topics are loosely typed objects, read defensively. */
@@ -39,29 +36,22 @@ export type StoreBusinessIn = Real['BusinessIn']
 export type IfscOut = Real['IfscBankOut']
 
 // ---- products ------------------------------------------------------------------------------------
-export type ProductOut = Proposed['ProposedProductOut']
-export type RevisionOut = Proposed['ProposedRevisionOut']
-export type VariantOut = Proposed['ProposedVariantOut']
-export type ImageOut = Proposed['ProposedImageOut']
-export type ProductContentBody = Proposed['ProposedProductContentBody']
-export type CreateProductBody = Proposed['ProposedCreateProductBody']
-export type VariantBody = Proposed['ProposedVariantBody']
-export type ImageBody = Proposed['ProposedImageBody']
-export type ApiPhotoAngle = Proposed['PhotoAngle']
-export type ApiSubmitRequirement = Proposed['SubmitRequirement']
+export type ProductOut = Real['ProductOut']
+export type RevisionOut = Real['RevisionOut']
+export type VariantOut = Real['VariantOut']
+export type ImageOut = Real['ImageOut']
+export type ProductContentBody = Real['ProductContentBody']
+export type CreateProductBody = Real['CreateProductBody']
+export type VariantBody = Real['VariantBody']
+export type ImageBody = Real['ImageBody']
+export type ApiPhotoAngle = Real['PhotoAngle']
 export type ApiGender = Real['Gender']
 export type ProductSummaryOut = Real['ProductSummaryOut']
-type SummaryExtras = Pick<Proposed['ProposedProductSummaryOut'], 'price_paise' | 'mrp_paise' | 'stock' | 'thumbnail_url' | 'main_colour' | 'gender' | 'working_state'>
-/** A list row as it may arrive: today's fields, and the proposed ones when vendor-api has them. */
-export type ProductSummaryIn = ProductSummaryOut & Partial<SummaryExtras>
-export type ProposedProductSummaryOut = Proposed['ProposedProductSummaryOut']
-export type ApiProductSort = Proposed['ProductSort']
+export type ApiProductSort = Real['ProductSort']
 export type ProductPageOut = Real['ProductPageOut']
 
 // ---- reviews, team, import, uploads --------------------------------------------------------------
 export type SubmissionOut = Real['SubmissionOut']
-/** A submission as it may arrive: with `product_id` and `was_live` once vendor-api sends them (proposed). */
-export type SubmissionIn = SubmissionOut & Partial<Pick<Proposed['ProposedSubmissionOut'], 'product_id' | 'was_live'>>
 export type SubmissionPageOut = Real['SubmissionPageOut']
 export type UserOut = Real['UserOut']
 export type ImportReportOut = Real['ImportReportOut']
@@ -71,9 +61,9 @@ export type AssetKind = Real['AssetKind']
 export type SignResponse = Real['SignResponse']
 
 // ---- brand profile -------------------------------------------------------------------------------
-export type DraftOut = Proposed['ProposedDraftOut']
-export type BrandProfileOut = Proposed['ProposedBrandProfileOut']
-export type BrandProfileBody = Proposed['ProposedBrandProfileBody']
+export type DraftOut = Real['DraftOut']
+export type BrandProfileOut = Real['BrandProfileOut']
+export type BrandProfileBody = Real['BrandProfileBody']
 
 // ---- size charts (real since PR 281) ------------------------------------------------------------
 export type SizeChartOut = Real['SizeChartOut']

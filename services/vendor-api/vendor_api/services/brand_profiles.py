@@ -1,12 +1,12 @@
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api.core.errors import ApiError
+from vendor_api.core.errors import ApiError, FieldProblems
 from vendor_api.db.models import (
     ActorType,
     Asset,
@@ -18,9 +18,11 @@ from vendor_api.db.models import (
     ReviewAction,
     ReviewEvent,
     ReviewSubject,
+    Sells,
     Vendor,
 )
 from vendor_api.db.scoped import scoped_select
+from vendor_api.services.store_details import stored_row
 
 Clock = Callable[[], datetime]
 
@@ -47,8 +49,10 @@ class BrandContent:
     website_url: str | None
     instagram_handle: str | None
     categories: list[str]
-    price_min_paise: int
-    price_max_paise: int
+    # None in a save: keep the draft's own price.
+    price_min_paise: int | None
+    price_max_paise: int | None
+    based_in: str | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +117,7 @@ class BrandProfileService:
             await self._lock_vendor(db, vendor.id)
             await self._check_assets(db, vendor.id, content)
             draft = await self._ensure_draft(db, vendor, user_id)
-            _apply(draft, content)
+            _apply(draft, _with_prices(content, draft))
             draft.updated_by = user_id
             await db.flush()
             await db.commit()
@@ -132,6 +136,9 @@ class BrandProfileService:
                 raise ApiError(409, "nothing_to_submit", "There is no draft to submit")
             if await self._in_review_version(db, vendor.id) is not None:
                 raise REVIEW_PENDING
+            if not draft.categories:
+                # The page no longer asks: who the store sells for says it (#288).
+                draft.categories = await self._store_categories(db, vendor.id)
             if not draft.categories:
                 raise ApiError(
                     422, "profile_incomplete", "Add at least one category before you submit"
@@ -171,6 +178,12 @@ class BrandProfileService:
     async def _lock_vendor(self, db: AsyncSession, vendor_id: uuid.UUID) -> None:
         await db.execute(select(Vendor.id).where(Vendor.id == vendor_id).with_for_update())
 
+    async def _store_categories(self, db: AsyncSession, vendor_id: uuid.UUID) -> list[str]:
+        store = await stored_row(db, vendor_id)
+        if store is None or store.sells is None:
+            return []
+        return ["women", "men"] if store.sells == Sells.BOTH else [store.sells]
+
     async def _draft(self, db: AsyncSession, vendor_id: uuid.UUID) -> BrandProfile | None:
         draft: BrandProfile | None = await db.scalar(
             scoped_select(BrandProfile, vendor_id)
@@ -200,6 +213,7 @@ class BrandProfileService:
         if latest is not None:
             content = _content_of(latest)
         else:
+            store = await stored_row(db, vendor.id)
             content = BrandContent(
                 brand_name=vendor.name.strip()[:120] or "My brand",
                 tagline=None,
@@ -209,8 +223,10 @@ class BrandProfileService:
                 website_url=None,
                 instagram_handle=None,
                 categories=[],
-                price_min_paise=vendor.price_min_paise,
-                price_max_paise=vendor.price_max_paise,
+                # A brand that gave no range has none: 0 to 0, as the portal shows it.
+                price_min_paise=vendor.price_min_paise or 0,
+                price_max_paise=vendor.price_max_paise or 0,
+                based_in=store.city if store else None,
             )
         draft = BrandProfile(
             vendor_id=vendor.id,
@@ -290,7 +306,19 @@ def _columns(content: BrandContent) -> dict[str, object]:
         "categories": list(content.categories),
         "price_min_paise": content.price_min_paise,
         "price_max_paise": content.price_max_paise,
+        "based_in": content.based_in,
     }
+
+
+def _with_prices(content: BrandContent, draft: BrandProfile) -> BrandContent:
+    """The content with the draft's price wherever the save left one out."""
+    low = draft.price_min_paise if content.price_min_paise is None else content.price_min_paise
+    high = draft.price_max_paise if content.price_max_paise is None else content.price_max_paise
+    if high < low:
+        # As the request model words it when both prices are sent.
+        message = "Value error, price_max_paise must not be below price_min_paise"
+        raise FieldProblems({"price_max_paise": message})
+    return replace(content, price_min_paise=low, price_max_paise=high)
 
 
 def _apply(profile: BrandProfile, content: BrandContent) -> None:
@@ -310,4 +338,5 @@ def _content_of(profile: BrandProfile) -> BrandContent:
         categories=list(profile.categories),
         price_min_paise=profile.price_min_paise,
         price_max_paise=profile.price_max_paise,
+        based_in=profile.based_in,
     )

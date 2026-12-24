@@ -1,6 +1,9 @@
 import createClient, { type Client } from 'openapi-fetch'
 
 // The admin's request runner for vendor-api, called with the token the shell exchanged for audience vendor-api.
+/** The server, the connection or a limit failed, not the request: the same one may work in a moment. */
+export const mayWorkAgain = (error: unknown): error is ApiError => error instanceof ApiError && (error.status === 0 || error.status === 429 || error.status >= 500)
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string

@@ -3,93 +3,10 @@
  * Do not make direct changes to the file.
  */
 
-export interface paths {
-    "/v1/admin/vendors/{vendor_id}/products": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The vendor's products, each with the required photos it lacks */
-        get: {
-            parameters: {
-                query?: {
-                    limit?: number;
-                    offset?: number;
-                };
-                header?: never;
-                path: {
-                    vendor_id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description A page of the vendor's products */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["VendorProductsOut"] & {
-                            items?: (components["schemas"]["VendorProductOut"] & {
-                                photos_missing?: number;
-                            })[];
-                        };
-                    };
-                };
-                /** @description vendor_not_found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-}
+export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: {
-        /** VendorProductOut */
-        VendorProductOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Price Paise */
-            price_paise: number | null;
-            /** Status */
-            status: string;
-            /** Submitted At */
-            submitted_at: string | null;
-            /** Thumbnail Url */
-            thumbnail_url: string | null;
-            /** Title */
-            title: string;
-        };
-        /** VendorProductsOut */
-        VendorProductsOut: {
-            /** Items */
-            items: components["schemas"]["VendorProductOut"][];
-            /** Limit */
-            limit: number;
-            /** Offset */
-            offset: number;
-            /** Total */
-            total: number;
-        };
-    };
+    schemas: never;
     responses: never;
     parameters: never;
     requestBodies: never;

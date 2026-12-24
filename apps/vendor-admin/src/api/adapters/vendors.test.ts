@@ -12,7 +12,7 @@ const vendor = (changes: Partial<Detail> = {}): Detail => ({
   id: 'v1', name: 'Indigo', slug: 'indigo', contact_name: 'Asha', email: 'owner@indigo.test', phone: '+919876543210', product_type: 'apparel',
   website_or_instagram: '@indigo', price_min_paise: 1, price_max_paise: 2, status: 'pending', status_reason: null, status_changed_at: null, status_changed_by: null, created_at: AT,
   commission: { state: 'not_set', agreed_bps: null, proposed_bps: null, note: null, updated_at: null },
-  city: null, sells: null, live_products: 0, info_requested_at: null, events: [], commission_events: [], brand_live: false, checks: [], terms_accepted_at: null,
+  city: null, sells: null, live_products: 0, info_requested_at: null, events: [], commission_events: [], brand_live: false, checks: [], terms_accepted_at: null, price_rule_accepted_at: null,
   ...changes,
 })
 
@@ -34,6 +34,11 @@ describe('vendor adapters', () => {
     const counts = { all: 1, applied: 1, under_review: 0, approved: 0, rejected: 0, suspended: 0, rate_to_review: 0 }
     const page = { items: [vendor()], total: 2, limit: 1, offset: 0, counts, cities: ['Bhuj'] }
     expect(toVendorPage([page, { ...page, offset: 1 }])).toMatchObject({ items: [{ id: 'v1' }], counts, cities: ['Bhuj'] })
+  })
+
+  it('shows the price rule as agreed once the brand accepted it, and "Not given" before', () => {
+    expect(toApplication(vendor({ price_rule_accepted_at: AT }), noStore).agreed_price_rule).toBe(true)
+    expect(toApplication(vendor(), noStore).agreed_price_rule).toBeNull()
   })
 
   it('keeps a vendor without store details readable', () => {
@@ -90,8 +95,8 @@ describe('vendor adapters', () => {
     ])
   })
 
-  it('shows a product without a price or submission time, and reports no photos missing', () => {
-    const product = { id: 'p1', title: 'Kurta', status: 'rejected', price_paise: null, thumbnail_url: null, submitted_at: null }
-    expect(toVendorDetail(vendor(), noStore, [product, product]).products).toEqual([{ id: 'p1', title: 'Kurta', status: 'rejected', price_paise: 0, thumbnail_url: null, submitted_at: '', photos_missing: 0 }])
+  it('shows a product without a price or submission time, with the photos it lacks', () => {
+    const product = { id: 'p1', title: 'Kurta', status: 'rejected', price_paise: null, thumbnail_url: null, submitted_at: null, review_id: null, version: null, photos_missing: 3 }
+    expect(toVendorDetail(vendor(), noStore, [product, product]).products).toEqual([{ id: 'p1', title: 'Kurta', status: 'rejected', price_paise: 0, thumbnail_url: null, submitted_at: '', photos_missing: 3, review_id: null, version: null }])
   })
 })

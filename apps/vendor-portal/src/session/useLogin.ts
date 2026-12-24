@@ -20,11 +20,12 @@ function failure(message: string, retryAfter?: number): LoginResult {
 /**
  * `POST /v1/auth/login`, handed to the session. Every kind of bad login (unknown email, wrong
  * password, unverified, disabled) gets {@link BAD_LOGIN_MESSAGE}; a rejected or suspended vendor
- * gets the blocked page. The mutation keeps no copy of the password once the call has ended.
+ * gets the blocked page. The mutation keeps no copy of the password once the call has ended, and
+ * offline it fails at once instead of waiting with it (`networkMode: 'always'`).
  */
 export function useLogin() {
   const session = useSession()
-  const login = api.useMutation('post', '/v1/auth/login', { gcTime: 0 })
+  const login = api.useMutation('post', '/v1/auth/login', { gcTime: 0, networkMode: 'always' })
 
   async function submit(email: string, password: string): Promise<LoginResult> {
     try {

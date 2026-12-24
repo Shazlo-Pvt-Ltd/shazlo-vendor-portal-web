@@ -1,4 +1,5 @@
-import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { File as NodeFile } from 'node:buffer'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -420,6 +421,10 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     await upload(user, sheet([HEADER, ...Array.from({ length: 1001 }, (_, i) => row.replace('Chanderi Clean Kurta', `Kurta ${i}`))].join('\n'), 'long.csv'))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('This file has more than 1,000 rows. Split it into smaller files and upload each one.')
 
+    // The template with no products filled in.
+    await upload(user, sheet(`${HEADER}\n`, 'blank.csv'))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/^We could not read this file\. It has the column names but no products\. Add one row for each product\./)
+
     // A sheet without the template's columns.
     await upload(user, sheet('name,price\nShirt,1', 'other.csv'))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/^We could not read this file\. The file has no column named .+ Compare it with the template\.$/)
@@ -489,4 +494,38 @@ describe('planImportPhotos', () => {
     expect(full.matched.map((m) => m.angle)).toEqual(['front', 'back', 'detail', 'worn', 'extra', 'extra', 'extra', 'extra'])
     expect(full.noRoom).toHaveLength(1)
   })
+  it('says at once when there is no connection, for the check and for saving', async () => {
+    onTestFinished(() => onlineManager.setOnline(true))
+    const { user, dialog, db } = await openWizard()
+    await toUpload(user, dialog)
+    act(() => onlineManager.setOnline(false))
+    db.faults.push({ path: '/v1/vendor/products/import', method: 'POST', network: true })
+    await upload(user, sheet(CLEAN_CSV))
+    expect(await within(dialog).findByText('We could not reach Shazlo. Check your connection and try again.')).toBeInTheDocument()
+
+    act(() => onlineManager.setOnline(true))
+    await upload(user, sheet(CLEAN_CSV))
+    const save = await within(dialog).findByRole('button', { name: 'Save 2 drafts' })
+    act(() => onlineManager.setOnline(false))
+    db.faults.push({ path: '/v1/vendor/products/import', method: 'POST', network: true })
+    await user.click(save)
+    expect(await within(dialog).findByText('We could not reach Shazlo. Check your connection and try again.')).toBeInTheDocument()
+    // The checked file is still there, and saving works once the connection is back.
+    act(() => onlineManager.setOnline(true))
+    await user.click(within(dialog).getByRole('button', { name: 'Save 2 drafts' }))
+    expect(await within(dialog).findByText('2 drafts saved')).toBeInTheDocument()
+  })
+
+  it('saves once on a fast double press', async () => {
+    const modes = importRequests()
+    const { user, dialog } = await openWizard()
+    await toUpload(user, dialog)
+    await upload(user, sheet(CLEAN_CSV))
+    const save = await within(dialog).findByRole('button', { name: 'Save 2 drafts' })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect(await within(dialog).findByText('2 drafts saved')).toBeInTheDocument()
+    expect(modes).toEqual(['validate', 'import'])
+  })
+
 })

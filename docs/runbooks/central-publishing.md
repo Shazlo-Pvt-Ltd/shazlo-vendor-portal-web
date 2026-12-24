@@ -35,8 +35,8 @@ still written and queue up, so turning it on later sends everything.
 
 - One process: `python -m vendor_api.worker` (compose: `vendor-worker`). It reads the API's settings
   (the same `Settings` class), so it needs `ENV`, `DATABASE_URL` and `REDIS_URL` and the `CENTRAL_*` settings, and
-  nothing else in development. With `ENV=prod` it also needs what the API needs in prod (for example
-  `RATE_LIMIT_HMAC_KEY`, `JWT_ISSUER` and the `IDENTITY_*` pair), because those checks run on every start.
+  nothing else in development. With `ENV=prod` it also needs what the API needs in prod (`JWT_ISSUER`,
+  `EMAIL_BACKEND=smtp`, `SMTP_HOST` and an https `PORTAL_BASE_URL`), because those checks run on every start.
 - **Run more than one if you like.** They claim rows with `FOR UPDATE SKIP LOCKED` and never send
   one row twice at the same moment, and an aggregate's events go out one at a time, in version order.
   One worker handles a few hundred events a minute; the limit that matters is the central app's.
@@ -77,9 +77,11 @@ An event is `dead` after a permanent answer (`400`, `409`, `413`, `422`) or its 
      again and supersedes it, so a dead event is not a lost vendor.
    - `5xx` for a long time: the central app was down. Retry once it is back.
    - `409 event_id_conflict`: the central app saw this id with other content. Do not retry; ask them.
-4. Retry: `POST /v1/admin/outbox/{id}/retry`. Only a `dead` event can be retried (`409` otherwise),
-   its attempts start again, and the log records your admin id. It is sent in its turn and never
-   before an earlier version of the same aggregate that is still waiting.
+4. Retry: `POST /v1/admin/outbox/{id}/retry`, or `POST /v1/admin/outbox/retry-dead` for every dead
+   event at once. A dead event's attempts start again, and the log records your admin id. It is sent
+   in its turn and never before an earlier version of the same aggregate that is still waiting.
+   The single retry also takes a `pending` event and only makes it due now (its attempts are not
+   reset, so it still dies after the 8th); a `sending` or `sent` one is `409`.
 
 A dead event does not block newer versions of the same aggregate: they carry the full state.
 

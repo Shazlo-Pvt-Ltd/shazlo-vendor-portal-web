@@ -179,6 +179,7 @@
         "examples": [
           {
             "about": "A small studio in Jaipur.",
+            "based_in": "Jaipur, Rajasthan",
             "brand_name": "Atelier Rao",
             "categories": [
               "kurtas",
@@ -216,6 +217,18 @@
               }
             ],
             "title": "Banner Asset Id"
+          },
+          "based_in": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Based In"
           },
           "brand_name": {
             "maxLength": 120,
@@ -293,9 +306,7 @@
           }
         },
         "required": [
-          "brand_name",
-          "price_min_paise",
-          "price_max_paise"
+          "brand_name"
         ],
         "title": "BrandProfileBody",
         "type": "object"
@@ -335,6 +346,17 @@
               }
             ],
             "title": "Banner Url"
+          },
+          "based_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Based In"
           },
           "brand_name": {
             "title": "Brand Name",
@@ -480,6 +502,7 @@
           "categories",
           "price_min_paise",
           "price_max_paise",
+          "based_in",
           "submitted_at",
           "published_at",
           "review",
@@ -690,7 +713,7 @@
       },
       "CreateProductBody": {
         "additionalProperties": false,
-        "description": "A new product. The `sku` is its identity and cannot be changed afterwards.",
+        "description": "A new product. The `sku` is its identity and cannot be changed afterwards; the server\nmakes one when it is left out.",
         "examples": [
           {
             "category": "kurtas",
@@ -700,8 +723,13 @@
             "images": [
               {
                 "alt_text": "Front view",
+                "angle": "front",
                 "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
               }
+            ],
+            "main_colour": "Indigo",
+            "other_colours": [
+              "Ivory"
             ],
             "return_window_days": 7,
             "returnable": true,
@@ -714,7 +742,8 @@
                 "mrp_paise": 199900,
                 "price_paise": 149900,
                 "size": "M",
-                "sku": "KURTA-001-M"
+                "sku": "KURTA-001-M",
+                "stock": 4
               }
             ],
             "weight_grams": 350
@@ -722,10 +751,17 @@
         ],
         "properties": {
           "category": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Category",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           },
           "description": {
             "anyOf": [
@@ -752,15 +788,43 @@
             "title": "Fabric"
           },
           "gender": {
-            "$ref": "#/components/schemas/Gender"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gender"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "images": {
             "description": "The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.",
             "items": {
               "$ref": "#/components/schemas/ImageBody"
             },
-            "maxItems": 10,
+            "maxItems": 13,
             "title": "Images",
+            "type": "array"
+          },
+          "main_colour": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Colour"
+          },
+          "other_colours": {
+            "description": "Up to 2, as `main_colour`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Other Colours",
             "type": "array"
           },
           "return_window_days": {
@@ -782,10 +846,17 @@
             "type": "boolean"
           },
           "sku": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Sku",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sku"
           },
           "subcategory": {
             "anyOf": [
@@ -813,6 +884,19 @@
             "title": "Variants",
             "type": "array"
           },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's `version` this edit is based on. When it is not the current one, nothing is saved (`409 version_conflict`). Not used on create.",
+            "title": "Version"
+          },
           "weight_grams": {
             "anyOf": [
               {
@@ -828,10 +912,7 @@
           }
         },
         "required": [
-          "title",
-          "category",
-          "gender",
-          "sku"
+          "title"
         ],
         "title": "CreateProductBody",
         "type": "object"
@@ -921,6 +1002,17 @@
               }
             ],
             "title": "Banner Url"
+          },
+          "based_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Based In"
           },
           "brand_name": {
             "title": "Brand Name",
@@ -1077,6 +1169,7 @@
           "categories",
           "price_min_paise",
           "price_max_paise",
+          "based_in",
           "submitted_at",
           "published_at",
           "review",
@@ -1170,6 +1263,10 @@
             ],
             "title": "Alt Text"
           },
+          "angle": {
+            "$ref": "#/components/schemas/PhotoAngle",
+            "default": "extra"
+          },
           "asset_id": {
             "format": "uuid",
             "title": "Asset Id",
@@ -1195,6 +1292,9 @@
             ],
             "title": "Alt Text"
           },
+          "angle": {
+            "$ref": "#/components/schemas/PhotoAngle"
+          },
           "asset_id": {
             "format": "uuid",
             "title": "Asset Id",
@@ -1214,7 +1314,8 @@
           "asset_id",
           "url",
           "position",
-          "alt_text"
+          "alt_text",
+          "angle"
         ],
         "title": "ImageOut",
         "type": "object"
@@ -1235,9 +1336,9 @@
             "errors": [
               {
                 "code": "invalid_number",
-                "column": "price",
-                "message": "Use an amount in rupees such as 999 or 999.50 (no symbols or commas)",
-                "row": 4
+                "column": "selling_price",
+                "message": "Must be a number above 0, like 1299. Found \"1,299\".",
+                "row": 3
               }
             ],
             "errors_truncated": false,
@@ -1248,25 +1349,26 @@
               {
                 "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
                 "rows": [
-                  2,
-                  3
+                  2
                 ],
-                "sku": "KURTA-001",
-                "status": "created"
+                "sku": "P-3F2B8C1E",
+                "status": "created",
+                "title": "Relaxed Linen Shirt"
               },
               {
                 "rows": [
-                  4
+                  3
                 ],
-                "sku": "BAD-002",
-                "status": "rejected"
+                "sku": "",
+                "status": "rejected",
+                "title": "Linen Trousers"
               }
             ],
             "summary": {
-              "created": 2,
-              "products": 3,
+              "created": 1,
+              "products": 2,
               "rejected": 1,
-              "rows_read": 4,
+              "rows_read": 2,
               "rows_with_errors": 1,
               "unchanged": 0,
               "valid": 0
@@ -1495,6 +1597,19 @@
         "title": "PayoutIn",
         "type": "object"
       },
+      "PhotoAngle": {
+        "description": "The slot a photo fills: one each of front, back, detail and worn, up to 4 extras and up\nto 5 try-on photos of real people wearing it.",
+        "enum": [
+          "front",
+          "back",
+          "detail",
+          "worn",
+          "extra",
+          "tryon"
+        ],
+        "title": "PhotoAngle",
+        "type": "string"
+      },
       "PickupAddressIn": {
         "additionalProperties": false,
         "properties": {
@@ -1540,8 +1655,13 @@
             "images": [
               {
                 "alt_text": "Front view",
+                "angle": "front",
                 "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
               }
+            ],
+            "main_colour": "Indigo",
+            "other_colours": [
+              "Ivory"
             ],
             "return_window_days": 7,
             "returnable": true,
@@ -1553,7 +1673,8 @@
                 "mrp_paise": 199900,
                 "price_paise": 149900,
                 "size": "M",
-                "sku": "KURTA-001-M"
+                "sku": "KURTA-001-M",
+                "stock": 4
               }
             ],
             "weight_grams": 350
@@ -1561,10 +1682,17 @@
         ],
         "properties": {
           "category": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Category",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           },
           "description": {
             "anyOf": [
@@ -1591,15 +1719,43 @@
             "title": "Fabric"
           },
           "gender": {
-            "$ref": "#/components/schemas/Gender"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gender"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "images": {
             "description": "The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.",
             "items": {
               "$ref": "#/components/schemas/ImageBody"
             },
-            "maxItems": 10,
+            "maxItems": 13,
             "title": "Images",
+            "type": "array"
+          },
+          "main_colour": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Colour"
+          },
+          "other_colours": {
+            "description": "Up to 2, as `main_colour`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Other Colours",
             "type": "array"
           },
           "return_window_days": {
@@ -1646,6 +1802,19 @@
             "title": "Variants",
             "type": "array"
           },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The product's `version` this edit is based on. When it is not the current one, nothing is saved (`409 version_conflict`). Not used on create.",
+            "title": "Version"
+          },
           "weight_grams": {
             "anyOf": [
               {
@@ -1661,9 +1830,7 @@
           }
         },
         "required": [
-          "title",
-          "category",
-          "gender"
+          "title"
         ],
         "title": "ProductContentBody",
         "type": "object"
@@ -1704,6 +1871,7 @@
             "type": "string"
           },
           "version": {
+            "description": "Raised by every change to the product.",
             "title": "Version",
             "type": "integer"
           },
@@ -1763,6 +1931,7 @@
         "type": "object"
       },
       "ProductResultOut": {
+        "description": "One row of the file: one product.",
         "properties": {
           "product_id": {
             "anyOf": [
@@ -1790,13 +1959,18 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
           }
         },
         "required": [
           "sku",
           "rows",
           "status",
-          "product_id"
+          "product_id",
+          "title"
         ],
         "title": "ProductResultOut",
         "type": "object"
@@ -1851,11 +2025,39 @@
         "title": "ProductReviewOut",
         "type": "object"
       },
+      "ProductSort": {
+        "enum": [
+          "updated_desc",
+          "price_asc",
+          "price_desc",
+          "stock_asc"
+        ],
+        "title": "ProductSort",
+        "type": "string"
+      },
       "ProductSummaryOut": {
         "properties": {
           "category": {
-            "title": "Category",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "gender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gender"
           },
           "has_pending_changes": {
             "title": "Has Pending Changes",
@@ -1866,6 +2068,39 @@
             "title": "Id",
             "type": "string"
           },
+          "main_colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Colour"
+          },
+          "mrp_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mrp Paise"
+          },
+          "price_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paise"
+          },
           "sku": {
             "title": "Sku",
             "type": "string"
@@ -1873,6 +2108,28 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "stock": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
           },
           "title": {
             "title": "Title",
@@ -1886,6 +2143,17 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "working_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working State"
           }
         },
         "required": [
@@ -1896,7 +2164,14 @@
           "title",
           "category",
           "has_pending_changes",
-          "updated_at"
+          "updated_at",
+          "price_paise",
+          "mrp_paise",
+          "stock",
+          "thumbnail_url",
+          "main_colour",
+          "gender",
+          "working_state"
         ],
         "title": "ProductSummaryOut",
         "type": "object"
@@ -2000,8 +2275,15 @@
       "RevisionOut": {
         "properties": {
           "category": {
-            "title": "Category",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           },
           "description": {
             "anyOf": [
@@ -2026,8 +2308,15 @@
             "title": "Fabric"
           },
           "gender": {
-            "title": "Gender",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gender"
           },
           "id": {
             "format": "uuid",
@@ -2039,6 +2328,24 @@
               "$ref": "#/components/schemas/ImageOut"
             },
             "title": "Images",
+            "type": "array"
+          },
+          "main_colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Colour"
+          },
+          "other_colours": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Other Colours",
             "type": "array"
           },
           "return_window_days": {
@@ -2138,6 +2445,8 @@
           "weight_grams",
           "returnable",
           "return_window_days",
+          "main_colour",
+          "other_colours",
           "variants",
           "images",
           "submitted_at",
@@ -2347,6 +2656,73 @@
         "title": "SignResponse",
         "type": "object"
       },
+      "SignupPayoutIn": {
+        "additionalProperties": false,
+        "description": "Where the money goes, as sign-up takes it: the account has no password to confirm yet.",
+        "properties": {
+          "account_number": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number"
+          },
+          "holder_name": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Name"
+          },
+          "ifsc": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifsc"
+          },
+          "method": {
+            "enum": [
+              "bank",
+              "upi"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "upi_id": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upi Id"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "title": "SignupPayoutIn",
+        "type": "object"
+      },
       "SignupRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2354,6 +2730,11 @@
             "maxLength": 200,
             "minLength": 1,
             "title": "Brand Name",
+            "type": "string"
+          },
+          "city": {
+            "maxLength": 400,
+            "title": "City",
             "type": "string"
           },
           "contact_name": {
@@ -2381,22 +2762,77 @@
             "type": "string"
           },
           "price_max_paise": {
-            "maximum": 1000000000000.0,
-            "minimum": 0.0,
-            "title": "Price Max Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max Paise"
           },
           "price_min_paise": {
-            "maximum": 1000000000000.0,
-            "minimum": 0.0,
-            "title": "Price Min Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min Paise"
+          },
+          "price_rule_accepted": {
+            "title": "Price Rule Accepted",
+            "type": "boolean"
           },
           "product_type": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Product Type",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
+          },
+          "proposed_commission_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Commission Bps"
+          },
+          "sells": {
+            "enum": [
+              "women",
+              "men",
+              "both"
+            ],
+            "title": "Sells",
             "type": "string"
+          },
+          "store_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupStoreDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "terms_accepted": {
             "title": "Terms Accepted",
@@ -2420,13 +2856,71 @@
           "contact_name",
           "email",
           "phone",
-          "product_type",
-          "price_min_paise",
-          "price_max_paise",
           "password",
-          "terms_accepted"
+          "terms_accepted",
+          "sells",
+          "city",
+          "price_rule_accepted"
         ],
         "title": "SignupRequest",
+        "type": "object"
+      },
+      "SignupStoreDetails": {
+        "additionalProperties": false,
+        "description": "The sections a brand may fill in at sign-up, each the body of its `PUT`. The brand and\ncontact sections come from the sign-up's own fields.",
+        "properties": {
+          "business": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BusinessIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupPayoutIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returns": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnsIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SignupStoreDetails",
         "type": "object"
       },
       "SizeChartIn": {
@@ -2700,6 +3194,18 @@
             "title": "Id",
             "type": "string"
           },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
           "reason": {
             "anyOf": [
               {
@@ -2770,6 +3276,10 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "was_live": {
+            "title": "Was Live",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2782,7 +3292,9 @@
           "reason",
           "reason_code",
           "submitted_at",
-          "decided_at"
+          "decided_at",
+          "product_id",
+          "was_live"
         ],
         "title": "SubmissionOut",
         "type": "object"
@@ -2794,6 +3306,7 @@
               {
                 "decided_at": "2026-11-11T12:00:00Z",
                 "id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+                "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
                 "reason": "The photos are too dark to see the print.",
                 "reason_code": "photos",
                 "sku": "KRT-001",
@@ -2801,14 +3314,16 @@
                 "subject": "product",
                 "submitted_at": "2026-11-10T09:30:00Z",
                 "title": "Indigo block-print kurta",
-                "version": 2
+                "version": 2,
+                "was_live": true
               },
               {
                 "id": "7a1c2d3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d",
                 "status": "pending",
                 "subject": "brand_profile",
                 "submitted_at": "2026-11-09T08:00:00Z",
-                "version": 3
+                "version": 3,
+                "was_live": false
               }
             ],
             "limit": 25,
@@ -3031,7 +3546,7 @@
       },
       "VariantBody": {
         "additionalProperties": false,
-        "description": "A sellable variant. Its `sku` is its identity: the same SKU in a later edit is the same\nvariant, so its size and colour cannot change (use a new SKU instead).",
+        "description": "A sellable variant. Its `sku` is its identity: the same SKU in a later edit is the same\nvariant, so its size and colour cannot change (use a new SKU instead). Without a `sku`, the\nproduct's variant of that size and colour is meant, or a code is made for a new one. A draft\nmay have no price yet.",
         "properties": {
           "color": {
             "default": "",
@@ -3045,16 +3560,30 @@
             "type": "boolean"
           },
           "mrp_paise": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 1000000000000.0,
-            "title": "Mrp Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mrp Paise"
           },
           "price_paise": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 1000000000000.0,
-            "title": "Price Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paise"
           },
           "size": {
             "default": "",
@@ -3063,17 +3592,26 @@
             "type": "string"
           },
           "sku": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Sku",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sku"
+          },
+          "stock": {
+            "default": 0,
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Stock",
+            "type": "integer"
           }
         },
-        "required": [
-          "sku",
-          "price_paise",
-          "mrp_paise"
-        ],
         "title": "VariantBody",
         "type": "object"
       },
@@ -3093,12 +3631,26 @@
             "type": "boolean"
           },
           "mrp_paise": {
-            "title": "Mrp Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mrp Paise"
           },
           "price_paise": {
-            "title": "Price Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paise"
           },
           "size": {
             "title": "Size",
@@ -3107,6 +3659,10 @@
           "sku": {
             "title": "Sku",
             "type": "string"
+          },
+          "stock": {
+            "title": "Stock",
+            "type": "integer"
           }
         },
         "required": [
@@ -3116,7 +3672,8 @@
           "color",
           "price_paise",
           "mrp_paise",
-          "is_active"
+          "is_active",
+          "stock"
         ],
         "title": "VariantOut",
         "type": "object"
@@ -3545,7 +4102,7 @@
     },
     "/v1/auth/signup": {
       "post": {
-        "description": "Creates a pending vendor and its owner, and emails a verification link.\n\nA registered email gets the same answer, and an \"you already have an account\" email.",
+        "description": "Creates a pending vendor, its owner and what it told us about its store (the brand and\ncontact sections, any `store_details` sections and a proposed commission), all or nothing,\nand emails a verification link.\n\nThe store details follow the rules and messages of\n`PUT /v1/vendor/store-details/{section}`; a payout needs no current password here and sends\nno \"payout changed\" email. `price_rule_accepted` must be true\n(422 `price_rule_not_accepted`). A registered email gets the same answer, and an \"you already\nhave an account\" email: nothing of it is changed.",
         "operationId": "signup_v1_auth_signup_post",
         "requestBody": {
           "content": {
@@ -3858,7 +4415,7 @@
     },
     "/v1/vendor/brand-profile/submit": {
       "post": {
-        "description": "Sends the draft for review. It needs at least one category, and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
+        "description": "Sends the draft for review. It needs at least one category (a draft with none takes them\nfrom who the store details say the brand sells for), and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
         "operationId": "submit_v1_vendor_brand_profile_submit_post",
         "responses": {
           "200": {
@@ -3986,7 +4543,7 @@
     },
     "/v1/vendor/products": {
       "get": {
-        "description": "The vendor's products, most recently changed first.",
+        "description": "The vendor's products, most recently changed first unless `sort` says otherwise.",
         "operationId": "list_products_v1_vendor_products_get",
         "parameters": [
           {
@@ -4052,6 +4609,56 @@
           },
           {
             "in": "query",
+            "name": "gender",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "women",
+                    "men",
+                    "unisex"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Gender"
+            }
+          },
+          {
+            "description": "true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither.",
+            "in": "query",
+            "name": "in_stock",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither.",
+              "title": "In Stock"
+            }
+          },
+          {
+            "description": "Products without a price come last in both price orders.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProductSort",
+              "default": "updated_desc",
+              "description": "Products without a price come last in both price orders."
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -4108,7 +4715,7 @@
         ]
       },
       "post": {
-        "description": "A new `draft` product. Images and variants can be added later, but are needed to submit.\n`409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep\ntheirs).",
+        "description": "A new `draft` product. Only a title is needed; a submit needs the rest.\n`409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep\ntheirs).",
         "operationId": "create_product_v1_vendor_products_post",
         "requestBody": {
           "content": {
@@ -4155,7 +4762,7 @@
     },
     "/v1/vendor/products/import": {
       "post": {
-        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`. One row is one variant; rows with the same `sku` are one product. Download the\ntemplate for the columns. Imported products are drafts without images. Uploading the same\nfile again creates nothing new. Limited per vendor.",
+        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);\nthe server makes the codes. Download the template for the columns. Imported products are\ndrafts without photos. A product whose name is already used is left as it is (`unchanged`),\nso uploading the same file again creates nothing new. Limited per vendor.",
         "operationId": "import_products_v1_vendor_products_import_post",
         "parameters": [
           {
@@ -4223,7 +4830,7 @@
     },
     "/v1/vendor/products/import/template": {
       "get": {
-        "description": "The sample file: the columns, three example rows (two products, three variants) and, in\nthe Excel version, an instructions sheet. Uploading it untouched with `mode=validate` shows what\na clean report looks like.",
+        "description": "The sample file: the columns, two example products and, in the Excel version, an\ninstructions sheet. Uploading it untouched with `mode=validate` shows what a clean report\nlooks like.",
         "operationId": "import_template_v1_vendor_products_import_template_get",
         "parameters": [
           {
@@ -4244,11 +4851,19 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "The template file."
           },
           "422": {
             "content": {
@@ -4360,7 +4975,7 @@
         ]
       },
       "put": {
-        "description": "Replaces the content of the revision being edited. Editing an approved product leaves\nwhat is live untouched: it creates a new pending revision (`working`) that goes live only\nwhen approved. `409 product_in_review` while a version is in review. The SKU cannot change.",
+        "description": "Replaces the content of the revision being edited. Editing an approved product leaves\nwhat is live untouched: it creates a new pending revision (`working`) that goes live only\nwhen approved. `409 product_in_review` while a version is in review, `409 version_conflict`\nwhen the `version` sent is not the current one. The SKU cannot change.",
         "operationId": "update_product_v1_vendor_products__product_id__put",
         "parameters": [
           {
@@ -4419,7 +5034,7 @@
     },
     "/v1/vendor/products/{product_id}/submit": {
       "post": {
-        "description": "Sends the revision being edited for review. It needs at least one active variant and one\nimage (`422 product_incomplete`). The submitted revision is frozen.",
+        "description": "Sends the revision being edited for review. `422 product_incomplete` lists everything\nmissing in `details`, one item each, with `loc: [<requirement>]`: gender, category,\nmain_colour, fabric, description, photos, tryon_photos, variants, price_paise,\nstore_details. The submitted revision is frozen.",
         "operationId": "submit_product_v1_vendor_products__product_id__submit_post",
         "parameters": [
           {

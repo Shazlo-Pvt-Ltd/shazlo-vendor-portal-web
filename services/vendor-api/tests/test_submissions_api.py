@@ -10,17 +10,20 @@ from typing import Any
 
 import httpx
 from conftest import Tenant, Tenants
+from factories import saved_asset, saved_image, saved_revision, saved_revision_variant
 from review_builders import (
+    at,
     decision,
     product_review,
     profile,
     profile_review,
     submitted_product,
+    two_revisions,
 )
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api.db.models import Vendor
+from vendor_api.db.models import ProductVariant, Vendor
 
 PATH = "/v1/vendor/submissions"
 BRAND = "/v1/vendor/brand-profile"
@@ -242,3 +245,49 @@ async def test_submitting_returns_the_new_pending_review(
     assert sent.json()["review"]["reason"] is None
     listed = (await listing(tenants, tenants.a, "?status=pending")).json()
     assert [(i["subject"], i["version"]) for i in listed["items"]] == [("brand_profile", 2)]
+
+
+# --- Which product, and whether it was live (#288) ----------------------------------------
+
+
+async def test_each_submission_names_its_product(tenants: Tenants, session: AsyncSession) -> None:
+    built = await build(session, tenants)
+
+    product, rejected, approved = (await listing(tenants, tenants.a)).json()["items"]
+
+    assert product["product_id"] == str(built["product"].id) and product["was_live"] is False
+    for brand in (rejected, approved):
+        assert brand["product_id"] is None and brand["was_live"] is False
+
+
+async def test_a_change_to_a_live_product_is_told_from_a_product_that_never_went_live(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    product, first, second = await two_revisions(session, tenants.a)
+    await product_review(session, tenants.a, first, 1, **decision("approved", 2))
+    await product_review(session, tenants.a, second, 3)
+    # Another product, rejected once and sent again: never live.
+    other, rejected = await submitted_product(session, tenants.a, "SCARF-01", 4)
+    await product_review(session, tenants.a, rejected, 4, **decision("rejected", 5))
+    again = await saved_revision(session, other, tenants.a.owner, version=2, title="Scarf")
+    size = await session.scalar(select(ProductVariant).where(ProductVariant.product_id == other.id))
+    assert size
+    await saved_revision_variant(session, again, size)
+    asset = await saved_asset(
+        session, tenants.a.vendor, tenants.a.owner, public_id="shazlo/a/scarf", kind="product_image"
+    )
+    await saved_image(session, again, asset)
+    again.submitted_at = at(6)
+    await session.flush()
+    await product_review(session, tenants.a, again, 6)
+    await session.commit()
+
+    items = (await listing(tenants, tenants.a)).json()["items"]
+
+    assert [(i["sku"], i["version"], i["was_live"]) for i in items] == [
+        ("SCARF-01", 2, False),
+        ("SCARF-01", 1, False),
+        ("KURTA-01", 2, True),
+        ("KURTA-01", 1, False),
+    ]
+    assert {i["product_id"] for i in items} == {str(product.id), str(other.id)}

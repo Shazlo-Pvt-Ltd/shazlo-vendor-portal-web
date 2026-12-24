@@ -189,7 +189,7 @@ export const COLOURS: readonly Colour[] = [
 
 export const COLOUR_NAMES: readonly string[] = COLOURS.map((c) => c.name)
 export const MAX_OTHER_COLOURS = 2
-// vendor-api keeps a colour as a string of up to 32 characters (proposed.yaml).
+// vendor-api keeps a colour as a string of up to 32 characters.
 export const COLOUR_MAX = 32
 
 export function colourByName(name: string | null | undefined): Colour | null {

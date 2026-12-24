@@ -1,15 +1,19 @@
+import re
+import secrets
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import BigInteger, delete, exists, func, insert, or_, select, true
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from vendor_api.core.errors import ApiError
+from vendor_api.core.errors import ApiError, FieldProblems
 from vendor_api.db.models import (
     ActorType,
     Asset,
@@ -30,6 +34,7 @@ from vendor_api.db.models import (
 )
 from vendor_api.db.scoped import scoped_select
 from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.store_details import read_store_details
 
 Clock = Callable[[], datetime]
 
@@ -44,27 +49,44 @@ PRODUCT_ARCHIVED = ApiError.kind(409, "product_archived", "This product is archi
 NOTHING_TO_SUBMIT = ApiError.kind(
     409, "nothing_to_submit", "There are no unsubmitted changes to send for review"
 )
+VERSION_CONFLICT = ApiError.kind(
+    409,
+    "version_conflict",
+    "This product changed after you opened it. Nothing was saved; open it again to see the change.",
+)
 
 MAX_PAGE_SIZE = 100
+
+# The 4 required product photos, one each; then up to 4 extras and 5 try-on photos.
+NAMED_ANGLES = ("front", "back", "detail", "worn")
+MAX_EXTRA_PHOTOS = 4
+TRYON_REQUIRED = 5
+MAX_TRYON_PHOTOS = 5
+EXTRA_FULL = f"You can add up to {MAX_EXTRA_PHOTOS} extra photos."
+_CODE_UNSAFE = re.compile(r"[^A-Za-z0-9._/ -]+")
+_ATTEMPTS = 4
 
 
 @dataclass(frozen=True)
 class VariantInput:
     """A variant as the vendor lists it. The SKU is its identity: the same SKU in a later
-    revision is the same variant (the central app keeps updating one `variant_id`)."""
+    revision is the same variant (the central app keeps updating one `variant_id`). Without a
+    SKU, the product's variant of that size and colour is meant, or a new code is made."""
 
-    sku: str
+    sku: str | None
     size: str
     color: str
-    price_paise: int
-    mrp_paise: int
+    price_paise: int | None
+    mrp_paise: int | None
     is_active: bool
+    stock: int = 0
 
 
 @dataclass(frozen=True)
 class ImageInput:
     asset_id: uuid.UUID
     alt_text: str | None
+    angle: str = "extra"
 
 
 @dataclass(frozen=True)
@@ -73,15 +95,17 @@ class ProductContent:
 
     title: str
     description: str | None
-    category: str
+    category: str | None
     subcategory: str | None
-    gender: str
+    gender: str | None
     fabric: str | None
     weight_grams: int | None
     returnable: bool
     return_window_days: int | None
     variants: list[VariantInput]
     images: list[ImageInput]
+    main_colour: str | None = None
+    other_colours: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -90,9 +114,10 @@ class VariantView:
     sku: str
     size: str
     color: str
-    price_paise: int
-    mrp_paise: int
+    price_paise: int | None
+    mrp_paise: int | None
     is_active: bool
+    stock: int
 
 
 @dataclass(frozen=True)
@@ -101,6 +126,19 @@ class ImageView:
     url: str
     position: int
     alt_text: str | None
+    # A photo from before slots existed counts as an extra.
+    angle: str
+
+
+def _revision_state(submitted_at: datetime | None, review_status: str | None) -> str:
+    if review_status is None:
+        return "editing" if submitted_at is None else "in_review"
+    return {
+        ReviewStatus.PENDING: "in_review",
+        ReviewStatus.APPROVED: "approved",
+        ReviewStatus.REJECTED: "rejected",
+        ReviewStatus.WITHDRAWN: "withdrawn",
+    }[ReviewStatus(review_status)]
 
 
 @dataclass(frozen=True)
@@ -115,14 +153,8 @@ class RevisionView:
     def state(self) -> str:
         """`editing` (not submitted), `in_review`, `rejected` or `withdrawn`; `approved` is the
         live revision."""
-        if self.review is None:
-            return "editing" if self.revision.submitted_at is None else "in_review"
-        return {
-            ReviewStatus.PENDING: "in_review",
-            ReviewStatus.APPROVED: "approved",
-            ReviewStatus.REJECTED: "rejected",
-            ReviewStatus.WITHDRAWN: "withdrawn",
-        }[ReviewStatus(self.review.status)]
+        status = self.review.status if self.review else None
+        return _revision_state(self.revision.submitted_at, status)
 
 
 @dataclass(frozen=True)
@@ -138,7 +170,25 @@ class ProductSummary:
     product: Product
     # From the latest revision: the one the vendor last worked on.
     title: str
-    category: str
+    category: str | None
+    gender: str | None
+    main_colour: str | None
+    # From its active sizes: the price of the first priced one (in the order the product shows
+    # them), and the stock of all. None without one.
+    price_paise: int | None
+    mrp_paise: int | None
+    stock: int | None
+    # The front photo, or else the first.
+    thumbnail_url: str | None
+    # `editing`, `in_review`, `rejected` or `withdrawn`; None when there is only the live version.
+    working_state: str | None
+
+
+class ProductSort(StrEnum):
+    UPDATED_DESC = "updated_desc"
+    PRICE_ASC = "price_asc"
+    PRICE_DESC = "price_desc"
+    STOCK_ASC = "stock_asc"
 
 
 @dataclass(frozen=True)
@@ -152,6 +202,29 @@ class ProductPage:
 def _like(text: str) -> str:
     escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _size_totals() -> Any:
+    """Price, MRP and stock over the active sizes of the revision in the row beside it."""
+    priced = (ProductRevisionVariant.is_active, ProductRevisionVariant.price_paise.is_not(None))
+
+    def first(column: Any) -> Any:
+        in_order = aggregate_order_by(column, ProductVariant.sku_key)
+        return func.array_agg(in_order, type_=ARRAY(BigInteger)).filter(*priced)[1]
+
+    return (
+        select(
+            first(ProductRevisionVariant.price_paise).label("price_paise"),
+            first(ProductRevisionVariant.mrp_paise).label("mrp_paise"),
+            func.sum(ProductRevisionVariant.stock)
+            .filter(ProductRevisionVariant.is_active)
+            .label("stock"),
+        )
+        .join(ProductVariant, ProductVariant.id == ProductRevisionVariant.variant_id)
+        .where(ProductRevisionVariant.revision_id == ProductRevision.id)
+        .correlate(ProductRevision)
+        .lateral("size_totals")
+    )
 
 
 class ProductService:
@@ -189,11 +262,15 @@ class ProductService:
         status: ProductStatus | None,
         category: str | None,
         search: str | None,
+        gender: str | None = None,
+        in_stock: bool | None = None,
+        sort: ProductSort = ProductSort.UPDATED_DESC,
         limit: int,
         offset: int,
     ) -> ProductPage:
-        """The vendor's products, most recently changed first. Archived ones are left out unless
-        `status=archived` asks for them."""
+        """The vendor's products, most recently changed first unless `sort` says otherwise.
+        Archived ones are left out unless `status=archived` asks for them. Everything a row shows
+        comes from the latest revision, in the same few queries whatever the page holds."""
         newest = aliased(ProductRevision)
         latest = (
             select(newest.id)
@@ -203,7 +280,13 @@ class ProductService:
             .correlate(Product)
             .scalar_subquery()
         )
+        sizes = _size_totals()
         conditions: list[Any] = []
+        if gender:
+            conditions.append(ProductRevision.gender == gender)
+        if in_stock is not None:
+            # A product with no sizes has no stock figure: it is neither.
+            conditions.append(sizes.c.stock > 0 if in_stock else sizes.c.stock == 0)
         if status is not None:
             conditions.append(Product.status == status)
         else:
@@ -220,19 +303,80 @@ class ProductService:
             )
         base = (
             scoped_select(Product, vendor_id)
-            .add_columns(ProductRevision.title, ProductRevision.category)
-            .join(ProductRevision, ProductRevision.id == latest)
+            .add_columns(ProductRevision, sizes.c.price_paise, sizes.c.mrp_paise, sizes.c.stock)
+            .join_from(Product, ProductRevision, ProductRevision.id == latest)
+            .outerjoin(sizes, true())
             .where(*conditions)
         )
+        first_by: dict[ProductSort, list[Any]] = {
+            ProductSort.UPDATED_DESC: [],
+            ProductSort.PRICE_ASC: [sizes.c.price_paise.asc().nulls_last()],
+            ProductSort.PRICE_DESC: [sizes.c.price_paise.desc().nulls_last()],
+            ProductSort.STOCK_ASC: [func.coalesce(sizes.c.stock, 0).asc()],
+        }
         total = await db.scalar(select(func.count()).select_from(base.order_by(None).subquery()))
-        rows = await db.execute(
-            base.order_by(Product.updated_at.desc(), Product.id)
+        result = await db.execute(
+            # Equal rows keep one order (the id is unique), so pages neither repeat nor skip.
+            base.order_by(*first_by[sort], Product.updated_at.desc(), Product.id)
             .limit(limit)
             .offset(offset)
             .execution_options(populate_existing=True)
         )
-        items = [ProductSummary(row[0], row.title, row.category) for row in rows]
+        rows = result.all()
+        revision_ids = [row.ProductRevision.id for row in rows]
+        thumbnails = await self._thumbnails(db, vendor_id, revision_ids)
+        reviews = await self._review_statuses(db, vendor_id, revision_ids)
+        items = []
+        for row in rows:
+            product, revision = row.Product, row.ProductRevision
+            state = None
+            if revision.id != product.live_revision_id:
+                state = _revision_state(revision.submitted_at, reviews.get(revision.id))
+            items.append(
+                ProductSummary(
+                    product=product,
+                    title=revision.title,
+                    category=revision.category,
+                    gender=revision.gender,
+                    main_colour=revision.main_colour,
+                    price_paise=row.price_paise,
+                    mrp_paise=row.mrp_paise,
+                    stock=row.stock,
+                    thumbnail_url=thumbnails.get(revision.id),
+                    # An archived product's last version stays approved: nothing is being worked on.
+                    working_state=None if state == "approved" else state,
+                )
+            )
         return ProductPage(items, total or 0, limit, offset)
+
+    async def _thumbnails(
+        self, db: AsyncSession, vendor_id: uuid.UUID, revision_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, str]:
+        result = await db.execute(
+            select(ProductImage.revision_id, Asset.url)
+            .join(Asset, Asset.id == ProductImage.asset_id)
+            .where(ProductImage.vendor_id == vendor_id, ProductImage.revision_id.in_(revision_ids))
+            .distinct(ProductImage.revision_id)
+            .order_by(
+                ProductImage.revision_id,
+                func.coalesce(ProductImage.angle == "front", False).desc(),
+                ProductImage.position,
+            )
+        )
+        return {row.revision_id: row.url for row in result}
+
+    async def _review_statuses(
+        self, db: AsyncSession, vendor_id: uuid.UUID, revision_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID | None, str]:
+        """The status of each revision's latest review."""
+        result = await db.execute(
+            scoped_select(Review, vendor_id)
+            .with_only_columns(Review.product_revision_id, Review.status)
+            .where(Review.product_revision_id.in_(revision_ids))
+            .distinct(Review.product_revision_id)
+            .order_by(Review.product_revision_id, Review.created_at.desc())
+        )
+        return {row.product_revision_id: row.status for row in result}
 
     async def get(
         self, db: AsyncSession, vendor_id: uuid.UUID, product_id: uuid.UUID
@@ -247,19 +391,19 @@ class ProductService:
         db: AsyncSession,
         vendor: Vendor,
         user_id: uuid.UUID,
-        sku: str,
+        sku: str | None,
         content: ProductContent,
     ) -> ProductView:
         """A new `draft` product with revision 1 as its pending (editable) revision."""
-        try:
-            product = await self.stage_create(db, vendor, user_id, sku, content)
+        vendor_id = vendor.id  # read before a rollback expires the object
+
+        async def attempt() -> Product:
+            product = await self._stage(db, vendor_id, user_id, sku, content)
             await db.commit()
-        except IntegrityError as error:
-            await db.rollback()
-            raise _conflict(error) from error
-        except BaseException:
-            await db.rollback()
-            raise
+            return product
+
+        generated = sku is None or any(v.sku is None for v in content.variants)
+        product = await self._retrying(db, attempt, generated)
         return await self._view(db, product)
 
     async def stage_create(
@@ -267,14 +411,26 @@ class ProductService:
         db: AsyncSession,
         vendor: Vendor,
         user_id: uuid.UUID,
-        sku: str,
+        sku: str | None,
         content: ProductContent,
     ) -> Product:
         """`create` without the commit or the rollback, for a caller that creates many products in
         one transaction (the bulk import) and decides what to do with a failure. A uniqueness
         clash raises `IntegrityError`; `conflict_of` turns it into the API's answer."""
-        await self._check_assets(db, vendor.id, content)
-        product = Product(vendor_id=vendor.id, sku=sku)
+        return await self._stage(db, vendor.id, user_id, sku, content)
+
+    async def _stage(
+        self,
+        db: AsyncSession,
+        vendor_id: uuid.UUID,
+        user_id: uuid.UUID,
+        sku: str | None,
+        content: ProductContent,
+    ) -> Product:
+        await self._check_assets(db, vendor_id, content)
+        _check_extras(content, MAX_EXTRA_PHOTOS)
+        # A made code that is already used fails the unique constraint, and `create` tries another.
+        product = Product(vendor_id=vendor_id, sku=sku or f"P-{secrets.token_hex(4).upper()}")
         db.add(product)
         await db.flush()
         revision = await self._new_revision(db, product, user_id, 1, content)
@@ -290,16 +446,22 @@ class ProductService:
         user_id: uuid.UUID,
         product_id: uuid.UUID,
         content: ProductContent,
+        expected_version: int | None = None,
     ) -> ProductView:
         """Replaces the content of the editable revision. If there is none (an approved product
         with nothing pending, or a rejected one) a new revision is made, so what is live does not
-        change."""
-        try:
-            product = await self._product(db, vendor.id, product_id, lock=True)
+        change. With `expected_version`, a product that changed since is left as it is."""
+        vendor_id = vendor.id
+
+        async def attempt() -> Product:
+            product = await self._product(db, vendor_id, product_id, lock=True)
             if product.status == ProductStatus.ARCHIVED:
                 raise PRODUCT_ARCHIVED
-            await self._check_assets(db, vendor.id, content)
             revision = await self._editable_revision(db, product)
+            if expected_version is not None and expected_version != product.version:
+                raise VERSION_CONFLICT
+            await self._check_assets(db, vendor_id, content)
+            _check_extras(content, await self._extra_allowance(db, product))
             if revision is None:
                 version = await db.scalar(
                     select(func.max(ProductRevision.version)).where(
@@ -324,15 +486,51 @@ class ProductService:
                 )
                 await db.flush()
             await self._write_children(db, product, revision, content)
+            product.version += 1
             await db.flush()
             await db.commit()
-        except IntegrityError as error:
-            await db.rollback()
-            raise _conflict(error) from error
-        except BaseException:
-            await db.rollback()
-            raise
+            return product
+
+        generated = any(v.sku is None for v in content.variants)
+        product = await self._retrying(db, attempt, generated)
         return await self._view(db, product)
+
+    async def _retrying(
+        self, db: AsyncSession, attempt: Callable[[], Awaitable[Product]], generated: bool
+    ) -> Product:
+        """Runs one write transaction, again if a code the server made was taken meanwhile."""
+        for tried in range(1, _ATTEMPTS + 1):
+            try:
+                return await attempt()
+            except IntegrityError as error:
+                await db.rollback()
+                if generated and tried < _ATTEMPTS and "sku_key" in str(error.orig):
+                    continue
+                raise _conflict(error) from error
+            except BaseException:
+                await db.rollback()
+                raise
+        raise AssertionError("unreachable")
+
+    async def _extra_allowance(self, db: AsyncSession, product: Product) -> int:
+        """4, or more for a product that already has more photos without a named slot (saved
+        before slots existed): they can stay, and no new one joins them."""
+        latest = (
+            select(ProductRevision.id)
+            .where(ProductRevision.product_id == product.id)
+            .order_by(ProductRevision.version.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        kept = await db.scalar(
+            select(func.count())
+            .select_from(ProductImage)
+            .where(
+                ProductImage.revision_id == latest,
+                or_(ProductImage.angle.is_(None), ProductImage.angle == "extra"),
+            )
+        )
+        return max(MAX_EXTRA_PHOTOS, kept or 0)
 
     async def submit(
         self, db: AsyncSession, vendor: Vendor, user_id: uuid.UUID, product_id: uuid.UUID
@@ -347,7 +545,8 @@ class ProductService:
             revision = await self._editable_revision(db, product)
             if revision is None:
                 raise NOTHING_TO_SUBMIT
-            await self._check_complete(db, vendor.id, revision)
+            await self._check_complete(db, vendor, revision)
+            product.version += 1
             now = self._clock()
             revision.submitted_at = now
             if product.live_revision_id is None:
@@ -415,10 +614,9 @@ class ProductService:
                 await db.execute(delete(Product).where(Product.id == product.id))
             else:
                 product.status = ProductStatus.ARCHIVED
-                if was_live:
-                    product.version += 1  # the live product changed: it is no longer on sale
-                    if self._events is not None:
-                        await self._events.product_archived(db, product, self._clock())
+                product.version += 1
+                if was_live and self._events is not None:
+                    await self._events.product_archived(db, product, self._clock())
             await db.flush()
             await db.commit()
         except BaseException:
@@ -504,15 +702,19 @@ class ProductService:
         self, db: AsyncSession, product: Product, revision: ProductRevision, content: ProductContent
     ) -> None:
         """Adds the revision's variants (new identities as needed) and ordered images."""
-        existing = {
-            v.sku_key: v
-            for v in await db.scalars(
+        identities = list(
+            await db.scalars(
                 select(ProductVariant)
                 .where(ProductVariant.product_id == product.id)
+                .order_by(ProductVariant.created_at, ProductVariant.sku_key)
                 .execution_options(populate_existing=True)
             )
-        }
-        keys = [v.sku.lower() for v in content.variants]
+        )
+        existing = {v.sku_key: v for v in identities}
+        looks: dict[tuple[str, str], ProductVariant] = {}
+        for variant in identities:
+            looks.setdefault((variant.size.lower(), variant.color.lower()), variant)
+        keys = [v.sku.lower() for v in content.variants if v.sku is not None]
         if keys:
             taken = await db.scalar(
                 select(func.count())
@@ -525,33 +727,65 @@ class ProductService:
             )
             if taken:
                 raise SKU_TAKEN
+        used = {*existing, *keys}
+        # The plain code of every size that needs one, looked up in one query.
+        plain = {
+            _variant_code(product.sku, item.size, 1).lower()
+            for item in content.variants
+            if item.sku is None and (item.size.lower(), item.color.lower()) not in looks
+        }
+        if plain:
+            used.update(
+                await db.scalars(
+                    select(ProductVariant.sku_key).where(
+                        ProductVariant.vendor_id == product.vendor_id,
+                        ProductVariant.sku_key.in_(plain),
+                    )
+                )
+            )
+        chosen: list[tuple[VariantInput, uuid.UUID]] = []
+        new: list[dict[str, object]] = []
         for item in content.variants:
-            variant = existing.get(item.sku.lower())
-            if variant is None:
-                variant = ProductVariant(
-                    product_id=product.id,
-                    vendor_id=product.vendor_id,
-                    sku=item.sku,
-                    size=item.size,
-                    color=item.color,
-                )
-                db.add(variant)
-                await db.flush()
-            elif (variant.size, variant.color) != (item.size, item.color):
-                raise ApiError(
-                    422,
-                    "variant_identity_changed",
-                    f"Variant {variant.sku} is {variant.size or '-'}/{variant.color or '-'}; "
-                    "a size or colour cannot change. Use a new SKU for a different variant",
-                )
+            if item.sku is None:
+                found = looks.get((item.size.lower(), item.color.lower()))
+            else:
+                found = existing.get(item.sku.lower())
+                if found is not None and (found.size, found.color) != (item.size, item.color):
+                    raise ApiError(
+                        422,
+                        "variant_identity_changed",
+                        f"Variant {found.sku} is {found.size or '-'}/{found.color or '-'}; "
+                        "a size or colour cannot change. Use a new SKU for a different variant",
+                    )
+            if found is not None:
+                chosen.append((item, found.id))
+                continue
+            sku = item.sku or await self._free_code(db, product, item.size, used)
+            used.add(sku.lower())
+            variant_id = uuid.uuid4()  # ours, so the new variants can go in one statement
+            new.append(
+                {
+                    "id": variant_id,
+                    "product_id": product.id,
+                    "vendor_id": product.vendor_id,
+                    "sku": sku,
+                    "size": item.size,
+                    "color": item.color,
+                }
+            )
+            chosen.append((item, variant_id))
+        if new:
+            await db.execute(insert(ProductVariant), new)
+        for item, variant_id in chosen:
             db.add(
                 ProductRevisionVariant(
                     revision_id=revision.id,
-                    variant_id=variant.id,
+                    variant_id=variant_id,
                     product_id=product.id,
                     price_paise=item.price_paise,
                     mrp_paise=item.mrp_paise,
                     is_active=item.is_active,
+                    stock=item.stock,
                 )
             )
         for position, image in enumerate(content.images, start=1):
@@ -562,8 +796,33 @@ class ProductService:
                     asset_id=image.asset_id,
                     position=position,
                     alt_text=image.alt_text,
+                    angle=image.angle,
                 )
             )
+
+    async def _free_code(
+        self, db: AsyncSession, product: Product, size: str, used: set[str]
+    ) -> str:
+        """`<product code>-<size>` (`-OS` for One size), numbered if that is already used. `used`
+        holds the codes known to be taken, the plain one among them if it is."""
+        code = _variant_code(product.sku, size, 1)
+        if code.lower() not in used:
+            return code
+        number = 2
+        while True:
+            code = _variant_code(product.sku, size, number)
+            number += 1
+            if code.lower() in used:
+                continue
+            with db.no_autoflush:
+                elsewhere = await db.scalar(
+                    select(ProductVariant.id).where(
+                        ProductVariant.vendor_id == product.vendor_id,
+                        ProductVariant.sku_key == code.lower(),
+                    )
+                )
+            if elsewhere is None:
+                return code
 
     async def _check_assets(
         self, db: AsyncSession, vendor_id: uuid.UUID, content: ProductContent
@@ -590,33 +849,44 @@ class ProductService:
             )
 
     async def _check_complete(
-        self, db: AsyncSession, vendor_id: uuid.UUID, revision: ProductRevision
+        self, db: AsyncSession, vendor: Vendor, revision: ProductRevision
     ) -> None:
-        active = await db.scalar(
-            select(func.count())
-            .select_from(ProductRevisionVariant)
-            .where(
-                ProductRevisionVariant.revision_id == revision.id,
-                ProductRevisionVariant.is_active.is_(True),
-            )
-        )
-        assets = list(
+        """Every requirement of a submit (`SubmitRequirement`), all the missing ones at once."""
+        prices = (
             await db.scalars(
-                select(ProductImage.asset_id).where(ProductImage.revision_id == revision.id)
+                select(ProductRevisionVariant.price_paise).where(
+                    ProductRevisionVariant.revision_id == revision.id,
+                    ProductRevisionVariant.is_active.is_(True),
+                )
             )
+        ).all()
+        images = (
+            await db.execute(
+                select(ProductImage.asset_id, ProductImage.angle).where(
+                    ProductImage.revision_id == revision.id
+                )
+            )
+        ).all()
+        store = await read_store_details(db, vendor)
+        missing = missing_requirements(
+            revision, prices, [angle for _, angle in images], store.complete
         )
-        missing = []
-        if not active:
-            missing.append("at least one active variant")
-        if not assets:
-            missing.append("at least one image")
         if missing:
-            raise ApiError(422, "product_incomplete", "Add " + " and ".join(missing) + " to submit")
+            raise ApiError(
+                422,
+                "product_incomplete",
+                "Finish the product before sending it for review",
+                details=[
+                    {"loc": [key], "msg": message, "type": "missing"}
+                    for key, message in missing.items()
+                ],
+            )
+        assets = [asset_id for asset_id, _ in images]
         usable = await db.scalar(
             select(func.count())
             .select_from(Asset)
             .where(
-                Asset.vendor_id == vendor_id,
+                Asset.vendor_id == vendor.id,
                 Asset.id.in_(assets),
                 Asset.status == AssetStatus.READY,
             )
@@ -655,7 +925,16 @@ class ProductService:
             .execution_options(populate_existing=True)
         )
         variants = [
-            VariantView(v.id, v.sku, v.size, v.color, rv.price_paise, rv.mrp_paise, rv.is_active)
+            VariantView(
+                v.id,
+                v.sku,
+                v.size,
+                v.color,
+                rv.price_paise,
+                rv.mrp_paise,
+                rv.is_active,
+                rv.stock,
+            )
             for v, rv in variant_rows
         ]
         image_rows = await db.execute(
@@ -665,7 +944,7 @@ class ProductService:
             .order_by(ProductImage.position)
         )
         images = [
-            ImageView(image.asset_id, url, image.position, image.alt_text)
+            ImageView(image.asset_id, url, image.position, image.alt_text, image.angle or "extra")
             for image, url in image_rows
         ]
         review = await db.scalar(
@@ -678,6 +957,55 @@ class ProductService:
         return RevisionView(revision, variants, images, review)
 
 
+def _variant_code(product_code: str, size: str, number: int) -> str:
+    part = "OS" if size == "One size" else _CODE_UNSAFE.sub("-", size).strip()
+    suffix = (f"-{part}" if part else "") + (f"-{number}" if number > 1 else "")
+    return f"{product_code[: 64 - len(suffix)].rstrip()}{suffix}"
+
+
+def missing_requirements(
+    revision: ProductRevision,
+    prices: Sequence[int | None],
+    angles: Sequence[str | None],
+    store_complete: bool,
+) -> dict[str, str]:
+    """What keeps a revision from review, keyed and ordered as the 422 lists it, in the words of
+    the portal's copy. `prices` are those of the active sizes, `angles` the photos' slots."""
+    missing: dict[str, str] = {}
+    if not revision.gender:
+        missing["gender"] = "Choose who it is for: women, men or unisex."
+    if not revision.category:
+        missing["category"] = "Choose a product type."
+    if not revision.main_colour:
+        missing["main_colour"] = "Choose the main colour."
+    if not revision.fabric:
+        missing["fabric"] = "Add the material, like 100% linen."
+    if not revision.description:
+        missing["description"] = "Add a description."
+    named = [angle for angle in NAMED_ANGLES if angle not in angles]
+    if named:
+        words = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+        missing["photos"] = f"Add the {words} photo{'' if len(named) == 1 else 's'}."
+    more = TRYON_REQUIRED - angles.count("tryon")
+    if more > 0:
+        missing["tryon_photos"] = (
+            f"Add {more} more try-on photo{'' if more == 1 else 's'}. "
+            "We need 5 photos of real people wearing it."
+        )
+    if not prices:
+        missing["variants"] = "Add at least one size."
+    if not prices or None in prices:
+        missing["price_paise"] = "Add a selling price."
+    if not store_complete:
+        missing["store_details"] = "Finish your store details first."
+    return missing
+
+
+def _check_extras(content: ProductContent, allowed: int) -> None:
+    if sum(1 for image in content.images if image.angle == "extra") > allowed:
+        raise FieldProblems({"images": EXTRA_FULL})
+
+
 def _apply(revision: ProductRevision, content: ProductContent) -> None:
     revision.title = content.title
     revision.description = content.description
@@ -688,6 +1016,8 @@ def _apply(revision: ProductRevision, content: ProductContent) -> None:
     revision.weight_grams = content.weight_grams
     revision.returnable = content.returnable
     revision.return_window_days = content.return_window_days
+    revision.main_colour = content.main_colour
+    revision.other_colours = list(content.other_colours)
 
 
 def conflict_of(error: IntegrityError) -> ApiError:

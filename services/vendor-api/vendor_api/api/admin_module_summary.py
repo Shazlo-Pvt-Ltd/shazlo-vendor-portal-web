@@ -39,8 +39,8 @@ def publishing_status(status: str) -> str:
     return f"{PUBLISHING}?status={status}"
 
 
-def brand_review(vendor_id: uuid.UUID) -> str:
-    return f"/review/brand/{vendor_id}"
+def review_page(kind: Literal["product", "brand"], review_id: uuid.UUID) -> str:
+    return f"/review/{kind}/{review_id}"
 
 
 def vendor_page(vendor_id: uuid.UUID) -> str:
@@ -315,13 +315,13 @@ def _publishing(found: AdminSummary) -> SummarySectionOut:
 
 
 def _decision_path(decision: RecentDecision) -> str:
-    # Brand pages are reviewed per vendor, and applications and commission open the vendor. A
-    # product opens the queue until the module's review URLs are settled (#295).
-    if decision.kind == "brand_page":
-        return brand_review(decision.vendor_id)
-    if decision.kind in ("application", "commission"):
-        return vendor_page(decision.vendor_id)
-    return QUEUE
+    # The module's review pages are keyed by the review's id. Applications and commission open the
+    # vendor, as does a brand page with no review to open.
+    if decision.kind == "product":
+        return review_page("product", decision.review_id) if decision.review_id else QUEUE
+    if decision.kind == "brand_page" and decision.review_id:
+        return review_page("brand", decision.review_id)
+    return vendor_page(decision.vendor_id)
 
 
 def _activity_item(decision: RecentDecision) -> ActivityItemOut:

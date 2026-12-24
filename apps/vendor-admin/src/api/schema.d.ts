@@ -108,6 +108,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/outbox/retry-dead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Dead
+         * @description Puts every `dead` event back to `pending` in one transaction, as the single retry does, and
+         *     says how many. The worker sends them in its turn.
+         */
+        post: operations["retry_dead_v1_admin_outbox_retry_dead_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/outbox/stats": {
         parameters: {
             query?: never;
@@ -160,9 +181,10 @@ export interface paths {
         put?: never;
         /**
          * Retry Event
-         * @description Puts a `dead` event back to `pending` (its attempts start again, and the log records the
-         *     admin). The worker sends it in its turn: it never overtakes an earlier version of the same
-         *     aggregate that is still waiting. `409 invalid_outbox_status` for any other status.
+         * @description A `dead` event goes back to `pending` with its attempts counted from zero; a `pending` one
+         *     becomes due now and keeps its attempts. The log records the admin. The worker sends it in its
+         *     turn: it never overtakes an earlier version of the same aggregate that is still waiting.
+         *     `409 invalid_outbox_status` while it is `sending` or once it is `sent`.
          */
         post: operations["retry_event_v1_admin_outbox__event_id__retry_post"];
         delete?: never;
@@ -207,6 +229,28 @@ export interface paths {
         get: operations["list_reviews_v1_admin_reviews_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/reviews/bulk-approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Reviews
+         * @description Approves up to 100 pending **product** reviews. Each is its own transaction with the same
+         *     rules, audit event and publishing as approving it alone, so one that fails neither undoes nor
+         *     stops the others: the answer is `200` with a result per review, in the order sent.
+         */
+        post: operations["approve_reviews_v1_admin_reviews_bulk_approve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -755,6 +799,60 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** BulkApproveOut */
+        BulkApproveOut: {
+            /** Results */
+            results: components["schemas"]["BulkResultOut"][];
+        };
+        /**
+         * BulkApproveRequest
+         * @example {
+         *       "reviews": [
+         *         {
+         *           "review_id": "9f1c2b9e-6f3a-4b7e-9d0a-1c2d3e4f5a6b",
+         *           "version": 1
+         *         }
+         *       ]
+         *     }
+         */
+        BulkApproveRequest: {
+            /** Reviews */
+            reviews: components["schemas"]["BulkReviewItem"][];
+        };
+        /** BulkResultOut */
+        BulkResultOut: {
+            /** At */
+            at: string | null;
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "approved" | "failed";
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+        };
+        /**
+         * BulkReviewItem
+         * @example {
+         *       "version": 3
+         *     }
+         */
+        BulkReviewItem: {
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+            /** Version */
+            version: number;
+        };
         /** ChangeOut */
         ChangeOut: {
             /** After */
@@ -963,6 +1061,19 @@ export interface components {
              */
             v: 1;
         };
+        /** OutboxCountsOut */
+        OutboxCountsOut: {
+            /** All */
+            all: number;
+            /** Delivered */
+            delivered: number;
+            /** Failed */
+            failed: number;
+            /** Retrying */
+            retrying: number;
+            /** Waiting */
+            waiting: number;
+        };
         /**
          * OutboxEventDetailOut
          * @example {
@@ -985,6 +1096,7 @@ export interface components {
          *         }
          *       ],
          *       "id": "d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35",
+         *       "last_attempt_at": "2026-11-10T09:29:00Z",
          *       "last_error": "HTTP 503 (after 8 attempts)",
          *       "next_attempt_at": "2026-11-10T09:30:00Z",
          *       "payload": {
@@ -992,7 +1104,9 @@ export interface components {
          *         "title": "Block-print cotton kurta"
          *       },
          *       "status": "dead",
+         *       "subject": "Block-print cotton kurta",
          *       "vendor_id": "3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10",
+         *       "vendor_name": "Jaipur Prints",
          *       "version": 2
          *     }
          */
@@ -1020,6 +1134,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Last Attempt At */
+            last_attempt_at: string | null;
             /** Last Error */
             last_error: string | null;
             /** Locked At */
@@ -1037,11 +1153,15 @@ export interface components {
             sent_at: string | null;
             /** Status */
             status: string;
+            /** Subject */
+            subject: string;
             /**
              * Vendor Id
              * Format: uuid
              */
             vendor_id: string;
+            /** Vendor Name */
+            vendor_name: string;
             /** Version */
             version: number;
         };
@@ -1068,6 +1188,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Last Attempt At */
+            last_attempt_at: string | null;
             /** Last Error */
             last_error: string | null;
             /** Locked At */
@@ -1081,17 +1203,28 @@ export interface components {
             sent_at: string | null;
             /** Status */
             status: string;
+            /** Subject */
+            subject: string;
             /**
              * Vendor Id
              * Format: uuid
              */
             vendor_id: string;
+            /** Vendor Name */
+            vendor_name: string;
             /** Version */
             version: number;
         };
         /**
          * OutboxPageOut
          * @example {
+         *       "counts": {
+         *         "all": 1,
+         *         "delivered": 0,
+         *         "failed": 1,
+         *         "retrying": 0,
+         *         "waiting": 0
+         *       },
          *       "items": [
          *         {
          *           "aggregate_id": "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
@@ -1100,10 +1233,13 @@ export interface components {
          *           "created_at": "2026-11-08T09:00:00Z",
          *           "event_type": "product.published",
          *           "id": "d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35",
+         *           "last_attempt_at": "2026-11-10T09:29:00Z",
          *           "last_error": "HTTP 503 (after 8 attempts)",
          *           "next_attempt_at": "2026-11-10T09:30:00Z",
          *           "status": "dead",
+         *           "subject": "Block-print cotton kurta",
          *           "vendor_id": "3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10",
+         *           "vendor_name": "Jaipur Prints",
          *           "version": 2
          *         }
          *       ],
@@ -1113,6 +1249,7 @@ export interface components {
          *     }
          */
         OutboxPageOut: {
+            counts: components["schemas"]["OutboxCountsOut"];
             /** Items */
             items: components["schemas"]["OutboxEventOut"][];
             /** Limit */
@@ -1207,6 +1344,8 @@ export interface components {
             items: components["schemas"]["QueueItemOut"][];
             /** Limit */
             limit: number;
+            /** Next After */
+            next_after: string | null;
             /** Offset */
             offset: number;
             /** Total */
@@ -1299,6 +1438,16 @@ export interface components {
         RequestInfoRequest: {
             /** Message */
             message: string;
+        };
+        /**
+         * RetryDeadOut
+         * @example {
+         *       "retried": 2
+         *     }
+         */
+        RetryDeadOut: {
+            /** Retried */
+            retried: number;
         };
         /** ReviewDetailOut */
         ReviewDetailOut: {
@@ -1586,11 +1735,13 @@ export interface components {
             /** Phone */
             phone: string;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise: number | null;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise: number | null;
+            /** Price Rule Accepted At */
+            price_rule_accepted_at: string | null;
             /** Product Type */
-            product_type: string;
+            product_type: string | null;
             /** Sells */
             sells: ("women" | "men" | "both") | null;
             /** Slug */
@@ -1636,11 +1787,11 @@ export interface components {
             /** Phone */
             phone: string;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise: number | null;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise: number | null;
             /** Product Type */
-            product_type: string;
+            product_type: string | null;
             /** Sells */
             sells: ("women" | "men" | "both") | null;
             /** Slug */
@@ -1677,8 +1828,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Photos Missing */
+            photos_missing: number;
             /** Price Paise */
             price_paise: number | null;
+            /** Review Id */
+            review_id: string | null;
             /** Status */
             status: string;
             /** Submitted At */
@@ -1687,6 +1842,8 @@ export interface components {
             thumbnail_url: string | null;
             /** Title */
             title: string;
+            /** Version */
+            version: number | null;
         };
         /** VendorProductsOut */
         VendorProductsOut: {
@@ -1824,6 +1981,8 @@ export interface operations {
                 status?: ("pending" | "sending" | "sent" | "dead") | null;
                 aggregate_type?: ("brand_profile" | "product" | "vendor") | null;
                 vendor_id?: string | null;
+                /** @description waiting (not tried), retrying (tried, or being sent), failed (dead) or delivered (sent); with `status`, both apply */
+                state?: ("waiting" | "retrying" | "failed" | "delivered") | null;
                 limit?: number;
                 offset?: number;
             };
@@ -1849,6 +2008,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_dead_v1_admin_outbox_retry_dead_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryDeadOut"];
                 };
             };
         };
@@ -1952,6 +2131,8 @@ export interface operations {
                 sort?: "oldest" | "newest";
                 limit?: number;
                 offset?: number;
+                /** @description The `next_after` of the previous page: the items after it, by time and id, so a decision made meanwhile skips and repeats nothing. Not with `offset` */
+                after?: string | null;
             };
             header?: never;
             path?: never;
@@ -2002,6 +2183,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_reviews_v1_admin_reviews_bulk_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkApproveOut"];
                 };
             };
             /** @description Validation Error */

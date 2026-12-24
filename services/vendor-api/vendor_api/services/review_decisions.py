@@ -24,6 +24,11 @@ rejected revision stays where it is, so the vendor sees the reason and edits a n
   waiting for a decision (a product was archived, its pending slot moved on), or, for an approval,
   a newer version of the profile is already live (approving would put an older page over it).
 
+**A suspended or rejected vendor's reviews cannot be approved** (`409 vendor_not_active`); sending
+them back stays allowed, and a vendor still `pending` can be approved. The status is read under the
+vendor row's lock, so a suspension racing an approval either happens first and stops it, or happens
+after it (and hides what was published).
+
 All decisions of one vendor are serialised (its row is locked), so two reviewers working on the
 same vendor cannot interleave the two updates of an approval.
 
@@ -33,13 +38,14 @@ Phase 4 writes the central-app outbox row: it commits with the approval or not a
 that raises undoes the whole decision.
 """
 
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError
@@ -57,12 +63,36 @@ from vendor_api.db.models import (
     ReviewStatus,
     ReviewSubject,
     Vendor,
+    VendorStatus,
 )
 from vendor_api.services.review_queue import REVIEW_NOT_FOUND
 
 Clock = Callable[[], datetime]
 
 STALE_REVIEW = "stale_review"
+
+logger = logging.getLogger("vendor_api.reviews")
+
+# A vendor in one of these has nothing approved for it, and nothing of its waits in the queue.
+INACTIVE_VENDOR: dict[VendorStatus, str] = {
+    VendorStatus.SUSPENDED: "is suspended",
+    VendorStatus.REJECTED: "was rejected",
+}
+
+
+def vendor_is_active() -> ColumnElement[bool]:
+    """The condition on `Vendor` for its submissions to be approvable (and so to be waiting)."""
+    return Vendor.status.not_in(list(INACTIVE_VENDOR))
+
+
+@dataclass(frozen=True)
+class BulkResult:
+    review_id: uuid.UUID
+    # None when approved; otherwise why not.
+    code: str | None = None
+    message: str | None = None
+    # When it was approved.
+    at: datetime | None = None
 
 
 def stale(message: str) -> ApiError:
@@ -104,9 +134,47 @@ class ReviewDecisionService:
         self._hooks.append(hook)
 
     async def approve(
-        self, db: AsyncSession, review_id: uuid.UUID, reviewer_id: uuid.UUID, version: int
-    ) -> None:
-        await self._decide(db, review_id, reviewer_id, version, ReviewAction.APPROVED, None)
+        self,
+        db: AsyncSession,
+        review_id: uuid.UUID,
+        reviewer_id: uuid.UUID,
+        version: int,
+        *,
+        only: ReviewSubject | None = None,
+    ) -> datetime:
+        """Approves one review and returns when. `only` refuses a review of another subject."""
+        return await self._decide(
+            db, review_id, reviewer_id, version, ReviewAction.APPROVED, None, only=only
+        )
+
+    async def approve_many(
+        self,
+        db: AsyncSession,
+        reviews: list[tuple[uuid.UUID, int]],
+        reviewer_id: uuid.UUID,
+    ) -> list[BulkResult]:
+        """Approves product reviews, `(review id, version seen)`, each in its own transaction with
+        the same rules, audit event and hooks as `approve`: one that fails neither undoes nor
+        stops the others. The results are in the order given."""
+        results: list[BulkResult] = []
+        for review_id, version in reviews:
+            try:
+                at = await self.approve(
+                    db, review_id, reviewer_id, version, only=ReviewSubject.PRODUCT
+                )
+                results.append(BulkResult(review_id, at=at))
+            except ApiError as error:
+                results.append(BulkResult(review_id, error.code, error.message))
+            except Exception:
+                logger.exception("bulk approval of review %s failed", review_id)
+                results.append(
+                    BulkResult(
+                        review_id,
+                        "internal_error",
+                        "Something went wrong on our side. Try again in a moment.",
+                    )
+                )
+        return results
 
     async def reject(
         self,
@@ -138,7 +206,9 @@ class ReviewDecisionService:
         action: ReviewAction,
         reason: str | None,
         reason_code: ReviewReasonCode | None = None,
-    ) -> None:
+        *,
+        only: ReviewSubject | None = None,
+    ) -> datetime:
         try:
             review = await db.scalar(
                 select(Review)
@@ -148,9 +218,11 @@ class ReviewDecisionService:
             )
             if review is None:
                 raise REVIEW_NOT_FOUND
+            if only is not None and review.subject != only:
+                raise ApiError(409, "not_a_product_review", "Only products are approved together")
             # Always review first, then vendor: the same order everywhere, so no deadlock.
-            await db.execute(
-                select(Vendor.id).where(Vendor.id == review.vendor_id).with_for_update()
+            vendor_status = await db.scalar(
+                select(Vendor.status).where(Vendor.id == review.vendor_id).with_for_update()
             )
             if review.status != ReviewStatus.PENDING:
                 raise ApiError(
@@ -160,6 +232,13 @@ class ReviewDecisionService:
             # `decided_at >= submitted_at`.
             now = max(self._clock(), review.submitted_at)
             approving = action == ReviewAction.APPROVED
+            if approving and vendor_status in INACTIVE_VENDOR:
+                raise ApiError(
+                    409,
+                    "vendor_not_active",
+                    f"This vendor {INACTIVE_VENDOR[VendorStatus(vendor_status)]}. "
+                    "Reactivate it before approving.",
+                )
             if review.subject == ReviewSubject.BRAND_PROFILE:
                 decision = await self._brand_profile(db, review, version, approving, now)
             else:
@@ -195,6 +274,7 @@ class ReviewDecisionService:
             for hook in self._hooks:
                 await hook(db, outcome)
             await db.commit()
+            return now
         except BaseException:
             await db.rollback()
             raise
@@ -308,14 +388,12 @@ class ReviewDecisionService:
             "product_version": product.version,
             "live_revision_version": live.version if live else None,
         }
+        product.version += 1  # every change raises it; the central app must hear of a new live
         if approving:
-            was_live = product.live_revision_id is not None
             # One UPDATE: the revision cannot be both live and pending (a check constraint).
             product.live_revision_id = revision.id
             product.pending_revision_id = None
             product.status = ProductStatus.APPROVED
-            if was_live:
-                product.version += 1  # the live content changed: the central app must hear of it
         elif product.live_revision_id is None:
             product.status = ProductStatus.REJECTED
         # A live product that is rejected stays approved, with its live revision; the rejected

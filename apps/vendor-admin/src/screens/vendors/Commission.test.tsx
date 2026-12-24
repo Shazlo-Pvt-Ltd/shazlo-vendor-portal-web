@@ -1,5 +1,6 @@
 import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
-import { screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { renderModule } from '../../test/render'
@@ -34,8 +35,8 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     const indigo = vendorOf(db, VENDOR_IDS.indigo)
     expect(indigo.commission).toMatchObject({ state: 'agreed', agreed_bps: 1000, proposed_bps: null })
     expect(indigo.history[0]).toMatchObject({ event: 'commission_approved', by: 'Priya Mehta', note: '10% (was 12%)' })
-    expect(db.outbox).toHaveLength(events + 1)
-    expect(db.outbox[0]).toMatchObject({ event: 'vendor.commission_changed', subject: 'Indigo Loom', payload: { commission_bps: 1000 } })
+    // vendor-api sends the app no event for a commission rate.
+    expect(db.outbox).toHaveLength(events)
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Agreed 10% with Indigo Loom' })
 
     await waitFor(() => expect(within(card()).getByText('10%')).toBeInTheDocument())
@@ -117,8 +118,7 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     const kesariya = vendorOf(db, VENDOR_IDS.kesariya)
     expect(kesariya.commission).toMatchObject({ state: 'agreed', agreed_bps: 1250, note: 'Agreed on the call with Meera.' })
     expect(kesariya.history[0]).toMatchObject({ event: 'commission_set', note: '12.5% · Agreed on the call with Meera.' })
-    expect(db.outbox).toHaveLength(events + 1)
-    expect(db.outbox[0]).toMatchObject({ event: 'vendor.commission_changed', payload: { commission_bps: 1250 } })
+    expect(db.outbox).toHaveLength(events)
     await waitFor(() => expect(within(card()).getByText('12.5%')).toBeInTheDocument())
     expect(within(card()).getByText('Agreed on the call with Meera.')).toBeInTheDocument()
   })
@@ -155,6 +155,72 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     await user.click(within(card()).getByRole('button', { name: 'Approve 10%' }))
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('There is no proposed rate waiting.')).toBeInTheDocument()
+  })
+
+  it('sends one approval for two clicks that land before it redraws, and none for a held Enter', async () => {
+    let sent = 0
+    server.use(http.post('*/v1/admin/vendors/:id/commission/approve', () => void (sent += 1)))
+    await open(VENDOR_IDS.indigo, 'Indigo Loom')
+    const button = within(card()).getByRole('button', { name: 'Approve 10%' })
+    const held = createEvent.keyDown(button, { key: 'Enter', repeat: true })
+    fireEvent(button, held)
+    expect(held.defaultPrevented).toBe(true)
+    act(() => {
+      button.click()
+      button.click()
+    })
+    expect(await screen.findByText('Agreed 10% with Indigo Loom. They see it in their store details.')).toBeInTheDocument()
+    expect(sent).toBe(1)
+    expect(screen.queryByText('That did not go through')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a server error', () => HttpResponse.json({ error: { code: 'internal_error', message: 'Something went wrong on our side. Try again in a moment.', request_id: 'r' } }, { status: 500 })],
+    ['a dropped connection', () => HttpResponse.error()],
+  ])('keeps the note in the dialog after %s, and sends it on the next try', async (_, answer) => {
+    server.use(http.post('*/v1/admin/vendors/:id/commission/send-back', answer, { once: true }))
+    const { user, db } = await open(VENDOR_IDS.indigo, 'Indigo Loom')
+    await user.click(within(card()).getByRole('button', { name: 'Send back' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Send back Indigo Loom’s proposed rate' })
+    const note = 'We can do 10% once you move to Shazlo delivery.'
+    await user.type(within(dialog).getByRole('textbox', { name: 'Note to the brand' }), note)
+    await user.click(within(dialog).getByRole('button', { name: 'Send back' }))
+    expect(await within(dialog).findByText('That did not go through')).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox', { name: 'Note to the brand' })).toHaveValue(note)
+    expect(within(dialog).getByRole('button', { name: 'Send back' })).toHaveFocus()
+    expect(vendorOf(db, VENDOR_IDS.indigo).commission.state).toBe('proposed')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Send back' }))
+    expect(await screen.findByText('Sent back Indigo Loom’s proposed rate. Arjun Mehta sees your note in their store details.')).toBeInTheDocument()
+    expect(vendorOf(db, VENDOR_IDS.indigo).commission).toMatchObject({ state: 'sent_back', note })
+  })
+
+  it('keeps the typed rate in the dialog after a server error', async () => {
+    server.use(http.post('*/v1/admin/vendors/:id/commission/set', () => new HttpResponse(null, { status: 503 }), { once: true }))
+    const { user, db } = await open(VENDOR_IDS.kesariya, 'Kesariya Prints')
+    await user.click(within(card()).getByRole('button', { name: 'Set rate' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByRole('textbox', { name: 'Commission' }), '12.5')
+    await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
+    expect(await within(dialog).findByText('That did not go through')).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox', { name: 'Commission' })).toHaveValue('12.5')
+    await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
+    await waitFor(() => expect(vendorOf(db, VENDOR_IDS.kesariya).commission).toMatchObject({ state: 'agreed', agreed_bps: 1250 }))
+  })
+
+  it('says so at once when offline, and never sends the decision later by itself', async () => {
+    let sent = 0
+    server.use(http.post('*/v1/admin/vendors/:id/commission/approve', () => { sent += 1; return HttpResponse.error() }, { once: true }))
+    const { user, db } = await open(VENDOR_IDS.indigo, 'Indigo Loom')
+    onTestFinished(() => onlineManager.setOnline(true))
+    act(() => onlineManager.setOnline(false))
+    await user.click(within(card()).getByRole('button', { name: 'Approve 10%' }))
+    expect(await screen.findByText('That did not go through')).toBeInTheDocument()
+    const before = sent
+    act(() => onlineManager.setOnline(true))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(sent).toBe(before)
+    expect(vendorOf(db, VENDOR_IDS.indigo).commission.state).toBe('proposed')
   })
 
   it('approves the proposal the card shows, by naming it', async () => {
@@ -195,7 +261,6 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     expect(within(alert).getByText('There is no proposed rate waiting.')).toBeInTheDocument()
     expect(await within(card()).findByText('10%')).toBeInTheDocument()
     expect(within(card()).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
-    expect(db.outbox.filter((e) => e.event === 'vendor.commission_changed')).toHaveLength(0)
   })
 
   it.each([
@@ -265,7 +330,7 @@ describe('A-09 Approving an application asks for the rate', { timeout: 30_000 },
     await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     expect(await screen.findByText(/^Approved Saanjh Label\./)).toBeInTheDocument()
     expect(vendorOf(db, VENDOR_IDS.saanjh).commission).toMatchObject({ state: 'agreed', agreed_bps: 1000, proposed_bps: null })
-    expect(db.outbox.slice(0, 2).map((e) => e.event)).toEqual(['vendor.commission_changed', 'vendor.status_changed'])
+    expect(db.outbox[0]!.event_type).toBe('vendor.status_changed')
     // Now approved, the brand has a commission card with the agreed rate.
     await waitFor(() => expect(within(card()).getByText('10%')).toBeInTheDocument())
   })

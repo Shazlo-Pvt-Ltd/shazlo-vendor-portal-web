@@ -95,8 +95,8 @@ async def test_archiving_a_live_product_writes_product_unpublished(
     (unpublished,) = of_type(events, "product.unpublished")
     assert unpublished.aggregate_id == product_id
     assert unpublished.payload["reason"] == "archived"
-    assert unpublished.version == 2
-    assert await product_version(session, product_id) == 2
+    assert unpublished.version == 3  # approved at 2, then archived
+    assert await product_version(session, product_id) == 3
     contract().validate(envelope(unpublished))
 
 
@@ -133,8 +133,8 @@ async def test_suspending_hides_the_page_and_every_product(
     ]
     assert {e.aggregate_id for e in hidden} == {vendor_id, first, second}
     assert {e.payload["reason"] for e in hidden} == {"vendor_suspended"}
-    assert all(e.version == 2 for e in hidden)
-    assert await product_version(session, first) == 2
+    assert {e.aggregate_id: e.version for e in hidden} == {vendor_id: 2, first: 3, second: 3}
+    assert await product_version(session, first) == 3
     for event in events:
         contract().validate(envelope(event))
 
@@ -164,13 +164,18 @@ async def test_reinstating_shows_again_what_the_suspension_hid_and_nothing_else(
     assert await act(tenants, vendor_id, "approve") == 200
 
     events = await outbox(session)
-    assert versions_of(events, live) == [1, 2, 3]
+    assert versions_of(events, live) == [2, 3, 4]
     brand = [e for e in events if e.aggregate_type == "brand_profile"]
     assert sorted(e.version for e in brand) == [1, 2, 3]
-    assert versions_of(events, archived) == [1, 2]  # archived stays archived
-    again = [e for e in events if e.event_type.endswith(".published") and e.version == 3]
+    assert versions_of(events, archived) == [2, 3]  # archived stays archived
+    again = [
+        e
+        for e in events
+        if e.event_type.endswith(".published")
+        and e.version == {live: 4, vendor_id: 3}.get(e.aggregate_id)
+    ]
     assert {e.aggregate_id for e in again} == {live, vendor_id}
-    assert await product_version(session, live) == 3
+    assert await product_version(session, live) == 4
     assert [e.payload["status"] for e in of_type(events, "vendor.status_changed")] == [
         "suspended",
         "approved",
@@ -254,7 +259,7 @@ async def test_a_page_drafted_before_a_suspension_is_approved_above_the_central_
     assert max(e.version for e in brand) == 5
 
 
-async def test_a_page_approved_while_suspended_does_not_collide_with_the_unpublish(
+async def test_a_page_is_not_approved_and_so_not_shown_again_while_the_vendor_is_suspended(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     vendor_id = tenants.a.vendor.id
@@ -264,9 +269,13 @@ async def test_a_page_approved_while_suspended_does_not_collide_with_the_unpubli
 
     response = await decide(tenants, review_id, "approve", {"version": 2})
 
-    assert response.status_code == 200
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "vendor_not_active"
     brand = [e for e in await outbox(session) if e.aggregate_type == "brand_profile"]
-    assert sorted(e.version for e in brand) == [1, 2, 3]
+    assert [(e.event_type, e.version) for e in sorted(brand, key=lambda e: e.version)] == [
+        ("brand_profile.published", 1),
+        ("brand_profile.unpublished", 2),  # the last word: shoppers do not see the page
+    ]
 
 
 # --- The fan-out itself ----------------------------------------------------------------------

@@ -3,10 +3,13 @@ import { useMemo } from 'react'
 import { useRuntime } from '../runtime/runtime'
 import { ApiError, type Api } from './http'
 import type { ApiPaths } from './client'
+import { approveInBatches } from './adapters/approvals'
 import { afterDecision, neighboursIn, toBrandReview, toDecision, toPolicies, toProductReview } from './adapters/review'
 import { toCommission, withCommission } from './adapters/commission'
+import { isEventId, joinOutbox, OUTBOX_PAGE_SIZE, toOutboxDetail, toOutboxSlice } from './adapters/outbox'
+import { toAdminSummary } from './adapters/summary'
 import { toSummary, toVendorDetail, toVendorPage } from './adapters/vendors'
-import { joinSlices, nextOffset, QUEUE_MAX_PAGE_SIZE, QUEUE_PAGE_SIZE, toQueueSlice, type QueueSlice } from './adapters/queue'
+import { joinSlices, nextCursor, nextOffset, QUEUE_MAX_PAGE_SIZE, QUEUE_PAGE_SIZE, toQueueSlice, type QueueSlice } from './adapters/queue'
 import type * as M from './model'
 
 
@@ -26,6 +29,7 @@ export const keys = {
   vendorCounts: ['vendors', 'counts'] as const,
   vendor: (id: string) => ['vendor', id] as const,
   outbox: (status?: M.OutboxStatus) => ['outbox', status ?? 'all'] as const,
+  outboxEvent: (id: string) => ['outbox', 'event', id] as const,
   allOutbox: ['outbox'] as const,
 }
 
@@ -39,11 +43,12 @@ function useInvalidateAfterDecision() {
 
 export function useSummary() {
   const { api } = useRuntime()
-  return useQuery({ queryKey: keys.summary, queryFn: () => api.call((c) => c.GET('/api/v1/admin/summary')) })
+  return useQuery({ queryKey: keys.summary, queryFn: async () => toAdminSummary(await api.call((c) => c.GET('/v1/admin/summary'))) })
 }
 
-async function fetchQueueSlice(api: Api<ApiPaths>, filters: QueueFilters, offset: number, limit: number): Promise<QueueSlice> {
-  const wire = await api.call((c) => c.GET('/v1/admin/queue', { params: { query: { ...filters, limit, offset } } }))
+// Paged by cursor, not by offset: an item decided between two requests moves no other (#336).
+async function fetchQueueSlice(api: Api<ApiPaths>, filters: QueueFilters, after: string | undefined, limit: number): Promise<QueueSlice> {
+  const wire = await api.call((c) => c.GET('/v1/admin/queue', { params: { query: { ...filters, limit, after } } }))
   return toQueueSlice(wire)
 }
 
@@ -53,9 +58,9 @@ export function useQueue(filters: QueueFilters) {
   const { api } = useRuntime()
   return useInfiniteQuery({
     queryKey: keys.queue(filters),
-    initialPageParam: 0,
+    initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => fetchQueueSlice(api, filters, pageParam, QUEUE_PAGE_SIZE),
-    getNextPageParam: nextOffset,
+    getNextPageParam: nextCursor,
     select: (data) => joinSlices(data.pages),
     placeholderData: keepPreviousData,
   })
@@ -65,12 +70,14 @@ export function useQueue(filters: QueueFilters) {
 // fetched one after another at the server's largest size.
 export async function fetchEveryQueueItem(api: Api<ApiPaths>, filters: QueueFilters): Promise<M.QueueItem[]> {
   const slices: QueueSlice[] = []
-  let offset: number | undefined = 0
-  while (offset !== undefined) {
-    const slice: QueueSlice = await fetchQueueSlice(api, filters, offset, QUEUE_MAX_PAGE_SIZE)
+  let after: string | undefined
+  do {
+    const slice: QueueSlice = await fetchQueueSlice(api, filters, after, QUEUE_MAX_PAGE_SIZE)
     slices.push(slice)
-    offset = nextOffset(slice)
-  }
+    // A cursor that does not move would ask for the same page for ever.
+    if (after !== undefined && slice.next_after === after) throw new ApiError(0, 'bad_page', 'The queue could not be read to the end. Try again.')
+    after = nextCursor(slice)
+  } while (after !== undefined)
   return joinSlices(slices).items
 }
 
@@ -86,7 +93,7 @@ export function useEveryQueueItem(filters: QueueFilters) {
 // long queue a page simply has no neighbours.
 export function useQueueOrder() {
   const { api } = useRuntime()
-  return useQuery({ queryKey: keys.queueOrder, queryFn: () => fetchQueueSlice(api, {}, 0, QUEUE_MAX_PAGE_SIZE) })
+  return useQuery({ queryKey: keys.queueOrder, queryFn: () => fetchQueueSlice(api, {}, undefined, QUEUE_MAX_PAGE_SIZE) })
 }
 
 // One review as vendor-api has it; the two screens read it as a product or as a brand page.
@@ -300,14 +307,15 @@ export function useCommissionAction(id: string) {
   })
 }
 
-// Approve several of one vendor's waiting products at once, each with the version the reviewer saw.
-// The answer lists what was approved and what was not; both change the vendor and the product pages.
+// Approve several of one vendor's waiting products at once, each with the version the reviewer saw,
+// a request of at most 100 after another. The answer lists what was approved and what was not; both
+// change the vendor and the product pages.
 export function useApproveProducts(vendorId: string) {
   const { api } = useRuntime()
   const invalidate = useInvalidateAfterDecision()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: M.ApproveProductsBody) => api.call((c) => c.POST('/api/v1/admin/vendors/{id}/products/approve', { params: { path: { id: vendorId } }, body })),
+    mutationFn: ({ products }: M.ApproveProductsBody) => approveInBatches(products, (reviews) => api.call((c) => c.POST('/v1/admin/reviews/bulk-approve', { body: { reviews } }))),
     onSuccess: () => {
       invalidate()
       void qc.invalidateQueries({ queryKey: keys.vendor(vendorId) })
@@ -317,31 +325,61 @@ export function useApproveProducts(vendorId: string) {
   })
 }
 
-export function useOutbox(status?: M.OutboxStatus) {
+// The outbox a page at a time, newest first with the failed ones on top, joined into one list as
+// "Show more" loads the next. `state` is the tab; `counts` describe the whole outbox. Every loaded
+// page is read again every 30 s.
+export function useOutbox(state?: M.OutboxStatus) {
   const { api } = useRuntime()
-  return useQuery({ queryKey: keys.outbox(status), queryFn: () => api.call((c) => c.GET('/api/v1/admin/outbox', { params: { query: { status } } })), placeholderData: keepPreviousData, refetchInterval: 30_000 })
+  return useInfiniteQuery({
+    queryKey: keys.outbox(state),
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => toOutboxSlice(await api.call((c) => c.GET('/v1/admin/outbox', { params: { query: { state, limit: OUTBOX_PAGE_SIZE, offset: pageParam } } }))),
+    getNextPageParam: nextOffset,
+    select: (data) => joinOutbox(data.pages),
+    placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  })
 }
 
-export function useRetryEvent() {
+const noSuchEvent = () => new ApiError(404, 'outbox_event_not_found', 'Outbox event not found')
+
+// The opened event, with its body and history. It is read on its own, so it stays open when it
+// leaves the tab or the pages on screen, and a link to any event works.
+export function useOutboxEvent(id: string | null) {
+  const { api } = useRuntime()
+  const possible = id !== null && isEventId(id)
+  const query = useQuery({
+    queryKey: keys.outboxEvent(id ?? ''),
+    enabled: possible,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const wire = await api.call((c) => c.GET('/v1/admin/outbox/{event_id}', { params: { path: { event_id: id! } } }))
+      // Another route can answer a word that is not an id (`stats`): that is not an event.
+      if (wire.id?.toLowerCase() !== id!.toLowerCase()) throw noSuchEvent()
+      return toOutboxDetail(wire)
+    },
+  })
+  // 422 is the server saying the id is not one.
+  const missing = (id !== null && !possible) || (query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 422))
+  return { data: query.data, error: query.error, missing, isFetching: query.isFetching, refetch: query.refetch }
+}
+
+// Both retries read the outbox and the figures again however they end: a refusal means the event
+// moved on (delivered, or being sent right now).
+function useOutboxMutation<Variables, Result>(send: (api: Api<ApiPaths>, variables: Variables) => Promise<Result>, { waitForList = false } = {}) {
   const { api } = useRuntime()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api.call((c) => c.POST('/api/v1/admin/outbox/{id}/retry', { params: { path: { id } } })),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: keys.allOutbox })
+    mutationFn: (variables: Variables) => send(api, variables),
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.summary })
+      const reread = qc.invalidateQueries({ queryKey: keys.allOutbox })
+      return waitForList ? reread : undefined
     },
   })
 }
 
-export function useRetryFailed() {
-  const { api } = useRuntime()
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: () => api.call((c) => c.POST('/api/v1/admin/outbox/retry-failed')),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: keys.allOutbox })
-      void qc.invalidateQueries({ queryKey: keys.summary })
-    },
-  })
-}
+export const useRetryEvent = () => useOutboxMutation((api, id: string) => api.call((c) => c.POST('/v1/admin/outbox/{event_id}/retry', { params: { path: { event_id: id } } })))
+
+// Pending until the list is read again, so the button does not offer the old number of failures.
+export const useRetryFailed = () => useOutboxMutation((api, _none: void) => api.call((c) => c.POST('/v1/admin/outbox/retry-dead')), { waitForList: true })

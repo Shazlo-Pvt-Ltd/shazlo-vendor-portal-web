@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { getResponse, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { addAsset, DEMO_LOGIN } from '../mocks/db'
-import { createHandlers, decideCommission } from '../mocks/handlers'
+import { decideCommission } from '../mocks/handlers'
 import { CommissionRuleError } from '../mocks/storeRules'
 import type { SessionStore } from '../session/store'
 import { validApplication } from '../test/fixtures'
@@ -236,31 +236,6 @@ describe('edits that race', () => {
   })
 })
 
-describe('list rows that are only partly there', () => {
-  it('a page where one row lacks the proposed fields is read the old way, not shown half empty', async () => {
-    const w = await signedIn()
-    let details = 0
-    server.use(
-      http.get('*/v1/vendor/products/:id', () => {
-        details += 1
-      }),
-      http.get('*/v1/vendor/products', async ({ request }) => {
-        const url = new URL(request.url)
-        if (url.searchParams.get('limit') === '1') return undefined
-        const answer = await getResponse(createHandlers(() => db()), request.clone())
-        const real = (await answer!.json()) as { items: Record<string, unknown>[]; total: number; limit: number; offset: number }
-        // A proxy or an older replica drops one field from one row.
-        const { thumbnail_url: _dropped, ...partial } = real.items[0]!
-        return HttpResponse.json({ ...real, items: [partial, ...real.items.slice(1)] })
-      }),
-    )
-    const { result } = renderHook(() => useProducts({ status: 'approved', limit: 5 }), { wrapper: w })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(details).toBe(5)
-    expect(result.current.data!.items.every((p) => typeof p.thumbnail_url === 'string')).toBe(true)
-  })
-})
-
 describe('two tabs editing the same field (product version, proposed)', () => {
   it('the save that lost the race reads the product again once and keeps the other tab\'s other changes', async () => {
     const w = await signedIn()
@@ -328,25 +303,6 @@ describe('two tabs editing the same field (product version, proposed)', () => {
     })
     expect(kurta.working!.content.fabric).toBe('Changed in tab B')
     expect(kurta.working!.content.images.find((i) => i.asset_id === worn.asset_id)!.angle).toBe('back')
-  })
-
-  it('with vendor-api as it is today (no version check) the later save wins, as before', async () => {
-    const w = await signedIn()
-    db().proposals.productVersions = false
-    const kurta = bySku('KS-AJR-014')
-    let puts = 0
-    server.use(
-      http.put(`*/v1/vendor/products/${kurta.id}`, () => {
-        puts += 1
-        kurta.working!.content.title = 'Title from tab B'
-      }),
-    )
-    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper: w })
-    await act(async () => {
-      await update.result.current.mutateAsync({ title: 'Title from tab A' })
-    })
-    expect(puts).toBe(1)
-    expect(kurta.working!.content.title).toBe('Title from tab A')
   })
 })
 

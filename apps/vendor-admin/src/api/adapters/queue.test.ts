@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '../schema'
-import { joinSlices, nextOffset, toQueueItem, toQueueSlice, type QueueSlice } from './queue'
+import { joinSlices, nextCursor, nextOffset, toQueueItem, toQueueSlice, type QueueSlice } from './queue'
 
 type Wire = components['schemas']['QueueItemOut']
 type WirePage = components['schemas']['QueuePageOut']
@@ -24,6 +24,7 @@ const page = (over: Partial<WirePage> = {}): WirePage => ({
   total: 1,
   limit: 50,
   offset: 0,
+  next_after: null,
   counts: { all: 1, product: 1, brand_page: 0, application: 0 },
   vendors: [vendor],
   ...over,
@@ -80,6 +81,19 @@ describe('toQueueSlice', () => {
     const s = toQueueSlice(page({ total: -1, counts: { all: Number.NaN, product: -5, brand_page: 2.7, application: 'x' as unknown as number } }))
     expect(s.total).toBe(0)
     expect(s.counts).toEqual({ all: 0, product: 0, brand_page: 2, application: 0 })
+  })
+})
+
+describe('nextCursor', () => {
+  it('is the server’s next_after, and nothing on the last page or from a server without one', () => {
+    expect(nextCursor(toQueueSlice(page({ next_after: 'abc' })))).toBe('abc')
+    expect(nextCursor(toQueueSlice(page()))).toBeUndefined()
+    expect(nextCursor(toQueueSlice(page({ next_after: '' })))).toBeUndefined()
+    expect(nextCursor(toQueueSlice(page({ next_after: undefined as unknown as null })))).toBeUndefined()
+  })
+
+  it('comes from the newest page of the joined list', () => {
+    expect(joinSlices([slice(['a'], { next_after: 'one' }), slice(['b'], { next_after: null })]).next_after).toBeNull()
   })
 })
 

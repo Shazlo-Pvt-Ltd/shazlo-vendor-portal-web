@@ -385,3 +385,27 @@ async def test_a_question_keeps_its_lines(
 async def test_a_list_search_with_a_nul_is_refused(tenants: Tenants, query: str) -> None:
     response = await call(tenants, "GET", f"?status=all&{query}")
     assert response.status_code == 422, response.text
+
+
+async def test_a_vendor_without_a_product_type_or_prices_reads_as_null(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    accepted = T0 + timedelta(hours=1)
+    bare = await applicant(
+        session,
+        "bare",
+        product_type=None,
+        price_min_paise=None,
+        price_max_paise=None,
+        price_rule_accepted_at=accepted,
+    )
+    detail = (await call(tenants, "GET", f"/{bare}")).json()
+    assert detail["product_type"] is None
+    assert (detail["price_min_paise"], detail["price_max_paise"]) == (None, None)
+    assert datetime.fromisoformat(detail["price_rule_accepted_at"]) == accepted
+    assert [c["ok"] for c in detail["checks"]] == [True] * len(detail["checks"])
+    row = next(v for v in (await listed(tenants))["items"] if v["id"] == str(bare))
+    assert row["product_type"] is None
+
+    old = await applicant(session, "old")
+    assert (await call(tenants, "GET", f"/{old}")).json()["price_rule_accepted_at"] is None

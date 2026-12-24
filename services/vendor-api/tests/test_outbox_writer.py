@@ -202,7 +202,7 @@ async def test_approving_the_first_revision_writes_the_products_first_event(
     (event,) = await outbox(session)
     assert event.event_type == "product.published"
     assert (event.aggregate_type, event.aggregate_id) == ("product", product_id)
-    assert event.version == (await reload(session, Product, product_id)).version == 1
+    assert event.version == (await reload(session, Product, product_id)).version == 2
     assert event.payload["product_id"] == str(product_id)
     assert event.payload["sku"] == "NEW-1"
     assert event.payload["variants"] and event.payload["images"]
@@ -218,9 +218,9 @@ async def test_two_approvals_of_one_product_give_versions_in_order(
     await decide(tenants, second_review, "approve", {"version": 2})
 
     events = await outbox(session)
-    assert [e.version for e in events] == [1, 2]
+    assert [e.version for e in events] == [2, 3]
     assert all(e.aggregate_id == product_id for e in events)
-    assert (await reload(session, Product, product_id)).version == 2
+    assert (await reload(session, Product, product_id)).version == 3
     assert events[-1].payload["title"] == "Block-print kurta v2"  # the full state at that time
     assert events[0].payload["title"] != events[-1].payload["title"]
     for event in events:
@@ -273,14 +273,14 @@ async def test_a_duplicate_version_refuses_the_approval_and_saves_nothing(
 ) -> None:
     vendor_a = tenants.a.vendor.id
     product_id, _, review_id = await pending_first_product(session, tenants.a)
-    # Someone already wrote an event for version 1 of this product.
+    # Someone already wrote an event for the version this approval will make.
     session.add(
         OutboxEvent(
             vendor_id=vendor_a,
             aggregate_type="product",
             aggregate_id=product_id,
             event_type="product.published",
-            version=1,
+            version=2,
             payload={"already": "there"},
         )
     )
@@ -290,7 +290,7 @@ async def test_a_duplicate_version_refuses_the_approval_and_saves_nothing(
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == OUTBOX_CONFLICT
-    assert "version 1" in response.json()["error"]["message"]
+    assert "version 2" in response.json()["error"]["message"]
     assert response.json()["error"]["message"].endswith("Nothing was saved")
     review = await reload(session, Review, review_id)
     assert (review.status, review.reviewer_id, review.decided_at) == ("pending", None, None)

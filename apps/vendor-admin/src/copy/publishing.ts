@@ -1,4 +1,6 @@
 // A-10 Publishing to the app. All of the screen's words, so Hindi can be added later.
+import { queueCopy } from './queue'
+
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`
 
 export const publishingCopy = {
@@ -8,8 +10,12 @@ export const publishingCopy = {
   retryAllRunning: 'Retrying…',
   nothingFailed: 'Nothing has failed',
   retryAllFailed: 'The retry did not go through',
-  retriedAll: (n: number) => (n === 0 ? 'Nothing needed a retry.' : `Retried ${plural(n, 'event', 'events')}. ${n === 1 ? 'It' : 'They'} reached the app.`),
+  retriedAll: (n: number) => (n === 0 ? 'Nothing needed a retry.' : `Retried ${plural(n, 'event', 'events')}. ${n === 1 ? 'It is' : 'They are'} sent again within a minute.`),
   updating: 'Updating events',
+  // The pages of a long list, worded as the review queue's.
+  showing: queueCopy.showing,
+  showMore: queueCopy.showMore,
+  showingMore: queueCopy.showingMore,
 
   figures: {
     label: 'Publishing figures',
@@ -53,9 +59,14 @@ export const publishingCopy = {
     nextAttempt: 'Next attempt',
     lastError: 'Last error',
     payload: 'Payload',
+    history: 'History',
+    loading: 'Loading the event',
+    loadFailed: 'This event did not load',
+    tryAgain: 'Try again',
+    notFound: 'We could not find that event. It may have been removed.',
     retry: 'Retry now',
     retrying: 'Retrying…',
-    retried: 'Delivered to the app',
+    retried: 'Back in the queue. It is sent again within a minute.',
     retryFailed: 'The retry did not go through',
     copy: 'Copy payload',
     copied: 'Payload copied',

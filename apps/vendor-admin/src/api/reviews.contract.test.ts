@@ -1,4 +1,4 @@
-import { mockModuleToken, VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
 import { describe, expect, it } from 'vitest'
 import type { components } from './schema'
 
@@ -17,7 +17,7 @@ const EVENT_KEYS = ['action', 'actor_id', 'actor_type', 'created_at', 'detail', 
 
 describe('mock vendor-api: GET /v1/admin/reviews/{id}', () => {
   it('has the shape of ReviewDetailOut for a product and for a brand page', async () => {
-    for (const [id, subject] of [['rev_p_handloom', 'product'], [`rev_brand_${VENDOR_IDS.nila}`, 'brand_profile']] as const) {
+    for (const [id, subject] of [[`${productReviewId(PRODUCT_IDS.handloom)}`, 'product'], [`${brandReviewId(VENDOR_IDS.nila)}`, 'brand_profile']] as const) {
       const { status, body } = await call('GET', `/v1/admin/reviews/${id}`)
       expect(status).toBe(200)
       expect(Object.keys(body).sort()).toEqual(DETAIL_KEYS)
@@ -33,15 +33,17 @@ describe('mock vendor-api: GET /v1/admin/reviews/{id}', () => {
   })
 
   it('has no base for a first submission, and never the version sent back', async () => {
-    expect((await call('GET', '/v1/admin/reviews/rev_p_dabu_skirt')).body.base).toBeNull()
-    expect((await call('GET', '/v1/admin/reviews/rev_p_ajrakh')).body.base).toBeNull()
+    expect((await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSkirt)}`)).body.base).toBeNull()
+    expect((await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.ajrakh)}`)).body.base).toBeNull()
   })
 
-  it('stores no photo slots, try-on photos or stock, like the service', async () => {
-    const { body } = await call('GET', '/v1/admin/reviews/rev_p_ajrakh')
-    const content = body.content.content as { variants: Record<string, unknown>[]; images: Record<string, unknown>[] }
-    expect(Object.keys(content.variants[0]!).sort()).toEqual(['color', 'is_active', 'mrp_paise', 'price_paise', 'size', 'sku'])
-    expect(Object.keys(content.images[0]!).sort()).toEqual(['alt_text', 'asset_id', 'position', 'url'])
+  it('sends colours, stock and a slot per photo, like the service', async () => {
+    const { body } = await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.ajrakh)}`)
+    const content = body.content.content as { main_colour: string; other_colours: string[]; variants: Record<string, unknown>[]; images: Record<string, unknown>[] }
+    expect(Object.keys(content.variants[0]!).sort()).toEqual(['color', 'is_active', 'mrp_paise', 'price_paise', 'size', 'sku', 'stock'])
+    expect(Object.keys(content.images[0]!).sort()).toEqual(['alt_text', 'angle', 'asset_id', 'position', 'url'])
+    expect(typeof content.main_colour).toBe('string')
+    expect(Array.isArray(content.other_colours)).toBe(true)
     expect(content).not.toHaveProperty('try_on_photos')
   })
 
@@ -50,52 +52,52 @@ describe('mock vendor-api: GET /v1/admin/reviews/{id}', () => {
     expect(missing.status).toBe(404)
     expect(missing.body.error).toMatchObject({ code: 'review_not_found' })
     expect(missing.body.error!.request_id).toBeTruthy()
-    expect((await fetch('http://mock.test/v1/admin/reviews/rev_p_ajrakh')).status).toBe(401)
+    expect((await fetch(`http://mock.test/v1/admin/reviews/${productReviewId(PRODUCT_IDS.ajrakh)}`)).status).toBe(401)
   })
 })
 
 describe('mock vendor-api: approve and reject', () => {
   it('approves the version it is given and answers with the decided review', async () => {
-    const detail = (await call('GET', '/v1/admin/reviews/rev_p_dabu_skirt')).body
-    const { status, body } = await call('POST', '/v1/admin/reviews/rev_p_dabu_skirt/approve', { version: detail.content.version })
+    const detail = (await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSkirt)}`)).body
+    const { status, body } = await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSkirt)}/approve`, { version: detail.content.version })
     expect(status).toBe(200)
     expect(body.status).toBe('approved')
     expect(Object.keys(body).sort()).toEqual(DETAIL_KEYS)
   })
 
   it('refuses a version that is not the one it holds: 409 stale_review', async () => {
-    const stale = await call('POST', '/v1/admin/reviews/rev_p_handloom/approve', { version: 99 })
+    const stale = await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/approve`, { version: 99 })
     expect(stale.status).toBe(409)
     expect(stale.body.error?.code).toBe('stale_review')
-    expect((await call('GET', '/v1/admin/reviews/rev_p_handloom')).body.status).toBe('pending')
+    expect((await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}`)).body.status).toBe('pending')
   })
 
   it('refuses a second decision: 409 review_already_decided', async () => {
-    const version = (await call('GET', '/v1/admin/reviews/rev_p_patola')).body.content.version
-    expect((await call('POST', '/v1/admin/reviews/rev_p_patola/approve', { version })).status).toBe(200)
-    const again = await call('POST', '/v1/admin/reviews/rev_p_patola/reject', { version, reason: 'Too late' })
+    const version = (await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.patola)}`)).body.content.version
+    expect((await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.patola)}/approve`, { version })).status).toBe(200)
+    const again = await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.patola)}/reject`, { version, reason: 'Too late' })
     expect(again.status).toBe(409)
     expect(again.body.error?.code).toBe('review_already_decided')
   })
 
   it('needs a version, a reason and a category from the list: 422', async () => {
-    const version = (await call('GET', '/v1/admin/reviews/rev_p_potli')).body.content.version
+    const version = (await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.potli)}`)).body.content.version
     for (const bad of [{}, { version }, { version, reason: '   ' }, { version: 0, reason: 'x' }, { version, reason: 'x'.repeat(2001) }, { version, reason: 'ok', reason_code: 'nonsense' }]) {
-      const res = await call('POST', '/v1/admin/reviews/rev_p_potli/reject', bad)
+      const res = await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.potli)}/reject`, bad)
       expect(res.status, JSON.stringify(bad).slice(0, 60)).toBe(422)
       expect(res.body.error?.code).toBe('validation_error')
     }
-    expect((await call('POST', '/v1/admin/reviews/rev_p_potli/approve', { version, reason_code: 'photos' })).status).toBe(422)
-    expect((await call('GET', '/v1/admin/reviews/rev_p_potli')).body.status).toBe('pending')
+    expect((await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.potli)}/approve`, { version, reason_code: 'photos' })).status).toBe(422)
+    expect((await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.potli)}`)).body.status).toBe('pending')
   })
 
   it('records a rejection with its category, and a missing category is allowed', async () => {
-    const version = (await call('GET', '/v1/admin/reviews/rev_p_potli')).body.content.version
-    const done = await call('POST', '/v1/admin/reviews/rev_p_potli/reject', { version, reason: 'Price is above the MRP.', reason_code: 'price' })
+    const version = (await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.potli)}`)).body.content.version
+    const done = await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.potli)}/reject`, { version, reason: 'Price is above the MRP.', reason_code: 'price' })
     expect(done.status).toBe(200)
     expect(done.body).toMatchObject({ status: 'rejected', reason_code: 'price' })
-    const other = (await call('GET', '/v1/admin/reviews/rev_p_dabu_set')).body.content.version
-    expect((await call('POST', '/v1/admin/reviews/rev_p_dabu_set/reject', { version: other, reason: 'Needs work.' })).body.reason_code).toBeNull()
+    const other = (await call('GET', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSet)}`)).body.content.version
+    expect((await call('POST', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.dabuSet)}/reject`, { version: other, reason: 'Needs work.' })).body.reason_code).toBeNull()
   })
 
   it('answers 404 for an unknown review', async () => {

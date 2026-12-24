@@ -228,12 +228,6 @@ export interface MockDb {
   uploads: Map<string, { url: string; bytes: number; format: string }>
   submissions: SubmissionRecord[]
   faults: Fault[]
-  /**
-   * The proposals made after the first review, each on by default. Turn one off to answer as
-   * vendor-api does today: plain list rows and no list filters, no `product_id` on submissions, no
-   * version check on a product save.
-   */
-  proposals: { productSummaries: boolean; submissionProductIds: boolean; productVersions: boolean }
 }
 
 // ---- ids -----------------------------------------------------------------------------------------
@@ -496,7 +490,6 @@ export function createDb({ now = () => new Date() }: { now?: () => Date } = {}):
     uploads: new Map(),
     submissions: [],
     faults: [],
-    proposals: { productSummaries: true, submissionProductIds: true, productVersions: true },
   }
 
   const kalki: VendorRecord = { id: nextId(db), name: 'Kalki Studio', slug: 'kalki-studio', status: 'approved', created_at: at(30 * D) }

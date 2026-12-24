@@ -13,12 +13,14 @@ installed (`pip install --no-deps --no-build-isolation --config-settings editabl
 """
 
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
-from import_files import csv_bytes, good_row
+from import_files import product_csv, product_row
+from product_content import complete_store
 from redis.asyncio import Redis  # noqa: F401  (a fixture's annotation)
 from shazlo_security.signing import RequestSigner, SigningKey
 from sqlalchemy import select
@@ -32,6 +34,7 @@ from test_e2e_catalog import (  # noqa: F401  (pytest fixtures, used by name)
     body_of,
     decide,
     onboard,
+    photo_set,
     product,
     queue,
     upload_image,
@@ -139,7 +142,7 @@ async def approve_next(w: World) -> None:
     assert (await decide(w, review, "approve")).status_code == 200
 
 
-async def go_live(w: World) -> Ids:
+async def go_live(w: World, session: AsyncSession) -> Ids:
     """A signed-up vendor, approved, with its brand page and one product approved. Every approval
     wrote its event to the outbox; nothing has been sent."""
     vendor = await onboard(w)
@@ -165,8 +168,20 @@ async def go_live(w: World) -> Ids:
     assert (await w.http.post("/v1/vendor/brand-profile/submit", headers=vendor)).status_code == 200
     await approve_next(w)
 
-    sheet = csv_bytes(
-        [good_row(sku="KURTA-001", title="Block-print cotton kurta", variant_sku="KURTA-001-M")]
+    sheet = product_csv(
+        [
+            product_row(
+                product_name="Block-print cotton kurta",
+                gender="Women",
+                product_type="Kurtas",
+                main_colour="Indigo",
+                other_colours="",
+                selling_price="1499",
+                sizes_stock="M:2",
+                material="cotton",
+                mrp="1999",
+            )
+        ]
     )
     imported = await w.http.post(
         "/v1/vendor/products/import?mode=import",
@@ -175,9 +190,11 @@ async def go_live(w: World) -> Ids:
     )
     assert imported.status_code == 200, imported.text
     product_id = imported.json()["products"][0]["product_id"]
-    image = await upload_image(w, vendor, "product_image")
+    await complete_store(session, uuid.UUID(vendor_id))
     working = body_of(
-        await product(w, vendor, product_id), images=[{"asset_id": image, "alt_text": "Front"}]
+        await product(w, vendor, product_id),
+        main_colour="Indigo",
+        images=await photo_set(w, vendor),
     )
     assert (
         await w.http.put(f"/v1/vendor/products/{product_id}", json=working, headers=vendor)
@@ -216,7 +233,7 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
     world: World, session: AsyncSession
 ) -> None:
     w = world
-    ids = await go_live(w)
+    ids = await go_live(w, session)
     central = Central(session)
     assert central.store.received == 0  # approving sent nothing: the outbox only holds it
 
@@ -230,7 +247,7 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
     assert await central.drain() == 3
     sent = {(kind, version) for kind, _, version, _ in central.wire.sent}
     assert ("brand_profile.published", 1) in sent
-    assert ("product.published", 1) in sent
+    assert ("product.published", 4) in sent  # created, edited, submitted, approved
     assert any(kind == "vendor.status_changed" for kind, _, _, _ in central.wire.sent)
     assert central.store.received == 3
     assert central.wire.answers == ["accepted"] * 3
@@ -240,7 +257,7 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
         "published",
         1,
         "published",
-        1,
+        4,
     )
     assert item.data["title"] == "Block-print cotton kurta"
     assert {e.status for e in await events(session)} == {"sent"}
@@ -255,7 +272,7 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
         "unpublished",
         2,
         "unpublished",
-        2,
+        5,
     )
     assert central.held("vendor", ids.vendor).state == "unpublished"
 
@@ -268,7 +285,7 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
         "published",
         3,
         "published",
-        3,
+        6,
     )
     assert item.data["title"] == "Block-print cotton kurta"  # the full current state
     assert central.held("vendor", ids.vendor).state == "published"
@@ -291,7 +308,7 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
 async def test_a_central_app_that_lost_its_data_is_repaired_by_reconciliation(
     world: World, session: AsyncSession
 ) -> None:
-    ids = await go_live(world)
+    ids = await go_live(world, session)
     central = Central(session)
     assert await central.drain() == 3
     central.store.reset()  # the central app's database comes back from an old backup: empty
@@ -311,7 +328,7 @@ async def test_a_central_app_that_lost_its_data_is_repaired_by_reconciliation(
         "published",
         2,
         "published",
-        2,
+        5,
     )
     assert central.held("vendor", ids.vendor).state == "published"
     assert item.data["title"] == "Block-print cotton kurta"
@@ -327,7 +344,7 @@ async def test_a_central_app_that_lost_its_data_is_repaired_by_reconciliation(
 async def test_a_central_app_that_fails_then_recovers_gets_each_event_once(
     world: World, session: AsyncSession
 ) -> None:
-    await go_live(world)
+    await go_live(world, session)
     central = Central(session)
     central.behaviour.update(mode="error_500", remaining=None)  # down until told otherwise
 
@@ -357,7 +374,7 @@ async def test_a_central_app_that_fails_then_recovers_gets_each_event_once(
 async def test_a_refused_signature_pauses_publishing_without_killing_the_events(
     world: World, session: AsyncSession
 ) -> None:
-    await go_live(world)
+    await go_live(world, session)
     central = Central(session)
     central.behaviour.update(mode="unauthorized", remaining=None)
 
@@ -384,7 +401,7 @@ async def test_a_refused_signature_pauses_publishing_without_killing_the_events(
 async def test_an_aggregate_that_fails_does_not_block_another(
     world: World, session: AsyncSession
 ) -> None:
-    ids = await go_live(world)
+    ids = await go_live(world, session)
     central = Central(session)
     central.wire.fail_for = {ids.product}  # only the product's events are refused
 
@@ -405,7 +422,7 @@ async def test_an_aggregate_that_fails_does_not_block_another(
 async def test_a_worker_that_crashes_mid_send_is_recovered_and_the_repeat_is_a_duplicate(
     world: World, session: AsyncSession
 ) -> None:
-    ids = await go_live(world)
+    ids = await go_live(world, session)
     central = Central(session)
 
     # A worker claims the events and sends one of them, then dies before it writes any result.
@@ -434,7 +451,7 @@ async def test_a_worker_that_crashes_mid_send_is_recovered_and_the_repeat_is_a_d
 async def test_a_dead_event_is_found_retried_and_delivered(
     world: World, session: AsyncSession
 ) -> None:
-    ids = await go_live(world)
+    ids = await go_live(world, session)
     central = Central(session)
     central.wire.fail_for = {ids.product}
     for _ in range(8):  # eight failed attempts make the event dead

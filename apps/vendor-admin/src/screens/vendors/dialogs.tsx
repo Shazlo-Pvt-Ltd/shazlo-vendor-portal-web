@@ -1,11 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack, TextField } from '@mui/material'
-import { useEffect, useId } from 'react'
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack, TextField } from '@mui/material'
+import { Banner } from '@shazlo/ui'
+import { useEffect, useId, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
-import { ApiError } from '../../api/http'
+import { ApiError, mayWorkAgain } from '../../api/http'
 import { useVendorAction } from '../../api/queries'
 import type * as M from '../../api/model'
+import { useFocusAfter } from '../../components/press'
 import { REASON_MAX, REASON_MIN, vendorActionsCopy } from '../../copy/vendors'
 import { fieldProps, noAsterisk } from '../../lib/forms'
 import { usePhone } from '../../lib/responsive'
@@ -15,6 +17,18 @@ const copy = vendorActionsCopy
 const reasonSchema = z.object({ text: z.string().trim().min(REASON_MIN, copy.reasonShort).max(REASON_MAX, copy.reasonLong) })
 type ReasonValues = z.infer<typeof reasonSchema>
 
+// Why a dialog's request failed, above its buttons: what was typed stays, to send again.
+export function DialogFailure({ message }: { message: string | undefined }) {
+  if (message === undefined) return null
+  return (
+    <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1 }}>
+      <Banner tone="error" title={copy.failed}>
+        {message}
+      </Banner>
+    </Box>
+  )
+}
+
 type ReasonProps = {
   open: boolean
   title: string
@@ -23,7 +37,8 @@ type ReasonProps = {
   confirm: string
   pending: string
   onCancel: () => void
-  // Resolves with a message to show on the field when the API rejects the text itself.
+  // Resolves with a message to show on the field when the API rejects the text itself. Throws what
+  // may work again (`mayWorkAgain`): the dialog stays, with the text and the reason it failed.
   onSubmit: (text: string) => Promise<string | void>
 }
 
@@ -34,14 +49,22 @@ export function ReasonDialog({ open, title, body, label, confirm, pending, onCan
   const { register, handleSubmit, reset, setError, formState } = useForm<ReasonValues>({ resolver: zodResolver(reasonSchema), defaultValues: { text: '' } })
   const busy = formState.isSubmitting
   const phone = usePhone()
+  // Cleared by the next submit and by `reset`.
+  const failure = formState.errors.root?.server?.message
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  useFocusAfter(busy, () => (failure === undefined ? [] : [confirmRef.current]))
 
   useEffect(() => {
     if (open) reset({ text: '' })
   }, [open, reset])
 
   const submit = handleSubmit(async ({ text }) => {
-    const fieldError = await onSubmit(text.trim())
-    if (fieldError) setError('text', { type: 'server', message: fieldError }, { shouldFocus: true })
+    try {
+      const fieldError = await onSubmit(text.trim())
+      if (fieldError) setError('text', { type: 'server', message: fieldError }, { shouldFocus: true })
+    } catch (error) {
+      setError('root.server', { type: 'server', message: (error as Error).message })
+    }
   })
 
   return (
@@ -58,11 +81,12 @@ export function ReasonDialog({ open, title, body, label, confirm, pending, onCan
             <TextField {...fieldProps(register('text'), formState.errors.text, copy.reasonHint)} label={label} multiline minRows={3} required autoFocus disabled={busy} slotProps={noAsterisk} />
           </Stack>
         </DialogContent>
+        <DialogFailure message={failure} />
         <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
           <Button variant="text" onClick={onCancel} disabled={busy}>
             {copy.cancel}
           </Button>
-          <Button type="submit" variant="contained" disabled={busy}>
+          <Button ref={confirmRef} type="submit" variant="contained" disabled={busy}>
             {busy ? pending : confirm}
           </Button>
         </DialogActions>
@@ -115,8 +139,9 @@ type ActionProps = {
   onFailed: (kind: DialogKind, error: Error) => void
 }
 
-// The dialog for one vendor action. Field errors stay in the dialog; anything else closes it and
-// goes back to the screen (`onFailed`), which says so in a banner or a toast.
+// The dialog for one vendor action. Field errors stay in the dialog, and so does a failure of the
+// server or the connection, with what was typed; anything else closes it and goes back to the screen
+// (`onFailed`), which says so in a banner or a toast.
 export function VendorActionDialog({ vendor, kind, open, onClose, onDone, onFailed }: ActionProps) {
   const action = useVendorAction(vendor.id)
 
@@ -149,6 +174,7 @@ export function VendorActionDialog({ vendor, kind, open, onClose, onDone, onFail
       onDone(kind, updated)
     } catch (error) {
       if (error instanceof ApiError && error.status === 422 && error.fields[field]) return error.fields[field]
+      if (mayWorkAgain(error)) throw error
       onFailed(kind, error as Error)
     }
   }

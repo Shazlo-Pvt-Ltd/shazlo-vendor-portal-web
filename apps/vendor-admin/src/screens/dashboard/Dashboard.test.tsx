@@ -1,8 +1,10 @@
-import { mockModuleToken, VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, VENDOR_IDS, ADMIN_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
+import { toAdminSummary } from '../../api/adapters/summary'
 import type * as S from '../../api/model'
+import type { components } from '../../api/schema'
 import { dashboardCopy } from '../../copy/dashboard'
 import { formatRelative } from '../../lib/format'
 import { isOutboxStatus } from '../../lib/status'
@@ -17,10 +19,10 @@ type Db = ReturnType<typeof renderModule>['db']
 
 // The figures come from the seed in packages/mock-vendor-api. Vendor counts are read off the mock's
 // records; the summary's figures (its 24-hour and today windows) are asked of the mock itself.
-async function adminGet<T>(path: string): Promise<T> {
-  const token = mockModuleToken({ id: 'a_priya', name: 'Priya Mehta' }, Math.floor(Date.now() / 1000) + 300)
-  const response = await fetch(`${VENDOR_API_URL}/api/v1/admin${path}`, { headers: { Authorization: `Bearer ${token}` } })
-  return (await response.json()) as T
+async function adminSummary(): Promise<S.Summary> {
+  const token = mockModuleToken({ id: ADMIN_IDS.priya, name: 'Priya Mehta' }, Math.floor(Date.now() / 1000) + 300)
+  const response = await fetch(`${VENDOR_API_URL}/v1/admin/summary`, { headers: { Authorization: `Bearer ${token}` } })
+  return toAdminSummary((await response.json()) as components['schemas']['AdminSummaryOut'])
 }
 
 const forbidden = (message: string) => HttpResponse.json({ error: { code: 'forbidden', message, request_id: 'req-test' } }, { status: 403 })
@@ -91,7 +93,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     const { db } = renderModule({ route: '/dashboard' })
     await onDashboard()
     const group = await figures('Review queue', 'Review queue figures')
-    const summary = await adminGet<S.Summary>('/summary')
+    const summary = await adminSummary()
     expect(summary.queue.product).toBe(pendingProducts(db).length)
     expect(summary.queue.brand_page).toBe(db.brands.filter((b) => b.status === 'pending_review').length)
 
@@ -166,7 +168,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     // Before the page asks: one waiting product each for brands with none.
     const template = pendingProducts(db)[0]!
     const without = db.vendors.filter((v) => !db.products.some((p) => p.vendorId === v.id))
-    without.slice(0, 5).forEach((v, i) => db.products.push({ ...template, id: `p_extra_${i}`, sku: `EX-${i}`, vendorId: v.id }))
+    without.slice(0, 5).forEach((v, i) => db.products.push({ ...template, id: `7b0d0000-0000-4000-8000-0000000001${10 + i}`, sku: `EX-${i}`, vendorId: v.id }))
     const brands = expectedBrands(db)
     expect(brands.length).toBeGreaterThan(MAX_BRAND_ROWS)
 
@@ -182,7 +184,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
   it('counts every waiting product of a brand, past the queue’s first page', async () => {
     const { db } = renderModule({ route: '/dashboard' })
     const template = pendingProducts(db).find((p) => p.vendorId === VENDOR_IDS.kalki)!
-    for (let i = 0; i < 120; i += 1) db.products.push({ ...structuredClone(template), id: `p_many_${i}`, sku: `MANY-${i}` })
+    for (let i = 0; i < 120; i += 1) db.products.push({ ...structuredClone(template), id: `7b0d0000-0000-4000-8000-${String(5000 + i).padStart(12, '0')}`, sku: `MANY-${i}` })
     const kalki = expectedBrands(db).find((b) => b.name === 'Kalki Studio')!
     expect(kalki.count).toBe(124)
 
@@ -198,7 +200,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     renderModule({ route: '/dashboard' })
     await onDashboard()
     const group = await figures('Publishing to the app', 'Publishing figures')
-    const { publishing } = await adminGet<S.Summary>('/summary')
+    const { publishing } = await adminSummary()
     expect(publishing.failed).toBeGreaterThan(0)
 
     expectFigure(group, 'Delivered in the last 24 h', publishing.delivered_24h, '/publishing?status=delivered')
@@ -215,7 +217,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
 
   it('shows no publishing warning when nothing failed', async () => {
     const { db } = renderModule({ route: '/dashboard' })
-    for (const event of db.outbox) if (event.status === 'failed') event.status = 'delivered'
+    for (const event of db.outbox) if (event.status === 'dead') event.status = 'sent'
     await onDashboard()
     const group = await figures('Publishing to the app', 'Publishing figures')
     expectFigure(group, 'Failed', 0, '/publishing?status=failed')
@@ -226,12 +228,19 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     renderModule({ route: '/dashboard' })
     await onDashboard()
     const list = await screen.findByRole('list', { name: 'Recent decisions' }, { timeout: 10_000 })
-    const { recent } = await adminGet<S.Summary>('/summary')
+    const { recent } = await adminSummary()
     expect(new Set(recent.map((d) => d.kind))).toEqual(new Set(['product', 'brand_page', 'application']))
     const rows = within(list).getAllByRole('listitem')
     expect(rows).toHaveLength(recent.length)
 
-    const where = (d: (typeof recent)[number]) => (d.kind === 'brand_page' ? `/vendors/${d.vendor.id}?tab=brand` : d.kind === 'application' ? `/vendors/${d.vendor.id}` : '/queue')
+    // Some seeded decisions have no record behind them, so no review to open.
+    expect(recent.some((d) => d.review_id !== null)).toBe(true)
+    const where = (d: (typeof recent)[number]) => {
+      if (d.kind === 'product') return d.review_id ? `/review/product/${d.review_id}` : '/queue'
+      if (d.kind === 'brand_page') return d.review_id ? `/review/brand/${d.review_id}` : `/vendors/${d.vendor.id}?tab=brand`
+      return `/vendors/${d.vendor.id}`
+    }
+
     recent.forEach((d, i) => {
       const row = rows[i]!
       expect(within(row).getAllByRole('link')).toHaveLength(1)
@@ -306,7 +315,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
       // From now on the summary and the queue fail. The admin leaves the page and comes back once
       // its data is stale, so it loads again.
       server.use(
-        http.get('*/api/v1/admin/summary', () => forbidden('The summary is not available to your role.')),
+        http.get('*/v1/admin/summary', () => forbidden('The summary is not available to your role.')),
         http.get('*/v1/admin/queue', () => forbidden('The queue is not available to your role.')),
       )
       shell.navigate('/vendors')
@@ -338,7 +347,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
   })
 
   it('shows a failed summary in each card that uses it, with its own retry, and keeps the others', async () => {
-    server.use(http.get('*/api/v1/admin/summary', () => forbidden('The summary is not available to your role.')))
+    server.use(http.get('*/v1/admin/summary', () => forbidden('The summary is not available to your role.')))
     renderModule({ route: '/dashboard' })
     await onDashboard()
     for (const [card, title, retry] of [
@@ -365,7 +374,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
       release = resolve
     })
     // Holds the summary back, then lets the mock answer it.
-    server.use(http.get('*/api/v1/admin/summary', async () => {
+    server.use(http.get('*/v1/admin/summary', async () => {
       await held
     }))
     renderModule({ route: '/dashboard' })
@@ -391,6 +400,32 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     expect(within(brands).queryByRole('list')).not.toBeInTheDocument()
     expect(await within(region('Recent decisions')).findByRole('heading', { name: 'No decisions yet' })).toBeInTheDocument()
     expectFigure(await figures('Review queue', 'Review queue figures'), 'Products waiting', 0, '/queue?kind=product')
+  })
+})
+
+describe('Vendor dashboard: recent decisions from vendor-api', { timeout: 40_000 }, () => {
+  const answer = (recent: Partial<components['schemas']['RecentDecisionOut']>[]) =>
+    http.get('*/v1/admin/summary', () =>
+      HttpResponse.json({
+        waiting: { product: 0, brand_page: 0, application: 0, over_24h: 0 },
+        decisions: { decided_today: 0, median_minutes: null },
+        resubmissions: 0,
+        commission_proposals: 0,
+        publishing: { delivered_24h: 0, waiting: 0, retrying: 0, failed: 0 },
+        recent: recent.map((d, i) => ({ id: `r${i}`, kind: 'product', review_id: null, subject_id: 's1', title: `Decision ${i}`, vendor_id: 'v1', vendor_name: 'Kalki Studio', decision: 'approved', at: new Date().toISOString(), reviewer_id: null, ...d })),
+      }),
+    )
+
+  it('labels a commission decision and opens the vendor; falls back where there is no review to open', async () => {
+    server.use(answer([{ kind: 'commission', title: 'Commission: Kalki Studio' }, { kind: 'product' }, { kind: 'brand_page' }, { kind: 'payout' as never }]))
+    renderModule({ route: '/dashboard' })
+    await onDashboard()
+    const list = await screen.findByRole('list', { name: 'Recent decisions' }, { timeout: 10_000 })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Kalki Studio · Commission')
+    expect(rows[0]).toHaveTextContent('by Reviewer')
+    expect(rows.map((r) => within(r).getByRole('link').getAttribute('href'))).toEqual(['/vendors/v1', '/queue', '/vendors/v1?tab=brand', '/vendors/v1'])
+    expect(rows[3]).toHaveTextContent('Kalki Studio · payout')
   })
 })
 

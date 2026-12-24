@@ -23,7 +23,9 @@ approved again. So rejecting and suspending end every session at once: before th
 is down, the change is rolled back instead of saved with every session alive) and again after it
 (a login that read the old status a moment before the commit and finished after the first
 revocation). Access tokens already issued stop working at once, because `current_vendor_user`
-reads the vendor from the database on every request. Approving ends nothing.
+reads the vendor from the database on every request. That second ending can fail, so approving a
+rejected or suspended vendor again ends whatever is left, before its commit: Redis down, nobody is
+approved. Approving an applicant ends nothing.
 
 **Asking for more information** keeps the vendor `pending` and records a `pending` to `pending`
 event carrying the question; a pending vendor with one is "under review" (#296). No other change
@@ -574,7 +576,10 @@ class VendorAccountService:
                 await self._tell_central_app(
                     self._events, db, vendor, audit.id, action, reason, now
                 )
-            if rule.ends_sessions:
+            # Also when a suspended or rejected vendor comes back: ending their sessions then
+            # may have missed one (Redis failed after that commit), and it must not return.
+            returning = previous in (VendorStatus.REJECTED, VendorStatus.SUSPENDED)
+            if rule.ends_sessions or returning:
                 # Before the commit: if Redis is down this raises and the change is rolled back.
                 await self._sessions.end_sessions_of_vendor(db, vendor.id)
             context: dict[str, object] = {"vendor_name": vendor.name}

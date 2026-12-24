@@ -82,6 +82,48 @@ class RejectReviewRequest(ApproveReviewRequest):
         return value.strip() if isinstance(value, str) else value
 
 
+MAX_BULK = 100
+
+
+class BulkReviewItem(ApproveReviewRequest):
+    review_id: uuid.UUID
+
+
+class BulkApproveRequest(AdminRequest):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {"reviews": [{"review_id": "9f1c2b9e-6f3a-4b7e-9d0a-1c2d3e4f5a6b", "version": 1}]}
+            ]
+        }
+    )
+
+    # Each review once, with the version the reviewer saw.
+    reviews: list[BulkReviewItem] = Field(min_length=1, max_length=MAX_BULK)
+
+    @field_validator("reviews")
+    @classmethod
+    def _once(cls, reviews: list[BulkReviewItem]) -> list[BulkReviewItem]:
+        if len({item.review_id for item in reviews}) != len(reviews):
+            raise ValueError("List each review only once.")
+        return reviews
+
+
+class BulkResultOut(BaseModel):
+    review_id: uuid.UUID
+    outcome: Literal["approved", "failed"]
+    # Why it failed: `review_not_found`, `review_already_decided`, `stale_review`,
+    # `vendor_not_active`, `not_a_product_review` or `internal_error`; null when approved.
+    code: str | None
+    message: str | None
+    # When it was approved; null when it failed.
+    at: datetime | None
+
+
+class BulkApproveOut(BaseModel):
+    results: list[BulkResultOut]
+
+
 class ReviewVendorOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -241,6 +283,35 @@ async def list_reviews(
         total=page.total,
         limit=page.limit,
         offset=page.offset,
+    )
+
+
+@router.post("/bulk-approve")
+async def approve_reviews(
+    body: BulkApproveRequest,
+    response: Response,
+    db: Db,
+    decisions: Decisions,
+    admin: Reviewer,
+) -> BulkApproveOut:
+    """Approves up to 100 pending **product** reviews. Each is its own transaction with the same
+    rules, audit event and publishing as approving it alone, so one that fails neither undoes nor
+    stops the others: the answer is `200` with a result per review, in the order sent."""
+    no_store(response)
+    results = await decisions.approve_many(
+        db, [(item.review_id, item.version) for item in body.reviews], admin.id
+    )
+    return BulkApproveOut(
+        results=[
+            BulkResultOut(
+                review_id=r.review_id,
+                outcome="approved" if r.code is None else "failed",
+                code=r.code,
+                message=r.message,
+                at=r.at,
+            )
+            for r in results
+        ]
     )
 
 

@@ -125,15 +125,12 @@ export function publishedAsBody(p: BrandProfileOut): BrandProfileBody {
 
 /**
  * What the draft still needs before it goes for review, as the PUT body that gives it, or null when
- * it needs nothing: the `categories` vendor-api asks for (passed when the draft has none), and no
- * tagline. The brand page has no tagline any more and every editor save clears it, but a draft not
- * saved since may still carry an old one, which must not go for review unseen.
+ * it needs nothing: no tagline. The brand page has no tagline any more and every editor save clears
+ * it, but a draft not saved since may still carry an old one, which must not go for review unseen.
  */
-export function draftReadyForReview(draft: DraftOut, categories: string[] | null): BrandProfileBody | null {
-  const addCategories = categories !== null && categories.length > 0
-  const oldTagline = textOrNull(draft.tagline) !== null
-  if (!addCategories && !oldTagline) return null
-  return { ...publishedAsBody(draft), tagline: null, ...(addCategories ? { categories } : {}) }
+export function draftReadyForReview(draft: DraftOut): BrandProfileBody | null {
+  if (textOrNull(draft.tagline) === null) return null
+  return { ...publishedAsBody(draft), tagline: null }
 }
 
 const FIELD: Record<string, string> = {

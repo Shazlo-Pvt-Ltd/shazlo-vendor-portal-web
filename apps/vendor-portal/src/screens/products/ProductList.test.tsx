@@ -585,25 +585,6 @@ describe('V-06 Products', SLOW, () => {
   })
 })
 
-describe('V-06 Products on vendor-api as it is today (no list fields yet)', SLOW, () => {
-  it('reads each row in full and still shows, filters and sorts the same', async () => {
-    mockDb().proposals.productSummaries = false
-    const { user } = await renderApp({ route: '/products' })
-    let table = await waitForRows(10)
-    const ajrakh = row(table, 'Ajrakh Block-Print Kurta')
-    expect(within(ajrakh).getByText('₹2,499')).toBeInTheDocument()
-    expect(within(ajrakh).getByText('28')).toBeInTheDocument()
-    expect(within(row(table, 'Handloom Cotton Shirt — Rust')).getByText('Live · Changes in review')).toBeInTheDocument()
-
-    await choose(user, 'Stock', 'Out of stock')
-    table = await waitForRows(1)
-    expect(titles(table)).toEqual(['Chikankari Kurti — Ivory'])
-    await choose(user, 'Stock', 'Any')
-    await choose(user, 'Sort', 'Price: low to high')
-    await waitFor(() => expect(titles(screen.getByRole('table', { name: 'Products' })).slice(0, 3)).toEqual(['Shibori Indigo Scarf', 'Leheriya Cotton Dupatta', 'Handloom Cotton Shirt — Rust']))
-  })
-})
-
 describe('V-06 Products on phones', SLOW, () => {
   it('shows a card per product and no table or checkboxes', async () => {
     const { user, router, db } = await renderApp({ route: '/products', viewport: 'mobile' })

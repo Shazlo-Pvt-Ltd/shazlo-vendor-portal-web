@@ -38,13 +38,19 @@ EMPTY = AdminSummary(
 )
 
 
+REVIEW = uuid.UUID("cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+
+
 def decision(
-    kind: str, verdict: str = "approved", reviewer: uuid.UUID | None = REVIEWER
+    kind: str,
+    verdict: str = "approved",
+    reviewer: uuid.UUID | None = REVIEWER,
+    review: uuid.UUID | None = None,
 ) -> RecentDecision:
     return RecentDecision(
         id=f"{kind}-1",
         kind=kind,  # type: ignore[arg-type]
-        review_id=None,
+        review_id=review,
         subject_id=VENDOR,
         title=f"A {kind}",
         vendor_id=VENDOR,
@@ -195,12 +201,19 @@ def test_no_decisions_says_so() -> None:
     }
 
 
-def test_each_decision_opens_where_the_old_home_opened_it() -> None:
+def test_a_decision_without_a_review_id_opens_the_queue_or_the_vendor() -> None:
+    found = replace(EMPTY, recent=[decision("product"), decision("brand_page")])
+    activity = out(found)["activity"]
+    assert isinstance(activity, dict)
+    assert [i["path"] for i in activity["items"]] == ["/queue", f"/vendors/{VENDOR}"]
+
+
+def test_each_decision_opens_the_page_that_shows_it() -> None:
     found = replace(
         EMPTY,
         recent=[
-            decision("product"),
-            decision("brand_page", "rejected"),
+            decision("product", review=REVIEW),
+            decision("brand_page", "rejected", review=REVIEW),
             decision("application"),
             decision("commission", "rejected", reviewer=None),
         ],
@@ -212,13 +225,13 @@ def test_each_decision_opens_where_the_old_home_opened_it() -> None:
         (
             "Jaipur Prints · Product",
             {"tone": "positive", "label": "Approved"},
-            "/queue",
+            f"/review/product/{REVIEW}",
             str(REVIEWER),
         ),
         (
             "Jaipur Prints · Brand page",
             {"tone": "attention", "label": "Sent back"},
-            f"/review/brand/{VENDOR}",
+            f"/review/brand/{REVIEW}",
             str(REVIEWER),
         ),
         (

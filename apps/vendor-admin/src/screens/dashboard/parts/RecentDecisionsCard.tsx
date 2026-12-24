@@ -19,6 +19,8 @@ const copy = dashboardCopy.decisions
 // phone the outcome moves under the title.
 function DecisionRow({ decision }: { decision: Decision }) {
   const pill = decisionPillOf(decision.decision)
+  // A kind a newer server adds is shown as it is sent.
+  const kind = Object.hasOwn(copy.kind, decision.kind) ? copy.kind[decision.kind] : decision.kind
   return (
     <Box component="li" sx={rowSx}>
       <Link component={RouterLink} to={links.decision(decision)} underline="none" sx={rowLinkSx}>
@@ -28,7 +30,7 @@ function DecisionRow({ decision }: { decision: Decision }) {
               {decision.title}
             </Typography>{' '}
             <Typography component="span" variant="body2" color="textSecondary" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>
-              {decision.vendor.name} <span aria-hidden="true">·</span> {copy.kind[decision.kind]}
+              {decision.vendor.name} <span aria-hidden="true">·</span> {kind}
             </Typography>
           </Box>{' '}
           {/* On a phone this sits on its own line and may wrap; from 600 px it keeps its width. */}

@@ -25,6 +25,7 @@ BRAND_FIELDS = (
     "categories",
     "price_min_paise",
     "price_max_paise",
+    "based_in",
 )
 PRODUCT_FIELDS = (
     "title",
@@ -36,8 +37,10 @@ PRODUCT_FIELDS = (
     "weight_grams",
     "returnable",
     "return_window_days",
+    "main_colour",
+    "other_colours",
 )
-VARIANT_FIELDS = ("size", "color", "price_paise", "mrp_paise", "is_active")
+VARIANT_FIELDS = ("size", "color", "price_paise", "mrp_paise", "is_active", "stock")
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,7 @@ def _diff_images(
     return changes
 
 
-def _image_key(image: Mapping[str, Any]) -> tuple[object, object]:
-    # The same picture with the same caption: the URL follows from the asset.
-    return image.get("asset_id"), image.get("alt_text")
+def _image_key(image: Mapping[str, Any]) -> tuple[object, object, object]:
+    # The same picture, caption and slot (none, from before slots, is an extra): the URL follows
+    # from the asset.
+    return image.get("asset_id"), image.get("alt_text"), image.get("angle") or "extra"

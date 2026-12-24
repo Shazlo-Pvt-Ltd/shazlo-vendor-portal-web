@@ -42,7 +42,7 @@ const draft: DraftOut = {
 }
 
 function submission(overrides: Partial<SubmissionOut>): SubmissionOut {
-  return { subject: 'brand_profile', id: 'r-1', sku: null, title: null, version: 1, status: 'approved', reason: null, reason_code: null, submitted_at: '2026-10-01T10:00:00Z', decided_at: '2026-10-02T10:00:00Z', ...overrides }
+  return { subject: 'brand_profile', id: 'r-1', sku: null, title: null, version: 1, status: 'approved', reason: null, reason_code: null, submitted_at: '2026-10-01T10:00:00Z', decided_at: '2026-10-02T10:00:00Z', product_id: null, was_live: false, ...overrides }
 }
 
 describe('profileFromApi', () => {
@@ -154,18 +154,13 @@ describe('draftBodyFromProfile', () => {
 })
 
 describe('draftReadyForReview', () => {
-  it('needs nothing for a draft with categories and no tagline', () => {
-    expect(draftReadyForReview({ ...draft, tagline: null }, null)).toBeNull()
-    expect(draftReadyForReview({ ...draft, tagline: '  ' }, null)).toBeNull()
+  it('needs nothing for a draft with no tagline, with or without categories', () => {
+    expect(draftReadyForReview({ ...draft, tagline: null })).toBeNull()
+    expect(draftReadyForReview({ ...draft, tagline: '  ', categories: [] })).toBeNull()
   })
 
   it('clears an old tagline and keeps the rest of the draft', () => {
-    expect(draftReadyForReview(draft, null)).toEqual({ ...publishedAsBody(draft), tagline: null })
-  })
-
-  it("adds the categories from the store details, and clears the tagline in the same PUT", () => {
-    expect(draftReadyForReview({ ...draft, tagline: null, categories: [] }, ['women', 'men'])).toMatchObject({ categories: ['women', 'men'], tagline: null })
-    expect(draftReadyForReview({ ...draft, categories: [] }, ['women'])).toMatchObject({ categories: ['women'], tagline: null, about: 'We work with Ajrakh printers. Small batches.' })
+    expect(draftReadyForReview(draft)).toEqual({ ...publishedAsBody(draft), tagline: null })
   })
 })
 

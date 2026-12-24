@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../errors'
-import type { ProductOut, ProductSummaryIn, RevisionOut } from '../wire'
+import type { ProductOut, ProductSummaryOut, RevisionOut } from '../wire'
 import {
   addImage,
   contentFromInput,
   createBodyFromInput,
-  hasSummaryFields,
   moveImage,
   productFromApi,
   productInputField,
@@ -13,7 +12,6 @@ import {
   swapImages,
   submitErrors,
   summaryFromApi,
-  summaryFromProduct,
 } from './products'
 
 const T0 = '2026-11-01T10:00:00Z'
@@ -210,42 +208,16 @@ describe('contentFromInput keeps the MRP', () => {
         { id: 'v-m', sku: 'KS-1-M', size: 'M', color: '', price_paise: null, mrp_paise: 299900, is_active: true, stock: 4 },
       ],
     })
-    const body = contentFromInput({ price_paise: 199900 }, product({ working }), () => 'X')
+    const body = contentFromInput({ price_paise: 199900 }, product({ working }))
     expect(body.variants).toMatchObject([{ size: 'M', price_paise: 199900, mrp_paise: 299900 }])
-  })
-})
-
-describe('summaryFromProduct', () => {
-  it('adds up stock, picks the front photo and keeps the price', () => {
-    const s = summaryFromProduct(productFromApi(product()))
-    expect(s).toEqual({
-      id: 'p-1',
-      title: 'Ajrakh Kurta',
-      sku: 'KS-1',
-      category: 'Kurtas',
-      main_colour: 'Indigo',
-      status: 'draft',
-      price_paise: 249900,
-      mrp_paise: 299900,
-      stock: 6,
-      thumbnail_url: 'https://res.cloudinary.com/x/front.jpg',
-      updated_at: T1,
-      edit_in_review: false,
-      publishing: false,
-    })
-  })
-
-  it('has no stock figure before any size is added', () => {
-    expect(summaryFromProduct(productFromApi(product({ working: revision({ variants: [], images: [] }) })))).toMatchObject({ stock: null, thumbnail_url: null })
   })
 })
 
 describe('contentFromInput', () => {
   const base = product()
-  const code = () => 'NEW-CODE'
 
   it('keeps what the portal does not edit, because a PUT replaces everything', () => {
-    const body = contentFromInput({ title: 'Renamed' }, base, code)
+    const body = contentFromInput({ title: 'Renamed' }, base)
     expect(body).toMatchObject({
       title: 'Renamed',
       subcategory: 'straight',
@@ -264,35 +236,43 @@ describe('contentFromInput', () => {
   })
 
   it('maps the screen\'s names to vendor-api\'s and turns blank text into null', () => {
-    const body = contentFromInput({ category: 'T-shirts', gender: 'Unisex', material: '  ', description: '', main_colour: null, other_colours: [] }, base, code)
+    const body = contentFromInput({ category: 'T-shirts', gender: 'Unisex', material: '  ', description: '', main_colour: null, other_colours: [] }, base)
     expect(body).toMatchObject({ category: 't-shirts', gender: 'unisex', fabric: null, description: null, main_colour: null, other_colours: [] })
   })
 
   it('sets the one price on every size', () => {
-    const body = contentFromInput({ price_paise: 199900, mrp_paise: null }, base, code)
+    const body = contentFromInput({ price_paise: 199900, mrp_paise: null }, base)
     expect(body.variants?.map((v) => [v.sku, v.price_paise, v.mrp_paise])).toEqual([
       ['KS-1-M', 199900, null],
       ['KS-1-S', 199900, null],
     ])
   })
 
-  it('keeps the codes of sizes that stay, makes codes for new ones and drops removed ones', () => {
-    const body = contentFromInput({ variants: [{ size: 'M', sku: '', stock: 9 }, { size: 'One size', sku: '', stock: 1 }] }, base, code)
+  it('keeps the codes of sizes that stay, leaves new ones to vendor-api and drops removed ones', () => {
+    const body = contentFromInput({ variants: [{ size: 'M', sku: '', stock: 9 }, { size: 'One size', sku: '', stock: 1 }] }, base)
     expect(body.variants).toEqual([
       { sku: 'KS-1-M', size: 'M', color: '', is_active: true, price_paise: 249900, mrp_paise: 299900, stock: 9 },
-      { sku: 'KS-1-OS', size: 'One size', color: '', is_active: true, price_paise: 249900, mrp_paise: 299900, stock: 1 },
+      { size: 'One size', color: '', is_active: true, price_paise: 249900, mrp_paise: 299900, stock: 1 },
     ])
   })
 
+  it('gives each saved variant to one row, even when a size has two', () => {
+    const variants = [
+      { id: 'v-red', sku: 'KS-1-RED', size: 'M', color: 'red', price_paise: 100, mrp_paise: null, is_active: true, stock: 1 },
+      { id: 'v-blue', sku: 'KS-1-BLUE', size: 'M', color: 'blue', price_paise: 100, mrp_paise: null, is_active: true, stock: 2 },
+    ]
+    const body = contentFromInput({ variants: [{ size: 'M', sku: 'KS-1-M', stock: 3 }, { size: 'M', sku: 'KS-1-M', stock: 4 }] }, product({ working: revision({ variants }) }))
+    expect(body.variants?.map((v) => [v.sku, v.color, v.stock])).toEqual([['KS-1-RED', 'red', 3], ['KS-1-BLUE', 'blue', 4]])
+  })
+
   it('never sends a negative or fractional stock', () => {
-    const body = contentFromInput({ variants: [{ size: 'M', sku: 'KS-1-M', stock: -3 }, { size: 'L', sku: '', stock: 2.7 }] }, base, code)
+    const body = contentFromInput({ variants: [{ size: 'M', sku: 'KS-1-M', stock: -3 }, { size: 'L', sku: '', stock: 2.7 }] }, base)
     expect(body.variants?.map((v) => v.stock)).toEqual([0, 2])
   })
 
-  it('starts a new product from nothing, with a portal-made code', () => {
-    const body = createBodyFromInput({ title: 'Kala Overshirt', variants: [{ size: 'L', sku: '', stock: 1 }], price_paise: 120000 }, code)
+  it('starts a new product from nothing, with no codes', () => {
+    const body = createBodyFromInput({ title: 'Kala Overshirt', variants: [{ size: 'L', sku: '', stock: 1 }], price_paise: 120000 })
     expect(body).toEqual({
-      sku: 'NEW-CODE',
       title: 'Kala Overshirt',
       category: null,
       gender: null,
@@ -300,14 +280,15 @@ describe('contentFromInput', () => {
       fabric: null,
       main_colour: null,
       other_colours: [],
-      variants: [{ sku: 'NEW-CODE-L', size: 'L', color: '', is_active: true, price_paise: 120000, mrp_paise: null, stock: 1 }],
+      variants: [{ size: 'L', color: '', is_active: true, price_paise: 120000, mrp_paise: null, stock: 1 }],
       images: [],
+      returnable: false,
     })
   })
 })
 
 describe('photo slots', () => {
-  const content = contentFromInput({}, product(), () => 'x')
+  const content = contentFromInput({}, product())
 
   it('a named slot holds one photo: adding replaces it', () => {
     const next = addImage(content, { assetId: 'a-new', angle: 'front' })
@@ -391,8 +372,8 @@ describe('field names in a 422', () => {
   })
 })
 
-describe('list rows that carry their own fields (proposed)', () => {
-  const row: ProductSummaryIn = {
+describe('list rows', () => {
+  const row: ProductSummaryOut = {
     id: 'p-1',
     sku: 'KS-1',
     status: 'approved',
@@ -410,14 +391,7 @@ describe('list rows that carry their own fields (proposed)', () => {
     working_state: 'in_review',
   }
 
-  it('knows a row with the proposed fields from one vendor-api sends today', () => {
-    expect(hasSummaryFields(row)).toBe(true)
-    const { price_paise: _p, mrp_paise: _m, stock: _s, thumbnail_url: _t, main_colour: _c, gender: _g, working_state: _w, ...today } = row
-    expect(hasSummaryFields(today)).toBe(false)
-    expect(hasSummaryFields({ ...today, price_paise: 100 })).toBe(false)
-  })
-
-  it('reads a row as the list shows it, the same as from the whole product', () => {
+  it('reads a row as the list shows it', () => {
     expect(summaryFromApi(row)).toEqual({
       id: 'p-1',
       title: 'Ajrakh Kurta',

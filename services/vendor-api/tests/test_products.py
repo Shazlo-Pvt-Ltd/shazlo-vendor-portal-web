@@ -536,23 +536,23 @@ async def test_a_variant_in_use_cannot_be_deleted(session: AsyncSession) -> None
 # --- Images ------------------------------------------------------------------------------
 
 
-async def test_images_are_ordered_and_limited_to_ten(session: AsyncSession) -> None:
+async def test_images_are_ordered_and_limited_to_thirteen(session: AsyncSession) -> None:
     vendor, user = await vendor_and_user(session)
     product = await saved_product(session, vendor)
     revision = await saved_revision(session, product, user)
-    for position in range(1, 11):
+    for position in range(1, 14):
         asset = await saved_asset(
             session, vendor, user, public_id=f"shazlo/p-{position}", kind="product_image"
         )
         await saved_image(session, revision, asset, position)
-    extra = await saved_asset(session, vendor, user, public_id="shazlo/p-11", kind="product_image")
-    session.add(make_image(revision, extra, 11))
+    extra = await saved_asset(session, vendor, user, public_id="shazlo/p-14", kind="product_image")
+    session.add(make_image(revision, extra, 14))
     with pytest.raises(IntegrityError, match="ck_product_images_position_range"):
         await session.flush()
 
 
-@pytest.mark.parametrize("position", [0, -1, 11])
-async def test_a_position_outside_one_to_ten_is_refused(
+@pytest.mark.parametrize("position", [0, -1, 14])
+async def test_a_position_outside_one_to_thirteen_is_refused(
     session: AsyncSession, position: int
 ) -> None:
     vendor, user = await vendor_and_user(session)

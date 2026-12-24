@@ -298,13 +298,6 @@ describe('V-05 Brand page: the preview', () => {
     expect(within(phone).getByText('Ajrakh from Kutch.')).toBeInTheDocument()
   })
 
-  it('shows the product tiles on a vendor-api whose list rows are plain (no proposal)', async () => {
-    db().proposals.productSummaries = false
-    await openBrandPage()
-    expect(await within(preview()).findByText('Bandhani Silk Dupatta')).toBeInTheDocument()
-    expect(within(preview()).getAllByRole('listitem')).toHaveLength(4)
-  })
-
   it('shows empty tiles for a brand with nothing approved yet', async () => {
     addNewSeller(db())
     await openBrandPage({ credentials: NEW_SELLER })

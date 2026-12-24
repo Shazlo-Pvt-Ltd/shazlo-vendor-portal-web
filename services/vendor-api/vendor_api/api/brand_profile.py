@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.common import no_store
 from vendor_api.api.deps import CurrentVendorUser, current_vendor_user
-from vendor_api.core.validation import DatabaseText
+from vendor_api.core.validation import DatabaseText, VisibleText
 from vendor_api.db.session import get_session
 from vendor_api.services.brand_profiles import BrandContent, BrandProfileService, ProfileView
 from vendor_api.services.central_contract import is_contract_url
@@ -62,6 +62,7 @@ class BrandProfileBody(BaseModel):
                     "categories": ["kurtas", "dupattas"],
                     "price_min_paise": 99900,
                     "price_max_paise": 999900,
+                    "based_in": "Jaipur, Rajasthan",
                 }
             ]
         },
@@ -76,15 +77,17 @@ class BrandProfileBody(BaseModel):
     instagram_handle: str | None = Field(default=None, max_length=31)
     categories: list[DatabaseText] = Field(default_factory=list, max_length=MAX_CATEGORIES)
     # Strict: a JSON integer only (lax parsing would take `false` as 0 and "999" as 999).
-    price_min_paise: int = Field(ge=0, le=MAX_PAISE, strict=True)
-    price_max_paise: int = Field(ge=0, le=MAX_PAISE, strict=True)
+    # A price left out stays as the draft has it; null is refused.
+    price_min_paise: int = Field(default=None, ge=0, le=MAX_PAISE, strict=True)  # type: ignore[assignment]
+    price_max_paise: int = Field(default=None, ge=0, le=MAX_PAISE, strict=True)  # type: ignore[assignment]
+    based_in: VisibleText | None = Field(default=None, max_length=120)
 
     @field_validator("brand_name", mode="before")
     @classmethod
     def _trim_name(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("tagline", "about", "website_url", mode="before")
+    @field_validator("tagline", "about", "website_url", "based_in", mode="before")
     @classmethod
     def _trim_optional(cls, value: object) -> object:
         return _blank_to_none(value)
@@ -133,7 +136,8 @@ class BrandProfileBody(BaseModel):
 
     @model_validator(mode="after")
     def _price_range(self) -> Self:
-        if self.price_max_paise < self.price_min_paise:
+        low, high = self.price_min_paise, self.price_max_paise
+        if low is not None and high is not None and high < low:
             raise ValueError("price_max_paise must not be below price_min_paise")
         return self
 
@@ -164,6 +168,7 @@ class BrandProfileOut(BaseModel):
     categories: list[str]
     price_min_paise: int
     price_max_paise: int
+    based_in: str | None
     submitted_at: datetime | None
     published_at: datetime | None
     # The review of this version: null while it is an unsubmitted draft.
@@ -194,6 +199,7 @@ def _out(view: ProfileView) -> dict[str, object]:
         "categories": list(profile.categories),
         "price_min_paise": profile.price_min_paise,
         "price_max_paise": profile.price_max_paise,
+        "based_in": profile.based_in,
         "submitted_at": profile.submitted_at,
         "published_at": profile.published_at,
         "review": (
@@ -244,7 +250,8 @@ async def save_draft(
 async def submit(
     response: Response, db: Db, profiles: Profiles, current: Current
 ) -> BrandProfileOut:
-    """Sends the draft for review. It needs at least one category, and only one version can be in
+    """Sends the draft for review. It needs at least one category (a draft with none takes them
+    from who the store details say the brand sells for), and only one version can be in
     review at a time (409 `review_pending`). While it waits, the vendor can keep editing a new
     draft. The submitted version can no longer be changed."""
     no_store(response)

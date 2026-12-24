@@ -4,21 +4,19 @@ import type { StoreSection } from '../lib/storeDetails'
 import { isValidIfsc, normaliseIfsc } from '../lib/validators'
 import { assetIdForUrl, rememberAsset } from './adapters/assets'
 import { brandErrors, brandPageFromApi, draftBodyFromProfile, draftReadyForReview, publishedAsBody } from './adapters/brand'
-import { genderToApi, newProductCode, productTypeFromApi, productTypeToApi } from './adapters/common'
+import { genderToApi, productTypeFromApi, productTypeToApi } from './adapters/common'
 import { importCommitFromReport, importJobFromReport, importReportFromApi, WHOLE_ROW } from './adapters/imports'
 import { commissionFromApi, meFromApi } from './adapters/me'
 import {
   addImage,
   contentFromInput,
   createBodyFromInput,
-  hasSummaryFields,
   moveImage,
   productFromApi,
   removeImage,
   swapImages,
   submitErrors,
   summaryFromApi,
-  summaryFromProduct,
 } from './adapters/products'
 import { reviewItemFromSubmission, reviewStateToStatus, submissionFromApi } from './adapters/reviews'
 import { signupBodyFromApplication, signupErrors } from './adapters/signup'
@@ -62,12 +60,12 @@ import type {
   UploadPurpose,
   VendorApplication,
 } from './model'
-import type { AssetKind, DraftOut, ImportReportOut, ProductOut, SessionIn, SizeChartOut, SubmissionIn, SubmissionOut } from './wire'
+import type { AssetKind, DraftOut, ImportReportOut, ProductOut, SessionIn, SizeChartOut, SubmissionOut } from './wire'
 
 // Every screen reads and writes through these hooks, so cache keys, invalidation and the
 // translation between vendor-api and the view models (src/api/adapters) live in one place. Each
-// hook keeps Build 2's name and return shape; underneath it calls vendor-api's real routes, or
-// the proposed ones (openapi/proposed.yaml), through main's client.
+// hook keeps Build 2's name and return shape; underneath it calls vendor-api's routes
+// through main's client.
 
 export type ProductFilters = {
   status?: Schemas['ProductStatus']
@@ -85,7 +83,6 @@ export const keys = {
   summary: ['summary'] as const,
   brand: ['brand-page'] as const,
   counts: ['product-counts'] as const,
-  productIndex: ['product-index'] as const,
   products: (filters: ProductFilters = {}) => ['products', filters] as const,
   allProducts: ['products'] as const,
   product: (id: string) => ['product', id] as const,
@@ -187,25 +184,6 @@ async function inBatches<T, R>(items: readonly T[], size: number, task: (item: T
   const out: R[] = []
   for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(task))))
   return out
-}
-
-/** Every product of the vendor, archived ones included, as `{code → id}`. */
-function productIndex(qc: QueryClient, signal?: AbortSignal): Promise<Map<string, string>> {
-  return qc.fetchQuery({
-    queryKey: keys.productIndex,
-    staleTime: SHARED_MS,
-    queryFn: async () => {
-      const index = new Map<string, string>()
-      for (const status of [undefined, 'archived'] as const) {
-        for (let offset = 0; ; offset += PAGE) {
-          const page = await callObject(client().GET('/v1/vendor/products', { params: { query: { ...(status ? { status } : {}), limit: PAGE, offset } }, signal }))
-          for (const item of Array.isArray(page.items) ? page.items : []) index.set(String(item.sku).toLowerCase(), String(item.id))
-          if (!Array.isArray(page.items) || offset + PAGE >= page.total) break
-        }
-      }
-      return index
-    },
-  })
 }
 
 /**
@@ -315,8 +293,6 @@ export function useBrandPage() {
   return useQuery<BrandPage>({ queryKey: keys.brand, queryFn: ({ signal }) => brandPage(undefined, signal) })
 }
 
-const isServerFilter = (f: ProductFilters) => !f.gender && !f.stock && (!f.sort || f.sort === 'updated_desc')
-
 function categoryQuery(category: string | undefined): string | undefined {
   if (!category) return undefined
   return productTypeToApi(productTypeFromApi(category)) ?? category.toLowerCase()
@@ -324,24 +300,6 @@ function categoryQuery(category: string | undefined): string | undefined {
 
 function stockOf(p: ProductSummary): number {
   return p.stock ?? 0
-}
-
-function matchesPortalFilters(p: Product, s: ProductSummary, f: ProductFilters): boolean {
-  if (f.gender && p.gender !== f.gender) return false
-  if (f.stock === 'out' && !(p.variants.length > 0 && stockOf(s) === 0)) return false
-  if (f.stock === 'low' && !(stockOf(s) > 0 && stockOf(s) <= 5)) return false
-  if (f.stock === 'in_stock' && !(stockOf(s) > 5)) return false
-  return true
-}
-
-function sortSummaries(items: ProductSummary[], sort: ProductFilters['sort']): ProductSummary[] {
-  // Products without a price sort last in both price orders.
-  const price = (p: ProductSummary, missing: number) => p.price_paise ?? missing
-  return [...items].sort((a, b) =>
-    sort === 'price_asc' ? price(a, Number.MAX_SAFE_INTEGER) - price(b, Number.MAX_SAFE_INTEGER)
-      : sort === 'price_desc' ? price(b, -1) - price(a, -1)
-        : sort === 'stock_asc' ? stockOf(a) - stockOf(b)
-          : Date.parse(b.updated_at) - Date.parse(a.updated_at))
 }
 
 /** Build 2's stock filters that vendor-api's `in_stock` cannot say alone: they are worked out here from each row's stock. */
@@ -352,15 +310,10 @@ function stockThreshold(stock: ProductFilters['stock'], s: ProductSummary): bool
 }
 
 /**
- * A page of products with Build 2's columns.
- *
- * With the proposal (`ProposedProductSummaryOut`), each row carries its price, stock, photo and
- * colour, and vendor-api filters by gender and stock and sorts: a page is one request. Build 2's
- * "low" and "in stock" thresholds are worked out here from the rows (pages of 100, no product read
- * in full).
- *
- * Without it (vendor-api today), each row is read in full (reused for a while), and with a gender,
- * stock or price/stock order on, every matching product is read and the page is made here.
+ * A page of products with Build 2's columns: each row carries its price, stock, photo and colour,
+ * and vendor-api filters by gender and stock and sorts, so a page is one request. Build 2's "low"
+ * and "in stock" thresholds are worked out here from the rows (pages of 100, no product read in
+ * full).
  */
 async function productPage(qc: QueryClient, filters: ProductFilters, signal?: AbortSignal): Promise<ProductPage> {
   const limit = filters.limit ?? 25
@@ -371,57 +324,31 @@ async function productPage(qc: QueryClient, filters: ProductFilters, signal?: Ab
     ...(filters.category ? { category: categoryQuery(filters.category) } : {}),
   }
   const counts = await productCounts(qc, signal)
-  const empty = (total: number): ProductPage => ({ items: [], total, next_cursor: null, counts })
   const gender = filters.gender ? genderToApi(filters.gender as Gender) : null
-  // A gender the portal does not know matches nothing, with or without the proposal.
-  if (filters.gender && !gender) return empty(0)
-  const proposed = {
+  // A gender the portal does not know matches nothing.
+  if (filters.gender && !gender) return { items: [], total: 0, next_cursor: null, counts }
+  const extra = {
     ...(gender ? { gender } : {}),
     ...(filters.stock === 'out' ? { in_stock: false } : filters.stock ? { in_stock: true } : {}),
     ...(filters.sort && filters.sort !== 'updated_desc' ? { sort: filters.sort } : {}),
   }
   const byThreshold = filters.stock === 'low' || filters.stock === 'in_stock'
-  const page = (from: number, size: number) => callObject(client().GET('/v1/vendor/products', { params: { query: { ...query, ...proposed, limit: size, offset: from } }, signal }))
+  const page = (from: number, size: number) => callObject(client().GET('/v1/vendor/products', { params: { query: { ...query, ...extra, limit: size, offset: from } }, signal }))
   const rowsOf = (p: Awaited<ReturnType<typeof page>>) => (Array.isArray(p.items) ? p.items : [])
   const first = await page(byThreshold ? 0 : offset, byThreshold ? PAGE : limit)
   const firstRows = rowsOf(first)
   const firstTotal = Number.isInteger(first.total) ? first.total : firstRows.length
 
-  if (firstRows.length > 0 && firstRows.every((row) => hasSummaryFields(row))) {
-    if (!byThreshold) {
-      return { items: firstRows.map(summaryFromApi), total: firstTotal, next_cursor: offset + limit < firstTotal ? String(offset + limit) : null, counts }
-    }
-    const rows = [...firstRows]
-    for (let from = PAGE; from < firstTotal; from += PAGE) {
-      const more = rowsOf(await page(from, PAGE))
-      if (more.length === 0) break
-      rows.push(...more)
-    }
-    const matching = rows.map(summaryFromApi).filter((s) => stockThreshold(filters.stock, s))
-    return { items: matching.slice(offset, offset + limit), total: matching.length, next_cursor: offset + limit < matching.length ? String(offset + limit) : null, counts }
+  if (!byThreshold) {
+    return { items: firstRows.map(summaryFromApi), total: firstTotal, next_cursor: offset + limit < firstTotal ? String(offset + limit) : null, counts }
   }
-  if (firstRows.length === 0 && (firstTotal === 0 || Object.keys(proposed).length === 0)) return empty(firstTotal)
-
-  // vendor-api today: plain rows. With only its own filters, the first page is the page.
-  if (isServerFilter(filters)) {
-    const items = await inBatches(firstRows, DETAIL_BATCH, (row) => productDetail(qc, String(row.id), signal))
-    return { items: items.map(summaryFromProduct), total: firstTotal, next_cursor: offset + limit < firstTotal ? String(offset + limit) : null, counts }
+  const rows = [...firstRows]
+  for (let from = PAGE; from < firstTotal; from += PAGE) {
+    const more = rowsOf(await page(from, PAGE))
+    if (more.length === 0) break
+    rows.push(...more)
   }
-  const rows: { id: string }[] = []
-  for (let from = 0; ; from += PAGE) {
-    const plain = await callObject(client().GET('/v1/vendor/products', { params: { query: { ...query, limit: PAGE, offset: from } }, signal }))
-    const items = Array.isArray(plain.items) ? plain.items : []
-    rows.push(...items.map((i) => ({ id: String(i.id) })))
-    if (items.length === 0 || from + PAGE >= plain.total) break
-  }
-  const products = await inBatches(rows, DETAIL_BATCH, (row) => productDetail(qc, row.id, signal))
-  const matching = sortSummaries(
-    products.flatMap((p) => {
-      const s = summaryFromProduct(p)
-      return matchesPortalFilters(p, s, filters) ? [s] : []
-    }),
-    filters.sort,
-  )
+  const matching = rows.map(summaryFromApi).filter((s) => stockThreshold(filters.stock, s))
   return { items: matching.slice(offset, offset + limit), total: matching.length, next_cursor: offset + limit < matching.length ? String(offset + limit) : null, counts }
 }
 
@@ -452,27 +379,16 @@ async function reviewPage(qc: QueryClient, state: ReviewItem['state'] | undefine
     count('rejected'),
     count('approved'),
   ])
-  const submissions: SubmissionIn[] = Array.isArray(page.items) ? page.items : []
-  const aboutProducts = submissions.filter((s) => s.subject === 'product')
-  // With the proposal each submission names its product; without it, products are found by code
-  // in the product list.
-  const named = aboutProducts.every((s) => typeof s.product_id === 'string' && s.product_id !== '')
-  const index = aboutProducts.length > 0 && !named ? await productIndex(qc, signal) : new Map<string, string>()
-  const ids = [...new Set(aboutProducts.flatMap((s) => {
-    const id = (typeof s.product_id === 'string' && s.product_id) || (s.sku ? index.get(s.sku.toLowerCase()) : undefined)
-    return id ? [id] : []
-  }))]
-  // Keyed by id and by code, so the adapter finds a product either way.
-  const products = new Map<string, { id: string; thumbnail: string | null }>()
+  const submissions: SubmissionOut[] = Array.isArray(page.items) ? page.items : []
+  const ids = [...new Set(submissions.flatMap((s) => (s.subject === 'product' && s.product_id ? [s.product_id] : [])))]
+  const products = new Map<string, { thumbnail: string | null }>()
   await inBatches(ids, DETAIL_BATCH, async (id) => {
     const product = await productDetail(qc, id, signal).catch((error: unknown) => {
       if (isAbort(error)) throw error
       return null
     })
     const front = product?.images.find((i) => i.angle === 'front') ?? product?.images[0]
-    const entry = { id, thumbnail: front?.url ?? null }
-    products.set(id, entry)
-    if (product?.sku) products.set(product.sku.toLowerCase(), entry)
+    products.set(id, { thumbnail: front?.url ?? null })
   })
   const brand = submissions.some((s) => s.subject === 'brand_profile') ? await publishedBrand(signal).catch(() => null) : null
   const items = submissions.flatMap((s) => {
@@ -561,8 +477,10 @@ async function signUp(application: VendorApplication): Promise<ApplicationReceip
 /**
  * Calls that carry a password (or a bank account number) are dropped from the mutation cache as
  * soon as nothing watches them (`gcTime: 0`): with the screen's `reset()`, no copy outlives the call.
+ * Offline they fail at once (`networkMode: 'always'`): by default the call would wait with the
+ * password, showing no error, and send itself when the connection is back.
  */
-const FORGET_AT_ONCE = { gcTime: 0 } as const
+const FORGET_AT_ONCE = { gcTime: 0, networkMode: 'always' } as const
 
 /** Sign-up with the store details (`POST /v1/auth/signup`). A 422's fields are named as the steps name them. */
 export function useSignUp() {
@@ -661,18 +579,11 @@ export function useDiscardBrandDraft() {
 }
 
 /**
- * vendor-api sends a brand page for review only with a category (422 `profile_incomplete`), and
- * Build 2 no longer asks for categories: "who you sell for" in the store details replaced them. A
- * draft without one takes that answer (women, men or both) before it is sent. Without store
- * details the submit is refused as before, and the editor says to fill them in.
- * The same PUT clears an old tagline the draft may still carry (the brand page has none now).
+ * Clears an old tagline the draft may still carry before it is sent (the brand page has none now).
+ * The categories vendor-api asks for need nothing here: it takes them from who the store sells for.
  */
-async function readyBrandDraft(qc: QueryClient): Promise<void> {
-  const draft = await brandDraft()
-  const hasCategories = Array.isArray(draft.categories) && draft.categories.length > 0
-  const sells = hasCategories ? undefined : (await storeDetails(qc).catch(() => null))?.sells
-  const categories = !sells ? null : sells === 'both' ? ['women', 'men'] : [sells]
-  const body = draftReadyForReview(draft, categories)
+async function readyBrandDraft(): Promise<void> {
+  const body = draftReadyForReview(await brandDraft())
   if (body) await callObject(client().PUT('/v1/vendor/brand-profile', { body }))
 }
 
@@ -680,7 +591,7 @@ export function useSubmitBrandPage() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async () => {
-      await readyBrandDraft(qc)
+      await readyBrandDraft()
       await callObject(client().POST('/v1/vendor/brand-profile/submit'))
       return brandPage()
     },
@@ -712,10 +623,10 @@ function serially<T>(key: string, task: () => Promise<T>): Promise<T> {
 
 /**
  * Changes a product with a whole-content PUT. The product is read fresh and only this change is
- * applied to it, with the `version` just read (proposed): if another tab saved in between, vendor-api
+ * applied to it, with the `version` just read: if another tab saved in between, vendor-api
  * answers 409 `version_conflict` and nothing is saved. Then the product is read once more and this
  * change applied again, so the other tab's other changes survive. A second conflict is the
- * editor's to show. (Without the version check, vendor-api today, the later save wins.)
+ * editor's to show.
  */
 async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>): Promise<Product> {
   return serially(id, async () => {
@@ -744,7 +655,6 @@ function useProductWrite<TVars>(send: (vars: TVars) => Promise<Schemas['Product'
       // Counts first: the list's refetch reads them, and must not reuse the old ones.
       void qc.invalidateQueries({ queryKey: keys.counts })
       void qc.invalidateQueries({ queryKey: keys.allProducts })
-      void qc.invalidateQueries({ queryKey: keys.productIndex })
       void qc.invalidateQueries({ queryKey: keys.summary })
       void qc.invalidateQueries({ queryKey: keys.allReviews })
       void qc.invalidateQueries({ queryKey: keys.allSubmissions })
@@ -753,25 +663,22 @@ function useProductWrite<TVars>(send: (vars: TVars) => Promise<Schemas['Product'
   })
 }
 
-/** Creates a draft. The code is made here until vendor-api makes its own; a clash gets a new one, once. */
+/** Creates a draft; vendor-api makes its codes. */
 export function useCreateProduct() {
   const qc = useQueryClient()
   return useProductWrite(async (input: Schemas['ProductInput']) => {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const raw = await callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input, newProductCode) }))
-        return remember(qc, raw)
-      } catch (error) {
-        if (attempt === 0 && error instanceof ApiError && error.code === 'sku_taken') continue
-        throw submitErrors(error)
-      }
+    try {
+      const raw = await callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input) }))
+      return remember(qc, raw)
+    } catch (error) {
+      throw submitErrors(error)
     }
   })
 }
 
 export function useUpdateProduct(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((input: Schemas['ProductInput']) => putContent(qc, id, (raw) => contentFromInput(input, raw, newProductCode)))
+  return useProductWrite((input: Schemas['ProductInput']) => putContent(qc, id, (raw) => contentFromInput(input, raw)))
 }
 
 /** Sends for review. A 422 lists every missing requirement under the editor's keys (SubmitRequirement). */
@@ -812,7 +719,7 @@ export function useArchiveProduct(id: string) {
 
 export function useRemoveProductImage(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((imageId: string) => putContent(qc, id, (raw) => removeImage(contentFromInput({}, raw, newProductCode), imageId)))
+  return useProductWrite((imageId: string) => putContent(qc, id, (raw) => removeImage(contentFromInput({}, raw), imageId)))
 }
 
 const KIND: Record<UploadPurpose, AssetKind> = { logo: 'brand_logo', cover: 'brand_banner', product: 'product_image', size_chart: 'size_chart' }
@@ -830,7 +737,7 @@ async function attachPhoto(qc: QueryClient, productId: string, { file, angle, si
   const { key } = await upload(file, 'product', { signal, onProgress })
   // Cancelled after the image host had it: it is registered, but not put on the product.
   if (signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
-  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw, newProductCode), { assetId: key, angle }))
+  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw), { assetId: key, angle }))
 }
 
 /** Uploads a photo into a slot. `signal` cancels it (an AbortError); `onProgress` reports 0 to 1 while the file is sent. */
@@ -850,7 +757,7 @@ export function useAttachProductPhoto() {
 export function useMoveProductImage(id: string) {
   const qc = useQueryClient()
   return useProductWrite(({ imageId, angle }: { imageId: string; angle: Schemas['PhotoAngle'] }) =>
-    putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw, newProductCode), imageId, angle)),
+    putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw), imageId, angle)),
   )
 }
 
@@ -858,7 +765,7 @@ export function useMoveProductImage(id: string) {
 export function useSwapProductImages(id: string) {
   const qc = useQueryClient()
   return useProductWrite(({ imageId, withId, side }: { imageId: string; withId: string; side: 'before' | 'after' }) =>
-    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw, newProductCode), imageId, withId, side)),
+    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw), imageId, withId, side)),
   )
 }
 
@@ -916,7 +823,7 @@ export function useUploadImage() {
 
 /** The template (CSV), as text. */
 export function useImportTemplate() {
-  return useMutation({ mutationFn: async () => (await downloadImportTemplate({ format: 'csv' })).text() })
+  return useMutation({ mutationFn: async () => (await downloadImportTemplate({ format: 'csv' })).text(), networkMode: 'always' })
 }
 
 /** The template as a file to save, for main's import screen. */
@@ -930,6 +837,8 @@ const FILE_PROBLEMS = new Set(['missing_columns', 'duplicate_columns', 'too_many
 export function useStartImport() {
   const qc = useQueryClient()
   return useMutation({
+    // Offline the request fails and the screen says so, instead of waiting without a word.
+    networkMode: 'always',
     mutationFn: async (file: File) => {
       importSeq += 1
       const id = `import-${importSeq}`
@@ -952,27 +861,21 @@ export function useStartImport() {
 export function useCommitImport() {
   const qc = useQueryClient()
   return useMutation({
+    networkMode: 'always',
     mutationFn: async (jobId: string): Promise<ImportCommit> => {
       const found = importJobs.get(jobId)
       if (!found) throw new ApiError({ status: 404, code: 'import_not_found', message: 'That import has ended. Upload the file again.' })
       if (found.job.status === 'committed') throw new ApiError({ status: 409, code: 'already_imported', message: 'These products were imported already.' })
       const report: ImportReportOut = await importProducts(found.file, { mode: 'import' })
-      const made = (report.products ?? []).flatMap((p) => (p.status === 'created' && p.product_id ? [p.product_id] : []))
-      const titles = new Map<string, string>()
-      await inBatches(made, DETAIL_BATCH, async (productId) => {
-        const product = await productDetail(qc, productId).catch(() => null)
-        if (product) titles.set(productId, product.title)
-      })
       const job = { ...importJobFromReport(jobId, found.file.name, report), status: 'committed' as const }
       importJobs.set(jobId, { ...found, job })
       qc.setQueryData(keys.importJob(jobId), job)
-      return importCommitFromReport(report, titles)
+      return importCommitFromReport(report)
     },
     onSuccess: () => {
       // Counts first: the list's refetch reads them, and must not reuse the old ones.
       void qc.invalidateQueries({ queryKey: keys.counts })
       void qc.invalidateQueries({ queryKey: keys.allProducts })
-      void qc.invalidateQueries({ queryKey: keys.productIndex })
       void qc.invalidateQueries({ queryKey: keys.summary })
       void qc.invalidateQueries({ queryKey: keys.me })
     },
@@ -989,7 +892,6 @@ export function useRunImport() {
       // Counts first: the list's refetch reads them, and must not reuse the old ones.
       void qc.invalidateQueries({ queryKey: keys.counts })
       void qc.invalidateQueries({ queryKey: keys.allProducts })
-      void qc.invalidateQueries({ queryKey: keys.productIndex })
       void qc.invalidateQueries({ queryKey: keys.summary })
     },
   })
