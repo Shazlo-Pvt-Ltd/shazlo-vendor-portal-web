@@ -103,20 +103,21 @@ function captureDownloads() {
   return { blobs, names }
 }
 
+// Bulk import opens only once a payout is saved (screens/payouts/PayoutGates.tsx): every test here
+// starts with one, whichever describe it is in.
+beforeEach(() => {
+  for (const vendor of mockDb().vendors) {
+    const store = mockDb().stores.get(vendor.id)
+    if (store) store.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+  }
+})
+
 describe('V-08 Bulk import', { timeout: 60_000 }, () => {
   // The route and the wizard are lazy chunks; load them before the first test is timed.
   beforeAll(async () => {
     await import('../products/ProductList')
     await import('./BulkImportDialog')
   }, 120_000)
-
-  // Bulk import opens only once a payout is saved (screens/payouts/PayoutGates.tsx).
-  beforeEach(() => {
-    for (const vendor of mockDb().vendors) {
-      const store = mockDb().stores.get(vendor.id)
-      if (store) store.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
-    }
-  })
 
   it('opens as a wizard over Products with the 10 template columns and the example row', async () => {
     const { user, router, dialog } = await openWizard()
