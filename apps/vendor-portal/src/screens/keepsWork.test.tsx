@@ -1,0 +1,280 @@
+import { act, configure, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { DEMO_LOGIN, type MockDb } from '../mocks/db'
+import { renderApp, type Viewport } from '../test/render'
+import { server, setupMockApi } from '../test/server'
+
+// What a seller typed is never lost without a word: when the network drops, when the server refuses
+// a value, and when they leave the page.
+
+configure({ asyncUtilTimeout: 8000, defaultHidden: true })
+vi.setConfig({ testTimeout: 45_000, hookTimeout: 120_000 })
+
+const { db } = setupMockApi()
+
+beforeAll(async () => {
+  await Promise.all([import('./products/ProductEditor'), import('./products/ProductList'), import('./store/StoreSection'), import('./store/StoreDetails'), import('./brand/BrandEditor')])
+})
+
+type User = Awaited<ReturnType<typeof renderApp>>['user']
+const record = (sku: string, from: MockDb = db()) => from.products.find((p) => p.sku === sku)!
+const content = (sku: string) => (record(sku).working ?? record(sku).live)!.content
+const productRoute = (sku: string) => `/products/${record(sku).id}`
+const store = () => db().stores.get(db().vendors.find((v) => v.name === 'Kalki Studio')!.id)!
+
+/** The crumb, the sidebar row or the phone's Back: any link inside the app. */
+const goToProducts = (user: User) => user.click(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Products'))
+const sidebar = (user: User, name: string) => user.click(within(screen.getAllByRole('navigation').find((n) => within(n).queryByText('Review status'))!).getByText(name))
+const leaveDialog = (name: string) => screen.findByRole('dialog', { name })
+const stay = async (user: User, ask: HTMLElement) => {
+  await user.click(within(ask).getByRole('button', { name: 'Stay' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}
+
+function hold(method: 'get' | 'post' | 'put', path: string) {
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  server.use(http[method](path, async () => {
+    await gate
+  }))
+  onTestFinished(() => release())
+  return () => release()
+}
+
+describe('the product editor', () => {
+  it('keeps the form when reading the product again fails', async () => {
+    const { user, queryClient } = await renderApp({ route: productRoute('KS-KAL-011') })
+    const selling = await screen.findByLabelText('Selling price')
+    // Waits for a size, so only this page has it.
+    await user.type(selling, '1499')
+    server.use(http.get(`*/v1/vendor/products/${record('KS-KAL-011').id}`, () => HttpResponse.json({ error: { code: 'internal_error', message: 'Down' } }, { status: 500 })))
+    await act(() => queryClient.invalidateQueries({ queryKey: ['product'] }))
+    await act(() => queryClient.invalidateQueries())
+    expect(screen.getByLabelText('Selling price')).toBe(selling)
+    expect(selling).toHaveValue('1499')
+    expect(screen.queryByText('This product did not load')).toBeNull()
+  })
+
+  it('shows what the server refused on its field, not as a lost connection, and saves once it is fixed', async () => {
+    const { user } = await renderApp({ route: productRoute('KS-KAL-011') })
+    const material = await screen.findByLabelText('Material')
+    const id = record('KS-KAL-011').id
+    server.use(http.put(`*/v1/vendor/products/${id}`, () => HttpResponse.json({ error: { code: 'validation_error', message: 'Check the fields', details: [{ loc: ['body', 'fabric'], msg: 'Remove the words we cannot show.', type: 'value_error' }] } }, { status: 422 }), { once: true }))
+    await user.type(material, 'Kala cotton')
+    expect(await screen.findByText('Not saved. Fix the highlighted fields.')).toBeInTheDocument()
+    expect(material).toHaveAttribute('aria-invalid', 'true')
+    expect(material).toHaveAccessibleDescription('Remove the words we cannot show.')
+    expect(screen.queryByText(/Check your connection/)).toBeNull()
+
+    await user.type(material, ' twill')
+    expect(material).not.toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(content('KS-KAL-011').fabric).toBe('Kala cotton twill'))
+  })
+
+  it('leaves out the hidden characters that come with text pasted from Word or WhatsApp', async () => {
+    const { user } = await renderApp({ route: productRoute('KS-KAL-011') })
+    const material = await screen.findByLabelText('Material')
+    await user.click(material)
+    // A soft hyphen, a left-to-right mark, a zero-width space and a byte order mark; the joiner in क्‍ष stays.
+    await user.paste('Hand\u00ADloom\u200E cot\u200Bton \uFEFFक्\u200Dष')
+    await waitFor(() => expect(content('KS-KAL-011').fabric).toBe('Handloom cotton क्\u200Dष'))
+  })
+
+  it('asks before leaving a new product that has no name yet', async () => {
+    const { user, router } = await renderApp({ route: '/products/new' })
+    await user.type(await screen.findByLabelText('Description'), 'Block printed in Bhuj')
+    await goToProducts(user)
+    const ask = await leaveDialog('Leave this product?')
+    expect(ask).toHaveTextContent('This new product is not saved yet.')
+    await stay(user, ask)
+    expect(router.state.location.pathname).toBe('/products/new')
+    expect(screen.getByLabelText('Description')).toHaveValue('Block printed in Bhuj')
+  })
+
+  it('lets an untouched new product go without a word', async () => {
+    const { user, router } = await renderApp({ route: '/products/new' })
+    await screen.findByLabelText('Description')
+    await goToProducts(user)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+  })
+
+  it('does not pull the seller back when the draft is created after they left', async () => {
+    const release = hold('post', '*/v1/vendor/products')
+    const before = db().products.length
+    const { user, router } = await renderApp({ route: '/products/new' })
+    await user.type(await screen.findByLabelText('Product name'), 'Bagru dupatta')
+    await waitFor(() => expect(screen.getByText('Saving…')).toBeInTheDocument())
+    await goToProducts(user)
+    await user.click(within(await leaveDialog('Leave this product?')).getByRole('button', { name: 'Leave anyway' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+    release()
+    await waitFor(() => expect(db().products.length).toBe(before + 1))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(router.state.location.pathname).toBe('/products')
+  })
+
+  it('keeps size chart measurements while the chart is closed, and asks before leaving without saving them', async () => {
+    const { user, router } = await renderApp({ route: productRoute('KS-AJR-014') })
+    const toggle = await screen.findByText('Size chart (optional)', { selector: 'button' })
+    await user.click(toggle)
+    await user.type(await screen.findByLabelText('Bust for XL, in cm'), '101')
+    await user.click(toggle)
+    await user.click(toggle)
+    expect(await screen.findByLabelText('Bust for XL, in cm')).toHaveValue('101')
+
+    await goToProducts(user)
+    const ask = await leaveDialog('Leave this product?')
+    expect(ask).toHaveTextContent('The size chart is not saved yet.')
+    await stay(user, ask)
+    await user.click(screen.getByText('Save size chart', { selector: 'button' }))
+    expect(await screen.findByText('Size chart saved.')).toBeInTheDocument()
+    await goToProducts(user)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+  })
+
+  it('keeps size chart measurements across the phone steps', async () => {
+    const { user } = await renderApp({ route: productRoute('KS-AJR-014'), viewport: 'mobile' })
+    const next = () => user.click(screen.getByText('Next', { selector: 'button' }))
+    await screen.findByText(/^Step 1 of 4/)
+    await next()
+    await screen.findByText(/^Step 2 of 4/)
+    await next()
+    await user.click(await screen.findByText('Size chart (optional)', { selector: 'button' }))
+    await user.type(await screen.findByLabelText('Bust for XL, in cm'), '101')
+    await next()
+    await screen.findByText(/^Step 4 of 4/)
+    await user.click(screen.getByText('Sizes and stock', { selector: 'button' }))
+    const toggle = await screen.findByText('Size chart (optional)', { selector: 'button' })
+    if (toggle.getAttribute('aria-expanded') !== 'true') await user.click(toggle)
+    expect(await screen.findByLabelText('Bust for XL, in cm')).toHaveValue('101')
+  })
+})
+
+describe('store details and payouts', () => {
+  async function open(route: string, viewport?: Viewport) {
+    const view = await renderApp({ route, viewport })
+    await screen.findByRole('button', { name: 'Save' })
+    return view
+  }
+
+  it('asks before leaving with an answer that is not saved', async () => {
+    const { user, router } = await open('/store/details/returns')
+    await user.click(screen.getByRole('radio', { name: 'No returns' }))
+    await sidebar(user, 'Products')
+    const ask = await leaveDialog('Leave without saving?')
+    expect(ask).toHaveTextContent('Your changes on this page are not saved.')
+    await stay(user, ask)
+    expect(router.state.location.pathname).toBe('/store/details/returns')
+    expect(screen.getByRole('radio', { name: 'No returns' })).toBeChecked()
+
+    await sidebar(user, 'Products')
+    await user.click(within(await leaveDialog('Leave without saving?')).getByRole('button', { name: 'Leave anyway' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+    expect(store().returns).not.toMatchObject({ window_days: 0 })
+  })
+
+  it('leaves without a word when nothing changed, and after a save', async () => {
+    const { user, router } = await open('/store/details/returns')
+    await user.click(screen.getByRole('radio', { name: 'No returns' }))
+    await user.click(screen.getByRole('radio', { name: '7 days' }))
+    await sidebar(user, 'Products')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+
+    await act(() => router.navigate('/store/details/returns'))
+    await user.click(await screen.findByRole('radio', { name: 'No returns' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/store/details'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('asks before leaving Payouts with only the password typed, and not after saving', async () => {
+    const { user, router } = await open('/payouts')
+    await user.click(screen.getByLabelText('Your Shazlo password'))
+    await user.paste(DEMO_LOGIN.password)
+    await sidebar(user, 'Products')
+    await stay(user, await leaveDialog('Leave without saving?'))
+    await user.click(screen.getByRole('radio', { name: 'UPI ID' }))
+    await user.click(screen.getByRole('textbox', { name: 'UPI ID' }))
+    await user.paste('kalki@okhdfcbank')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Payouts saved')
+    await sidebar(user, 'Products')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+  })
+})
+
+describe('the brand page', () => {
+  it('asks before leaving while a field that cannot be saved holds back the rest', async () => {
+    const { user, router } = await renderApp({ route: '/brand' })
+    const website = await screen.findByRole('textbox', { name: 'Website (optional)' })
+    await user.clear(website)
+    await user.paste('kalki studio')
+    const place = screen.getByRole('textbox', { name: 'Based in' })
+    await user.clear(place)
+    await user.paste('Bhuj, Gujarat')
+    await sidebar(user, 'Products')
+    const ask = await leaveDialog('Leave without saving?')
+    await stay(user, ask)
+    expect(place).toHaveValue('Bhuj, Gujarat')
+
+    // Fixed: the rest saves on its own, and leaving is quiet.
+    await user.clear(website)
+    await screen.findByText('Saved · just now')
+    await sidebar(user, 'Products')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+  })
+
+  it('asks before leaving after a save that failed', async () => {
+    const { user } = await renderApp({ route: '/brand' })
+    const place = await screen.findByRole('textbox', { name: 'Based in' })
+    server.use(http.put('*/v1/vendor/brand-profile/draft', () => HttpResponse.error()), http.put('*/v1/vendor/brand-profile', () => HttpResponse.error()))
+    await user.clear(place)
+    await user.paste('Bhuj, Gujarat')
+    await screen.findByText(/^Not saved\./)
+    await sidebar(user, 'Products')
+    await stay(user, await leaveDialog('Leave without saving?'))
+    expect(place).toHaveValue('Bhuj, Gujarat')
+  })
+})
+
+describe('the product list', () => {
+  it('reports what went before the connection dropped, and shows it as sent', async () => {
+    const { user } = await renderApp({ route: '/products?status=draft' })
+    const table = await screen.findByRole('table')
+    await waitFor(() => expect(within(table).getAllByRole('checkbox').length).toBeGreaterThan(3))
+    let calls = 0
+    server.use(
+      http.post('*/v1/vendor/products/:id/submit', ({ params }) => {
+        calls += 1
+        if (calls > 1) return HttpResponse.error()
+        const product = db().products.find((p) => p.id === params.id)!
+        product.status = 'pending_review'
+        return HttpResponse.json({ ...product, id: product.id, status: 'pending_review' })
+      }),
+    )
+    await user.click(within(table).getAllByRole('checkbox')[0]!)
+    await user.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Send for review' }))
+    expect(await screen.findByText(/^1 of 3 /)).toBeInTheDocument()
+    expect(screen.getAllByText(/Could not reach the server/).length).toBeGreaterThan(0)
+    // The connection is down: the rest are not tried one by one.
+    expect(calls).toBe(2)
+  })
+})
+
+describe('the bell', () => {
+  it('does not say there is nothing when the decisions could not be read, and tries again', async () => {
+    server.use(http.get('*/v1/vendor/submissions', () => HttpResponse.json({ error: { code: 'internal_error', message: 'Down' } }, { status: 500 })))
+    const { user } = await renderApp({ route: '/help' })
+    await user.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    const menu = await screen.findByRole('menu')
+    expect(await within(menu).findByText('Review decisions did not load')).toBeInTheDocument()
+    expect(within(menu).queryByText(/No review decisions yet/)).toBeNull()
+    server.resetHandlers()
+    await user.click(within(menu).getByText('Try again'))
+    await waitFor(() => expect(within(menu).queryByText('Review decisions did not load')).toBeNull())
+    expect(within(menu).getAllByRole('menuitem').length).toBeGreaterThan(2)
+  })
+})
