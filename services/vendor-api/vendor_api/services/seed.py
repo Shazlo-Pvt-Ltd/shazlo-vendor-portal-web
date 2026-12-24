@@ -682,3 +682,65 @@ async def seed_review_work(
         failed_event_id=str(failed.id),
         product_title=title,
     )
+
+
+# --- Photos for the portal's browser tests -----------------------------------------------------
+
+
+class SeedError(Exception):
+    """The seed cannot run. The message is safe to print."""
+
+
+@dataclass(frozen=True)
+class SeededPhoto:
+    """One asset, with the fields the seller API answers with (`AssetOut`)."""
+
+    id: str
+    kind: str
+    status: str
+    public_id: str
+    url: str
+    format: str
+    bytes: int
+    width: int
+    height: int
+    created_at: str
+
+
+# Enough for a product's photos, a second product and the brand page.
+SEEDED_PHOTOS = [
+    *[AssetKind.PRODUCT_IMAGE] * 10,
+    AssetKind.BRAND_LOGO,
+    AssetKind.BRAND_BANNER,
+    AssetKind.SIZE_CHART,
+]
+
+
+async def seed_photos(db: AsyncSession, email: str, tag: str) -> list[SeededPhoto]:
+    """`ready` assets of the brand of the seller with this email, under their own `tag`. Nothing is
+    sent to Cloudinary: vendor-api would ask it what was uploaded, which the browser tests cannot
+    fake, so they hand back these assets in place of the upload."""
+    user = await db.scalar(select(VendorUser).where(VendorUser.email == email.strip().lower()))
+    if user is None:
+        raise SeedError(f"there is no seller {email!r}")
+    vendor = await db.get_one(Vendor, user.vendor_id)
+    made = []
+    for number, kind in enumerate(SEEDED_PHOTOS):
+        asset = await _asset(db, vendor, user, kind, f"e2e-{tag}-{number}")
+        await db.refresh(asset, ["created_at"])
+        made.append(
+            SeededPhoto(
+                id=str(asset.id),
+                kind=kind.value,
+                status=AssetStatus.READY.value,
+                public_id=asset.public_id,
+                url=asset.url,
+                format="jpg",
+                bytes=120_000,
+                width=1200,
+                height=1500,
+                created_at=asset.created_at.isoformat(),
+            )
+        )
+    await db.commit()
+    return made
