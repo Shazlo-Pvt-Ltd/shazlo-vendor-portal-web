@@ -29,11 +29,14 @@ export function useDecision({
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [conflict, setConflict] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  // Counts the decisions that were refused, so the page can bring each answer into view.
+  const [refusals, setRefusals] = useState(0)
   // Set while an approval is out: a second click that lands before the button redraws sends nothing.
   const busy = useRef(false)
 
   const onConflict = () => {
     setConflict(true)
+    setRefusals((n) => n + 1)
     reload()
   }
 
@@ -48,7 +51,10 @@ export function useDecision({
       },
       onError: (error) => {
         if (isConflict(error)) onConflict()
-        else setFailure(messageOf(error))
+        else {
+          setFailure(messageOf(error))
+          setRefusals((n) => n + 1)
+        }
       },
       onSettled: () => {
         busy.current = false
@@ -69,5 +75,5 @@ export function useDecision({
     }
   }
 
-  return { outcome, conflict, failure, approving: approve.isPending, approve: runApprove, sendBack }
+  return { outcome, conflict, failure, refusals, approving: approve.isPending, approve: runApprove, sendBack }
 }

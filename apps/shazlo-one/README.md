@@ -162,7 +162,7 @@ own admin through identity-api with a temporary password, using the seeded super
 | `roles.spec.ts` | A vendor reviewer gets the 403 page for Admins & roles (and no admin route is called), opens the Vendors module, and loses the session when deactivated; a super admin sees the list |
 | `accessibility.spec.ts` | axe, WCAG 2.1 A and AA (serious and critical fail): sign-in, the password change, Home, a module page (the shell around the frame), Admins & roles, the invite dialog, the 403 page |
 | `work.spec.ts` | The admin's work in Vendors, at 1440 and 390 px (the `chromium` and `phone` projects), with axe over the shell and the module: approve a product, send back a brand page, approve a vendor application, approve a proposed commission and set one, retry a failed event, sign out. Results are read back from vendor-admin-api |
-| `work-breaking.spec.ts` | vendor-admin-api unreachable, and identity-api unreachable; a token refused mid-approval; a reviewer deactivated between two loads; two reviewers on one item; the module opened outside the shell |
+| `work-breaking.spec.ts` | vendor-admin-api unreachable, also as a phone approves; identity-api unreachable; a slow connection with a double click; a token refused mid-approval; a reviewer deactivated between two loads; two reviewers on one item; the module opened outside the shell |
 
 The `work` specs need things nobody has decided yet, so each test makes its own with
 `vendor_api.cli seed-dev --work` (ENV=dev only): an application, a product and a brand page in review,

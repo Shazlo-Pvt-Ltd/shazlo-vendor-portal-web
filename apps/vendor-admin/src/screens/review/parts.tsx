@@ -1,7 +1,7 @@
 import { Box, Button, Card, IconButton, Link, Skeleton, Stack, Tooltip, Typography } from '@mui/material'
 import { Banner, brand, EmptyState, neutral, radius, SectionCard } from '@shazlo/ui'
 import { ArrowLeft, ChevronLeft, ChevronRight, History as HistoryIcon, Info } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'
 import type * as M from '../../api/model'
 import { modulePaths } from '../../app/routes'
@@ -141,8 +141,30 @@ export function HistoryCard({ history }: { history: History }) {
   )
 }
 
+type OutcomeProps = { decided: Decided | null; decision: { outcome: Outcome | null; conflict: boolean }; history: History; next: M.ReviewRef | null; seller: string; where: 'product' | 'brand page' }
+
+// What became of the decision, at the top of the page. On a phone the buttons are at the bottom of a
+// long page, so the answer to a refused decision is brought into view; the shell reports one that worked.
+export function DecisionResult({ decision, ...props }: Omit<OutcomeProps, 'decision'> & { decision: OutcomeProps['decision'] & { failure: string | null; refusals: number } }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const { outcome, conflict, failure, refusals } = decision
+  const { decided } = props
+  const worked = outcome !== null
+  // `decided` too: after a conflict the message changes once the page has read who decided.
+  useEffect(() => {
+    if (refusals > 0 && !worked) ref.current?.scrollIntoView?.({ block: 'center' })
+  }, [refusals, worked, decided])
+  if (!decided && !conflict && !failure) return null
+  return (
+    <Stack ref={ref} spacing={3}>
+      <OutcomeBanner decision={decision} {...props} />
+      {failure && <Banner tone="error" title={failure} />}
+    </Stack>
+  )
+}
+
 // The page's state after a decision: the reviewer's own outcome, or who decided before them.
-export function OutcomeBanner({ decided, decision, history, next, seller, where }: { decided: Decided | null; decision: { outcome: Outcome | null; conflict: boolean }; history: History; next: M.ReviewRef | null; seller: string; where: 'product' | 'brand page' }) {
+function OutcomeBanner({ decided, decision, history, next, seller, where }: OutcomeProps) {
   const { outcome, conflict } = decision
   if (outcome) {
     return <DecidedBanner tone="success" title={outcome.decision === 'approved' ? copy.decided.approved : copy.decided.sentBack(seller, where)} next={outcome.next} />

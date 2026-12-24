@@ -9,6 +9,8 @@ import { openModule, seedWork, signInReviewer, tickChecklist } from './support/w
 // the browser cannot reach (the request is aborted): the tests do not stop the stack's containers.
 
 const approve = { name: 'Approve and publish' } as const
+// The button changes its name while an approval is out, so its absence does not mean the answer is in.
+const APPROVED = 'Approved. Publishing to the app.'
 
 test.describe('breaking the admin’s work', () => {
   test('vendor-admin-api down: the module says so, the session stays, and a retry recovers', async ({ page, request }) => {
@@ -22,6 +24,46 @@ test.describe('breaking the admin’s work', () => {
     await page.unroute(`${E2E.vendorAdminApiUrl}/**`)
     await frame.getByRole('button', { name: 'Try again' }).click()
     await expect(frame.getByRole('button', approve)).toBeVisible()
+  })
+
+  test('vendor-admin-api down when a phone approves: the message is on the screen, the checks stay, and approving again works once', async ({ page, request }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const work = seedWork()
+    const reviewer = await signInReviewer(page, request, 'phone-down')
+    const frame = await openModule(page, `/review/product/${work.product_review_id}`)
+    await tickChecklist(page)
+    await page.route(`${E2E.vendorAdminApiUrl}/**`, (route) => route.abort('connectionrefused'))
+    await frame.getByRole('button', approve).click()
+    // The page is long: the button is at its end and the message at its start.
+    await expect(frame.getByRole('alert')).toBeInViewport({ ratio: 1 })
+    await page.unroute(`${E2E.vendorAdminApiUrl}/**`)
+    for (const box of await frame.getByRole('group', { name: 'Review checklist' }).getByRole('checkbox').all()) await expect(box).toBeChecked()
+    await frame.getByRole('button', approve).click()
+    await expect(frame.getByText(APPROVED)).toBeVisible()
+    expect((await reviewer.read<{ status: string }>(`/reviews/${work.product_review_id}`)).status).toBe('approved')
+  })
+
+  test('a slow connection and a double click: one approval is sent', async ({ page, request }) => {
+    const work = seedWork()
+    const reviewer = await signInReviewer(page, request, 'slow')
+    const frame = await openModule(page, `/review/product/${work.product_review_id}`)
+    await tickChecklist(page)
+    let sent = 0
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(`${E2E.vendorAdminApiUrl}/v1/admin/reviews/${work.product_review_id}/approve`, async (route) => {
+      if (route.request().method() === 'POST') sent += 1
+      await held
+      await route.continue()
+    })
+    await frame.getByRole('button', approve).dblclick()
+    await expect.poll(() => sent).toBe(1)
+    // Still out: nothing on the page can decide it a second time.
+    await expect(frame.getByRole('button', { name: 'Send back', exact: true })).toBeDisabled()
+    release()
+    await expect(frame.getByText(APPROVED)).toBeVisible()
+    expect(sent).toBe(1)
+    expect((await reviewer.read<{ status: string }>(`/reviews/${work.product_review_id}`)).status).toBe('approved')
   })
 
   test('identity-api down: a reviewer’s open page can still finish its decision, and signs nobody out', async ({ page, request }) => {
@@ -82,7 +124,7 @@ test.describe('breaking the admin’s work', () => {
     await tickChecklist(page)
     await tickChecklist(secondPage)
     await a.getByRole('button', approve).click()
-    await expect(a.getByRole('button', approve)).toHaveCount(0)
+    await expect(a.getByText(APPROVED)).toBeVisible()
     await b.getByRole('button', approve).click()
     // It does not yet name the other reviewer (vendor-api stores only their id).
     await expect(b.getByText(/^Already approved by /)).toBeVisible()
