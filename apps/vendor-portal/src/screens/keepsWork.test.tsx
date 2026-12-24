@@ -152,7 +152,8 @@ describe('the product editor', () => {
     await user.type(await screen.findByLabelText('Bust for XL, in cm'), '101')
     await next()
     await screen.findByText(/^Step 4 of 4/)
-    await user.click(screen.getByText('Back', { selector: 'button' }))
+    // The step's own Back, below the form; the one above it leaves the editor.
+    await user.click(screen.getAllByText('Back', { selector: 'button' }).at(-1)!)
     const toggle = await screen.findByText('Size chart (optional)', { selector: 'button' })
     if (toggle.getAttribute('aria-expanded') !== 'true') await user.click(toggle)
     expect(await screen.findByLabelText('Bust for XL, in cm')).toHaveValue('101')

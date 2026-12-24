@@ -1,7 +1,7 @@
 import { Box, ButtonBase, IconButton, Stack, TextField, Typography } from '@mui/material'
 import { brand, neutral, radius } from '@shazlo/ui'
 import { Check, Minus, Plus } from 'lucide-react'
-import { memo } from 'react'
+import { memo, type ComponentProps } from 'react'
 import { Controller, useWatch, type Control } from 'react-hook-form'
 import { productEditorCopy } from '../../../copy/productEditor'
 import { formatCount } from '../../../lib/format'
@@ -127,7 +127,9 @@ function SizesCard({ rows, onChange, sku, readOnly, problem, idPrefix, category 
   )
 }
 
-export const SizesSection = memo(function SizesSection({ control, sku, readOnly, problems, idPrefix, plain }: { control: Control<EditorValues>; sku: string | null; readOnly: boolean; problems: Problems; idPrefix: string; plain?: boolean }) {
+type Drafting = ComponentProps<typeof SizeChart>
+
+export const SizesSection = memo(function SizesSection({ control, sku, readOnly, problems, idPrefix, plain, chartDraft, onChartDraft }: { control: Control<EditorValues>; sku: string | null; readOnly: boolean; problems: Problems; idPrefix: string; plain?: boolean; chartDraft: Drafting['draft']; onChartDraft: Drafting['onDraft'] }) {
   const [category, sizes] = useWatch({ control, name: ['category', 'sizes'] })
   return (
     <EditorSection title={copy.title} plain={plain}>
@@ -136,7 +138,7 @@ export const SizesSection = memo(function SizesSection({ control, sku, readOnly,
         name="sizes"
         render={({ field }) => <SizesCard rows={field.value} onChange={field.onChange} sku={sku} readOnly={readOnly} problem={problems.variants} idPrefix={idPrefix} category={category} />}
       />
-      <SizeChart category={category || null} sizes={sizes.map((r) => r.size)} readOnly={readOnly} />
+      <SizeChart category={category || null} sizes={sizes.map((r) => r.size)} readOnly={readOnly} draft={chartDraft} onDraft={onChartDraft} />
     </EditorSection>
   )
 })

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Schemas } from '../../api/model'
 import { brandCopy as copy } from '../../copy/brand'
+import { visibleLine, visibleText } from '../../lib/visibleText'
 import { safeHttpsUrl } from '../../security/safeUrl'
 
 export type Profile = Schemas['BrandProfile']
@@ -100,7 +101,7 @@ export function toValues(p: Profile): BrandValues {
 /** The values as they are saved: the Instagram name as `@handle`, however it was typed. Valid values only. */
 export function forSaving(values: BrandValues): BrandValues {
   const handle = normaliseInstagram(values.instagram)
-  return { ...values, instagram: handle ? `@${handle}` : '' }
+  return { ...values, based_in: visibleLine(values.based_in), story: visibleText(values.story), website: visibleLine(values.website), instagram: handle ? `@${handle}` : '' }
 }
 
 export function emptyProfile(brandName: string): Profile {

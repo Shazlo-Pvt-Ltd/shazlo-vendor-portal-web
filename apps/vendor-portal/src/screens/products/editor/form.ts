@@ -1,6 +1,7 @@
 import type { FieldErrors, Resolver } from 'react-hook-form'
 import type { Schemas } from '../../../api/model'
 import { productEditorCopy } from '../../../copy/productEditor'
+import { visibleLine, visibleText } from '../../../lib/visibleText'
 import { checkColours, MAX_OTHER_COLOURS, parseColour, sameColour, sizeCode, sortSizes, type Gender, type ProductForSubmit, type ProductType } from '../../../lib/catalog'
 
 type Product = Schemas['Product']
@@ -159,13 +160,13 @@ export function toInput(values: EditorValues, base: SavedBase): ProductInput {
   const price = parseRupees(values.price)
   const colours = coloursFor(values, base)
   return {
-    title: values.title.trim() || base.title,
+    title: visibleLine(values.title) || base.title,
     gender: values.gender || null,
     category: values.category || null,
     main_colour: colours.main,
     other_colours: colours.others,
-    material: values.material.trim(),
-    description: values.description.trim(),
+    material: visibleLine(values.material),
+    description: visibleText(values.description),
     mrp_paise: ok && mrp.ok ? mrp.paise : base.mrp,
     price_paise: ok && price.ok ? price.paise : base.price,
     variants: values.sizes.map((row) => ({ size: row.size, sku: base.sku ? sizeCode(base.sku, row.size) : '', stock: stockOf(row.stock) })),
