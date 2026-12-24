@@ -709,7 +709,7 @@ class SeededPhoto:
 
 # Enough for a product's photos, a second product and the brand page.
 SEEDED_PHOTOS = [
-    *[AssetKind.PRODUCT_IMAGE] * 10,
+    *[AssetKind.PRODUCT_IMAGE] * 24,
     AssetKind.BRAND_LOGO,
     AssetKind.BRAND_BANNER,
     AssetKind.SIZE_CHART,

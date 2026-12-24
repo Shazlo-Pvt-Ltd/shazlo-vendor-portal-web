@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "e2e": "playwright test",
+    "e2e:real": "playwright test -c playwright.real.config.ts",
     "api:generate": "openapi-typescript ../../services/vendor-api/openapi.json -o src/api/schema.d.ts",
     "api:check": "openapi-typescript ../../services/vendor-api/openapi.json -o src/api/schema.d.ts --check"
   },
