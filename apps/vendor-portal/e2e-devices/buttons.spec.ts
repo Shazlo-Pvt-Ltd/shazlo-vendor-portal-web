@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { describePresses, pressEverything } from '../../../test/devices/press'
 import { DEMO, FROZEN_NOW, savePayout, settle, signIn } from '../e2e/support'
+import { signedIn } from './screens'
 
 // Everything a seller can press on every screen, pressed: it must do something a person can see, must
 // not break the page or lead nowhere, and a dialog it opens must have a way out. device-tests.yml runs
@@ -44,20 +45,7 @@ for (const [name, path, heading] of [
   })
 }
 
-for (const [name, path, heading] of [
-  ['home and the bars', '/', /^(Overview|Home)$/],
-  ['brand page', '/brand', /^Brand page$/],
-  ['products', '/products', /^Products$/],
-  ['review status', '/review', /^Review status$/],
-  ['store', '/store', /^Store$/],
-  ['store details', '/store/details', /^Store details$/],
-  ['pickup address', '/store/details/pickup', /./],
-  ['payouts', '/payouts', /^Payouts$/],
-  ['account', '/account', /^Account$/],
-  ['change password', '/account/password', /^Change password$/],
-  ['help', '/help', /^Help/],
-  ['team', '/team', /^Team$/],
-] as const) {
+for (const { name, path, heading } of signedIn) {
   test(`buttons: ${name}`, async ({ page }) => {
     await pressAll(
       page,

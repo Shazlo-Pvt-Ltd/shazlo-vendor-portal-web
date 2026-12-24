@@ -86,13 +86,16 @@ export function StatFigure({ label, value, baseline, href, linkComponent }: { la
       )}
     </>
   )
-  const sx = { display: 'block', p: { xs: 2, sm: 2.5 }, height: '100%', color: 'inherit', textDecoration: 'none' }
+  // The whole card is the link. It grows by flex: Safari 16 works a height of 100% in here out from the
+  // wrong box, and the cards ran down over what follows them.
+  const sx = { display: 'block', p: { xs: 2, sm: 2.5 }, flex: '1 1 auto', color: 'inherit', textDecoration: 'none' }
   return (
     <Card
       role="group"
       aria-labelledby={id}
       sx={{
-        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
         // The card clips the link's own outline, so the ring goes on the card.
         '&:has(a:focus-visible)': { outline: `2px solid ${brand.navy}`, outlineOffset: 2 },
         '@media (hover: hover)': { '&:has(a:hover)': { borderColor: neutral.lineStrong } },

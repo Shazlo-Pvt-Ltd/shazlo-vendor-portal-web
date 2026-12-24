@@ -4,4 +4,4 @@
  * takes, so nothing around it moves. Spread it into `sx`. For a control that already sets its own
  * height, set that instead.
  */
-export const roomToPress = { '@media (pointer: coarse)': { paddingBlock: '4px', marginBlock: '-4px' } } as const
+export const roomToPress = { '@media (pointer: coarse)': { paddingBlock: '5px', marginBlock: '-5px' } } as const
