@@ -1,6 +1,6 @@
 import { Button } from '@mui/material'
 import { Banner } from '@shazlo/ui'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Navigate } from 'react-router'
 import { useMe, useStoreDetails } from '../../api/queries'
 import { paths } from '../../app/paths'
@@ -19,8 +19,6 @@ import { touch } from '../store/topics/controls'
  */
 export function CatalogGate({ adding, children }: { adding: boolean; children: ReactNode }) {
   const details = useStoreDetails()
-  const owner = useSession().role === 'owner'
-
   if (!adding || details.data?.payout) return children
   if (details.isPending) return <PageFallback />
   if (!details.data) {
@@ -38,6 +36,18 @@ export function CatalogGate({ adding, children }: { adding: boolean; children: R
       </Banner>
     )
   }
+  return <PayoutNeeded />
+}
+
+/** No payout as far as this tab knows. Another tab may have just saved one, so ask once more first. */
+function PayoutNeeded() {
+  const owner = useSession().role === 'owner'
+  const { data, refetch, isFetchedAfterMount, fetchStatus } = useStoreDetails()
+  useEffect(() => void refetch(), [refetch])
+
+  // There is one after all: CatalogGate, which sees it a render later, opens the page.
+  // `paused` is offline: nothing will answer, so go by what is known.
+  if (data?.payout || (!isFetchedAfterMount && fetchStatus !== 'paused')) return <PageFallback />
   if (owner) return <Navigate to={paths.payouts} replace />
   return (
     <Banner tone="info" title={copy.payout.neededTitle}>

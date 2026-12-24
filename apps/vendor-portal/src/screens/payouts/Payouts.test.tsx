@@ -109,6 +109,18 @@ describe('Payouts page', () => {
     expect(router.state.location.pathname).toBe('/products/new')
   })
 
+  it('sees a payout that another tab saved a moment ago', async () => {
+    const { user, router, queryClient } = await renderApp({ route: '/payouts' })
+    await screen.findByText('Save these before you add products', {}, SLOW)
+    // As in the app, where an answer counts as fresh for a while.
+    queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } })
+    db().stores.get(kalki().id)!.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+    await user.click(screen.getByRole('link', { name: /^Products/ }))
+    await user.click(await within(screen.getByRole('main')).findByRole('link', { name: 'Bulk import' }, SLOW))
+    expect(await screen.findByRole('dialog', { name: 'Bulk import' }, SLOW)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/products/import')
+  })
+
   it('tells staff to ask the owner, instead of showing them the editor', async () => {
     await renderApp({ route: '/products/new', credentials: DEMO_STAFF })
     expect(await screen.findByText('The account owner needs to save the payout details first. Ask them to open Payouts.', {}, SLOW)).toBeInTheDocument()
