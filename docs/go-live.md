@@ -1,23 +1,22 @@
 # Going live: what is left
 
-Checked against `main` at `f7b40d38` (24 December 2026) by reading the code and docs. Nothing was deployed for this page. Anything marked **not verified** could not be checked from the repository. Example addresses such as `https://vendors.example.com` are placeholders.
+Checked against `main` on 24 December 2026, by reading the code and docs. The settings tables were also tested: each service starts with exactly the settings listed, and stops with an error without each one marked "Does not start". Nothing was deployed for this page. Anything marked **not verified** could not be checked from the repository. Example addresses such as `https://vendors.example.com` are placeholders.
 
 Razorpay and online payments are out of scope for this launch.
 
 ## Do first
 
 1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). Old values are in the public git history and nobody has confirmed they were changed. Do not reuse them for the new services.
-2. **Merge [PR 433](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/pull/433).** Without it the seller portal cannot create or save a product on the real vendor-api: it sends `main_colour`, `other_colours`, `stock` and photo `angle`, and the API refuses unknown fields.
-3. **Fix bulk import** ([#288](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/288)), or hide it. The portal tells sellers to use other columns than vendor-api and its downloaded template use. PR 433 does not change this.
+2. **Fix bulk import** ([#288](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/288)), or hide it. The portal tells sellers to use other columns than vendor-api and its downloaded template use. (Creating and saving single products works.)
 
 ## 1. What is ready
 
 | Piece | Ready | Still lacks |
 |---|---|---|
-| Seller portal (`apps/vendor-portal`) | Screens built; sign-up, brand page and store details on real routes | Product save (PR 433), bulk import, list filters and sorts (#288); end-to-end test on the real API (#223) |
+| Seller portal (`apps/vendor-portal`) | Screens built; sign-up, brand page and store details on real routes | Bulk import, list filters and sorts (#288); end-to-end test on the real API (#223) |
 | Shazlo One and its Vendors module (`apps/shazlo-one`, `apps/vendor-admin`) | Built on real routes; browser tests of the shell on the real stack | Production module registry (#350); full run on the real services (#300, #321) |
 | identity-api | Built, with CLI and Docker image | Hosting and settings only. No Microsoft single sign-on (#402) |
-| vendor-api: seller app, admin app, worker | Built, one Docker image for all three | Hosting and settings; PR 433 |
+| vendor-api: seller app, admin app, worker | Built, one Docker image for all three | Hosting and settings only |
 | Publishing to the central app | Outbox, worker and reconciliation built, tested against `central-stub` | The central app's receiver and sign-off ([ADR 0003](adr/0003-central-app-publishing-contract.md), #179) |
 | Legacy `app/` and `backend/` | Stay as they are | Credential rotation; the `backend/` settings in step 8. Moving old brands and products to Postgres (roadmap Phase 8) is not built |
 
@@ -201,12 +200,12 @@ Each is built with `npm run build` in its folder (the repository is an npm works
 3. The worker's log says `publisher started`, or that `CENTRAL_PUBLISHING_ENABLED` is off.
 4. Sign in to Shazlo One as the super admin, change the password, open Vendors. Reload: you stay signed in.
 5. Sign up as a test vendor in the portal, follow the email link, sign in and reload. Approve the vendor in Shazlo One.
-6. One product from draft to published (needs PR 433): save store details, create a product with a photo, submit it, approve it in the review queue, and see it approved in the portal. In Vendors, Publishing, its event is pending (publishing off) or sent.
+6. One product from draft to published: save store details, create a product with a photo, submit it, approve it in the review queue, and see it approved in the portal. In Vendors, Publishing, its event is pending (publishing off) or sent.
 
 ### Rolling back
 
 - **Code:** redeploy the previous images and front-end builds. Whether older code runs on a newer database is **not verified**, so test it before relying on it.
-- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. PR 433's migration loses colours, stock, photo angles and more.
+- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. `0020` drops product colours, stock and photo slots, and the photos past the tenth.
 - **Publishing:** set `CENTRAL_PUBLISHING_ENABLED=false` and restart the worker; events keep queueing. After restoring a database, see "Resyncing" in the [runbook](runbooks/central-publishing.md).
 
 ## 5. Known limits at launch

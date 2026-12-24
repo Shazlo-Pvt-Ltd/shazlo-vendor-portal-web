@@ -169,7 +169,7 @@ Status (2026-11-28): built. The shell in `apps/shazlo-one` is the one from Build
 - Admin user management UI.
 
 ### Phase 7: Vendor admin module
-Status (2026-11-29): built (#301; #314, #318 to #320 and #327 to #330 in Build 2). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and calls vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The review queue (#294), review detail with reason codes (#295) the commission card (#297), the vendor list, vendor page and its actions (#296), publishing (#298), the dashboard's summary and bulk approve (#337) use `/v1/admin/*`. The shell's browser tests (#346) frame the module's queue and dashboard on the real stack; running the whole module end to end on the real services is #300.
+Status (2026-11-29): built (#301; #314, #318 to #320 and #327 to #330 in Build 2). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and calls vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The review queue (#294), review detail with reason codes (#295), the commission card (#297), the vendor list, vendor page and its actions (#296), publishing (#298), the dashboard's summary and bulk approve (#337) use `/v1/admin/*`. The shell's browser tests (#346) frame the module's queue and dashboard on the real stack; running the whole module end to end on the real services is #300.
 
 - Scaffold. It accepts auth only through postMessage from the Shazlo-One origin and sets `Content-Security-Policy: frame-ancestors`.
 - Review queue with stats and filters.
