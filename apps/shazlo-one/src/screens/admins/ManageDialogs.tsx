@@ -22,7 +22,24 @@ function useRefusal() {
 
 export type DialogKind = 'roles' | 'reset' | 'deactivate'
 
-function EditRoles({ admin, self, onClose }: { admin: Admin; self: boolean; onClose: () => void }) {
+/**
+ * While `pending`, the dialog around this cannot be closed: what it asked for still happens, and its
+ * answer (a new temporary password, a refusal) is shown only here.
+ */
+export function useHold(hold: (busy: boolean) => void, pending: boolean) {
+  useEffect(() => {
+    hold(pending)
+    return () => hold(false)
+  }, [hold, pending])
+}
+
+interface DialogProps {
+  admin: Admin
+  onClose: () => void
+  hold: (busy: boolean) => void
+}
+
+function EditRoles({ admin, self, onClose, hold }: DialogProps & { self: boolean }) {
   const copy = adminsCopy.editRoles
   const roles = useRoles()
   const update = useUpdateAdmin()
@@ -32,6 +49,7 @@ function EditRoles({ admin, self, onClose }: { admin: Admin; self: boolean; onCl
   const [failure, setFailure] = useState<string | null>(null)
   const firstRef = useRef<HTMLInputElement>(null)
   const refused = useRefusal()
+  useHold(hold, update.isPending)
 
   async function save() {
     setFailure(null)
@@ -64,6 +82,7 @@ function EditRoles({ admin, self, onClose }: { admin: Admin; self: boolean; onCl
           {failure && <Banner tone="error" title={failure} />}
           <RoleChecklist
             roles={roles.data}
+            onRetry={roles.isError && !roles.isFetching ? () => void roles.refetch() : undefined}
             value={value}
             onChange={(next) => {
               setValue(next)
@@ -77,7 +96,7 @@ function EditRoles({ admin, self, onClose }: { admin: Admin; self: boolean; onCl
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
-        <Button variant="text" onClick={onClose} sx={touch}>
+        <Button variant="text" onClick={onClose} disabled={update.isPending} sx={touch}>
           {adminsCopy.cancel}
         </Button>
         <Button variant="contained" onClick={() => void save()} disabled={update.isPending} sx={touch}>
@@ -88,12 +107,13 @@ function EditRoles({ admin, self, onClose }: { admin: Admin; self: boolean; onCl
   )
 }
 
-function ResetPassword({ admin, onClose }: { admin: Admin; onClose: () => void }) {
+function ResetPassword({ admin, onClose, hold }: DialogProps) {
   const copy = adminsCopy.reset
   const reset = useResetPassword()
   const refused = useRefusal()
   const [password, setPassword] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  useHold(hold, reset.isPending)
   // The temporary password never outlives the session, here or in the mutation cache.
   useEffect(() => registerSensitiveReset(() => setPassword(null)), [])
 
@@ -141,7 +161,7 @@ function ResetPassword({ admin, onClose }: { admin: Admin; onClose: () => void }
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
-        <Button variant="text" onClick={onClose} sx={touch}>
+        <Button variant="text" onClick={onClose} disabled={reset.isPending} sx={touch}>
           {adminsCopy.cancel}
         </Button>
         <Button variant="contained" onClick={() => void confirm()} disabled={reset.isPending} sx={touch}>
@@ -152,12 +172,13 @@ function ResetPassword({ admin, onClose }: { admin: Admin; onClose: () => void }
   )
 }
 
-function Deactivate({ admin, onClose }: { admin: Admin; onClose: () => void }) {
+function Deactivate({ admin, onClose, hold }: DialogProps) {
   const copy = adminsCopy.deactivate
   const update = useUpdateAdmin()
   const notify = useSnackbar()
   const refused = useRefusal()
   const [failure, setFailure] = useState<string | null>(null)
+  useHold(hold, update.isPending)
 
   async function confirm() {
     setFailure(null)
@@ -182,7 +203,7 @@ function Deactivate({ admin, onClose }: { admin: Admin; onClose: () => void }) {
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
-        <Button variant="text" onClick={onClose} sx={touch}>
+        <Button variant="text" onClick={onClose} disabled={update.isPending} sx={touch}>
           {adminsCopy.cancel}
         </Button>
         <Button variant="contained" onClick={() => void confirm()} disabled={update.isPending} sx={touch}>
@@ -197,11 +218,12 @@ function Deactivate({ admin, onClose }: { admin: Admin; onClose: () => void }) {
 export function ManageDialog({ target, selfId, onClose, onExited }: { target: { kind: DialogKind; admin: Admin; open: boolean } | null; selfId: string | undefined; onClose: () => void; onExited: () => void }) {
   const theme = useTheme()
   const phone = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true })
+  const [busy, hold] = useState(false)
   return (
-    <Dialog open={Boolean(target?.open)} onClose={onClose} fullWidth fullScreen={phone} maxWidth="sm" slotProps={{ transition: { onExited } }}>
-      {target?.kind === 'roles' && <EditRoles admin={target.admin} self={target.admin.id === selfId} onClose={onClose} />}
-      {target?.kind === 'reset' && <ResetPassword admin={target.admin} onClose={onClose} />}
-      {target?.kind === 'deactivate' && <Deactivate admin={target.admin} onClose={onClose} />}
+    <Dialog open={Boolean(target?.open)} onClose={busy ? undefined : onClose} fullWidth fullScreen={phone} maxWidth="sm" slotProps={{ transition: { onExited } }}>
+      {target?.kind === 'roles' && <EditRoles admin={target.admin} self={target.admin.id === selfId} onClose={onClose} hold={hold} />}
+      {target?.kind === 'reset' && <ResetPassword admin={target.admin} onClose={onClose} hold={hold} />}
+      {target?.kind === 'deactivate' && <Deactivate admin={target.admin} onClose={onClose} hold={hold} />}
     </Dialog>
   )
 }

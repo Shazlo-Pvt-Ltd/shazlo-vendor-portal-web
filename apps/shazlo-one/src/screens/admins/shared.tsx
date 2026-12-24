@@ -82,9 +82,22 @@ export function CopyRow({ label, value, copyLabel }: { label: string; value: str
   )
 }
 
+/** Instead of the roles, when they did not load. */
+export function RolesFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Stack direction="row" useFlexGap spacing={1} role="alert" sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      <Typography variant="body2">{copy.roles.failed}</Typography>
+      <Button variant="text" size="small" onClick={onRetry} sx={{ minHeight: { xs: 44, md: 32 } }}>
+        {copy.retry}
+      </Button>
+    </Stack>
+  )
+}
+
 // One checkbox per role with its description underneath (the description is not part of the name).
 export function RoleChecklist({
   roles,
+  onRetry,
   value,
   onChange,
   locked,
@@ -93,6 +106,8 @@ export function RoleChecklist({
   firstRef,
 }: {
   roles: Role[] | undefined
+  /** Set when the roles did not load. */
+  onRetry?: () => void
   value: string[]
   onChange: (next: string[]) => void
   locked?: string
@@ -108,7 +123,9 @@ export function RoleChecklist({
       <Typography component="legend" id={legendId} variant="body2" color="textSecondary" sx={{ mb: 0.5, p: 0 }}>
         {copy.inviteDialog.roles}
       </Typography>
-      {!roles ? (
+      {!roles && onRetry ? (
+        <RolesFailed onRetry={onRetry} />
+      ) : !roles ? (
         <Box role="status" aria-label={copy.inviteDialog.rolesLoading}>
           <Skeleton variant="text" width="60%" />
           <Skeleton variant="text" width="80%" />

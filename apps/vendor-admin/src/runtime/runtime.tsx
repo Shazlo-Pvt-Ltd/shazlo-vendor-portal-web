@@ -154,7 +154,8 @@ export function ModuleRuntime({ host, apiUrl, children }: { host: Host; apiUrl: 
         setUser(auth.user)
         setStatus('ready')
       },
-      onNavigate: (path) => navigate(path),
+      // The shell has its own history entry for the page; a second one in the frame is a Back that does nothing.
+      onNavigate: (path) => navigate(path, { replace: true }),
       onShellError: () => setStatus('ended'),
     })
     session.attach(client)
