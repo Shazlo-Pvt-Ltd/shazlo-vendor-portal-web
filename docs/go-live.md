@@ -7,13 +7,12 @@ Razorpay and online payments are out of scope for this launch.
 ## Do first
 
 1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). Old values are in the public git history and nobody has confirmed they were changed. Do not reuse them for the new services.
-2. **Fix bulk import** ([#288](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/288)), or hide it. The portal tells sellers to use other columns than vendor-api and its downloaded template use. (Creating and saving single products works.)
 
 ## 1. What is ready
 
 | Piece | Ready | Still lacks |
 |---|---|---|
-| Seller portal (`apps/vendor-portal`) | Screens built; sign-up, brand page and store details on real routes | Bulk import, list filters and sorts (#288); end-to-end test on the real API (#223) |
+| Seller portal (`apps/vendor-portal`) | Screens built; sign-up, brand page and store details on real routes | End-to-end test on the real API (#223) |
 | Shazlo One and its Vendors module (`apps/shazlo-one`, `apps/vendor-admin`) | Built on real routes; browser tests of the shell on the real stack | Production module registry (#350); full run on the real services (#300, #321) |
 | identity-api | Built, with CLI and Docker image | Hosting and settings only. No Microsoft single sign-on (#402) |
 | vendor-api: seller app, admin app, worker | Built, one Docker image for all three | Hosting and settings only |
@@ -213,7 +212,6 @@ Each is built with `npm run build` in its folder (the repository is an npm works
 - No online payments, orders, statements or payouts to vendors (payout details are only stored).
 - The central app has not signed off the contract; until it receives events, approved content reaches no shoppers through it (#179).
 - Bulk import creates drafts without photos.
-- The product list cannot yet be filtered or sorted by everything the portal shows, and submissions lack the product link (#288).
 - Reviews cannot be compared with the sent-back version; commission precision is undecided (#351, #295).
 - Images that were signed but never registered are not cleaned up ([vendor-api README](../services/vendor-api/README.md)).
 - One database login serves every vendor: the database does not separate one vendor's rows from another's (the application does).
