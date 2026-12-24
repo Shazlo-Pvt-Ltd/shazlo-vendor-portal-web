@@ -561,8 +561,10 @@ async function signUp(application: VendorApplication): Promise<ApplicationReceip
 /**
  * Calls that carry a password (or a bank account number) are dropped from the mutation cache as
  * soon as nothing watches them (`gcTime: 0`): with the screen's `reset()`, no copy outlives the call.
+ * Offline they fail at once (`networkMode: 'always'`): by default the call would wait with the
+ * password, showing no error, and send itself when the connection is back.
  */
-const FORGET_AT_ONCE = { gcTime: 0 } as const
+const FORGET_AT_ONCE = { gcTime: 0, networkMode: 'always' } as const
 
 /** Sign-up with the store details (`POST /v1/auth/signup`). A 422's fields are named as the steps name them. */
 export function useSignUp() {
