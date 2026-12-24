@@ -103,8 +103,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(value('GST number')).toHaveTextContent('24AAQFK3912M1Z6')
     expect(value('Proposed commission')).toHaveTextContent('None. They will agree a rate with our team.')
     expect(value('Seller terms')).toHaveTextContent('Agreed')
-    // vendor-api does not record the price rule yet.
-    expect(value('Price rule')).toHaveTextContent('Not given')
+    expect(value('Price rule')).toHaveTextContent('Their price on Shazlo will never be higher than anywhere else.')
     // No full account number anywhere on the page.
     expect(document.body.textContent).not.toMatch(/\d{9,}/)
     // Price range, about and product categories are no longer asked.

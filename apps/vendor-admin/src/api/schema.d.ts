@@ -1735,11 +1735,13 @@ export interface components {
             /** Phone */
             phone: string;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise: number | null;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise: number | null;
+            /** Price Rule Accepted At */
+            price_rule_accepted_at: string | null;
             /** Product Type */
-            product_type: string;
+            product_type: string | null;
             /** Sells */
             sells: ("women" | "men" | "both") | null;
             /** Slug */
@@ -1785,11 +1787,11 @@ export interface components {
             /** Phone */
             phone: string;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise: number | null;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise: number | null;
             /** Product Type */
-            product_type: string;
+            product_type: string | null;
             /** Sells */
             sells: ("women" | "men" | "both") | null;
             /** Slug */

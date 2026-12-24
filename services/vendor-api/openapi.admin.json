@@ -2825,16 +2825,49 @@
             "type": "string"
           },
           "price_max_paise": {
-            "title": "Price Max Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max Paise"
           },
           "price_min_paise": {
-            "title": "Price Min Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min Paise"
+          },
+          "price_rule_accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Rule Accepted At"
           },
           "product_type": {
-            "title": "Product Type",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
           },
           "sells": {
             "anyOf": [
@@ -2944,7 +2977,8 @@
           "commission_events",
           "brand_live",
           "checks",
-          "terms_accepted_at"
+          "terms_accepted_at",
+          "price_rule_accepted_at"
         ],
         "title": "VendorDetailOut",
         "type": "object"
@@ -3008,16 +3042,37 @@
             "type": "string"
           },
           "price_max_paise": {
-            "title": "Price Max Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max Paise"
           },
           "price_min_paise": {
-            "title": "Price Min Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min Paise"
           },
           "product_type": {
-            "title": "Product Type",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
           },
           "sells": {
             "anyOf": [

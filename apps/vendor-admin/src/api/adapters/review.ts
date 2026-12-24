@@ -149,7 +149,7 @@ export function toBrandProfile(version: Version, policies: StorePolicies): M.Bra
   return {
     tagline: text(c.tagline),
     story: text(c.about),
-    based_in: '',
+    based_in: text(c.based_in),
     cover_url: asset(c.banner),
     logo_url: asset(c.logo),
     return_policy: policies.return_policy,
@@ -164,6 +164,7 @@ export function toBrandProfile(version: Version, policies: StorePolicies): M.Bra
 const BRAND_FIELD: Record<string, keyof M.BrandProfile> = {
   tagline: 'tagline',
   about: 'story',
+  based_in: 'based_in',
   banner: 'cover_url',
   logo: 'logo_url',
   instagram_handle: 'instagram',

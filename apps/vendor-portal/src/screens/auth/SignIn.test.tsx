@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { apiErrorBody, renderPortal, TEST_API, WIDTHS } from '../../session/renderPortal'
 import { sessionBody } from '../../session/testing'
 
@@ -147,6 +148,14 @@ describe('V-01 Sign in', () => {
 
   it('says when the server cannot be reached', async () => {
     const { user } = await open('/login', [login(() => HttpResponse.error())])
+    await fill(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the server')
+  })
+
+  it('says so at once when the phone is offline, instead of holding the password until it is back', async () => {
+    const { user } = await open('/login', [login(() => HttpResponse.error())])
+    onTestFinished(() => onlineManager.setOnline(true))
+    act(() => onlineManager.setOnline(false))
     await fill(user)
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the server')
   })

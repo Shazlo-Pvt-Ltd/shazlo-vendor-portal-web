@@ -195,10 +195,10 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   }
 
   // The brand page's fields under vendor-api's names, and which of them differ from the live page.
-  const BRAND_WIRE = { tagline: 'tagline', story: 'about', cover_url: 'banner', logo_url: 'logo', instagram: 'instagram_handle', website: 'website_url' } as const
+  const BRAND_WIRE = { tagline: 'tagline', story: 'about', cover_url: 'banner', logo_url: 'logo', instagram: 'instagram_handle', website: 'website_url', based_in: 'based_in' } as const
   function brandContent(profile: S.BrandProfile, vendor: VendorRecord) {
     const asset = (url: string | null, id: string) => (url ? { asset_id: id, url } : null)
-    return { brand_name: vendor.brand_name, tagline: profile.tagline, about: profile.story, logo: asset(profile.logo_url, `${vendor.id}-logo`), banner: asset(profile.cover_url, `${vendor.id}-banner`), website_url: profile.website, instagram_handle: profile.instagram.replace(/^@/, ''), categories: [], price_min_paise: null, price_max_paise: null }
+    return { brand_name: vendor.brand_name, tagline: profile.tagline, about: profile.story, logo: asset(profile.logo_url, `${vendor.id}-logo`), banner: asset(profile.cover_url, `${vendor.id}-banner`), website_url: profile.website, instagram_handle: profile.instagram.replace(/^@/, ''), based_in: profile.based_in, categories: [], price_min_paise: null, price_max_paise: null }
   }
 
   function brandDetail(b: BrandRecord) {
@@ -332,6 +332,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     brand_live: v.status === 'approved',
     checks: checksFor(v, db.vendors),
     terms_accepted_at: v.application.agreed_terms ? v.application.applied_at : null,
+    price_rule_accepted_at: v.application.agreed_price_rule ? v.application.applied_at : null,
   })
 
   // The store details with the payout masked, as vendor-api answers them.

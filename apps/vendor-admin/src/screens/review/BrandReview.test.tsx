@@ -43,8 +43,7 @@ describe('A-07 Brand page review: an edit to a live page', () => {
     expect(within(draft).getByText('Handloom sarees from the Deccan, woven to order.')).toBeInTheDocument()
     expect(await within(draft).findByText('Ships in 2–3 days')).toBeInTheDocument()
     expect(within(draft).getByText('Nila Handloom')).toBeInTheDocument()
-    // vendor-api keeps no "based in" yet (#288), so the page shows no city.
-    expect(within(draft).queryByText('Bengaluru')).toBeNull()
+    expect(within(draft).getByText('Bengaluru')).toBeInTheDocument()
     expect(within(draft).getByText('14-day returns')).toBeInTheDocument()
     expect(within(draft).getByText('NH')).toBeInTheDocument()
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/brand/${rev(VENDOR_IDS.nila)}`, title: 'Nila Handloom brand page' }))

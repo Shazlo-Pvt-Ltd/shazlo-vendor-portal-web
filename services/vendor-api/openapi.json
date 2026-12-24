@@ -179,6 +179,7 @@
         "examples": [
           {
             "about": "A small studio in Jaipur.",
+            "based_in": "Jaipur, Rajasthan",
             "brand_name": "Atelier Rao",
             "categories": [
               "kurtas",
@@ -216,6 +217,18 @@
               }
             ],
             "title": "Banner Asset Id"
+          },
+          "based_in": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Based In"
           },
           "brand_name": {
             "maxLength": 120,
@@ -293,9 +306,7 @@
           }
         },
         "required": [
-          "brand_name",
-          "price_min_paise",
-          "price_max_paise"
+          "brand_name"
         ],
         "title": "BrandProfileBody",
         "type": "object"
@@ -335,6 +346,17 @@
               }
             ],
             "title": "Banner Url"
+          },
+          "based_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Based In"
           },
           "brand_name": {
             "title": "Brand Name",
@@ -480,6 +502,7 @@
           "categories",
           "price_min_paise",
           "price_max_paise",
+          "based_in",
           "submitted_at",
           "published_at",
           "review",
@@ -922,6 +945,17 @@
             ],
             "title": "Banner Url"
           },
+          "based_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Based In"
+          },
           "brand_name": {
             "title": "Brand Name",
             "type": "string"
@@ -1077,6 +1111,7 @@
           "categories",
           "price_min_paise",
           "price_max_paise",
+          "based_in",
           "submitted_at",
           "published_at",
           "review",
@@ -2347,6 +2382,73 @@
         "title": "SignResponse",
         "type": "object"
       },
+      "SignupPayoutIn": {
+        "additionalProperties": false,
+        "description": "Where the money goes, as sign-up takes it: the account has no password to confirm yet.",
+        "properties": {
+          "account_number": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number"
+          },
+          "holder_name": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Name"
+          },
+          "ifsc": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifsc"
+          },
+          "method": {
+            "enum": [
+              "bank",
+              "upi"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "upi_id": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upi Id"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "title": "SignupPayoutIn",
+        "type": "object"
+      },
       "SignupRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2354,6 +2456,11 @@
             "maxLength": 200,
             "minLength": 1,
             "title": "Brand Name",
+            "type": "string"
+          },
+          "city": {
+            "maxLength": 400,
+            "title": "City",
             "type": "string"
           },
           "contact_name": {
@@ -2381,22 +2488,77 @@
             "type": "string"
           },
           "price_max_paise": {
-            "maximum": 1000000000000.0,
-            "minimum": 0.0,
-            "title": "Price Max Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max Paise"
           },
           "price_min_paise": {
-            "maximum": 1000000000000.0,
-            "minimum": 0.0,
-            "title": "Price Min Paise",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min Paise"
+          },
+          "price_rule_accepted": {
+            "title": "Price Rule Accepted",
+            "type": "boolean"
           },
           "product_type": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Product Type",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type"
+          },
+          "proposed_commission_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Commission Bps"
+          },
+          "sells": {
+            "enum": [
+              "women",
+              "men",
+              "both"
+            ],
+            "title": "Sells",
             "type": "string"
+          },
+          "store_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupStoreDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "terms_accepted": {
             "title": "Terms Accepted",
@@ -2420,13 +2582,71 @@
           "contact_name",
           "email",
           "phone",
-          "product_type",
-          "price_min_paise",
-          "price_max_paise",
           "password",
-          "terms_accepted"
+          "terms_accepted",
+          "sells",
+          "city",
+          "price_rule_accepted"
         ],
         "title": "SignupRequest",
+        "type": "object"
+      },
+      "SignupStoreDetails": {
+        "additionalProperties": false,
+        "description": "The sections a brand may fill in at sign-up, each the body of its `PUT`. The brand and\ncontact sections come from the sign-up's own fields.",
+        "properties": {
+          "business": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BusinessIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupPayoutIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returns": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnsIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SignupStoreDetails",
         "type": "object"
       },
       "SizeChartIn": {
@@ -3545,7 +3765,7 @@
     },
     "/v1/auth/signup": {
       "post": {
-        "description": "Creates a pending vendor and its owner, and emails a verification link.\n\nA registered email gets the same answer, and an \"you already have an account\" email.",
+        "description": "Creates a pending vendor, its owner and what it told us about its store (the brand and\ncontact sections, any `store_details` sections and a proposed commission), all or nothing,\nand emails a verification link.\n\nThe store details follow the rules and messages of\n`PUT /v1/vendor/store-details/{section}`; a payout needs no current password here and sends\nno \"payout changed\" email. `price_rule_accepted` must be true\n(422 `price_rule_not_accepted`). A registered email gets the same answer, and an \"you already\nhave an account\" email: nothing of it is changed.",
         "operationId": "signup_v1_auth_signup_post",
         "requestBody": {
           "content": {
@@ -3858,7 +4078,7 @@
     },
     "/v1/vendor/brand-profile/submit": {
       "post": {
-        "description": "Sends the draft for review. It needs at least one category, and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
+        "description": "Sends the draft for review. It needs at least one category (a draft with none takes them\nfrom who the store details say the brand sells for), and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
         "operationId": "submit_v1_vendor_brand_profile_submit_post",
         "responses": {
           "200": {

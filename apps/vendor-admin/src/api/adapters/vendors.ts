@@ -95,8 +95,8 @@ export function toApplication(vendor: DetailOut, store: StoreOut): M.Application
     // The brand's first proposal; vendor-api takes none at sign-up, so it is the first one made.
     proposed_commission_bps: vendor.commission_events.find((e) => e.action === 'proposed')?.proposed_bps ?? toCommission(vendor.commission).proposed_bps,
     agreed_terms: vendor.terms_accepted_at !== null,
-    // vendor-api does not record the price rule yet (openapi/proposed.yaml).
-    agreed_price_rule: null,
+    // Null for a brand that signed up before the rule was asked: "Not given", never "refused".
+    agreed_price_rule: vendor.price_rule_accepted_at ? true : null,
     applied_at: vendor.created_at,
   }
 }

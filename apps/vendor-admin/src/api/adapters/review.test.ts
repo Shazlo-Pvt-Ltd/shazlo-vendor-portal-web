@@ -192,6 +192,14 @@ describe('toBrandReview', () => {
     expect(r.changed_fields).toEqual(['tagline', 'story', 'cover_url'])
   })
 
+  it('shows where the brand is based, and lists a change to it', () => {
+    const base = { version: 2, published_at: '2026-10-01T00:00:00Z', content: brandContent() }
+    const content = { version: 3, published_at: null, content: brandContent({ based_in: 'Bhuj, Gujarat' }) }
+    const r = toBrandReview(brandDetail({ base, content, changes: [{ field: 'based_in', before: null, after: 'Bhuj, Gujarat' }] }))!
+    expect([r.live?.based_in, r.draft.based_in]).toEqual(['', 'Bhuj, Gujarat'])
+    expect(r.changed_fields).toEqual(['based_in'])
+  })
+
   it('has no images when the banner and the logo are gone', () => {
     const r = toBrandReview(brandDetail({ content: { version: 1, published_at: null, content: brandContent({ logo: null, banner: { asset_id: 'x' } }) } }))!
     expect(r.draft.cover_url).toBeNull()

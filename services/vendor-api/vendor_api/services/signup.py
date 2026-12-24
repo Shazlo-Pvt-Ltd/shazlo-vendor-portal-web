@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from shazlo_security.passwords import PasswordPolicyError, PasswordService, check_password
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,9 +22,11 @@ from vendor_api.db.models import (
     VendorUserRole,
     VendorUserStatus,
 )
+from vendor_api.services.commission import CommissionService, propose
 from vendor_api.services.email import EmailTemplate, OutgoingEmail
 from vendor_api.services.one_time_tokens import hash_token, new_token
 from vendor_api.services.slugs import next_slug, slugify
+from vendor_api.services.store_details import Section, SectionBody, StoreDetailsService
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +43,14 @@ class SignupData:
     contact_name: str
     email: str
     phone: str
-    product_type: str
+    product_type: str | None
     website_or_instagram: str | None
-    price_min_paise: int
-    price_max_paise: int
+    price_min_paise: int | None
+    price_max_paise: int | None
     password: str
+    # The store-details sections to save, already checked (`store_details.signup_sections`).
+    sections: list[tuple[Section, SectionBody]]
+    proposed_commission_bps: int | None
 
 
 class SignupService:
@@ -59,10 +64,13 @@ class SignupService:
         self,
         settings: Settings,
         passwords: PasswordService,
+        store_details: StoreDetailsService,
         clock: Clock = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
         self._passwords = passwords
+        self._store_details = store_details
+        self._commissions = CommissionService()
         self._clock = clock
         self._token_ttl = timedelta(minutes=settings.email_verification_ttl_minutes)
 
@@ -180,10 +188,12 @@ class SignupService:
             email=email,
             phone=data.phone.strip(),
             contact_name=data.contact_name.strip(),
-            product_type=data.product_type.strip(),
+            product_type=data.product_type,
             website_or_instagram=data.website_or_instagram,
             price_min_paise=data.price_min_paise,
             price_max_paise=data.price_max_paise,
+            # The database's own clock: the seller login may not date it otherwise (0019).
+            price_rule_accepted_at=func.now(),
         )
         db.add(vendor)
         await db.flush()
@@ -207,6 +217,19 @@ class SignupService:
                 actor_id=owner.id,
             )
         )
+        # Everything else the brand told us, in the same transaction: all of it or none.
+        for section, body in data.sections:
+            await self._store_details.write(db, vendor.id, owner.id, section, body)
+        rate = data.proposed_commission_bps
+        if rate is not None:
+            await self._commissions.apply(
+                db,
+                vendor.id,
+                "proposed",
+                ActorType.VENDOR,
+                owner.id,
+                lambda terms: propose(terms, rate),
+            )
         token = self._issue_token(db, owner.id, now)
         await db.commit()
         return self._verification_email(email, token)

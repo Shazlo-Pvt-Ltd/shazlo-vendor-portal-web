@@ -25,6 +25,7 @@ BRAND_FIELDS = (
     "categories",
     "price_min_paise",
     "price_max_paise",
+    "based_in",
 )
 PRODUCT_FIELDS = (
     "title",
