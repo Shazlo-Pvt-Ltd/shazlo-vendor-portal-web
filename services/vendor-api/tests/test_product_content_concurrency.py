@@ -21,7 +21,6 @@ from vendor_api.app import create_seller_app
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import AssetKind, Vendor, VendorUser, VendorUserRole
 from vendor_api.db.session import async_url, get_session
-from vendor_api.services import products as products_module
 
 PATH = "/v1/vendor/products"
 
@@ -304,7 +303,7 @@ async def test_a_made_code_that_is_already_used_is_made_again(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hexes = iter(["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"])
-    monkeypatch.setattr(products_module.secrets, "token_hex", lambda _: next(hexes))
+    monkeypatch.setattr("vendor_api.services.products.secrets.token_hex", lambda _: next(hexes))
     assert (await shop.create())["sku"] == "P-AAAAAAAA"
     assert (await shop.create())["sku"] == "P-BBBBBBBB"
     assert (
