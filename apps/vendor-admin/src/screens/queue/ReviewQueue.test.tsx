@@ -97,6 +97,8 @@ function trackQueueRequests() {
 describe('A-04 Review queue', { timeout: 40_000 }, () => {
   it('names itself to the shell and shows the queue with its figures', async () => {
     const { shell, db } = renderModule({ route: '/queue' })
+    // The seed's newest decision is 3 hours old, so soon after midnight nothing would be "today".
+    db.decisions.unshift({ ...db.decisions[0]!, id: 'd_now', at: new Date().toISOString() })
     // The first screen in a file compiles on demand; give it room on a busy machine.
     expect(await screen.findByRole('heading', { level: 1, name: 'Review queue' }, { timeout: 10_000 })).toBeInTheDocument()
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/queue', title: 'Review queue' }))
@@ -146,6 +148,14 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
     expect(within(kaaya).getByText('Application')).toBeInTheDocument()
     expect(isSecondary(within(kaaya).getByText('Vendor application · Hyderabad, Telangana'))).toBe(true)
     expect(within(kaaya).getByText('KE')).toBeInTheDocument()
+  })
+
+  it('shows a dash, not a time, when nothing was decided today', async () => {
+    const { db } = renderModule({ route: '/queue' })
+    db.decisions.length = 0
+    const median = await screen.findByRole('group', { name: 'Median time to decision' }, { timeout: 10_000 })
+    expect(await within(median).findByText('—')).toBeInTheDocument()
+    expect(await within(screen.getByRole('group', { name: 'Decided today' })).findByText('0')).toBeInTheDocument()
   })
 
   it('makes each whole row one link to its item, cued by a chevron', async () => {
