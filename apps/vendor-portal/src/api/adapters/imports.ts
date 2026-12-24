@@ -36,6 +36,7 @@ export function importReportFromApi(r: ImportReportOut): ImportReport {
       code: String(p?.sku ?? ''),
       rows: asArray(p?.rows).filter((n): n is number => Number.isInteger(n)),
       status: oneOf(statuses, p?.status) ?? 'unknown',
+      title: String(p?.title ?? ''),
     })),
     errors: asArray(r.errors).map((e) => ({
       row: count(e?.row),
@@ -52,6 +53,7 @@ export function importJobFromReport(id: string, fileName: string, r: ImportRepor
   const report = importReportFromApi(r)
   const { rowsRead, rowsWithErrors, valid, created, unchanged } = report.summary
   const status: ImportJob['status'] = report.committed ? 'committed' : rowsRead === 0 && report.errors.length > 0 ? 'failed' : 'ready'
+  const names = new Map(report.products.flatMap((p) => p.rows.map((row) => [row, p.title] as const)))
   return {
     id,
     status,
@@ -65,7 +67,7 @@ export function importJobFromReport(id: string, fileName: string, r: ImportRepor
       const field = oneOf(IMPORT_COLUMNS, e.column) ?? null
       return {
         row: e.row,
-        product: null,
+        product: names.get(e.row) || null,
         column: field ? catalogCopy.importColumns[field] : (e.column ?? WHOLE_ROW),
         field,
         code: e.code,
@@ -78,13 +80,13 @@ export function importJobFromReport(id: string, fileName: string, r: ImportRepor
 }
 
 /** The drafts an import made, in file order, named so photos can be matched to them. */
-export function importCommitFromReport(r: ImportReportOut, titles: ReadonlyMap<string, string>): ImportCommit {
+export function importCommitFromReport(r: ImportReportOut): ImportCommit {
   const report = importReportFromApi(r)
   const made = report.products
     .filter((p): p is typeof p & { productId: string } => p.status === 'created' && p.productId !== null)
     .sort((a, b) => (a.rows[0] ?? 0) - (b.rows[0] ?? 0))
   return {
     created: report.summary.created,
-    products: made.map((p) => ({ id: p.productId, title: titles.get(p.productId) ?? p.code })),
+    products: made.map((p) => ({ id: p.productId, title: p.title || p.code })),
   }
 }

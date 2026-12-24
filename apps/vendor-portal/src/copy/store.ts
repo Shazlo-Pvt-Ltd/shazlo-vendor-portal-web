@@ -153,7 +153,7 @@ export const storeCopy = {
     subtitle: 'How you deliver, take returns and get paid. Shoppers see your delivery and returns on every product.',
     loading: 'Loading your store details',
     loadError: 'We could not load your store details',
-    // vendor-api without the store-details routes yet (proposed.yaml).
+    // vendor-api without the store-details routes yet.
     unavailable: 'Store details are not available yet',
     unavailableBody: `To change your delivery, returns or payouts before then, write to ${partnersEmail}.`,
     retry: 'Try again',

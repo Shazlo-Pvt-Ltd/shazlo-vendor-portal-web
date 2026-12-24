@@ -14,11 +14,13 @@ function submission(overrides: Partial<SubmissionOut> = {}): SubmissionOut {
     reason_code: 'photos',
     submitted_at: '2026-11-01T10:00:00Z',
     decided_at: '2026-11-02T10:00:00Z',
+    product_id: 'p-1',
+    was_live: false,
     ...overrides,
   }
 }
 
-const products = new Map([['KS-AJR-014', { id: 'p-1', thumbnail: 'https://res.cloudinary.com/x/front.jpg' }]])
+const products = new Map([['p-1', { thumbnail: 'https://res.cloudinary.com/x/front.jpg' }]])
 
 describe('reviewItemFromSubmission', () => {
   it('turns a product decision into a review item that links to the product', () => {
@@ -33,7 +35,7 @@ describe('reviewItemFromSubmission', () => {
     })
   })
 
-  it('links by the product id the submission names, when vendor-api sends it (proposed)', () => {
+  it('links by the product id the submission names', () => {
     const item = reviewItemFromSubmission({ ...submission(), product_id: 'p-from-api' }, { products, brandThumbnail: null })
     expect(item?.subject).toMatchObject({ id: 'p-from-api' })
     const unknown = reviewItemFromSubmission({ ...submission({ sku: 'GONE-1' }), product_id: 'p-gone' }, { products, brandThumbnail: null })
@@ -41,13 +43,13 @@ describe('reviewItemFromSubmission', () => {
   })
 
   it('calls a later version an edit and a pending one waiting', () => {
-    const item = reviewItemFromSubmission(submission({ version: 3, status: 'pending', reason: null, decided_at: null }), { products, brandThumbnail: null })
+    const item = reviewItemFromSubmission(submission({ version: 3, status: 'pending', reason: null, decided_at: null, was_live: true }), { products, brandThumbnail: null })
     expect(item).toMatchObject({ kind: 'edit', state: 'waiting' })
     expect(item).not.toHaveProperty('decided_at')
     expect(item).not.toHaveProperty('reason')
   })
 
-  it('calls it an edit only when the product was live, when vendor-api says so (proposed was_live)', () => {
+  it('calls it an edit only when the product was live', () => {
     // Sent back twice before ever going live: version 3, but nothing in the app to keep.
     const never = reviewItemFromSubmission({ ...submission({ version: 3 }), product_id: 'p-1', was_live: false }, { products, brandThumbnail: null })
     expect(never).toMatchObject({ kind: 'new' })
@@ -63,9 +65,9 @@ describe('reviewItemFromSubmission', () => {
     expect(item?.subject).toEqual({ type: 'brand_page', id: 'brand', title: BRAND_PAGE_TITLE, thumbnail_url: 'https://res.cloudinary.com/x/cover.jpg' })
   })
 
-  it('still shows a product it cannot find, by its code', () => {
-    const item = reviewItemFromSubmission(submission({ sku: 'GONE-1', title: null }), { products, brandThumbnail: null })
-    expect(item?.subject).toMatchObject({ type: 'product', id: '', title: 'GONE-1', thumbnail_url: null })
+  it('still shows a product it cannot read, by its code', () => {
+    const item = reviewItemFromSubmission(submission({ sku: 'GONE-1', title: null, product_id: 'p-gone' }), { products, brandThumbnail: null })
+    expect(item?.subject).toMatchObject({ type: 'product', id: 'p-gone', title: 'GONE-1', thumbnail_url: null })
   })
 
   it('leaves out withdrawn submissions and statuses it does not know', () => {
@@ -88,7 +90,7 @@ describe('submissionFromApi', () => {
   })
 
   it('is main\'s submission with camel-case names', () => {
-    expect(submissionFromApi(submission())).toEqual({
+    expect(submissionFromApi(submission({ product_id: null }))).toEqual({
       id: 'r-1',
       subject: 'product',
       code: 'KS-AJR-014',

@@ -13,8 +13,6 @@ import {
   formatBytes,
   IMPORT_MAX_BYTES,
   IMPORT_MAX_ROWS,
-  rowNames,
-  withRowNames,
 } from './rules'
 
 // Main's import rules (once features/import/rules.ts) on Build 2's wizard: what is checked in the
@@ -142,41 +140,5 @@ describe('the error report', () => {
     expect(errorReportName('Spring catalog.xlsx')).toBe('Spring-catalog-fixes.csv')
     expect(errorReportName('.csv')).toBe('import-fixes.csv')
     expect(errorReportName('../../etc/passwd.csv')).toBe('etc-passwd-fixes.csv')
-  })
-})
-
-describe('naming the rows of a CSV', () => {
-  const sheet = [
-    'Product name,gender,selling_price',
-    'Relaxed Linen Shirt,Men,1899',
-    '"Kurta, ""Indigo""",Women,1499',
-    '',
-    '"Two',
-    'line name",Women,999',
-    '=cmd,Women,1',
-  ].join('\r\n')
-
-  it('numbers records as vendor-api does (header is row 1; blank rows count) and reads quoted cells', () => {
-    expect([...rowNames(sheet).entries()]).toEqual([
-      [2, 'Relaxed Linen Shirt'],
-      [3, 'Kurta, "Indigo"'],
-      // A quoted cell keeps its line break as written.
-      [5, 'Two\r\nline name'],
-      [6, '=cmd'],
-    ])
-  })
-
-  it('reads a sheet saved with semicolons, and one with a byte order mark', () => {
-    expect(rowNames('\uFEFFproduct_name;gender\nShirt;Men').get(2)).toBe('Shirt')
-  })
-
-  it('names nothing when there is no product name column', () => {
-    expect(rowNames('title,gender\nShirt,Men').size).toBe(0)
-  })
-
-  it('puts the names on the problems', () => {
-    const named = withRowNames(errors, new Map([[2, 'Bagru Palazzo']]))
-    expect(named[0]!.product).toBe('Bagru Palazzo')
-    expect(named[1]!.product).toBeNull()
   })
 })

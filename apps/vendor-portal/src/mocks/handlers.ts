@@ -78,8 +78,7 @@ import {
 } from './storeRules'
 import { swatch } from './swatch'
 
-// Mock vendor-api: the real `/v1` routes (services/vendor-api/openapi.json) and the proposed ones
-// (openapi/proposed.yaml), answering as vendor-api does: `{error: {code, message, request_id,
+// Mock vendor-api: the `/v1` routes of services/vendor-api/openapi.json, answering as vendor-api does: `{error: {code, message, request_id,
 // details}}` with an `X-Request-ID`, pydantic-style 422 details, a 15-minute access token and a
 // refresh token in an emulated HttpOnly cookie. `*` matches any origin, so the same handlers serve
 // the browser demo and the Node tests. Checks come from src/lib, so the mock answers exactly what
@@ -380,7 +379,7 @@ function readContent(db: MockDb, vendor: VendorRecord, body: Record<string, unkn
     if (body.gender === 'women' || body.gender === 'men' || body.gender === 'unisex') gender = body.gender
     else fields.gender = "Input should be 'women', 'men' or 'unisex'"
   }
-  // Any colour name (up to 32 characters) or hex code, kept tidied (proposed.yaml): the listed
+  // Any colour name (up to 32 characters) or hex code, kept tidied: the listed
   // colours are suggestions, not a limit.
   let main: string | null = null
   if (body.main_colour !== undefined && body.main_colour !== null) {
@@ -1081,11 +1080,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (status !== null && !['draft', 'pending_review', 'approved', 'rejected', 'archived'].includes(status)) problems.status = "Input should be 'draft', 'pending_review', 'approved', 'rejected' or 'archived'"
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) problems.limit = 'Input should be between 1 and 100'
       if (!Number.isInteger(offset) || offset < 0) problems.offset = 'Input should be 0 or more'
-      // The proposed filters and sorts; vendor-api today ignores unknown query parameters.
-      const proposed = db.proposals.productSummaries
-      const gender = proposed ? url.searchParams.get('gender') : null
-      const inStock = proposed ? url.searchParams.get('in_stock') : null
-      const sort = (proposed ? url.searchParams.get('sort') : null) ?? 'updated_desc'
+      const gender = url.searchParams.get('gender')
+      const inStock = url.searchParams.get('in_stock')
+      const sort = url.searchParams.get('sort') ?? 'updated_desc'
       if (gender !== null && !['women', 'men', 'unisex'].includes(gender)) problems.gender = "Input should be 'women', 'men' or 'unisex'"
       if (inStock !== null && !['true', 'false'].includes(inStock)) problems.in_stock = 'Input should be a valid boolean'
       if (!(PRODUCT_SORTS as readonly string[]).includes(sort)) problems.sort = "Input should be 'updated_desc', 'price_asc', 'price_desc' or 'stock_asc'"
@@ -1104,10 +1101,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
             : sort === 'price_desc' ? price(b, -1) - price(a, -1)
               : sort === 'stock_asc' ? (a.stock ?? 0) - (b.stock ?? 0)
                 : Date.parse(b.updated_at) - Date.parse(a.updated_at))
-      const rows = proposed
-        ? matching
-        : matching.map(({ price_paise: _p, mrp_paise: _m, stock: _s, thumbnail_url: _t, main_colour: _c, gender: _g, working_state: _w, ...today }) => today)
-      return json(db, { items: rows.slice(offset, offset + limit), total: rows.length, limit, offset } satisfies ProductPageOut)
+      return json(db, { items: matching.slice(offset, offset + limit), total: matching.length, limit, offset } satisfies ProductPageOut)
     })),
 
     http.post(at('/v1/vendor/products'), authed(async ({ db, request, vendor }) => {
@@ -1234,6 +1228,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
         const missing = sheet.problems.map((p) => p.column).filter(Boolean)
         return fail(db, 422, 'missing_columns', `The file has no column named ${missing.join(', ')}`)
       }
+      if (sheet.rowsRead === 0) return fail(db, 422, 'invalid_file', 'It has the column names but no products. Add one row for each product')
       const rejected = new Set(sheet.problems.map((p) => p.row))
       const existing = new Set(db.products.filter((p) => p.vendor_id === vendor.id).map((p) => (p.working ?? p.live)?.content.title.toLowerCase()))
       const write = mode === 'import' || (mode === 'all_or_nothing' && sheet.problems.length === 0)
@@ -1242,11 +1237,11 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       for (const row of sheet.rows) {
         const code = `P-${nextToken(db, 'c').slice(2, 10).toUpperCase()}`
         if (existing.has(row.name.toLowerCase())) {
-          products.push({ product_id: null, sku: code, rows: [row.row], status: 'unchanged' })
+          products.push({ product_id: null, sku: code, rows: [row.row], status: 'unchanged', title: row.name })
           continue
         }
         if (!write) {
-          products.push({ product_id: null, sku: code, rows: [row.row], status: 'valid' })
+          products.push({ product_id: null, sku: code, rows: [row.row], status: 'valid', title: row.name })
           continue
         }
         const id = nextId(db)
@@ -1284,9 +1279,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
           },
           ever_submitted: false,
         })
-        products.push({ product_id: id, sku: code, rows: [row.row], status: 'created' })
+        products.push({ product_id: id, sku: code, rows: [row.row], status: 'created', title: row.name })
       }
-      for (const row of rejected) products.push({ product_id: null, sku: '', rows: [row], status: 'rejected' })
+      for (const row of rejected) products.push({ product_id: null, sku: '', rows: [row], status: 'rejected', title: sheet.names.get(row) ?? '' })
       const count = (status: string) => products.filter((p) => p.status === status).length
       const report: ImportReportOut = {
         mode,
@@ -1317,10 +1312,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
         .sort((a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at))
       const items = matching
         .slice(offset, offset + limit)
-        .map(({ vendor_id: _v, product_id, was_live, reason_code, ...rest }) => {
-          const s = { ...rest, reason_code: reason_code ?? null }
-          return db.proposals.submissionProductIds ? { ...s, product_id, was_live } : s
-        })
+        .map(({ vendor_id: _v, reason_code, ...rest }) => ({ ...rest, reason_code: reason_code ?? null }))
       return json(db, { items, total: matching.length, limit, offset } satisfies SubmissionPageOut)
     })),
 

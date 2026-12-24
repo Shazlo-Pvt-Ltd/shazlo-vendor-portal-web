@@ -8,8 +8,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from vendor_api.db.models import (
     BrandProfile,
@@ -37,6 +38,10 @@ class Submission:
     reason_code: str | None
     submitted_at: datetime
     decided_at: datetime | None
+    # The product (None for the brand page), and whether it already had a live version when this
+    # one was sent: a change to a live product, not a new product.
+    product_id: uuid.UUID | None
+    was_live: bool
 
 
 @dataclass(frozen=True)
@@ -74,6 +79,21 @@ class SubmissionService:
         total = await db.scalar(
             select(func.count()).select_from(base.with_only_columns(Review.id).subquery())
         )
+        # Only an approval makes a version live, so the product was live at the time exactly when
+        # one of its versions had been approved by then.
+        earlier = aliased(Review)
+        version = aliased(ProductRevision)
+        was_live = exists(
+            select(earlier.id)
+            .join(version, version.id == earlier.product_revision_id)
+            .where(
+                earlier.vendor_id == vendor_id,
+                version.product_id == ProductRevision.product_id,
+                earlier.status == ReviewStatus.APPROVED,
+                earlier.decided_at <= Review.submitted_at,
+            )
+            .correlate(Review, ProductRevision)
+        )
         rows = await db.execute(
             base.with_only_columns(
                 Review,
@@ -82,6 +102,7 @@ class SubmissionService:
                 ProductRevision.title.label("title"),
                 BrandProfile.version.label("brand_version"),
                 ProductRevision.version.label("revision_version"),
+                was_live.label("was_live"),
             )
             .order_by(Review.submitted_at.desc(), Review.id.desc())
             .limit(limit)
@@ -107,6 +128,8 @@ class SubmissionService:
                     reason_code=review.reason_code,
                     submitted_at=review.submitted_at,
                     decided_at=review.decided_at,
+                    product_id=None if is_brand else row.product_id,
+                    was_live=not is_brand and row.was_live,
                 )
             )
         return SubmissionPage(items, total or 0, limit, offset)

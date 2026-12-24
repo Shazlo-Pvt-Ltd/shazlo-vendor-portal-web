@@ -42,7 +42,7 @@ const draft: DraftOut = {
 }
 
 function submission(overrides: Partial<SubmissionOut>): SubmissionOut {
-  return { subject: 'brand_profile', id: 'r-1', sku: null, title: null, version: 1, status: 'approved', reason: null, reason_code: null, submitted_at: '2026-10-01T10:00:00Z', decided_at: '2026-10-02T10:00:00Z', ...overrides }
+  return { subject: 'brand_profile', id: 'r-1', sku: null, title: null, version: 1, status: 'approved', reason: null, reason_code: null, submitted_at: '2026-10-01T10:00:00Z', decided_at: '2026-10-02T10:00:00Z', product_id: null, was_live: false, ...overrides }
 }
 
 describe('profileFromApi', () => {

@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../errors'
-import type { ProductOut, ProductSummaryIn, RevisionOut } from '../wire'
+import type { ProductOut, ProductSummaryOut, RevisionOut } from '../wire'
 import {
   addImage,
   contentFromInput,
   createBodyFromInput,
-  hasSummaryFields,
   moveImage,
   productFromApi,
   productInputField,
@@ -13,7 +12,6 @@ import {
   swapImages,
   submitErrors,
   summaryFromApi,
-  summaryFromProduct,
 } from './products'
 
 const T0 = '2026-11-01T10:00:00Z'
@@ -215,31 +213,6 @@ describe('contentFromInput keeps the MRP', () => {
   })
 })
 
-describe('summaryFromProduct', () => {
-  it('adds up stock, picks the front photo and keeps the price', () => {
-    const s = summaryFromProduct(productFromApi(product()))
-    expect(s).toEqual({
-      id: 'p-1',
-      title: 'Ajrakh Kurta',
-      sku: 'KS-1',
-      category: 'Kurtas',
-      main_colour: 'Indigo',
-      status: 'draft',
-      price_paise: 249900,
-      mrp_paise: 299900,
-      stock: 6,
-      thumbnail_url: 'https://res.cloudinary.com/x/front.jpg',
-      updated_at: T1,
-      edit_in_review: false,
-      publishing: false,
-    })
-  })
-
-  it('has no stock figure before any size is added', () => {
-    expect(summaryFromProduct(productFromApi(product({ working: revision({ variants: [], images: [] }) })))).toMatchObject({ stock: null, thumbnail_url: null })
-  })
-})
-
 describe('contentFromInput', () => {
   const base = product()
 
@@ -399,8 +372,8 @@ describe('field names in a 422', () => {
   })
 })
 
-describe('list rows that carry their own fields (proposed)', () => {
-  const row: ProductSummaryIn = {
+describe('list rows', () => {
+  const row: ProductSummaryOut = {
     id: 'p-1',
     sku: 'KS-1',
     status: 'approved',
@@ -418,14 +391,7 @@ describe('list rows that carry their own fields (proposed)', () => {
     working_state: 'in_review',
   }
 
-  it('knows a row with the proposed fields from one vendor-api sends today', () => {
-    expect(hasSummaryFields(row)).toBe(true)
-    const { price_paise: _p, mrp_paise: _m, stock: _s, thumbnail_url: _t, main_colour: _c, gender: _g, working_state: _w, ...today } = row
-    expect(hasSummaryFields(today)).toBe(false)
-    expect(hasSummaryFields({ ...today, price_paise: 100 })).toBe(false)
-  })
-
-  it('reads a row as the list shows it, the same as from the whole product', () => {
+  it('reads a row as the list shows it', () => {
     expect(summaryFromApi(row)).toEqual({
       id: 'p-1',
       title: 'Ajrakh Kurta',

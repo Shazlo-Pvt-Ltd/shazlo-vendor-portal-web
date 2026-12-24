@@ -461,7 +461,7 @@ export interface paths {
         };
         /**
          * List Products
-         * @description The vendor's products, most recently changed first.
+         * @description The vendor's products, most recently changed first unless `sort` says otherwise.
          */
         get: operations["list_products_v1_vendor_products_get"];
         put?: never;
@@ -491,9 +491,10 @@ export interface paths {
          * Import Products
          * @description Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
          *     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-         *     or `422`. One row is one variant; rows with the same `sku` are one product. Download the
-         *     template for the columns. Imported products are drafts without images. Uploading the same
-         *     file again creates nothing new. Limited per vendor.
+         *     or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
+         *     the server makes the codes. Download the template for the columns. Imported products are
+         *     drafts without photos. A product whose name is already used is left as it is (`unchanged`),
+         *     so uploading the same file again creates nothing new. Limited per vendor.
          */
         post: operations["import_products_v1_vendor_products_import_post"];
         delete?: never;
@@ -511,9 +512,9 @@ export interface paths {
         };
         /**
          * Import Template
-         * @description The sample file: the columns, three example rows (two products, three variants) and, in
-         *     the Excel version, an instructions sheet. Uploading it untouched with `mode=validate` shows what
-         *     a clean report looks like.
+         * @description The sample file: the columns, two example products and, in the Excel version, an
+         *     instructions sheet. Uploading it untouched with `mode=validate` shows what a clean report
+         *     looks like.
          */
         get: operations["import_template_v1_vendor_products_import_template_get"];
         put?: never;
@@ -1295,9 +1296,9 @@ export interface components {
          *       "errors": [
          *         {
          *           "code": "invalid_number",
-         *           "column": "price",
-         *           "message": "Use an amount in rupees such as 999 or 999.50 (no symbols or commas)",
-         *           "row": 4
+         *           "column": "selling_price",
+         *           "message": "Must be a number above 0, like 1299. Found \"1,299\".",
+         *           "row": 3
          *         }
          *       ],
          *       "errors_truncated": false,
@@ -1308,25 +1309,26 @@ export interface components {
          *         {
          *           "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
          *           "rows": [
-         *             2,
-         *             3
+         *             2
          *           ],
-         *           "sku": "KURTA-001",
-         *           "status": "created"
+         *           "sku": "P-3F2B8C1E",
+         *           "status": "created",
+         *           "title": "Relaxed Linen Shirt"
          *         },
          *         {
          *           "rows": [
-         *             4
+         *             3
          *           ],
-         *           "sku": "BAD-002",
-         *           "status": "rejected"
+         *           "sku": "",
+         *           "status": "rejected",
+         *           "title": "Linen Trousers"
          *         }
          *       ],
          *       "summary": {
-         *         "created": 2,
-         *         "products": 3,
+         *         "created": 1,
+         *         "products": 2,
          *         "rejected": 1,
-         *         "rows_read": 4,
+         *         "rows_read": 2,
          *         "rows_with_errors": 1,
          *         "unchanged": 0,
          *         "valid": 0
@@ -1541,7 +1543,10 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** ProductResultOut */
+        /**
+         * ProductResultOut
+         * @description One row of the file: one product.
+         */
         ProductResultOut: {
             /** Product Id */
             product_id: string | null;
@@ -1551,6 +1556,8 @@ export interface components {
             sku: string;
             /** Status */
             status: string;
+            /** Title */
+            title: string;
         };
         /** ProductReviewOut */
         ProductReviewOut: {
@@ -1563,10 +1570,17 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ProductSort
+         * @enum {string}
+         */
+        ProductSort: "updated_desc" | "price_asc" | "price_desc" | "stock_asc";
         /** ProductSummaryOut */
         ProductSummaryOut: {
             /** Category */
             category: string | null;
+            /** Gender */
+            gender: string | null;
             /** Has Pending Changes */
             has_pending_changes: boolean;
             /**
@@ -1574,10 +1588,20 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Main Colour */
+            main_colour: string | null;
+            /** Mrp Paise */
+            mrp_paise: number | null;
+            /** Price Paise */
+            price_paise: number | null;
             /** Sku */
             sku: string;
             /** Status */
             status: string;
+            /** Stock */
+            stock: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
             /** Title */
             title: string;
             /**
@@ -1587,6 +1611,8 @@ export interface components {
             updated_at: string;
             /** Version */
             version: number;
+            /** Working State */
+            working_state: string | null;
         };
         /**
          * ProposalIn
@@ -1914,6 +1940,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Product Id */
+            product_id: string | null;
             /** Reason */
             reason: string | null;
             /** Reason Code */
@@ -1939,6 +1967,8 @@ export interface components {
             title: string | null;
             /** Version */
             version: number;
+            /** Was Live */
+            was_live: boolean;
         };
         /**
          * SubmissionPageOut
@@ -1947,6 +1977,7 @@ export interface components {
          *         {
          *           "decided_at": "2026-11-11T12:00:00Z",
          *           "id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+         *           "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
          *           "reason": "The photos are too dark to see the print.",
          *           "reason_code": "photos",
          *           "sku": "KRT-001",
@@ -1954,14 +1985,16 @@ export interface components {
          *           "subject": "product",
          *           "submitted_at": "2026-11-10T09:30:00Z",
          *           "title": "Indigo block-print kurta",
-         *           "version": 2
+         *           "version": 2,
+         *           "was_live": true
          *         },
          *         {
          *           "id": "7a1c2d3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d",
          *           "status": "pending",
          *           "subject": "brand_profile",
          *           "submitted_at": "2026-11-09T08:00:00Z",
-         *           "version": 3
+         *           "version": 3,
+         *           "was_live": false
          *         }
          *       ],
          *       "limit": 25,
@@ -2757,6 +2790,11 @@ export interface operations {
                 category?: string | null;
                 /** @description Part of the SKU or title */
                 q?: string | null;
+                gender?: ("women" | "men" | "unisex") | null;
+                /** @description true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither. */
+                in_stock?: boolean | null;
+                /** @description Products without a price come last in both price orders. */
+                sort?: components["schemas"]["ProductSort"];
                 limit?: number;
                 offset?: number;
             };
@@ -2868,13 +2906,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description The template file. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
                 };
             };
             /** @description Validation Error */

@@ -48,6 +48,8 @@ export interface CheckedSheet {
   rowsRead: number
   rows: ImportRow[]
   problems: RowProblem[]
+  /** The product name on each row that has one. */
+  names: Map<number, string>
   /** Header cells that are not template columns. */
   ignored: string[]
 }
@@ -98,11 +100,12 @@ export function checkCsv(text: string): CheckedSheet {
   const ignored = headerCells.filter((_, i) => !(IMPORT_COLUMNS as readonly string[]).includes(header[i] ?? ''))
   const missingColumns = IMPORT_COLUMNS.filter((c) => !OPTIONAL_IMPORT_COLUMNS.includes(c) && !header.includes(c))
   if (missingColumns.length) {
-    return { rowsRead: 0, rows: [], ignored, problems: missingColumns.map((c) => ({ row: 1, column: c, code: 'missing_column', message: e.missingColumn })) }
+    return { rowsRead: 0, rows: [], names: new Map(), ignored, problems: missingColumns.map((c) => ({ row: 1, column: c, code: 'missing_column', message: e.missingColumn })) }
   }
 
   const problems: RowProblem[] = []
   const rows: ImportRow[] = []
+  const names = new Map<number, string>()
   const firstRowFor = new Map<string, number>()
   const body = lines.slice(1)
   body.forEach((line, i) => {
@@ -115,6 +118,7 @@ export function checkCsv(text: string): CheckedSheet {
     const name = cell('product_name')
     if (!name) problem('product_name', 'required', e.nameRequired)
     else {
+      names.set(row, name)
       const key = name.toLowerCase().replace(/\s+/g, ' ')
       const first = firstRowFor.get(key)
       if (first) problem('product_name', 'duplicate_product', e.nameRepeated(first))
@@ -183,5 +187,5 @@ export function checkCsv(text: string): CheckedSheet {
       rows.push({ row, name, gender, category, main_colour: main, other_colours: others, price_paise: price, mrp_paise: mrp, variants: sizes.sizes, description, material })
     }
   })
-  return { rowsRead: body.length, rows, problems, ignored }
+  return { rowsRead: body.length, rows, problems, names, ignored }
 }

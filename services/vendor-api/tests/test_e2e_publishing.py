@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 import pytest
-from import_files import csv_bytes, good_row
+from import_files import product_csv, product_row
 from product_content import complete_store
 from redis.asyncio import Redis  # noqa: F401  (a fixture's annotation)
 from shazlo_security.signing import RequestSigner, SigningKey
@@ -168,8 +168,20 @@ async def go_live(w: World, session: AsyncSession) -> Ids:
     assert (await w.http.post("/v1/vendor/brand-profile/submit", headers=vendor)).status_code == 200
     await approve_next(w)
 
-    sheet = csv_bytes(
-        [good_row(sku="KURTA-001", title="Block-print cotton kurta", variant_sku="KURTA-001-M")]
+    sheet = product_csv(
+        [
+            product_row(
+                product_name="Block-print cotton kurta",
+                gender="Women",
+                product_type="Kurtas",
+                main_colour="Indigo",
+                other_colours="",
+                selling_price="1499",
+                sizes_stock="M:2",
+                material="cotton",
+                mrp="1999",
+            )
+        ]
     )
     imported = await w.http.post(
         "/v1/vendor/products/import?mode=import",

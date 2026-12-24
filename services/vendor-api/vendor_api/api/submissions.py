@@ -41,6 +41,10 @@ class SubmissionOut(BaseModel):
     reason_code: str | None
     submitted_at: datetime
     decided_at: datetime | None
+    # The product's id, for a product; null for the brand page.
+    product_id: uuid.UUID | None
+    # True when the product already had a live version when this one was sent.
+    was_live: bool
 
 
 class SubmissionPageOut(BaseModel):
@@ -60,6 +64,8 @@ class SubmissionPageOut(BaseModel):
                             "reason_code": "photos",
                             "submitted_at": "2026-11-10T09:30:00Z",
                             "decided_at": "2026-11-11T12:00:00Z",
+                            "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+                            "was_live": True,
                         },
                         {
                             "subject": "brand_profile",
@@ -72,6 +78,8 @@ class SubmissionPageOut(BaseModel):
                             "reason_code": None,
                             "submitted_at": "2026-11-09T08:00:00Z",
                             "decided_at": None,
+                            "product_id": None,
+                            "was_live": False,
                         },
                     ],
                     "total": 2,
@@ -130,6 +138,8 @@ async def list_submissions(
                     "reason_code": item.reason_code,
                     "submitted_at": item.submitted_at,
                     "decided_at": item.decided_at,
+                    "product_id": item.product_id,
+                    "was_live": item.was_live,
                 }
                 for item in page.items
             ],

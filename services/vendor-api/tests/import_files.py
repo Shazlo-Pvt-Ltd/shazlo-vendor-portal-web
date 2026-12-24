@@ -11,7 +11,66 @@ from xml.sax.saxutils import escape
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
-from vendor_api.services.product_import import COLUMNS
+# The columns of the generic sheet the reading tests use: any names would do (the reader knows
+# nothing about products).
+SHEET_COLUMNS = (
+    "sku",
+    "title",
+    "description",
+    "category",
+    "subcategory",
+    "gender",
+    "fabric",
+    "weight_grams",
+    "returnable",
+    "return_window_days",
+    "variant_sku",
+    "size",
+    "color",
+    "price",
+    "mrp",
+    "is_active",
+)
+# The import template's columns, written out so that a change to the template shows here.
+IMPORT_COLUMNS = (
+    "product_name",
+    "gender",
+    "product_type",
+    "main_colour",
+    "other_colours",
+    "selling_price",
+    "sizes_stock",
+    "description",
+    "material",
+    "mrp",
+)
+
+
+def product_row(**changes: Any) -> dict[str, Any]:
+    """One valid product of the import template; a test bends a field at a time."""
+    row: dict[str, Any] = {
+        "product_name": "Relaxed Linen Shirt",
+        "gender": "Men",
+        "product_type": "Shirts",
+        "main_colour": "Beige",
+        "other_colours": "White",
+        "selling_price": "1899",
+        "sizes_stock": "S:4, M:6, L:3, XL:0",
+        "description": "Relaxed shirt in washed linen.",
+        "material": "100% linen",
+        "mrp": "2499",
+    }
+    return {**row, **changes}
+
+
+def product_csv(rows: list[dict[str, Any]], **options: Any) -> bytes:
+    options.setdefault("columns", IMPORT_COLUMNS)
+    return csv_bytes(rows, **options)
+
+
+def product_xlsx(rows: list[dict[str, Any]], **options: Any) -> bytes:
+    options.setdefault("columns", IMPORT_COLUMNS)
+    return xlsx_bytes(rows, **options)
 
 
 def good_row(**changes: Any) -> dict[str, Any]:
@@ -39,7 +98,7 @@ def good_row(**changes: Any) -> dict[str, Any]:
 
 def more_variant(sku: str = "KURTA-001", **changes: Any) -> dict[str, Any]:
     """A further row of the same product: details left blank, a new variant."""
-    blank = dict.fromkeys(COLUMNS, "")
+    blank = dict.fromkeys(SHEET_COLUMNS, "")
     return {
         **blank,
         "sku": sku,
@@ -54,7 +113,7 @@ def more_variant(sku: str = "KURTA-001", **changes: Any) -> dict[str, Any]:
 
 def csv_bytes(
     rows: list[dict[str, Any]],
-    columns: tuple[str, ...] | list[str] = COLUMNS,
+    columns: tuple[str, ...] | list[str] = SHEET_COLUMNS,
     delimiter: str = ",",
     bom: bool = False,
     header: list[str] | None = None,
@@ -72,7 +131,7 @@ def csv_bytes(
 
 def xlsx_bytes(
     rows: list[dict[str, Any]],
-    columns: tuple[str, ...] | list[str] = COLUMNS,
+    columns: tuple[str, ...] | list[str] = SHEET_COLUMNS,
     formulas: dict[tuple[int, str], str] | None = None,
     extra_sheet: bool = False,
 ) -> bytes:
@@ -201,7 +260,7 @@ def formatted_sheet(rows: list[dict[str, Any]], through_row: int, columns: int) 
     """A worksheet as Excel writes one whose owner formatted a range: the header and `rows` (as
     inline strings), then a styled empty cell in each of `columns` columns of every row down to
     `through_row`. Excel keeps such cells, so openpyxl parses them like any other."""
-    lines = [list(COLUMNS), *[[str(row.get(name, "")) for name in COLUMNS] for row in rows]]
+    lines = [list(SHEET_COLUMNS), *[[str(row.get(n, "")) for n in SHEET_COLUMNS] for row in rows]]
     xml_rows = []
     for number, values in enumerate(lines, start=1):
         cells = "".join(

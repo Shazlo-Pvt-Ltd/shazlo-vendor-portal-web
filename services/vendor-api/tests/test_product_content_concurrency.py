@@ -11,6 +11,7 @@ import httpx
 import pytest
 from factories import make_asset
 from fakeredis import FakeAsyncRedis
+from import_files import product_csv, product_row
 from product_content import REQUIRED_ANGLES, complete_store
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -339,3 +340,23 @@ async def test_two_saves_of_a_live_product_make_one_pending_revision(shop: Shop)
         )
         == 2
     )
+
+
+# --- Imports (#288) -------------------------------------------------------------------------
+
+
+async def import_file(shop: Shop, data: bytes) -> dict[str, Any]:
+    response = await shop.http.post(
+        f"{PATH}/import", content=data, headers={**shop.headers, "Content-Type": "text/csv"}
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+async def test_two_imports_of_one_file_at_once_make_each_product_once(shop: Shop) -> None:
+    data = product_csv([product_row(product_name=f"Shirt {i}") for i in range(30)])
+    both = await asyncio.gather(import_file(shop, data), import_file(shop, data))
+    assert sorted(r["summary"]["created"] for r in both) == [0, 30]
+    assert sorted(r["summary"]["unchanged"] for r in both) == [0, 30]
+    count = "SELECT count(*) FROM products WHERE vendor_id = :v"
+    assert await shop.scalar(count, v=shop.vendor_id) == 30

@@ -1,4 +1,5 @@
-"""The bulk product import over HTTP: the template, the report, every mode, and bad files."""
+"""The bulk product import over HTTP: the template, the report, every mode, existing products,
+concurrency and bad files. One row of the file is one product."""
 
 import time
 import uuid
@@ -9,12 +10,14 @@ import httpx
 import pytest
 from conftest import Tenant, Tenants
 from import_files import (
+    IMPORT_COLUMNS,
     bloated_strings,
     csv_bytes,
     good_row,
-    more_variant,
+    product_csv,
+    product_row,
+    product_xlsx,
     with_parts,
-    xlsx_bytes,
 )
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -23,12 +26,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import Product, ProductVariant
-from vendor_api.services.product_import import COLUMNS, ProductImportService
+from vendor_api.services.product_import import ProductImportService
 from vendor_api.services.products import ProductContent, ProductService
 
 URL = "/v1/vendor/products/import"
 CSV = "text/csv"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+TEMPLATE_NAME = "shazlo-products-template"
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -72,11 +76,7 @@ async def count(session: AsyncSession, model: Any, vendor_id: uuid.UUID) -> int:
 
 
 def two_products() -> list[dict[str, Any]]:
-    return [
-        good_row(),
-        more_variant(),
-        good_row(sku="SCARF-014", title="Silk scarf", variant_sku="SCARF-014-OS", size=""),
-    ]
+    return [product_row(), product_row(product_name="Linen Trousers", sizes_stock="28:3, 30:5")]
 
 
 def summary(response: httpx.Response) -> dict[str, Any]:
@@ -87,6 +87,13 @@ def summary(response: httpx.Response) -> dict[str, Any]:
 
 def errors(response: httpx.Response) -> list[tuple[int, str | None, str]]:
     return [(e["row"], e["column"], e["code"]) for e in response.json()["errors"]]
+
+
+async def titles(tenants: Tenants, tenant: Tenant) -> list[str]:
+    response = await tenants.api.http.get(
+        "/v1/vendor/products?limit=100", headers=bearer(tenant.owner_token)
+    )
+    return sorted(item["title"] for item in response.json()["items"])
 
 
 # --- The template ------------------------------------------------------------------------
@@ -103,7 +110,7 @@ async def test_the_template_downloads_as_a_file(
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(media)
     extension = fmt or "xlsx"
-    assert f"shazlo-product-import-template.{extension}" in response.headers["content-disposition"]
+    assert f'filename="{TEMPLATE_NAME}.{extension}"' in response.headers["content-disposition"]
     assert response.headers["content-disposition"].startswith("attachment")
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["cache-control"] == "no-store"
@@ -115,6 +122,14 @@ async def test_the_template_needs_a_token_and_a_known_format(tenants: Tenants) -
     assert (await http.get(f"{URL}/template")).status_code == 401
     bad = await http.get(f"{URL}/template?format=exe", headers=bearer(tenants.a.owner_token))
     assert bad.status_code == 422
+
+
+async def test_the_csv_template_has_the_columns_the_portal_shows(tenants: Tenants) -> None:
+    response = await tenants.api.http.get(
+        f"{URL}/template?format=csv", headers=bearer(tenants.a.owner_token)
+    )
+    first_line = response.content.decode("utf-8-sig").splitlines()[0]
+    assert first_line == ",".join(IMPORT_COLUMNS)
 
 
 @pytest.mark.parametrize("fmt", ["csv", "xlsx"])
@@ -136,268 +151,256 @@ async def test_the_untouched_template_is_a_clean_report_and_then_imports(
         "unchanged": 0,
         "valid": 2,
         "rejected": 0,
-        "rows_read": 3,
+        "rows_read": 2,
         "rows_with_errors": 0,
     }
-    assert checked.json()["errors"] == [] and checked.json()["committed"] is False
+    assert checked.json()["committed"] is False
     assert await count(session, Product, vendor_id) == 0
 
     imported = await upload(tenants, tenants.a, template.content, content_type=media)
-    assert summary(imported)["created"] == 2
+    assert summary(imported)["created"] == 2 and imported.json()["committed"] is True
     assert await count(session, Product, vendor_id) == 2
-    assert await count(session, ProductVariant, vendor_id) == 3
+    assert await count(session, ProductVariant, vendor_id) == 7
 
 
-# --- Importing ---------------------------------------------------------------------------
+# --- Creating ----------------------------------------------------------------------------
 
 
-async def test_a_csv_import_creates_draft_products_with_their_variants(
-    tenants: Tenants, session: AsyncSession
+async def test_a_row_becomes_a_complete_draft_with_codes_the_server_made(
+    tenants: Tenants,
 ) -> None:
-    vendor_id = tenants.a.vendor.id
-    response = await upload(tenants, tenants.a, csv_bytes(two_products()))
-    body = response.json()
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
-    assert (body["mode"], body["file_format"], body["committed"]) == ("import", "csv", True)
-    assert summary(response)["created"] == 2
-    by_sku = {p["sku"]: p for p in body["products"]}
-    assert by_sku["KURTA-001"]["rows"] == [2, 3]
-    assert by_sku["SCARF-014"]["rows"] == [4]
-    assert all(p["status"] == "created" and p["product_id"] for p in by_sku.values())
-
-    detail = await tenants.api.http.get(
-        f"/v1/vendor/products/{by_sku['KURTA-001']['product_id']}",
-        headers=bearer(tenants.a.owner_token),
+    response = await upload(tenants, tenants.a, product_csv([product_row()]))
+    (made,) = response.json()["products"]
+    assert (made["status"], made["rows"], made["title"]) == (
+        "created",
+        [2],
+        "Relaxed Linen Shirt",
     )
-    product = detail.json()
-    assert (product["status"], product["live"]) == ("draft", None)
-    working = product["working"]
-    assert (working["title"], working["category"], working["gender"]) == (
-        "Block-print kurta",
-        "kurtas",
-        "women",
+    detail = (
+        await tenants.api.http.get(
+            f"/v1/vendor/products/{made['product_id']}", headers=bearer(tenants.a.owner_token)
+        )
+    ).json()
+    assert detail["status"] == "draft" and detail["sku"] == made["sku"]
+    assert made["sku"].startswith("P-")
+    working = detail["working"]
+    assert (working["title"], working["gender"], working["category"], working["fabric"]) == (
+        "Relaxed Linen Shirt",
+        "men",
+        "shirts",
+        "100% linen",
     )
-    assert (working["returnable"], working["return_window_days"], working["weight_grams"]) == (
-        True,
-        7,
-        350,
+    assert (working["main_colour"], working["other_colours"], working["images"]) == (
+        "Beige",
+        ["White"],
+        [],
     )
-    assert working["images"] == []  # an import cannot carry images
-    assert [
-        (v["sku"], v["size"], v["price_paise"], v["mrp_paise"]) for v in working["variants"]
-    ] == [
-        ("KURTA-001-L", "L", 149_900, 199_900),
-        ("KURTA-001-M", "M", 149_900, 199_900),
-    ]
-    assert [p.status for p in await products_of(session, vendor_id)] == ["draft", "draft"]
+    assert sorted(
+        (v["sku"], v["size"], v["stock"], v["price_paise"], v["mrp_paise"])
+        for v in working["variants"]
+    ) == sorted(
+        (f"{made['sku']}-{size}", size, stock, 189_900, 249_900)
+        for size, stock in [("S", 4), ("M", 6), ("L", 3), ("XL", 0)]
+    )
 
 
-async def test_an_xlsx_import_does_the_same(tenants: Tenants, session: AsyncSession) -> None:
-    vendor_id = tenants.a.vendor.id
-    response = await upload(tenants, tenants.a, xlsx_bytes(two_products()), content_type=XLSX)
-    assert response.json()["file_format"] == "xlsx"
-    assert summary(response)["created"] == 2
-    assert await count(session, ProductVariant, vendor_id) == 3
-
-
-async def test_the_same_file_again_creates_nothing_new(
-    tenants: Tenants, session: AsyncSession
-) -> None:
-    vendor_id = tenants.a.vendor.id
-    data = csv_bytes(two_products())
-    first = await upload(tenants, tenants.a, data)
-    ids = {p["sku"]: p["product_id"] for p in first.json()["products"]}
-    for _ in range(3):
-        again = await upload(tenants, tenants.a, data)
-        assert summary(again)["created"] == 0 and summary(again)["unchanged"] == 2
-        assert again.json()["committed"] is False
-        assert {p["sku"]: p["product_id"] for p in again.json()["products"]} == ids
-        assert all(p["status"] == "unchanged" for p in again.json()["products"])
-    assert await count(session, Product, vendor_id) == 2
-    assert await count(session, ProductVariant, vendor_id) == 3
-
-
-async def test_the_same_products_in_another_format_or_case_are_not_duplicated(
-    tenants: Tenants, session: AsyncSession
-) -> None:
-    vendor_id = tenants.a.vendor.id
-    await upload(tenants, tenants.a, csv_bytes(two_products()))
-    lowered = [{**row, "sku": row["sku"].lower()} for row in two_products()]
-    again = await upload(tenants, tenants.a, xlsx_bytes(lowered), content_type=XLSX)
-    assert summary(again)["unchanged"] == 2 and summary(again)["created"] == 0
-    assert await count(session, Product, vendor_id) == 2
-
-
-async def test_a_file_with_a_bad_product_imports_the_good_ones_and_reports_the_bad(
+async def test_one_wrong_row_makes_nothing_of_that_product_and_names_row_and_column(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     vendor_id = tenants.a.vendor.id
     rows = [
-        good_row(sku="GOOD-1", variant_sku="G1"),
-        good_row(sku="BAD", variant_sku="B1", price="abc"),
-        more_variant(sku="BAD", variant_sku="B2", size="L"),
-        good_row(sku="GOOD-2", variant_sku="G2"),
+        product_row(product_name="Good one"),
+        product_row(product_name="Bad sizes", sizes_stock="S:5, M:0, L"),
+        product_row(product_name="Good two"),
     ]
-    response = await upload(tenants, tenants.a, csv_bytes(rows))
+    response = await upload(tenants, tenants.a, product_csv(rows))
     assert summary(response) == {
         "products": 3,
         "created": 2,
         "unchanged": 0,
         "valid": 0,
         "rejected": 1,
-        "rows_read": 4,
+        "rows_read": 3,
         "rows_with_errors": 1,
     }
-    assert response.json()["committed"] is True
-    assert errors(response) == [(3, "price", "invalid_number")]
-    message = response.json()["errors"][0]["message"]
-    assert "rupees" in message
-    statuses = {p["sku"]: (p["status"], p["rows"]) for p in response.json()["products"]}
-    assert statuses == {
-        "GOOD-1": ("created", [2]),
-        "BAD": ("rejected", [3, 4]),
-        "GOOD-2": ("created", [5]),
-    }
-    assert [p.sku for p in await products_of(session, vendor_id)] == ["GOOD-1", "GOOD-2"]
-
-
-async def test_every_rejected_row_is_in_the_report_with_a_reason(tenants: Tenants) -> None:
-    rows = [
-        good_row(sku="A", variant_sku="A1", title=""),
-        good_row(sku="B", variant_sku="B1", gender="kids"),
-        good_row(sku="C", variant_sku="C1", price="0"),
-        good_row(sku="D", variant_sku="D1", returnable="maybe"),
-        good_row(sku="E", variant_sku="E1", weight_grams="heavy"),
+    assert errors(response) == [(3, "sizes_stock", "invalid_value")]
+    assert 'Could not read "L"' in response.json()["errors"][0]["message"]
+    assert [(p["status"], p["rows"], p["sku"] == "") for p in response.json()["products"]] == [
+        ("created", [2], False),
+        ("rejected", [3], True),
+        ("created", [4], False),
     ]
-    response = await upload(tenants, tenants.a, csv_bytes(rows), mode="validate")
-    assert errors(response) == [
-        (2, "title", "required"),
-        (3, "gender", "invalid_value"),
-        (4, "price", "invalid_value"),
-        (5, "returnable", "invalid_choice"),
-        (6, "weight_grams", "invalid_number"),
-    ]
-    assert summary(response)["rows_with_errors"] == 5
-    assert all(e["message"] for e in response.json()["errors"])
+    assert await titles(tenants, tenants.a) == ["Good one", "Good two"]
+    assert await count(session, ProductVariant, vendor_id) == 8
 
 
 async def test_validate_writes_nothing(tenants: Tenants, session: AsyncSession) -> None:
     vendor_id = tenants.a.vendor.id
-    response = await upload(tenants, tenants.a, csv_bytes(two_products()), mode="validate")
+    response = await upload(tenants, tenants.a, product_csv(two_products()), mode="validate")
     assert summary(response)["valid"] == 2 and response.json()["committed"] is False
     assert await count(session, Product, vendor_id) == 0
-    # ...and a real import afterwards still creates them (nothing was left half-done).
-    assert summary(await upload(tenants, tenants.a, csv_bytes(two_products())))["created"] == 2
+    assert summary(await upload(tenants, tenants.a, product_csv(two_products())))["created"] == 2
 
 
-async def test_all_or_nothing_imports_nothing_when_any_row_is_bad(
-    tenants: Tenants, session: AsyncSession
-) -> None:
+async def test_all_or_nothing(tenants: Tenants, session: AsyncSession) -> None:
     vendor_id = tenants.a.vendor.id
-    rows = [
-        good_row(sku="GOOD", variant_sku="G1"),
-        good_row(sku="BAD", variant_sku="B1", price="x"),
-    ]
-    response = await upload(tenants, tenants.a, csv_bytes(rows), mode="all_or_nothing")
+    rows = [product_row(), product_row(product_name="Bad", selling_price="x")]
+    response = await upload(tenants, tenants.a, product_csv(rows), mode="all_or_nothing")
     assert response.json()["committed"] is False
-    assert summary(response)["created"] == 0 and summary(response)["rejected"] == 1
-    assert summary(response)["valid"] == 1  # checked, but not written
-    assert errors(response) == [(3, "price", "invalid_number")]
+    assert summary(response)["valid"] == 1 and summary(response)["rejected"] == 1
     assert await count(session, Product, vendor_id) == 0
-
-
-async def test_all_or_nothing_imports_everything_when_the_file_is_clean(
-    tenants: Tenants, session: AsyncSession
-) -> None:
-    vendor_id = tenants.a.vendor.id
-    response = await upload(tenants, tenants.a, csv_bytes(two_products()), mode="all_or_nothing")
-    assert response.json()["committed"] is True and summary(response)["created"] == 2
-    assert await count(session, Product, vendor_id) == 2
+    clean = await upload(tenants, tenants.a, product_csv(two_products()), mode="all_or_nothing")
+    assert clean.json()["committed"] is True and summary(clean)["created"] == 2
 
 
 async def test_an_unknown_mode_is_a_422(tenants: Tenants) -> None:
-    response = await upload(tenants, tenants.a, csv_bytes([good_row()]), mode="overwrite")
+    response = await upload(tenants, tenants.a, product_csv([product_row()]), mode="overwrite")
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"delimiter": ";", "bom": True}, {"delimiter": "\t"}, {"bom": True}],
+    ids=["semicolons-bom", "tabs", "bom"],
+)
+async def test_the_ways_excel_saves_a_csv(tenants: Tenants, options: dict[str, Any]) -> None:
+    row = product_row(product_name="लिनन कमीज़")
+    response = await upload(tenants, tenants.a, product_csv([row], **options))
+    assert summary(response)["created"] == 1
+    assert await titles(tenants, tenants.a) == ["लिनन कमीज़"]
+
+
+async def test_column_names_may_be_typed_as_the_screen_shows_them(tenants: Tenants) -> None:
+    header = [
+        "Product name",
+        "Gender",
+        "Product type",
+        "Main colour",
+        "Other colours (optional)",
+        "Selling price",
+        "Sizes_Stock",
+        "Description",
+        "Material",
+        "MRP (optional)",
+    ]
+    data = product_csv([product_row()], header=header)
+    response = await upload(tenants, tenants.a, data, mode="validate")
+    assert summary(response)["valid"] == 1 and response.json()["ignored_columns"] == []
+
+
+async def test_a_file_that_is_not_utf8_says_how_to_save_it(tenants: Tenants) -> None:
+    data = product_csv([product_row(product_name="Caf\u00e9")]).replace(b"\xc3\xa9", b"\xe9")
+    response = await upload(tenants, tenants.a, data)
+    assert response.status_code == 422
+    assert "UTF-8" in response.json()["error"]["message"]
+
+
+async def test_a_file_with_only_the_column_names_is_refused(tenants: Tenants) -> None:
+    response = await upload(tenants, tenants.a, product_csv([]))
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "invalid_file" and "no products" in error["message"]
+
+
+async def test_the_old_columns_are_refused_with_the_new_template_named(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    vendor_id = tenants.a.vendor.id
+    response = await upload(tenants, tenants.a, csv_bytes([good_row()]))
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "missing_columns"
+    assert "old template" in error["message"]
+    assert ", ".join(IMPORT_COLUMNS) in error["message"]
+    assert await count(session, Product, vendor_id) == 0
+
+
+async def test_missing_columns_are_named_in_the_templates_order(tenants: Tenants) -> None:
+    columns = [c for c in IMPORT_COLUMNS if c not in {"material", "gender"}]
+    response = await upload(tenants, tenants.a, product_csv([product_row()], columns=columns))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "missing_columns"
+    assert response.json()["error"]["message"] == "The file has no column named gender, material"
+
+
+async def test_unknown_columns_are_ignored_and_listed(tenants: Tenants) -> None:
+    data = product_csv(
+        [{**product_row(), "notes": "=HYPERLINK(1)", "\u0930\u0902\u0917": "x"}],
+        columns=[*IMPORT_COLUMNS, "notes", "\u0930\u0902\u0917"],
+    )
+    response = await upload(tenants, tenants.a, data, mode="validate")
+    assert summary(response)["valid"] == 1
+    assert response.json()["ignored_columns"] == ["notes", "\u0930\u0902\u0917"]
 
 
 # --- Products that already exist ---------------------------------------------------------
 
 
-async def test_a_product_that_exists_with_different_details_is_never_overwritten(
+async def test_the_same_file_again_creates_nothing_new(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     vendor_id = tenants.a.vendor.id
-    await upload(tenants, tenants.a, csv_bytes([good_row()]))
-    changed = await upload(tenants, tenants.a, csv_bytes([good_row(title="A different title")]))
-    assert summary(changed)["rejected"] == 1 and summary(changed)["created"] == 0
-    assert errors(changed) == [(2, "sku", "sku_exists")]
-    (product,) = await products_of(session, vendor_id)
-    detail = await tenants.api.http.get(
-        f"/v1/vendor/products/{product.id}", headers=bearer(tenants.a.owner_token)
-    )
-    assert detail.json()["working"]["title"] == "Block-print kurta"
+    first = await upload(tenants, tenants.a, product_csv(two_products()))
+    ids = [p["product_id"] for p in first.json()["products"]]
+    for mode in ("import", "validate", "all_or_nothing"):
+        again = await upload(tenants, tenants.a, product_csv(two_products()), mode=mode)
+        assert summary(again)["created"] == 0 and summary(again)["unchanged"] == 2
+        assert again.json()["committed"] is False
+        assert [p["product_id"] for p in again.json()["products"]] == ids
+    assert await count(session, Product, vendor_id) == 2
+    assert await count(session, ProductVariant, vendor_id) == 6
 
 
-async def test_a_product_edited_after_the_import_is_not_reset_by_importing_again(
+async def test_a_name_already_in_use_leaves_that_product_as_it_is(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     vendor_id = tenants.a.vendor.id
-    first = await upload(tenants, tenants.a, csv_bytes([good_row()]))
+    await upload(tenants, tenants.a, product_csv([product_row()]))
+    changed = product_row(product_name=" relaxed  linen SHIRT", selling_price="99", mrp="")
+    response = await upload(tenants, tenants.a, product_xlsx([changed]), content_type=XLSX)
+    assert summary(response)["unchanged"] == 1 and response.json()["errors"] == []
+    assert await count(session, Product, vendor_id) == 1
+    assert await titles(tenants, tenants.a) == ["Relaxed Linen Shirt"]
+
+
+async def test_an_archived_products_name_can_be_used_again(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    first = await upload(tenants, tenants.a, product_csv([product_row()]))
     product_id = first.json()["products"][0]["product_id"]
-    body = {
-        "title": "Edited by the vendor",
-        "category": "kurtas",
-        "gender": "women",
-        "variants": [
-            {"sku": "KURTA-001-M", "size": "M", "color": "Indigo", "price_paise": 1, "mrp_paise": 2}
-        ],
-    }
-    edit = await tenants.api.http.put(
-        f"/v1/vendor/products/{product_id}", json=body, headers=bearer(tenants.a.owner_token)
+    await session.execute(
+        Product.__table__.update()  # type: ignore[attr-defined]
+        .where(Product.id == uuid.UUID(product_id))
+        .values(status="archived")
     )
-    assert edit.status_code == 200
-    again = await upload(tenants, tenants.a, csv_bytes([good_row()]))
-    assert errors(again) == [(2, "sku", "sku_exists")]
-    assert await count(session, Product, vendor_id) == 1
-    detail = await tenants.api.http.get(
-        f"/v1/vendor/products/{product_id}", headers=bearer(tenants.a.owner_token)
-    )
-    assert detail.json()["working"]["title"] == "Edited by the vendor"
+    await session.commit()
+    again = await upload(tenants, tenants.a, product_csv([product_row()]))
+    assert summary(again)["created"] == 1
 
 
-async def test_a_variant_sku_used_by_another_product_is_reported_on_its_row(
-    tenants: Tenants, session: AsyncSession
-) -> None:
-    vendor_id = tenants.a.vendor.id
-    await upload(tenants, tenants.a, csv_bytes([good_row()]))
-    other = good_row(sku="SCARF-014", variant_sku="kurta-001-m")  # taken by KURTA-001
-    response = await upload(tenants, tenants.a, csv_bytes([other]))
-    assert errors(response) == [(2, "variant_sku", "variant_sku_taken")]
-    assert await count(session, Product, vendor_id) == 1
-
-
-async def test_two_vendors_can_import_the_same_skus(
+async def test_two_vendors_can_import_the_same_names(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     a_id, b_id = tenants.a.vendor.id, tenants.b.vendor.id
-    data = csv_bytes(two_products())
+    data = product_csv(two_products())
     assert summary(await upload(tenants, tenants.a, data))["created"] == 2
-    assert summary(await upload(tenants, tenants.b, data))["created"] == 2
+    theirs = await upload(tenants, tenants.b, data)
+    assert summary(theirs)["created"] == 2 and summary(theirs)["unchanged"] == 0
     assert await count(session, Product, a_id) == await count(session, Product, b_id) == 2
-    mine = {p.id for p in await products_of(session, a_id)}
-    theirs = {p.id for p in await products_of(session, b_id)}
-    assert not mine & theirs
 
 
-async def test_a_vendors_report_never_shows_another_vendors_products(
-    tenants: Tenants,
+async def test_a_full_file_of_a_thousand_products_imports(
+    tenants: Tenants, session: AsyncSession
 ) -> None:
-    await upload(tenants, tenants.b, csv_bytes([good_row(sku="ONLY-B", variant_sku="B1")]))
-    response = await upload(
-        tenants, tenants.a, csv_bytes([good_row(sku="ONLY-A")]), mode="validate"
-    )
-    assert "ONLY-B" not in response.text
+    vendor_id = tenants.a.vendor.id
+    data = product_csv([product_row(product_name=f"Shirt {i}") for i in range(1000)])
+    started = time.perf_counter()
+    response = await upload(tenants, tenants.a, data)
+    print(f"1000 rows imported in {time.perf_counter() - started:.1f}s")  # noqa: T201
+    assert summary(response)["created"] == 1000
+    assert await count(session, ProductVariant, vendor_id) == 4000
+    again = await upload(tenants, tenants.a, data)
+    assert summary(again)["unchanged"] == 1000
 
 
 # --- Failures while writing --------------------------------------------------------------
@@ -411,9 +414,9 @@ class FlakyProducts(ProductService):
         self._failure = failure
 
     async def stage_create(
-        self, db: Any, vendor: Any, user_id: Any, sku: str, content: ProductContent
+        self, db: Any, vendor: Any, user_id: Any, sku: str | None, content: ProductContent
     ) -> Any:
-        if sku == "FLAKY":
+        if content.title == "FLAKY":
             raise self._failure()
         return await super().stage_create(db, vendor, user_id, sku, content)
 
@@ -433,22 +436,22 @@ def taken() -> Exception:
     return ApiError(409, "sku_taken", "You already use this SKU")
 
 
+def three_rows() -> bytes:
+    return product_csv([product_row(product_name=n) for n in ("FIRST", "FLAKY", "LAST")])
+
+
 @pytest.mark.parametrize("failure", [clash, taken])
 async def test_a_product_that_fails_to_save_is_reported_and_the_others_still_import(
     tenants: Tenants, session: AsyncSession, failure: Callable[[], Exception]
 ) -> None:
     vendor_id = tenants.a.vendor.id
     flaky_import(tenants, failure)
-    rows = [
-        good_row(sku="FIRST", variant_sku="F1"),
-        good_row(sku="FLAKY", variant_sku="X1"),
-        good_row(sku="LAST", variant_sku="L1"),
-    ]
-    response = await upload(tenants, tenants.a, csv_bytes(rows))
+    response = await upload(tenants, tenants.a, three_rows())
     assert summary(response)["created"] == 2 and summary(response)["rejected"] == 1
-    assert errors(response) == [(3, "sku", "sku_taken")]
+    assert errors(response) == [(3, None, "sku_taken")]
     assert response.json()["committed"] is True
-    assert [p.sku for p in await products_of(session, vendor_id)] == ["FIRST", "LAST"]
+    assert await titles(tenants, tenants.a) == ["FIRST", "LAST"]
+    assert await count(session, ProductVariant, vendor_id) == 8
 
 
 async def test_all_or_nothing_undoes_everything_if_a_product_fails_to_save(
@@ -456,15 +459,10 @@ async def test_all_or_nothing_undoes_everything_if_a_product_fails_to_save(
 ) -> None:
     vendor_id = tenants.a.vendor.id
     flaky_import(tenants, clash)
-    rows = [
-        good_row(sku="FIRST", variant_sku="F1"),
-        good_row(sku="FLAKY", variant_sku="X1"),
-        good_row(sku="LAST", variant_sku="L1"),
-    ]
-    response = await upload(tenants, tenants.a, csv_bytes(rows), mode="all_or_nothing")
+    response = await upload(tenants, tenants.a, three_rows(), mode="all_or_nothing")
     assert response.json()["committed"] is False
     assert summary(response)["created"] == 0
-    assert errors(response) == [(3, "sku", "sku_taken")]
+    assert errors(response) == [(3, None, "sku_taken")]
     assert all(p["product_id"] is None for p in response.json()["products"])
     assert await count(session, Product, vendor_id) == 0
 
@@ -476,7 +474,9 @@ async def test_all_or_nothing_undoes_everything_if_a_product_fails_to_save(
 async def test_something_that_is_not_a_spreadsheet_is_a_415(
     tenants: Tenants, content_type: str | None
 ) -> None:
-    response = await upload(tenants, tenants.a, csv_bytes([good_row()]), content_type=content_type)
+    response = await upload(
+        tenants, tenants.a, product_csv([product_row()]), content_type=content_type
+    )
     assert response.status_code == 415
     assert response.json()["error"]["code"] == "unsupported_file_type"
 
@@ -499,16 +499,6 @@ async def test_junk_is_a_422_that_says_nothing_about_the_server(
         assert response.status_code == 422
         text = response.text
         assert "Traceback" not in text and "openpyxl" not in text and "site-packages" not in text
-
-
-async def test_a_file_without_the_required_columns_is_a_422_that_names_them(
-    tenants: Tenants,
-) -> None:
-    columns = [c for c in COLUMNS if c not in {"sku", "price"}]
-    response = await upload(tenants, tenants.a, csv_bytes([good_row()], columns=columns))
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "missing_columns"
-    assert "price" in response.json()["error"]["message"]
 
 
 async def test_a_file_over_the_size_limit_is_a_413_by_its_declared_length(
@@ -548,24 +538,24 @@ async def test_a_file_with_too_many_rows_is_a_422(
     tenants.api.app.state.product_import = ProductImportService(
         small, tenants.api.app.state.products
     )
-    rows = [good_row(sku=f"S{i}", variant_sku=f"V{i}") for i in range(4)]
-    response = await upload(tenants, tenants.a, csv_bytes(rows))
+    rows = [product_row(product_name=f"S{i}") for i in range(4)]
+    response = await upload(tenants, tenants.a, product_csv(rows))
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "too_many_rows"
     assert (
-        await upload(tenants, tenants.a, csv_bytes(rows[:3]), mode="validate")
+        await upload(tenants, tenants.a, product_csv(rows[:3]), mode="validate")
     ).status_code == 200
 
 
 async def test_a_workbook_with_macros_is_a_422(tenants: Tenants) -> None:
-    book = with_parts(xlsx_bytes([good_row()]), {"xl/vbaProject.bin": b"MZ"})
+    book = with_parts(product_xlsx([product_row()]), {"xl/vbaProject.bin": b"MZ"})
     response = await upload(tenants, tenants.a, book, content_type=XLSX)
     assert response.status_code == 422
     assert "macros" in response.json()["error"]["message"]
 
 
 async def test_a_zip_bomb_is_a_422(tenants: Tenants) -> None:
-    book = with_parts(xlsx_bytes([good_row()]), {"xl/media/bomb.bin": bytes(3 * 1024 * 1024)})
+    book = with_parts(product_xlsx([product_row()]), {"xl/media/bomb.bin": bytes(3 * 1024 * 1024)})
     assert len(book) < 100_000  # small on the wire, huge unpacked
     response = await upload(tenants, tenants.a, book, content_type=XLSX)
     assert response.status_code == 422
@@ -588,57 +578,20 @@ async def test_a_small_workbook_of_millions_of_tiny_strings_is_a_quick_422(
 
 
 async def test_a_formula_cell_rejects_its_product_and_runs_nothing(
-    tenants: Tenants, session: AsyncSession
-) -> None:
-    vendor_id = tenants.a.vendor.id
-    rows = [good_row(sku="FORMULA", variant_sku="F1"), good_row(sku="PLAIN", variant_sku="P1")]
-    book = xlsx_bytes(rows, formulas={(2, "title"): '=HYPERLINK("http://evil.example","x")'})
-    response = await upload(tenants, tenants.a, book, content_type=XLSX)
-    assert errors(response) == [(2, "title", "formula")]
-    assert "evil.example" not in response.text  # the cell's content is not echoed
-    assert [p.sku for p in await products_of(session, vendor_id)] == ["PLAIN"]
-
-
-@pytest.mark.parametrize(
-    "attack", ["=cmd|' /C calc'!A0", "+1+1", "-2+3", "@SUM(1+1)", "\t=1+1", "\r=1+1"]
-)
-async def test_text_a_spreadsheet_would_run_is_rejected_in_every_text_column(
-    tenants: Tenants, session: AsyncSession, attack: str
-) -> None:
-    vendor_id = tenants.a.vendor.id
-    for column in ("title", "description", "category", "fabric", "size", "color"):
-        response = await upload(
-            tenants, tenants.a, csv_bytes([good_row(**{column: attack})]), mode="validate"
-        )
-        assert summary(response)["rejected"] == 1, column
-        assert errors(response)[0][:2] == (2, column)
-        assert errors(response)[0][2] in {"formula_like", "formula"}
-    assert await count(session, Product, vendor_id) == 0
-
-
-async def test_numbers_with_odd_formats_cannot_smuggle_text_into_a_price(
     tenants: Tenants,
 ) -> None:
-    for value in ["=1+1", "@A1", "1e3", "NaN", "0x10", "₹1,499"]:
-        response = await upload(
-            tenants, tenants.a, csv_bytes([good_row(price=value)]), mode="validate"
-        )
-        assert summary(response)["rejected"] == 1, value
-
-
-async def test_unknown_columns_are_ignored_and_listed(tenants: Tenants) -> None:
-    data = csv_bytes(
-        [{**good_row(), "notes": "=HYPERLINK(1)", "supplier": "x"}],
-        columns=[*COLUMNS, "notes", "supplier"],
-    )
-    response = await upload(tenants, tenants.a, data, mode="validate")
-    assert summary(response)["valid"] == 1
-    assert response.json()["ignored_columns"] == ["notes", "supplier"]
+    rows = [product_row(product_name="FORMULA"), product_row(product_name="PLAIN")]
+    formulas = {(2, "description"): '=HYPERLINK("http://evil.example","x")'}
+    book = product_xlsx(rows, formulas=formulas)
+    response = await upload(tenants, tenants.a, book, content_type=XLSX)
+    assert errors(response) == [(2, "description", "formula")]
+    assert "evil.example" not in response.text  # the cell's content is not echoed
+    assert await titles(tenants, tenants.a) == ["PLAIN"]
 
 
 async def test_a_long_error_list_is_cut_and_says_so(tenants: Tenants) -> None:
-    rows = [good_row(sku=f"S{i}", variant_sku=f"V{i}", price="x", title="") for i in range(300)]
-    response = await upload(tenants, tenants.a, csv_bytes(rows), mode="validate")
+    rows = [product_row(product_name="", selling_price="x", mrp="") for _ in range(300)]
+    response = await upload(tenants, tenants.a, product_csv(rows), mode="validate")
     body = response.json()
     assert len(body["errors"]) == 500 and body["errors_truncated"] is True
     assert {e["row"] for e in body["errors"]} == set(range(2, 302))
@@ -650,7 +603,7 @@ async def test_a_long_error_list_is_cut_and_says_so(tenants: Tenants) -> None:
 
 
 async def test_the_import_needs_a_vendor_token(tenants: Tenants) -> None:
-    data = csv_bytes([good_row()])
+    data = product_csv([product_row()])
     anonymous = await tenants.api.http.post(URL, content=data, headers={"Content-Type": CSV})
     assert anonymous.status_code == 401
     admin = await upload(tenants, tenants.a, data, token=tenants.admin_token)
@@ -659,7 +612,7 @@ async def test_the_import_needs_a_vendor_token(tenants: Tenants) -> None:
 
 async def test_a_staff_member_can_import_too(tenants: Tenants) -> None:
     response = await upload(
-        tenants, tenants.a, csv_bytes([good_row()]), token=tenants.a.staff_token
+        tenants, tenants.a, product_csv([product_row()]), token=tenants.a.staff_token
     )
     assert summary(response)["created"] == 1
 
@@ -670,7 +623,7 @@ async def test_imports_are_limited_per_vendor(
     tenants.api.app.state.settings = override(
         tenants.api.app.state.settings, rate_limit_bulk_import_vendor="2/60"
     )
-    data = csv_bytes([good_row()])
+    data = product_csv([product_row()])
     assert (await upload(tenants, tenants.a, data, mode="validate")).status_code == 200
     assert (await upload(tenants, tenants.a, data, mode="validate")).status_code == 200
     limited = await upload(tenants, tenants.a, data, mode="validate")

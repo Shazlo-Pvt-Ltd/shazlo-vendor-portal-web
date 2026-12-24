@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http } from 'msw'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
@@ -343,11 +343,19 @@ describe('bulk import', () => {
     expect(job.result.current.data).toMatchObject({ total_rows: 2, ok_rows: 1, ok_products: 1, error_rows: 1, errors: [{ row: 3, field: 'product_type', column: 'Product type' }] })
     expect(db().products.some((p) => p.working?.content.title === 'Relaxed Linen Shirt')).toBe(false)
     const commit = renderHook(() => useCommitImport(), { wrapper })
+    // The report names the drafts: none of them is read back one by one.
+    const reads: string[] = []
+    const listener = ({ request }: { request: Request }) => {
+      if (request.method === 'GET') reads.push(new URL(request.url).pathname)
+    }
+    server.events.on('request:start', listener)
+    onTestFinished(() => server.events.removeListener('request:start', listener))
     let made: Awaited<ReturnType<typeof commit.result.current.mutateAsync>> | undefined
     await act(async () => {
       made = await commit.result.current.mutateAsync(jobId)
     })
     expect(made).toMatchObject({ created: 1, products: [{ title: 'Relaxed Linen Shirt' }] })
+    expect(reads.filter((path) => path.startsWith('/v1/vendor/products/'))).toEqual([])
   })
 
   it('a file without the template\'s columns is a failed check, not an error', async () => {
@@ -389,7 +397,7 @@ describe('team', () => {
   })
 })
 
-describe('list rows that carry their own fields (proposed)', () => {
+describe('list rows that carry their own fields', () => {
   it('a list of 18 products is one request, with no product read in full', async () => {
     const { wrapper } = await signedIn()
     const requests = recordRequests()
@@ -401,18 +409,6 @@ describe('list rows that carry their own fields (proposed)', () => {
     const shirt = result.current.data!.items.find((p) => p.sku === 'KS-HCS-003')!
     expect(shirt).toMatchObject({ edit_in_review: true, price_paise: 119900, stock: 22, main_colour: 'Rust' })
     expect(shirt.thumbnail_url).toMatch(/^blob:/)
-  })
-
-  it('without them (vendor-api today) it reads each product in full, and shows the same list', async () => {
-    const { wrapper } = await signedIn()
-    const fast = renderHook(() => useProducts({ status: 'approved', limit: 25 }), { wrapper })
-    await waitFor(() => expect(fast.result.current.isSuccess).toBe(true))
-    db().proposals.productSummaries = false
-    const requests = recordRequests()
-    const slow = renderHook(() => useProducts({ status: 'approved', limit: 25 }), { wrapper: setup().wrapper })
-    await waitFor(() => expect(slow.result.current.isSuccess).toBe(true))
-    expect(requests.details()).toHaveLength(18)
-    expect(slow.result.current.data).toEqual(fast.result.current.data)
   })
 
   it('filters by gender and sold-out stock, and sorts by price, on the server in one request each', async () => {
@@ -448,7 +444,7 @@ describe('list rows that carry their own fields (proposed)', () => {
   })
 })
 
-describe('decisions that name their product (proposed)', () => {
+describe('decisions that name their product', () => {
   it('link to the product without reading the product list', async () => {
     const { wrapper } = await signedIn()
     const requests = recordRequests()
@@ -458,17 +454,6 @@ describe('decisions that name their product (proposed)', () => {
     expect(requests.lists()).toHaveLength(0)
   })
 
-  it('without the product id (vendor-api today) read the product list to link them, with the same result', async () => {
-    const { wrapper } = await signedIn()
-    const withIds = renderHook(() => useReviews('rejected'), { wrapper })
-    await waitFor(() => expect(withIds.result.current.isSuccess).toBe(true))
-    db().proposals.submissionProductIds = false
-    const requests = recordRequests()
-    const withoutIds = renderHook(() => useReviews('rejected'), { wrapper: setup().wrapper })
-    await waitFor(() => expect(withoutIds.result.current.isSuccess).toBe(true))
-    expect(requests.lists().length).toBeGreaterThan(0)
-    expect(withoutIds.result.current.data).toEqual(withIds.result.current.data)
-  })
 })
 
 describe('the product version', () => {
