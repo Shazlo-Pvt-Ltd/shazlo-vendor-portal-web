@@ -1,0 +1,40 @@
+/**
+ * Playwright's `test`, except with DEVICE_TARGET=android: there every page opens in real Chrome on
+ * the Android device adb is connected to (an emulator in CI), so the same specs run on it. The
+ * device reaches this machine's servers through `adb reverse` (docs/device-testing.md).
+ */
+import { _android, test as base, type BrowserContext } from '@playwright/test'
+import { onAndroid } from './matrix'
+
+const androidTest = base.extend<object, { phone: BrowserContext }>({
+  phone: [
+    // Playwright reads a fixture's needs from this pattern, so it stays although it is empty.
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const [device] = await _android.devices()
+      if (!device) throw new Error('No Android device: start an emulator or connect a phone, and check `adb devices`')
+      const phone = await device.launchBrowser({ locale: 'en-IN', timezoneId: 'Asia/Kolkata' })
+      await use(phone)
+      await phone.close()
+      await device.close()
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+  context: async ({ phone }, use) => use(phone),
+  page: async ({ phone, baseURL }, use) => {
+    const page = await phone.newPage()
+    // One browser runs every test, so each starts signed out, as a fresh context would be.
+    if (baseURL) {
+      const cdp = await phone.newCDPSession(page)
+      await cdp.send('Storage.clearDataForOrigin', { origin: new URL(baseURL).origin, storageTypes: 'cookies,local_storage,indexeddb' })
+      await cdp.detach()
+    }
+    // The phone's context was opened without this config's baseURL.
+    const goto = page.goto.bind(page)
+    page.goto = (url, options) => goto(new URL(url, baseURL).href, options)
+    await use(page)
+    await page.close()
+  },
+})
+
+export const test = onAndroid ? androidTest : base

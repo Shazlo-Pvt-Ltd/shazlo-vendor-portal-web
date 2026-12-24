@@ -4,5 +4,5 @@
     "jsx": "react-jsx",
     "types": ["vite/client", "node", "@testing-library/jest-dom/vitest"]
   },
-  "include": ["src", "e2e", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src", "e2e", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "e2e-devices", "playwright.devices.config.ts", "../../test/devices"]
 }
