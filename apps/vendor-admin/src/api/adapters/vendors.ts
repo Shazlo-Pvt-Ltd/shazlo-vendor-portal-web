@@ -11,8 +11,7 @@ type VendorOut = components['schemas']['VendorOut']
 type PageOut = components['schemas']['VendorPageOut']
 type DetailOut = components['schemas']['VendorDetailOut']
 type StoreOut = components['schemas']['StoreDetailsOut']
-// `photos_missing` is proposed (openapi/proposed.yaml): vendor-api cannot tell until it has named photo slots.
-type ProductOut = components['schemas']['VendorProductOut'] & { photos_missing?: number }
+type ProductOut = components['schemas']['VendorProductOut']
 type Rec = Record<string, unknown>
 
 // Admins are ids here, not names (identity-api holds them), as on the review pages.
@@ -148,8 +147,7 @@ export function toHistory(vendor: DetailOut): M.History {
 }
 
 export function toProduct(wire: ProductOut): M.VendorDetail['products'][number] {
-  // Without `photos_missing` nothing is reported missing.
-  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing ?? 0 }
+  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing }
 }
 
 export function toVendorDetail(vendor: DetailOut, store: StoreOut, products: ProductOut[]): M.VendorDetail {

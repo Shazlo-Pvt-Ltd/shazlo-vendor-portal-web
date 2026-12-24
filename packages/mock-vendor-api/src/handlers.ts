@@ -128,11 +128,11 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
 
   const vendorOut = (v: VendorRecord) => ({ id: v.id, name: v.brand_name, slug: v.brand_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), status: v.status === 'suspended' ? 'suspended' : 'approved' })
 
-  // A product version as vendor-api's `content`: the fields it stores, the variants (one per size and
-  // colour) and the images in order. Named photo slots, try-on photos, stock and the size chart are not
-  // stored yet (#288), so they are not here.
+  // A product version as vendor-api's `content`: the variants (one per size and colour) and the images
+  // in order, each with its slot. The size chart is not part of a product.
   function productContent(v: S['ProductVersion']) {
     const colours = [v.main_colour, ...v.other_colours]
+    const images = [...v.photos.map((photo) => ({ photo, angle: photo.slot })), ...(v.try_on_photos ?? []).map((photo) => ({ photo, angle: 'tryon' as const }))]
     return {
       title: v.title,
       description: v.description,
@@ -143,8 +143,10 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       weight_grams: 400,
       returnable: true,
       return_window_days: 7,
-      variants: colours.flatMap((c, i) => v.variants.map((x) => ({ sku: i === 0 ? x.sku : `${x.sku}-${c.name.slice(0, 3).toUpperCase()}`, size: x.size, color: c.name, price_paise: v.price_paise, mrp_paise: v.mrp_paise, is_active: true }))),
-      images: v.photos.map((photo, n) => ({ position: n + 1, asset_id: photo.id, url: photo.url, alt_text: null })),
+      main_colour: v.main_colour.name,
+      other_colours: v.other_colours.map((c) => c.name),
+      variants: colours.flatMap((c, i) => v.variants.map((x) => ({ sku: i === 0 ? x.sku : `${x.sku}-${c.name.slice(0, 3).toUpperCase()}`, size: x.size, color: c.name, price_paise: v.price_paise, mrp_paise: v.mrp_paise, is_active: true, stock: x.stock ?? 0 }))),
+      images: images.map(({ photo, angle }, n) => ({ position: n + 1, asset_id: photo.id, url: photo.url, alt_text: null, angle })),
     }
   }
 

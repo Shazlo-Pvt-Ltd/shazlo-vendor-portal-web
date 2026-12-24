@@ -4,7 +4,7 @@
  * in positions. Build 2's screens see one product with a status, "changes in review", one price,
  * sizes with stock and photos in named slots.
  */
-import { isNamedAngle, MAX_OTHER_COLOURS, sizeCode, sortSizes } from '../../lib/catalog'
+import { isNamedAngle, MAX_OTHER_COLOURS, sortSizes } from '../../lib/catalog'
 import { remapFieldErrors } from '../errors'
 import type { PhotoAngle, Product, ProductHistoryEntry, ProductInput, ProductSummary, ProductVersion, ReviewState, SubmitRequirement, Variant, WorkingVersion } from '../model'
 import type { CreateProductBody, ImageBody, ImageOut, ProductContentBody, ProductOut, ProductSummaryIn, RevisionOut, VariantBody, VariantOut } from '../wire'
@@ -192,7 +192,7 @@ function imageBodies(revision: RevisionOut | null): ImageBody[] {
   }))
 }
 
-function variantBodies(input: ProductInput, revision: RevisionOut | null, productCode: string): VariantBody[] {
+function variantBodies(input: ProductInput, revision: RevisionOut | null): VariantBody[] {
   const existing = activeVariants(revision)
   const priced = existing.find((v) => positiveInt(v.price_paise) !== null)
   // An MRP can be there before any price is (a draft): keep it when only the price is sent.
@@ -202,10 +202,14 @@ function variantBodies(input: ProductInput, revision: RevisionOut | null, produc
   const sizes =
     input.variants ??
     existing.map((v): Variant => ({ size: text(v.size), sku: text(v.sku), stock: Math.max(0, Math.trunc(Number(v.stock) || 0)) }))
+  // Each saved variant answers for one row: the one with its code, else the next of its size.
+  const unused = new Set(existing)
   return sizes.map((v) => {
-    const same = existing.find((e) => e.size === v.size)
+    const same = [...unused].find((e) => e.size === v.size && e.sku === v.sku) ?? [...unused].find((e) => e.size === v.size)
+    if (same) unused.delete(same)
     return {
-      sku: v.sku || same?.sku || sizeCode(productCode, v.size),
+      // No code for a new size: vendor-api makes it, or finds the one this size had before.
+      ...(same ? { sku: same.sku } : {}),
       size: v.size,
       color: same?.color ?? '',
       is_active: true,
@@ -221,9 +225,8 @@ function variantBodies(input: ProductInput, revision: RevisionOut | null, produc
  * revision, so everything the screens do not edit (weight, returns, subcategory, photos) is copied
  * from the revision being edited. Blank text is sent as null; the one price goes on every size.
  */
-export function contentFromInput(input: ProductInput, base: ProductOut | null, newCode: () => string): ProductContentBody {
+export function contentFromInput(input: ProductInput, base: ProductOut | null): ProductContentBody {
   const revision = base ? sourceRevision(base) : null
-  const productCode = text(base?.sku) || newCode()
   const pick = <K extends keyof ProductInput>(key: K) => key in input && input[key] !== undefined
   const body: ProductContentBody = {
     title: pick('title') ? text(input.title).trim() : text(revision?.title),
@@ -233,23 +236,21 @@ export function contentFromInput(input: ProductInput, base: ProductOut | null, n
     fabric: pick('material') ? textOrNull(input.material) : textOrNull(revision?.fabric),
     main_colour: pick('main_colour') ? textOrNull(input.main_colour) : textOrNull(revision?.main_colour),
     other_colours: (pick('other_colours') ? asArray(input.other_colours) : asArray(revision?.other_colours)).filter((c): c is string => typeof c === 'string').slice(0, MAX_OTHER_COLOURS),
-    variants: variantBodies(input, revision, productCode),
+    variants: variantBodies(input, revision),
     images: imageBodies(revision),
+    returnable: revision?.returnable === true,
   }
   if (revision) {
     body.subcategory = revision.subcategory ?? null
     body.weight_grams = revision.weight_grams ?? null
-    body.returnable = revision.returnable === true
     body.return_window_days = revision.return_window_days ?? null
   }
   return body
 }
 
-/** The POST body for a new product: `input` from nothing, with a portal-made code. */
-export function createBodyFromInput(input: ProductInput, newCode: () => string): CreateProductBody {
-  const sku = newCode()
-  const body = contentFromInput(input, null, () => sku)
-  return { sku, ...body }
+/** The POST body for a new product: `input` from nothing. vendor-api makes its codes. */
+export function createBodyFromInput(input: ProductInput): CreateProductBody {
+  return contentFromInput(input, null)
 }
 
 // ---- photo slots (all go through the whole-content PUT) ------------------------------------------

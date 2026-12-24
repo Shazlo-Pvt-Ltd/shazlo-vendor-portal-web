@@ -3,7 +3,6 @@ import {
   asArray,
   genderFromApi,
   genderToApi,
-  newProductCode,
   oneOf,
   productStatusFromApi,
   productTypeFromApi,
@@ -62,17 +61,5 @@ describe('defensive readers', () => {
     expect(textOrNull('  Cotton ')).toBe('Cotton')
     expect(textOrNull('   ')).toBeNull()
     expect(textOrNull(undefined)).toBeNull()
-  })
-})
-
-describe('newProductCode', () => {
-  it('makes a short code without the letters people misread', () => {
-    const code = newProductCode()
-    expect(code).toMatch(/^P-[0-9A-HJKMNP-TV-Z]{8}$/)
-  })
-
-  it('makes a different code each time', () => {
-    const codes = new Set(Array.from({ length: 50 }, () => newProductCode()))
-    expect(codes.size).toBe(50)
   })
 })

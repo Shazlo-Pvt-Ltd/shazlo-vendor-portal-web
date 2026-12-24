@@ -85,11 +85,11 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
     expect(within(price).getByText('Shoppers see ₹2,499, the lower of the two.')).toBeInTheDocument()
   })
 
-  it('lists the sizes without stock (vendor-api keeps none yet), and the history with the reason quoted', async () => {
+  it('lists the sizes with their stock, and the history with the reason quoted', async () => {
     await open('p_ajrakh', AJRAKH)
     const sizes = screen.getByRole('region', { name: 'Sizes and stock' })
-    expect(within(sizes).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Size', 'Code'])
-    expect(within(sizes).queryByRole('rowheader', { name: 'Total' })).toBeNull()
+    expect(within(sizes).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Size', 'Code', 'Stock'])
+    expect(within(sizes).getByRole('rowheader', { name: 'Total' })).toBeInTheDocument()
     // One row per size and colour: the second colour has its own codes.
     const codes = within(sizes).getAllByRole('rowheader', { name: 'XL' }).map((h) => within(h.closest('tr')!).getAllByRole('cell')[0]!.textContent)
     expect(codes).toEqual(['KS-AJR-014-XL', 'KS-AJR-014-XL-MAD'])
@@ -101,19 +101,29 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
     expect(within(items[1]!).getByText('The back photo is missing and there are only 3 try-on photos. Add the back photo and 5 try-on photos so shoppers can see the print and the fit.').closest('blockquote')).not.toBeNull()
   })
 
-  it('lists the photos in order, without slot names, and reports nothing missing', async () => {
-    const { user } = await open('p_ajrakh', AJRAKH)
+  it('lists the photos by slot, with the try-on photos, and reports nothing missing', async () => {
+    await open('p_ajrakh', AJRAKH)
     const photos = screen.getByRole('region', { name: 'Photos' })
-    expect(within(photos).getByRole('img', { name: `Photo 1 of ${AJRAKH}` })).toBeInTheDocument()
     const product = within(photos).getByRole('group', { name: 'Product photos' })
-    expect(within(product).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Show photo 1', 'Show photo 2', 'Show photo 3', 'Show photo 4', 'Show photo 5'])
+    expect(within(product).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Show front photo', 'Show back photo', 'Show detail photo', 'Show worn photo', 'Show extra photo'])
+    expect(within(photos).getByRole('group', { name: 'Try-on photos' })).toBeInTheDocument()
+    expect(within(photos).queryByText(/missing/i)).toBeNull()
+  })
+
+  it('lists a product saved before photo slots in order, and reports nothing missing', async () => {
+    const view = renderModule({ route: `/review/product/${rev('p_ajrakh')}` })
+    const p = view.db.products.find((x) => x.id === 'p_ajrakh')!
+    p.submitted.photos = p.submitted.photos.map((photo) => ({ ...photo, slot: null as never }))
+    p.submitted.try_on_photos = null as never
+    await screen.findByRole('heading', { level: 1, name: AJRAKH }, { timeout: 10_000 })
+    const photos = screen.getByRole('region', { name: 'Photos' })
+    const product = within(photos).getByRole('group', { name: 'Product photos' })
     expect(within(product).getByText('5 photos')).toBeInTheDocument()
-    // vendor-api has no try-on photos or named slots yet: nothing is reported missing.
+    expect(within(photos).getByRole('img', { name: `Photo 1 of ${AJRAKH}` })).toBeInTheDocument()
     expect(within(photos).queryByRole('group', { name: 'Try-on photos' })).toBeNull()
     expect(within(photos).queryByText(/missing/i)).toBeNull()
-    await user.click(within(product).getByRole('button', { name: 'Show photo 3' }))
-    expect(within(photos).getByRole('img', { name: `Photo 3 of ${AJRAKH}` })).toBeInTheDocument()
   })
+
 })
 
 describe('A-05 Product review: approving', () => {
@@ -334,8 +344,7 @@ describe('A-05 Product review: other kinds of submission', () => {
     expect(cells(rowOf(table, /^Selling price/))).toEqual(['₹1,299 / ₹1,499', '₹1,199 / ₹1,499'])
     expect(within(rowOf(table, /^Selling price/)).getByText('Changed')).toBeInTheDocument()
     expect(within(rowOf(table, /^Description/)).getByText('Changed')).toBeInTheDocument()
-    // No try-on photos are kept yet, so there is no row to compare them in.
-    expect(within(table).queryByRole('rowheader', { name: /^Try-on photos/ })).toBeNull()
+    expect(within(table).getByRole('rowheader', { name: /^Try-on photos/ })).toBeInTheDocument()
   })
 
   it('truncates the description in the comparison until asked', async () => {
@@ -412,7 +421,8 @@ describe('A-05 Product review: other kinds of submission', () => {
     const view = renderModule({ route: `/review/product/${rev('p_potli')}` })
     const p = view.db.products.find((x) => x.id === 'p_potli')!
     const first = p.submitted.photos[0]!
-    p.submitted.photos = Array.from({ length: 13 }, (_, n) => ({ ...first, id: `ph-${n}`, slot: 'extra' as const }))
+    p.submitted.photos = Array.from({ length: 13 }, (_, n) => ({ ...first, id: `ph-${n}`, slot: null as never }))
+    p.submitted.try_on_photos = null as never
     p.submitted.description = 'Hand-mirrored, ' + 'very '.repeat(2000) + 'pretty.'
     await screen.findByRole('heading', { level: 1, name: 'Mirror-Work Potli Bag' }, { timeout: 10_000 })
     const product = within(screen.getByRole('region', { name: 'Photos' })).getByRole('group', { name: 'Product photos' })
@@ -425,6 +435,7 @@ describe('A-05 Product review: other kinds of submission', () => {
     const view = renderModule({ route: `/review/product/${rev('p_potli')}` })
     const p = view.db.products.find((x) => x.id === 'p_potli')!
     p.submitted.photos = []
+    p.submitted.try_on_photos = null as never
     await screen.findByRole('heading', { level: 1, name: 'Mirror-Work Potli Bag' }, { timeout: 10_000 })
     expect(within(screen.getByRole('region', { name: 'Photos' })).getByText('No photos in this submission.')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Photos' })).getByText('0 photos')).toBeInTheDocument()

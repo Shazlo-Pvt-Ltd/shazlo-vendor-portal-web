@@ -37,11 +37,13 @@ describe('mock vendor-api: GET /v1/admin/reviews/{id}', () => {
     expect((await call('GET', '/v1/admin/reviews/rev_p_ajrakh')).body.base).toBeNull()
   })
 
-  it('stores no photo slots, try-on photos or stock, like the service', async () => {
+  it('sends colours, stock and a slot per photo, like the service', async () => {
     const { body } = await call('GET', '/v1/admin/reviews/rev_p_ajrakh')
-    const content = body.content.content as { variants: Record<string, unknown>[]; images: Record<string, unknown>[] }
-    expect(Object.keys(content.variants[0]!).sort()).toEqual(['color', 'is_active', 'mrp_paise', 'price_paise', 'size', 'sku'])
-    expect(Object.keys(content.images[0]!).sort()).toEqual(['alt_text', 'asset_id', 'position', 'url'])
+    const content = body.content.content as { main_colour: string; other_colours: string[]; variants: Record<string, unknown>[]; images: Record<string, unknown>[] }
+    expect(Object.keys(content.variants[0]!).sort()).toEqual(['color', 'is_active', 'mrp_paise', 'price_paise', 'size', 'sku', 'stock'])
+    expect(Object.keys(content.images[0]!).sort()).toEqual(['alt_text', 'angle', 'asset_id', 'position', 'url'])
+    expect(typeof content.main_colour).toBe('string')
+    expect(Array.isArray(content.other_colours)).toBe(true)
     expect(content).not.toHaveProperty('try_on_photos')
   })
 

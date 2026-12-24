@@ -194,8 +194,6 @@ describe('the three later proposals, on or off', () => {
     expect(stale.body.error.code).toBe('version_conflict')
     expect(coord.working!.content.title).toBe('New title')
     expect((await send('PUT', `/v1/vendor/products/${coord.id}`, { title: 'No version sent' })).status).toBe(200)
-    db.proposals.productVersions = false
-    expect((await send('PUT', `/v1/vendor/products/${coord.id}`, { title: 'Old version, check off', version: 1 })).status).toBe(200)
   })
 })
 

@@ -1090,14 +1090,6 @@ describe('V-07 Product editor', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
   })
 
-  it('saves on vendor-api as it is today, without the version check', { timeout: LONG }, async () => {
-    mockDb().proposals.productVersions = false
-    const { user, db } = await renderApp({ route: route('KS-KAL-011') })
-    const material = await screen.findByLabelText('Material')
-    await user.type(material, 'Kala cotton')
-    await waitFor(() => expect(content(db, 'KS-KAL-011').fabric).toBe('Kala cotton'), SAVED)
-  })
-
   it('works the same for staff', { timeout: LONG }, async () => {
     const { user, db } = await renderApp({ route: route('KS-KAL-011'), credentials: DEMO_STAFF })
     const material = await screen.findByLabelText('Material')

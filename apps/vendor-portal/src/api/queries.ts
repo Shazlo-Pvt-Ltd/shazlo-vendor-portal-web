@@ -4,7 +4,7 @@ import type { StoreSection } from '../lib/storeDetails'
 import { isValidIfsc, normaliseIfsc } from '../lib/validators'
 import { assetIdForUrl, rememberAsset } from './adapters/assets'
 import { brandErrors, brandPageFromApi, draftBodyFromProfile, draftReadyForReview, publishedAsBody } from './adapters/brand'
-import { genderToApi, newProductCode, productTypeFromApi, productTypeToApi } from './adapters/common'
+import { genderToApi, productTypeFromApi, productTypeToApi } from './adapters/common'
 import { importCommitFromReport, importJobFromReport, importReportFromApi, WHOLE_ROW } from './adapters/imports'
 import { commissionFromApi, meFromApi } from './adapters/me'
 import {
@@ -707,10 +707,10 @@ function serially<T>(key: string, task: () => Promise<T>): Promise<T> {
 
 /**
  * Changes a product with a whole-content PUT. The product is read fresh and only this change is
- * applied to it, with the `version` just read (proposed): if another tab saved in between, vendor-api
+ * applied to it, with the `version` just read: if another tab saved in between, vendor-api
  * answers 409 `version_conflict` and nothing is saved. Then the product is read once more and this
  * change applied again, so the other tab's other changes survive. A second conflict is the
- * editor's to show. (Without the version check, vendor-api today, the later save wins.)
+ * editor's to show.
  */
 async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>): Promise<Product> {
   return serially(id, async () => {
@@ -748,25 +748,22 @@ function useProductWrite<TVars>(send: (vars: TVars) => Promise<Schemas['Product'
   })
 }
 
-/** Creates a draft. The code is made here until vendor-api makes its own; a clash gets a new one, once. */
+/** Creates a draft; vendor-api makes its codes. */
 export function useCreateProduct() {
   const qc = useQueryClient()
   return useProductWrite(async (input: Schemas['ProductInput']) => {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const raw = await callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input, newProductCode) }))
-        return remember(qc, raw)
-      } catch (error) {
-        if (attempt === 0 && error instanceof ApiError && error.code === 'sku_taken') continue
-        throw submitErrors(error)
-      }
+    try {
+      const raw = await callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input) }))
+      return remember(qc, raw)
+    } catch (error) {
+      throw submitErrors(error)
     }
   })
 }
 
 export function useUpdateProduct(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((input: Schemas['ProductInput']) => putContent(qc, id, (raw) => contentFromInput(input, raw, newProductCode)))
+  return useProductWrite((input: Schemas['ProductInput']) => putContent(qc, id, (raw) => contentFromInput(input, raw)))
 }
 
 /** Sends for review. A 422 lists every missing requirement under the editor's keys (SubmitRequirement). */
@@ -807,7 +804,7 @@ export function useArchiveProduct(id: string) {
 
 export function useRemoveProductImage(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((imageId: string) => putContent(qc, id, (raw) => removeImage(contentFromInput({}, raw, newProductCode), imageId)))
+  return useProductWrite((imageId: string) => putContent(qc, id, (raw) => removeImage(contentFromInput({}, raw), imageId)))
 }
 
 const KIND: Record<UploadPurpose, AssetKind> = { logo: 'brand_logo', cover: 'brand_banner', product: 'product_image', size_chart: 'size_chart' }
@@ -825,7 +822,7 @@ async function attachPhoto(qc: QueryClient, productId: string, { file, angle, si
   const { key } = await upload(file, 'product', { signal, onProgress })
   // Cancelled after the image host had it: it is registered, but not put on the product.
   if (signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
-  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw, newProductCode), { assetId: key, angle }))
+  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw), { assetId: key, angle }))
 }
 
 /** Uploads a photo into a slot. `signal` cancels it (an AbortError); `onProgress` reports 0 to 1 while the file is sent. */
@@ -845,7 +842,7 @@ export function useAttachProductPhoto() {
 export function useMoveProductImage(id: string) {
   const qc = useQueryClient()
   return useProductWrite(({ imageId, angle }: { imageId: string; angle: Schemas['PhotoAngle'] }) =>
-    putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw, newProductCode), imageId, angle)),
+    putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw), imageId, angle)),
   )
 }
 
@@ -853,7 +850,7 @@ export function useMoveProductImage(id: string) {
 export function useSwapProductImages(id: string) {
   const qc = useQueryClient()
   return useProductWrite(({ imageId, withId, side }: { imageId: string; withId: string; side: 'before' | 'after' }) =>
-    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw, newProductCode), imageId, withId, side)),
+    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw), imageId, withId, side)),
   )
 }
 
