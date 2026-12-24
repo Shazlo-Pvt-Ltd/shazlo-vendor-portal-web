@@ -114,6 +114,8 @@ test.describe('breaking the admin’s work', () => {
   })
 
   test('two reviewers decide the same item: the second is told who did, and changes nothing', async ({ page, request, browser }) => {
+    // Two admins sign in and choose a password: twice the work of the other tests.
+    test.slow()
     const work = seedWork()
     await signInReviewer(page, request, 'first')
     const other = await browser.newContext()
