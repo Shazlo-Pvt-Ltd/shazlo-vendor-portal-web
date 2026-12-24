@@ -14,6 +14,9 @@ from test_products_api import PATH, approved, bearer, delete, get, refreshed, su
 
 from vendor_api.db.models import Product, ProductImage, ProductRevision
 
+# Every product here is added by a vendor that has saved its payout.
+pytestmark = pytest.mark.usefixtures("payouts")
+
 
 def size(name: str = "M", **changes: Any) -> dict[str, Any]:
     return {"size": name, "price_paise": 99_900, "mrp_paise": 129_900, "stock": 4, **changes}

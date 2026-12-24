@@ -13,6 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.db.models import Product
 
+# Every product here is added by a vendor that has saved its payout.
+pytestmark = pytest.mark.usefixtures("payouts")
+
 PATH = "/v1/vendor/products"
 
 

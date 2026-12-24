@@ -13,6 +13,7 @@ from vendor_api.core.settings import Settings
 from vendor_api.db.session import get_session
 from vendor_api.services.import_template import csv_template, xlsx_template
 from vendor_api.services.product_import import ImportMode, ImportReport, ProductImportService
+from vendor_api.services.store_details import require_payout
 
 router = APIRouter(prefix="/vendor/products/import", tags=["products-import"])
 
@@ -218,8 +219,10 @@ async def import_products(
     or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
     the server makes the codes. Download the template for the columns. Imported products are
     drafts without photos. A product whose name is already used is left as it is (`unchanged`),
-    so uploading the same file again creates nothing new. Limited per vendor."""
+    so uploading the same file again creates nothing new. Limited per vendor.
+    `409 payout_required`, in every mode, until the owner has saved the payout details."""
     no_store(response)
+    await require_payout(db, current.vendor.id)
     settings = cast(Settings, request.app.state.settings)
     await limits.check(
         "bulk_import",

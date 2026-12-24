@@ -167,8 +167,7 @@ describe('V-04 Overview: recent review decisions', () => {
   })
 
   it('welcomes a brand-new seller: zeros and first steps, never an error', async () => {
-    // A payout saved, or Home would send them to Payouts first (screens/payouts).
-    db().stores.get(addNewSeller(db()).id)!.payout = { method: 'upi', upi_id: 'asha@okhdfcbank' }
+    addNewSeller(db())
     await renderApp({ credentials: NEW_SELLER })
     const card = await screen.findByRole('region', { name: 'Recent review decisions' })
     expect(await within(card).findByRole('heading', { name: 'Nothing reviewed yet' })).toBeInTheDocument()

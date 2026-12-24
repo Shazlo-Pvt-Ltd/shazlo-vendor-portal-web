@@ -482,6 +482,9 @@ function readContent(db: MockDb, vendor: VendorRecord, body: Record<string, unkn
   }
 }
 
+const payoutRequired = (db: MockDb) =>
+  fail(db, 409, 'payout_required', 'Save your payout details before you add products. Only the account owner can save them')
+
 /** Every missing requirement, as the proposal's `422 product_incomplete` lists them. */
 function submitProblems(content: ContentRecord, storeComplete: boolean): [string, string][] {
   const active = content.variants.filter((v) => v.is_active)
@@ -1107,6 +1110,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
     http.post(at('/v1/vendor/products'), authed(async ({ db, request, vendor }) => {
       const read = await readJson(request)
       if (!read.ok) return badJson(db)
+      if (!db.stores.get(vendor.id)?.payout) return payoutRequired(db)
       const given = typeof read.body.sku === 'string' && read.body.sku.trim() ? read.body.sku.trim() : null
       if (read.body.sku !== undefined && given === null) return invalid(db, { sku: 'String should have at least 1 character' })
       const sku = given ?? `P-${nextToken(db, 'c').slice(2, 10).toUpperCase()}`
@@ -1215,6 +1219,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
     http.post(at('/v1/vendor/products/import'), authed(async ({ db, request, vendor }) => {
       const mode = new URL(request.url).searchParams.get('mode') ?? 'import'
       if (!['validate', 'import', 'all_or_nothing'].includes(mode)) return invalid(db, { mode: "Input should be 'validate', 'import' or 'all_or_nothing'" }, { prefix: ['query'] })
+      if (!db.stores.get(vendor.id)?.payout) return payoutRequired(db)
       const type = (request.headers.get('Content-Type') ?? '').split(';')[0]!.trim()
       if (type !== 'text/csv' && type !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return fail(db, 415, 'unsupported_media_type', 'Upload a .csv or .xlsx file')
       const bytes = await request.arrayBuffer()

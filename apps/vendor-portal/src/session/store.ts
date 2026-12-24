@@ -20,6 +20,8 @@ export interface SessionState {
   expired: boolean
   /** True when the user signed out (in this tab or another): do not send them "back" after login. */
   signedOutByUser: boolean
+  /** True after a sign-in on this page; false when a page load (or another tab) brought the session. */
+  signedInHere: boolean
 }
 
 export interface SessionDeps {
@@ -46,6 +48,7 @@ const SIGNED_OUT: SessionState = {
   role: null,
   expired: false,
   signedOutByUser: false,
+  signedInHere: false,
 }
 const LOADING: SessionState = { ...SIGNED_OUT, status: 'loading' }
 
@@ -154,7 +157,7 @@ export class SessionStore {
     this.started ??= Promise.resolve()
     // A renewal from before (another tab's sign-in started one) belongs to no session now.
     this.endings += 1
-    this.adopt(session)
+    this.adopt(session, true)
     this.channel?.postMessage({ type: 'login' })
   }
 
@@ -255,7 +258,7 @@ export class SessionStore {
   }
 
   /** Takes a session. True when it is someone else's than the last one: another user, vendor or role. */
-  private adopt(session: SessionResponse): boolean {
+  private adopt(session: SessionResponse, here = false): boolean {
     const next = { userId: session.user.id, vendorId: session.vendor.id, role: roleOf(session.user.role) }
     const last = this.lastIdentity
     const changed = last !== null && (last.userId !== next.userId || last.vendorId !== next.vendorId || last.role !== next.role)
@@ -276,6 +279,8 @@ export class SessionStore {
       role: roleOf(session.user.role),
       expired: false,
       signedOutByUser: false,
+      // A renewal of the same seller's session keeps it.
+      signedInHere: here || (this.state.signedInHere && !changed),
     })
     this.scheduleRenewal(session.expires_in * (this.deps.renewAt ?? 0.8))
     return changed

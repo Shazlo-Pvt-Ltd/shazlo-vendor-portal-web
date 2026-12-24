@@ -10,7 +10,8 @@ import { wasPayoutShown } from '../../shell/memory'
 import { PageFallback } from '../../shell/PageFallback'
 import { touch } from '../store/topics/controls'
 
-// Payouts come before the catalogue. These gates are the screens' only: vendor-api does not check it.
+// Payouts come before the catalogue: vendor-api refuses to add a product without one
+// (409 payout_required), so these gates take the seller to Payouts before they start.
 
 /**
  * The pages that add products. With `adding` off it only loads the store details, so that
@@ -45,11 +46,14 @@ export function CatalogGate({ adding, children }: { adding: boolean; children: R
   )
 }
 
-/** Home: a new owner (no payout, no products) is taken to Payouts once after signing in. */
+/**
+ * Home: a new owner (no payout, no products) is taken to Payouts once after signing in. Not after a
+ * reload, which restores the session: they have been shown it already.
+ */
 export function PayoutFirst({ children }: { children: ReactNode }) {
-  const { role, vendor } = useSession()
+  const { role, vendor, signedInHere } = useSession()
   const details = useStoreDetails().data
   const me = useMe().data
-  const due = role === 'owner' && vendor && details && !details.payout && me && !me.setup.first_product && !wasPayoutShown(vendor.id)
+  const due = signedInHere && role === 'owner' && vendor && details && !details.payout && me && !me.setup.first_product && !wasPayoutShown(vendor.id)
   return due ? <Navigate to={paths.payouts} replace /> : children
 }

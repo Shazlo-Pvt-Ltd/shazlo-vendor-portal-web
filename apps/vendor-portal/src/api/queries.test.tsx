@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http } from 'msw'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
@@ -82,6 +82,10 @@ async function signedIn(credentials = DEMO_LOGIN) {
 }
 
 const bySku = (sku: string) => db().products.find((p) => p.sku === sku)!
+// vendor-api adds no product before a payout is saved (409 payout_required).
+const savePayout = () => {
+  for (const store of db().stores.values()) store.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
+}
 
 describe('reads', () => {
   it('useMe puts the session, store details, brand page and counts together', async () => {
@@ -159,6 +163,7 @@ describe('reads', () => {
 
 describe('products', () => {
   it('creates a draft with a portal-made code, saves Build 2\'s fields and reads them back', async () => {
+    savePayout()
     const { wrapper } = await signedIn()
     const create = renderHook(() => useCreateProduct(), { wrapper })
     let id = ''
@@ -326,6 +331,8 @@ describe('store details, commission and the brand page', () => {
 })
 
 describe('bulk import', () => {
+  beforeEach(savePayout)
+
   it('checks the file first, then makes the drafts and names them for the photos', async () => {
     const { wrapper } = await signedIn()
     const csv = [

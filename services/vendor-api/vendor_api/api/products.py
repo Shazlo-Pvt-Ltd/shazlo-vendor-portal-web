@@ -35,6 +35,7 @@ from vendor_api.services.products import (
     RevisionView,
     VariantInput,
 )
+from vendor_api.services.store_details import require_payout
 
 router = APIRouter(prefix="/vendor/products", tags=["products"])
 
@@ -573,8 +574,9 @@ async def create_product(
 ) -> ProductOut:
     """A new `draft` product. Only a title is needed; a submit needs the rest.
     `409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep
-    theirs)."""
+    theirs). `409 payout_required` until the owner has saved the payout details."""
     no_store(response)
+    await require_payout(db, current.vendor.id)
     view = await products.create(db, current.vendor, current.user.id, body.sku, body.to_content())
     response.headers["Location"] = f"/v1/vendor/products/{view.product.id}"
     return product_out(view)

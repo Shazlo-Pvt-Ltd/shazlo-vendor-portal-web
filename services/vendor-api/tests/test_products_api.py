@@ -25,6 +25,9 @@ from vendor_api.db.models import (
     ReviewEvent,
 )
 
+# Every product here is added by a vendor that has saved its payout.
+pytestmark = pytest.mark.usefixtures("payouts")
+
 PATH = "/v1/vendor/products"
 # The variant `approved()` gives its product: an edit that lists it keeps the same variant.
 LIVE_VARIANTS = [

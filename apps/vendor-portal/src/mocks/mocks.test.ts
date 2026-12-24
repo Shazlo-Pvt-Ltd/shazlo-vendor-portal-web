@@ -206,6 +206,7 @@ describe('decide (an admin\'s decision, for tests and the demo)', () => {
 describe('the bulk import keeps the limits of vendor-api', () => {
   it('refuses a file over 2 MB (413) and one over 1,000 rows (422 too_many_rows)', async () => {
     const db = createDb()
+    for (const store of db.stores.values()) store.payout = { method: 'upi', upi_id: 'kalki@okhdfcbank' }
     const handlers = createHandlers(() => db)
     const login = await getResponse(handlers, new Request('https://api.test/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(DEMO_LOGIN) }))
     const token = ((await login!.json()) as { access_token: string }).access_token

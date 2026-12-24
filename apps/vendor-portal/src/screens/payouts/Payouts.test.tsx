@@ -73,11 +73,22 @@ describe('Payouts page', () => {
 
   it('takes a new owner from Home to Payouts once, not every time', async () => {
     addNewSeller(db())
-    const { user, router } = await renderApp({ route: '/', credentials: NEW_SELLER })
+    const { user, router } = await renderApp({ route: '/login', signedIn: false })
+    await user.type(await screen.findByLabelText('Work email', {}, SLOW), NEW_SELLER.email)
+    await user.type(screen.getByLabelText('Password'), NEW_SELLER.password)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/payouts'), SLOW)
-    const nav = screen.getByRole('navigation', { name: 'Seller sections' })
+    const nav = await screen.findByRole('navigation', { name: 'Seller sections' }, SLOW)
+    expect(await screen.findByText('Save these before you add products', {}, SLOW)).toBeInTheDocument()
     await user.click(within(nav).getByRole('link', { name: 'Overview' }))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(await screen.findByRole('heading', { name: 'Nothing reviewed yet' }, SLOW)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/')
+  })
+
+  it('leaves a new owner on Home when a reload restores the session', async () => {
+    addNewSeller(db())
+    const { router } = await renderApp({ route: '/', credentials: NEW_SELLER })
+    expect(await screen.findByRole('heading', { name: 'Nothing reviewed yet' }, SLOW)).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/')
   })
 

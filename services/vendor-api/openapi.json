@@ -4715,7 +4715,7 @@
         ]
       },
       "post": {
-        "description": "A new `draft` product. Only a title is needed; a submit needs the rest.\n`409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep\ntheirs).",
+        "description": "A new `draft` product. Only a title is needed; a submit needs the rest.\n`409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep\ntheirs). `409 payout_required` until the owner has saved the payout details.",
         "operationId": "create_product_v1_vendor_products_post",
         "requestBody": {
           "content": {
@@ -4762,7 +4762,7 @@
     },
     "/v1/vendor/products/import": {
       "post": {
-        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);\nthe server makes the codes. Download the template for the columns. Imported products are\ndrafts without photos. A product whose name is already used is left as it is (`unchanged`),\nso uploading the same file again creates nothing new. Limited per vendor.",
+        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);\nthe server makes the codes. Download the template for the columns. Imported products are\ndrafts without photos. A product whose name is already used is left as it is (`unchanged`),\nso uploading the same file again creates nothing new. Limited per vendor.\n`409 payout_required`, in every mode, until the owner has saved the payout details.",
         "operationId": "import_products_v1_vendor_products_import_post",
         "parameters": [
           {
