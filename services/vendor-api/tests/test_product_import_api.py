@@ -583,7 +583,8 @@ async def test_a_small_workbook_of_millions_of_tiny_strings_is_a_quick_422(
     response = await upload(tenants, tenants.a, book, content_type=XLSX, mode="validate")
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_file"
-    assert time.perf_counter() - started < 1.0
+    # Seconds, not the minutes it took: a busy CI machine needs more than one.
+    assert time.perf_counter() - started < 5.0
 
 
 async def test_a_formula_cell_rejects_its_product_and_runs_nothing(

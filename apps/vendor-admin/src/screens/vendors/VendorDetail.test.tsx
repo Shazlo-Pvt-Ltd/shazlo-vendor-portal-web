@@ -1,4 +1,4 @@
-import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -322,7 +322,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   it('lists an approved vendor’s products and suspends them', async () => {
     const { user, db, shell, router } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     // One of the four is live, so it has nothing to review.
-    db.products.find((p) => p.id === 'p_handloom')!.status = 'approved'
+    db.products.find((p) => p.id === PRODUCT_IDS.handloom)!.status = 'approved'
     await heading('Kalki Studio')
     expect(screen.queryByRole('region', { name: 'Approval settings' })).not.toBeInTheDocument()
     await openTab(user, /^Products 4/)
@@ -331,7 +331,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(4)
     // Its review page is keyed by the review's id, found in the queue.
     const ajrakh = await within(list).findByRole('link', { name: /Ajrakh Block-Print Kurta/ })
-    expect(ajrakh).toHaveAttribute('href', '/review/product/rev_p_ajrakh')
+    expect(ajrakh).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}`)
     expect(within(ajrakh).getByText('Pending review')).toBeInTheDocument()
     expect(within(ajrakh).getByText('₹2,499')).toBeInTheDocument()
     // Only a product waiting for review opens; it says so with a chevron. Names in semibold.
@@ -395,7 +395,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.nila}` })
     await heading('Nila Handloom')
     await openTab(user, /^Brand page/)
-    expect(await screen.findByRole('link', { name: 'Review the submitted brand page' })).toHaveAttribute('href', `/review/brand/rev_brand_${VENDOR_IDS.nila}`)
+    expect(await screen.findByRole('link', { name: 'Review the submitted brand page' })).toHaveAttribute('href', `/review/brand/${brandReviewId(VENDOR_IDS.nila)}`)
     expect(screen.getByText('Their brand page is live in the app.')).toBeInTheDocument()
   })
 
@@ -422,6 +422,22 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     renderModule({ route: '/vendors/kalki-studio' })
     expect(await screen.findByRole('heading', { name: 'We could not find that vendor' }, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the typed reason in the dialog when the server fails, and sends it on the next try', async () => {
+    server.use(http.post('*/v1/admin/vendors/:id/suspend', () => new HttpResponse(null, { status: 500 }), { once: true }))
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    await heading('Kalki Studio')
+    await user.click(screen.getByRole('button', { name: 'Suspend' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Suspend Kalki Studio?' })
+    const reason = within(dialog).getByRole('textbox', { name: 'Reason for suspending' })
+    await user.type(reason, 'Orders are not being shipped.')
+    await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
+    expect(await within(dialog).findByText('That did not go through')).toBeInTheDocument()
+    expect(reason).toHaveValue('Orders are not being shipped.')
+    await user.click(within(dialog).getByRole('button', { name: 'Suspend vendor' }))
+    await waitFor(() => expect(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status).toBe('suspended'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('stops a reason past 2000 characters in the dialog, in plain words, and sends nothing', async () => {

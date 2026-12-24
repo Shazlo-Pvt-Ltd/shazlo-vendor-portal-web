@@ -47,7 +47,9 @@ class ModuleSession {
     this.queryClient = new QueryClient({
       defaultOptions: {
         queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: (n, e) => n < 2 && e instanceof ApiError && (e.status === 0 || e.status >= 500) },
-        mutations: { retry: false },
+        // 'always': offline, a decision fails at once and says so. By default it would wait silently
+        // and send itself when the connection is back.
+        mutations: { retry: false, networkMode: 'always' },
       },
     })
   }

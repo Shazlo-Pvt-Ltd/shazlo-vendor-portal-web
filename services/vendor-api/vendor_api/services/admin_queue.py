@@ -22,10 +22,19 @@ rejected before this one was submitted.
 **Counts and vendors** describe the whole waiting queue, not the filtered list: the tabs and the
 vendor filter must keep showing every choice while one is selected.
 
+**A suspended or rejected vendor's items are left out** (list, counts and vendors) while it is so:
+they cannot be approved. They come back when the vendor is active again.
+
 **Order:** oldest submission first (the one waiting longest is on top), or newest first. Items
 with the same time keep a fixed order (by id), so paging never repeats or skips one.
+
+**Paging** is by cursor (`after`, from the previous page's `next_after`): the next page starts
+after the last item sent, by `(submitted_at, id)`, so an item decided between two requests moves
+nothing. `offset` stays for older clients.
 """
 
+import base64
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -43,6 +52,7 @@ from sqlalchemy import (
     null,
     or_,
     select,
+    tuple_,
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,6 +70,7 @@ from vendor_api.db.models import (
     Vendor,
     VendorStatus,
 )
+from vendor_api.services.review_decisions import vendor_is_active
 
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 50
@@ -70,6 +81,38 @@ Submitted = Literal["today", "24h", "older"]
 Sort = Literal["oldest", "newest"]
 
 KINDS: tuple[Kind, ...] = ("product", "brand_page", "application")
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+MAX_CURSOR = 128
+
+
+@dataclass(frozen=True)
+class Cursor:
+    """Where a page ended: the last item's time (to the microsecond) and id."""
+
+    submitted_at: datetime
+    id: uuid.UUID
+
+    def encode(self) -> str:
+        micros = (self.submitted_at - _EPOCH) // _MICROSECOND
+        raw = f"{micros}:{self.id.hex}".encode()
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+    @classmethod
+    def decode(cls, text: str) -> "Cursor":
+        """The cursor `encode` wrote; `ValueError` for anything else."""
+        if not re.fullmatch(rf"[A-Za-z0-9_-]{{1,{MAX_CURSOR}}}", text):
+            raise ValueError("not a cursor")
+        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode("ascii")
+        found = re.fullmatch(r"(-?[0-9]{1,18}):([0-9a-f]{32})", raw)
+        if found is None:
+            raise ValueError("not a cursor")
+        try:
+            at = _EPOCH + int(found[1]) * _MICROSECOND
+        except OverflowError as error:
+            raise ValueError("not a cursor") from error
+        return cls(at, uuid.UUID(found[2]))
 
 
 @dataclass(frozen=True)
@@ -103,6 +146,8 @@ class QueuePage:
     counts: dict[str, int]
     # Every vendor with something waiting, whatever the filters, by name.
     vendors: list[QueueVendor]
+    # The cursor of the next page; None on the last one.
+    next_after: str | None
 
 
 def like_pattern(text: str) -> str:
@@ -162,7 +207,11 @@ def _waiting_products() -> Any:
         .join(ProductRevision, ProductRevision.id == Review.product_revision_id)
         .join(Product, Product.id == ProductRevision.product_id)
         .join(Vendor, Vendor.id == Review.vendor_id)
-        .where(Review.status == ReviewStatus.PENDING, Review.subject == ReviewSubject.PRODUCT)
+        .where(
+            Review.status == ReviewStatus.PENDING,
+            Review.subject == ReviewSubject.PRODUCT,
+            vendor_is_active(),
+        )
     )
 
 
@@ -213,7 +262,11 @@ def _waiting_brand_pages() -> Any:
         .join(Vendor, Vendor.id == Review.vendor_id)
         .outerjoin(banner, banner.id == BrandProfile.banner_asset_id)
         .outerjoin(logo, logo.id == BrandProfile.logo_asset_id)
-        .where(Review.status == ReviewStatus.PENDING, Review.subject == ReviewSubject.BRAND_PROFILE)
+        .where(
+            Review.status == ReviewStatus.PENDING,
+            Review.subject == ReviewSubject.BRAND_PROFILE,
+            vendor_is_active(),
+        )
     )
 
 
@@ -257,6 +310,7 @@ class AdminQueueService:
         sort: Sort = "oldest",
         limit: int = DEFAULT_PAGE_SIZE,
         offset: int = 0,
+        after: Cursor | None = None,
         now: datetime | None = None,
     ) -> QueuePage:
         waiting = union_all(
@@ -293,9 +347,25 @@ class AdminQueueService:
         total = await db.scalar(select(func.count()).select_from(waiting).where(*conditions))
         newest = sort == "newest"
         order = (c.submitted_at.desc(), c.id.desc()) if newest else (c.submitted_at, c.id)
-        rows = await db.execute(
-            select(waiting).where(*conditions).order_by(*order).limit(limit).offset(offset)
+        page_conditions = list(conditions)
+        if after is not None:
+            key = tuple_(c.submitted_at, c.id)
+            last = tuple_(after.submitted_at, after.id)
+            page_conditions.append(key < last if newest else key > last)
+        # One more than the page, to know whether there is a next one.
+        rows = list(
+            await db.execute(
+                select(waiting)
+                .where(*page_conditions)
+                .order_by(*order)
+                .limit(limit + 1)
+                .offset(offset)
+            )
         )
+        next_after = None
+        if len(rows) > limit:
+            rows = rows[:limit]
+            next_after = Cursor(rows[-1].submitted_at, rows[-1].id).encode()
         counted = await db.execute(select(c.kind, func.count()).group_by(c.kind))
         by_kind: dict[str, int] = dict(counted.tuples().all())
         counts: dict[str, int] = {name: by_kind.get(name, 0) for name in KINDS}
@@ -325,4 +395,5 @@ class AdminQueueService:
             offset=offset,
             counts={"all": sum(counts.values()), **counts},
             vendors=[QueueVendor(v.vendor_id, v.vendor_name) for v in vendor_rows],
+            next_after=next_after,
         )

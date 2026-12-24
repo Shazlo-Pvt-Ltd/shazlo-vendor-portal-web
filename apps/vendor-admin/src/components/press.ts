@@ -1,6 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 
-// A retry button's handlers: one press is one request. The second click of a double-click is not
+// A button's handlers when one press is one request. The second click of a double-click is not
 // another press, and neither is a held Enter repeating. (Two clicks that land before the button
 // redraws as disabled are caught where the request is sent.)
 export const onePress = (press: () => void) => ({

@@ -1,4 +1,4 @@
-import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,8 +17,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// A review is keyed by its own id; the mock names a brand page's `rev_brand_<vendor id>`.
-const rev = (vendorId: string) => `rev_brand_${vendorId}`
+// A review is keyed by its own id, not the vendor's.
+const rev = (vendorId: string) => brandReviewId(vendorId)
 
 async function open(vendorId: string, heading: string) {
   const view = renderModule({ route: `/review/brand/${rev(vendorId)}` })
@@ -77,15 +77,15 @@ describe('A-07 Brand page review: an edit to a live page', () => {
     expect(db.outbox[0]).toMatchObject({ event_type: 'brand_profile.published', subject: 'Nila Handloom' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved the Nila Handloom brand page. Publishing to the app.' })
     // The item after this one in the queue is offered next.
-    expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', '/review/product/rev_p_dabu_set')
+    expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.dabuSet)}`)
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByText('Approved', { selector: '[data-status]' })).toBeInTheDocument()
   })
 
   it('moves to the neighbours in the queue', async () => {
     await open(VENDOR_IDS.nila, 'Nila Handloom · brand page')
-    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', '/review/product/rev_p_pochampally')
-    expect(screen.getByRole('link', { name: 'Next item in the queue' })).toHaveAttribute('href', '/review/product/rev_p_dabu_set')
+    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.pochampally)}`)
+    expect(screen.getByRole('link', { name: 'Next item in the queue' })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.dabuSet)}`)
     expect(screen.getByRole('link', { name: 'Review queue' })).toHaveAttribute('href', '/queue')
   })
 })
@@ -135,7 +135,7 @@ describe('A-07 Brand page review: a first page', () => {
   })
 
   it('says the same for a product review opened as a brand page', async () => {
-    renderModule({ route: '/review/brand/rev_p_ajrakh' })
+    renderModule({ route: `/review/brand/${productReviewId(PRODUCT_IDS.ajrakh)}` })
     expect(await screen.findByRole('heading', { name: 'We could not find this brand page' })).toBeInTheDocument()
   })
 })

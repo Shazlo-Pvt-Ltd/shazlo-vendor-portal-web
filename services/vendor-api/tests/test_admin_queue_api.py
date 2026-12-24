@@ -5,6 +5,7 @@ the database (a union) and sorted, filtered and paged there. Rows are built stra
 tables with the factories: the endpoint only reads.
 """
 
+import base64
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -572,16 +573,162 @@ async def test_a_review_decided_meanwhile_leaves_the_next_read(
     assert body["counts"]["all"] == 0
 
 
-async def test_a_vendor_suspended_mid_review_still_lists_its_waiting_product(
+# --- Keyset paging (#336) -------------------------------------------------------
+
+
+async def ties(session: AsyncSession, tenant: Tenant, count: int, **kw: Any) -> None:
+    """`count` waiting products, in runs of three with the same submission time, and an
+    application at the same time as one run."""
+    for n in range(count):
+        product, revision, _ = await waiting_product(
+            session, tenant, f"T-{n:02}", when=n // 3 + 0.000001, **kw
+        )
+        product.pending_revision_id = revision.id  # so that it can be decided
+        await session.flush()
+    await application(session, "tied", 1.000001)
+    await session.commit()
+
+
+async def walk(tenants: Tenants, sort: str, limit: int, decide: int = 0) -> list[str]:
+    """Every page by cursor. After the first page, `decide` of the items already seen are sent
+    back, as another reviewer would."""
+    seen: list[str] = []
+    after = ""
+    while True:
+        body = await page(tenants, f"?sort={sort}&limit={limit}{after}")
+        seen += [item["id"] for item in body["items"]]
+        for review_id in seen[: decide if not after else 0]:
+            response = await tenants.api.http.post(
+                f"/v1/admin/reviews/{review_id}/reject",
+                json={"version": 1, "reason": "No"},
+                headers=bearer(tenants.admin_token),
+            )
+            assert response.status_code == 200, response.text
+        if body["next_after"] is None:
+            return seen
+        after = f"&after={body['next_after']}"
+
+
+@pytest.mark.parametrize("sort", ["oldest", "newest"])
+async def test_a_decision_between_two_pages_neither_skips_nor_repeats(
+    tenants: Tenants, session: AsyncSession, sort: str
+) -> None:
+    await ties(session, tenants.a, 13)
+    everything = [i["id"] for i in (await page(tenants, f"?sort={sort}&limit=100"))["items"]]
+    assert len(everything) == 14
+
+    seen = await walk(tenants, sort, 4, decide=3)
+
+    assert seen == everything
+
+
+@pytest.mark.parametrize("sort", ["oldest", "newest"])
+@pytest.mark.parametrize("limit", [1, 2, 3, 14, 15])
+async def test_the_cursor_walks_equal_times_exactly_once(
+    tenants: Tenants, session: AsyncSession, sort: str, limit: int
+) -> None:
+    await ties(session, tenants.a, 13)
+    everything = [i["id"] for i in (await page(tenants, f"?sort={sort}&limit=100"))["items"]]
+    assert await walk(tenants, sort, limit) == everything
+
+
+async def test_next_after_is_null_on_the_last_page(tenants: Tenants, session: AsyncSession) -> None:
+    assert (await page(tenants))["next_after"] is None
+    await ties(session, tenants.a, 2)  # and one application: 3 items
+    assert (await page(tenants, "?limit=3"))["next_after"] is None
+    assert (await page(tenants, "?limit=2"))["next_after"] is not None
+
+
+async def test_the_cursor_keeps_the_filters_and_the_total(
     tenants: Tenants, session: AsyncSession
 ) -> None:
-    _, revision = await submitted_product(session, tenants.a, "A-1", 1)
-    await product_review(session, tenants.a, revision, 1)
-    tenants.a.vendor.status = "suspended"
-    await session.flush()
+    await ties(session, tenants.a, 4)
+    await waiting_product(session, tenants.b, "B-1", when=0.5)
+    await session.commit()
+    mine = f"?vendor={tenants.a.vendor.id}&limit=3"
+    first = await page(tenants, mine)
+    second = await page(tenants, f"{mine}&after={first['next_after']}")
+    assert (len(second["items"]), second["total"], second["next_after"]) == (1, 4, None)
+    assert second["counts"]["all"] == 6
 
-    (item,) = (await page(tenants))["items"]
 
-    # The review is still waiting and still a decision for a reviewer: the vendor's status
-    # shows on the vendor page, not as a hole in the queue.
-    assert item["vendor"]["id"] == str(tenants.a.vendor.id)
+def cursor_of(raw: str) -> str:
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "",
+        "junk",
+        "%21%21%21",
+        "A" * 5000,
+        cursor_of("1:2"),
+        cursor_of(f"abc:{uuid.uuid4().hex}"),
+        cursor_of(f"{'9' * 40}:{uuid.uuid4().hex}"),
+        cursor_of(f"999999999999999999:{uuid.uuid4().hex}"),
+        cursor_of(f"-999999999999999999:{uuid.uuid4().hex}"),
+        cursor_of("1:" + "g" * 32),
+        cursor_of(f"1:{uuid.uuid4().hex}:extra"),
+    ],
+)
+async def test_a_malformed_cursor_is_a_422(tenants: Tenants, after: str) -> None:
+    response = await get(tenants, f"?after={after}")
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"] == ["query", "after"]
+
+
+@pytest.mark.parametrize("year", [1, 9999])
+@pytest.mark.parametrize("sort", ["oldest", "newest"])
+async def test_a_cursor_at_the_edge_of_time_is_answered(
+    tenants: Tenants, year: int, sort: str
+) -> None:
+    moment = datetime.min.replace(tzinfo=UTC) if year == 1 else datetime.max.replace(tzinfo=UTC)
+    micros = (moment - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+    after = cursor_of(f"{micros}:{uuid.uuid4().hex}")
+    assert (await get(tenants, f"?sort={sort}&after={after}")).status_code == 200
+
+
+async def test_a_cursor_and_an_offset_together_are_a_422(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await ties(session, tenants.a, 2)
+    after = (await page(tenants, "?limit=1"))["next_after"]
+    for offset in (0, 1):
+        response = await get(tenants, f"?after={after}&offset={offset}")
+        assert response.status_code == 422, response.text
+    # `offset` alone stays for older clients.
+    assert len((await page(tenants, "?offset=1"))["items"]) == 2
+
+
+# --- Suspended and rejected vendors leave the queue (#336) ------------------------
+
+
+@pytest.mark.parametrize("status", ["suspended", "rejected"])
+async def test_an_inactive_vendors_items_leave_the_queue_until_it_is_active_again(
+    tenants: Tenants, session: AsyncSession, status: str
+) -> None:
+    await waiting_product(session, tenants.a, "A-1", hours=30)
+    version = await profile(session, tenants.a, 1, "pending_review")
+    await profile_review(session, tenants.a, version, 1)
+    await waiting_product(session, tenants.b, "B-1", hours=1)
+    tenants.a.vendor.status = status
+    await session.commit()
+
+    body = await page(tenants)
+    assert [i["vendor"]["id"] for i in body["items"]] == [str(tenants.b.vendor.id)]
+    assert body["total"] == 1
+    assert body["counts"] == {"all": 1, "product": 1, "brand_page": 0, "application": 0}
+    assert [v["id"] for v in body["vendors"]] == [str(tenants.b.vendor.id)]
+    summary = await tenants.api.http.get("/v1/admin/summary", headers=bearer(tenants.admin_token))
+    figures = summary.json()
+    assert figures["waiting"] == {
+        "product": 1,
+        "brand_page": 0,
+        "application": 0,
+        "over_24h": 0,
+    }
+
+    tenants.a.vendor.status = "approved"
+    await session.commit()
+    assert (await page(tenants))["total"] == 3

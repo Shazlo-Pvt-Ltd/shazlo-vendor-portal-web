@@ -1,7 +1,8 @@
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack, Typography } from '@mui/material'
 import { Banner, emphasis, neutral, status } from '@shazlo/ui'
-import { useId } from 'react'
+import { useId, useRef } from 'react'
 import type * as M from '../../../api/model'
+import { onePress, useFocusAfter } from '../../../components/press'
 import { vendorActionsCopy, vendorDetailCopy } from '../../../copy/vendors'
 import { formatINR } from '../../../lib/format'
 import { usePhone } from '../../../lib/responsive'
@@ -31,6 +32,9 @@ export function ApproveProductsDialog({ open, brand, products, sending, failure,
   const bodyId = useId()
   const phone = usePhone()
   const k = products.length
+  // Disabled while it sends, so the browser drops its focus: back to it if the request failed.
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  useFocusAfter(sending, () => [confirmRef.current])
 
   return (
     <Dialog open={open} onClose={sending ? undefined : onCancel} aria-labelledby={titleId} aria-describedby={bodyId} maxWidth="sm" fullWidth fullScreen={phone} slotProps={{ transition: { onExited } }}>
@@ -76,7 +80,7 @@ export function ApproveProductsDialog({ open, brand, products, sending, failure,
         <Button variant="text" onClick={onCancel} disabled={sending}>
           {vendorActionsCopy.cancel}
         </Button>
-        <Button variant="contained" onClick={onConfirm} disabled={sending}>
+        <Button ref={confirmRef} variant="contained" {...onePress(onConfirm)} disabled={sending}>
           {sending ? copy.pending : copy.confirm(k)}
         </Button>
       </DialogActions>

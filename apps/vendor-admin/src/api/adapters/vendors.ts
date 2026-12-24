@@ -147,7 +147,7 @@ export function toHistory(vendor: DetailOut): M.History {
 }
 
 export function toProduct(wire: ProductOut): M.VendorDetail['products'][number] {
-  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing }
+  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing, review_id: wire.review_id, version: wire.version }
 }
 
 export function toVendorDetail(vendor: DetailOut, store: StoreOut, products: ProductOut[]): M.VendorDetail {

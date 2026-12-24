@@ -247,6 +247,10 @@ class VendorProductOut(BaseModel):
     # How many of the 4 named and 5 try-on photos the version shown lacks; 0 for one saved
     # before photos had slots.
     photos_missing: int
+    # The waiting review and the version it is about, for approving it (`bulk-approve`) or opening
+    # it; null when nothing waits.
+    review_id: uuid.UUID | None
+    version: int | None
 
 
 class VendorProductsOut(BaseModel):

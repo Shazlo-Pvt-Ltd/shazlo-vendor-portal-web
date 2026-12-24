@@ -296,8 +296,6 @@ export const vendorDetailCopy = {
       selected: (k: number) => `${k.toLocaleString('en-IN')} selected`,
       select: (title: string) => `Select ${title}`,
       approve: (k: number) => (k === 0 ? 'Approve selected' : `Approve ${productCount(k)}`),
-      // One approval takes up to 50 (the API's limit).
-      limit: { hint: (max: number) => `Approve up to ${max} products at a time. Untick some to go on.` },
       dialog: {
         title: (k: number, brand: string) => `Approve ${productCount(k)} from ${brand}?`,
         body: (k: number) =>
@@ -325,7 +323,10 @@ export const vendorDetailCopy = {
         not_pending: 'Someone already decided it.',
         changed: 'The brand changed it since you looked. Open it to review the new version.',
         not_found: 'We could not find it for this brand. It may have been removed.',
-      } satisfies Record<M.ApproveProductsResult['failed'][number]['code'], string>,
+        // When a long run is cut short (a request fails part way).
+        unconfirmed: 'No answer came back. It may have been approved: check it before trying again.',
+        not_sent: 'It was not sent. Try again.',
+      } satisfies Record<Exclude<M.ApproveProductsResult['failed'][number]['code'], 'other'>, string>,
     },
   },
   brand: {
