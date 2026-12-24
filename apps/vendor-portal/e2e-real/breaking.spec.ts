@@ -54,8 +54,9 @@ test('a save from one tab keeps what another tab changed', async ({ page, contex
 
   const other = await context.newPage()
   await other.goto(page.url())
+  const material = other.waitForResponse((r) => r.request().method() === 'PUT' && r.ok())
   await other.getByRole('textbox', { name: 'Material' }).fill('Silk, from the second tab')
-  await expect(other.getByText(/^Saved · /).first()).toBeVisible()
+  await material
   await other.close()
 
   // A save sends only what this tab changed, on top of the product as it is now.

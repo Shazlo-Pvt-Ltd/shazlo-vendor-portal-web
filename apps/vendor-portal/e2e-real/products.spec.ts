@@ -38,7 +38,8 @@ test('@phone a product is sent back with a reason, fixed, resubmitted and approv
 
   await approveReview(request, seller.vendorId, 'product')
   await page.goto(address)
-  await expect(page.getByText('Live', { exact: true }).first()).toBeVisible()
+  // Phones say it in the line under the title ("Name · Live"), laptops in a pill.
+  await expect((phone ? page.getByText(/· Live( ·|$)/) : page.getByText('Live', { exact: true })).first()).toBeVisible()
 })
 
 test('@phone a bulk import with errors gives a report, and the fixed file makes drafts', async ({ page, request }, testInfo) => {
