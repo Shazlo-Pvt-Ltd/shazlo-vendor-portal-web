@@ -49,7 +49,7 @@ test('@phone a bulk import with errors gives a report, and the fixed file makes 
   const saved = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download template' }).click()
   const template = await readFile((await (await saved).path())!, 'utf8')
-  const columns = template.replace(/^﻿/, '').split(/\r?\n/)[0]!.split(',')
+  const columns = template.replace(/^\uFEFF/, '').split(/\r?\n/)[0]!.split(',')
 
   const row = (values: Record<string, string>) => columns.map((column) => `"${values[column.trim().replace(/"/g, '')] ?? ''}"`).join(',')
   const good = {

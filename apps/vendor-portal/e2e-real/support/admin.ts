@@ -21,8 +21,16 @@ async function token(request: APIRequestContext): Promise<string> {
     expect(changed.ok(), `changing the admin's password answered ${changed.status()}`).toBeTruthy()
     session = (await changed.json()) as typeof session
   }
-  cached = { token: session.access_token, until: Date.now() + 10 * 60_000 }
-  return session.access_token
+  // vendor-admin-api takes a token meant for it, as the shell hands the Vendors module (ADR 0001).
+  const exchanged = await request.post(`${E2E.identityUrl}/v1/auth/token`, {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    data: { audience: 'vendor-api' },
+  })
+  expect(exchanged.ok(), `the token exchange answered ${exchanged.status()}: ${await exchanged.text()}`).toBeTruthy()
+  const { access_token } = (await exchanged.json()) as { access_token: string }
+  // An exchanged token lasts about 5 minutes.
+  cached = { token: access_token, until: Date.now() + 3 * 60_000 }
+  return access_token
 }
 
 async function admin<T>(request: APIRequestContext, method: 'GET' | 'POST', path: string, data?: unknown): Promise<T> {
