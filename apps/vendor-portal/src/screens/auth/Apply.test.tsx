@@ -673,6 +673,29 @@ describe('V-02 Apply to sell: sending', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Application received' })).toBeInTheDocument()
   })
 
+  // "Send application" is at the end of a long page and the message is at its start.
+  it('brings the reason an application was not sent into view, each time', async () => {
+    const scrolled = vi.fn<(el: Element) => void>()
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this)
+    }
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'scrollIntoView'))
+    const { user } = await openAt(8, { change: upi })
+    db().faults.push({ path: '/v1/auth/signup', network: true }, { path: '/v1/auth/signup', network: true })
+    await sendWithSecrets(user, { account: false })
+    const alert = await screen.findByRole('alert')
+    await waitFor(() => expect(scrolled.mock.lastCall?.[0]).toContainElement(alert))
+    scrolled.mockClear()
+    await user.click(screen.getByRole('button', { name: 'Send application' }))
+    await waitFor(() => expect(scrolled.mock.lastCall?.[0]).toContainElement(screen.getByRole('alert')))
+
+    scrolled.mockClear()
+    server.use(http.post('*/v1/auth/signup', () => HttpResponse.json({ error: { code: 'email_taken', message: 'taken' } }, { status: 409 }), { once: true }))
+    await user.click(screen.getByRole('button', { name: 'Send application' }))
+    const taken = await screen.findByText(/Sign in with it, or change the email under Contact/)
+    await waitFor(() => expect(scrolled.mock.lastCall?.[0]).toContainElement(taken))
+  })
+
   it('says so at once when the phone is offline, and never sends later by itself', async () => {
     const { user } = await openAt(8, { change: upi })
     let calls = 0

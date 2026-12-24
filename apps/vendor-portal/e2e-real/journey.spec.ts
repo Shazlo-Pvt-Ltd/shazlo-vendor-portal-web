@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { approveReview, approveVendor } from './support/admin'
-import { PASSWORD, uniqueEmail } from './support/env'
+import { E2E, PASSWORD, uniqueEmail } from './support/env'
 import { emailTo, linkIn } from './support/mail'
 import { fakeImageHost, file } from './support/photos'
 
@@ -51,6 +51,12 @@ test('@phone a new brand signs up, confirms the email, fills the brand page and 
   await page.getByRole('checkbox', { name: /never be higher than my price anywhere else/ }).check()
   await next()
   await step('Check your answers')
+  // The first try does not get through: the page says so where the seller is looking, and keeps the answers.
+  const signup = `${E2E.vendorApiUrl}/v1/auth/signup`
+  await page.route(signup, (route) => route.abort('connectionrefused'))
+  await page.getByRole('button', { name: 'Send application' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not reach the server' })).toBeInViewport({ ratio: 1 })
+  await page.unroute(signup)
   await page.getByRole('button', { name: 'Send application' }).click()
   await expect(page.getByRole('heading', { name: 'Application received' })).toBeVisible()
 

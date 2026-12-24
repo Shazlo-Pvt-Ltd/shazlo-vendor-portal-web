@@ -40,6 +40,12 @@ describe('PageHeader', () => {
     expect(screen.getByRole('button', { name: 'Add product' })).toBeInTheDocument()
   })
 
+  it('breaks a word too long for the line, in the title and under it', () => {
+    wrap(<PageHeader title="A title" subtitle="A line under it" />)
+    expect(screen.getByText('A title')).toHaveStyle({ overflowWrap: 'anywhere' })
+    expect(screen.getByText('A line under it')).toHaveStyle({ overflowWrap: 'anywhere' })
+  })
+
   it('can sit a status next to the title', () => {
     wrap(<PageHeader title="Ajrakh Block-Print Kurta" status={<StatusPill status="sentBack" />} />)
     const heading = screen.getByRole('heading', { level: 1 })

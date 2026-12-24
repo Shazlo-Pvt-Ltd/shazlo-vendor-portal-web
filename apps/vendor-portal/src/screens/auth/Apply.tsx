@@ -58,6 +58,7 @@ export default function Apply() {
   const [later, setLater] = useState<Map<number, FieldErrors>>(() => new Map())
   const [arrival, setArrival] = useState<Arrival>({ round: 0, target: 'heading' })
   const heading = useRef<HTMLHeadingElement>(null)
+  const refusal = useRef<HTMLDivElement>(null)
   // A second tap on Send while the first is on its way sends nothing.
   const sending = useRef(false)
   const signUp = useSignUp()
@@ -129,6 +130,11 @@ export default function Apply() {
     go(waiting ?? (draft.checking || page === STEP_COUNT ? CHECK : page + 1), { patch })
   }
 
+  // Why it was not sent is said at the top; "Send application" is at the end of a long page.
+  useEffect(() => {
+    if (failure || taken) refusal.current?.scrollIntoView?.({ block: 'center' })
+  }, [failure, taken])
+
   function onBack() {
     if (page === CHECK) go(STEP_COUNT)
     else if (draft.checking) go(CHECK)
@@ -197,7 +203,7 @@ export default function Apply() {
     <>
       {restored && <Restored onStartOver={startOver} />}
       {taken && (
-        <Box sx={{ mb: 3 }}>
+        <Box ref={refusal} sx={{ mb: 3 }}>
           <Banner
             tone="error"
             title={<Box component="span" sx={{ overflowWrap: 'anywhere' }}>{copy.taken.title(taken)}</Box>}
@@ -212,7 +218,7 @@ export default function Apply() {
         </Box>
       )}
       {failure && (
-        <Box sx={{ mb: 3 }}>
+        <Box ref={refusal} sx={{ mb: 3 }}>
           <Banner tone="error" title={failure} />
         </Box>
       )}

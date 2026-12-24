@@ -44,6 +44,25 @@ test('a double click on submit sends one submission', async ({ page, request }) 
   expect(sends).toBe(1)
 })
 
+test('@phone a very long word in a product’s name stays on the screen', async ({ page, request }) => {
+  const seller = await makeSeller(request, 'longname')
+  await signIn(page, seller.email, '/products/new')
+  if ((page.viewportSize()?.width ?? 0) < 900) await page.getByRole('button', { name: 'Next', exact: true }).click()
+  const name = 'X'.repeat(120)
+  await page.getByRole('textbox', { name: 'Name' }).fill(name)
+  await expect(page.getByText(/Saved · /).first()).toBeVisible()
+  // Everything on the page that says the name, and which of it runs past the right edge. Text that is
+  // shortened on purpose (an ellipsis) hides its overflow and is left out.
+  const found = await page.evaluate((name) => {
+    const limit = document.documentElement.clientWidth
+    const saying = [...document.querySelectorAll<HTMLElement>('h1, h2, p, div')].filter((el) => el.textContent?.includes(name))
+    const past = saying.filter((el) => getComputedStyle(el).overflowX === 'visible' && el.getBoundingClientRect().left + el.scrollWidth > limit + 1)
+    return { saying: saying.length, past: past.map((el) => el.tagName + ' ' + el.className) }
+  }, name)
+  expect(found.saying).toBeGreaterThan(0)
+  expect(found.past).toEqual([])
+})
+
 test('a save from one tab keeps what another tab changed', async ({ page, context, request }) => {
   test.slow()
   const seller = await makeSeller(request, 'tabs')
