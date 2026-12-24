@@ -1090,14 +1090,6 @@ describe('V-07 Product editor', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
   })
 
-  it('saves on vendor-api as it is today, without the version check', { timeout: LONG }, async () => {
-    mockDb().proposals.productVersions = false
-    const { user, db } = await renderApp({ route: route('KS-KAL-011') })
-    const material = await screen.findByLabelText('Material')
-    await user.type(material, 'Kala cotton')
-    await waitFor(() => expect(content(db, 'KS-KAL-011').fabric).toBe('Kala cotton'), SAVED)
-  })
-
   it('works the same for staff', { timeout: LONG }, async () => {
     const { user, db } = await renderApp({ route: route('KS-KAL-011'), credentials: DEMO_STAFF })
     const material = await screen.findByLabelText('Material')
@@ -1120,6 +1112,29 @@ describe('V-07 Product editor', () => {
 })
 
 describe('V-07 Product editor on phones', () => {
+  it('says on a later step that the change was not saved when the product was sent elsewhere', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-KAL-011'), viewport: 'mobile' })
+    await user.click(await screen.findByRole('button', { name: 'Next' }))
+    const description = await screen.findByLabelText('Description')
+    const shownTo = vi.fn()
+    const before = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = shownTo
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = before
+    })
+    record(db, 'KS-KAL-011').working!.state = 'in_review'
+    record(db, 'KS-KAL-011').status = 'pending_review'
+    await user.type(description, 'Typed too late.')
+    const message = await screen.findByText('This product is in review, so your last change was not saved. You can edit it again once our team has decided.', {}, SAVED)
+    // The fields are further down than the message: it is brought into view.
+    expect(shownTo.mock.contexts.some((el) => (el as Element).contains(message))).toBe(true)
+    // It stays on the next steps, once each, up to the check page.
+    for (const _ of ['sizes', 'price']) {
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getAllByText(/so your last change was not saved/)).toHaveLength(1)
+    }
+  })
+
   const footer = () => document.querySelector<HTMLElement>('[data-sticky-footer]')!
   const footerButtons = () => within(footer()).getAllByRole('button').map((b) => b.textContent)
 

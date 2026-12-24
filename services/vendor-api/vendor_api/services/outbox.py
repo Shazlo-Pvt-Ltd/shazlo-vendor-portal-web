@@ -8,8 +8,8 @@ revision that just went live) and inserts one `outbox_events` row. So:
 - an approval and its event are saved together or not at all: if anything here fails, the hook
   raises, the decision service rolls the transaction back and the approval did not happen;
 - a rejection writes nothing (nothing was published or changed for the central app);
-- the event's `version` is the aggregate's version: `Product.version` (which the decision raises
-  when the live content changes), or for a brand page the profile's own version, raised past the
+- the event's `version` is the aggregate's version: `Product.version` (which every change to
+  the product raises), or for a brand page the profile's own version, raised past the
   page's last event when a suspension or reinstatement has already used it. Two approvals therefore
   give versions in order, and the table's unique key refuses a second event for the same version.
 

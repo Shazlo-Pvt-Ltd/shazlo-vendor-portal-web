@@ -467,7 +467,7 @@ export interface paths {
         put?: never;
         /**
          * Create Product
-         * @description A new `draft` product. Images and variants can be added later, but are needed to submit.
+         * @description A new `draft` product. Only a title is needed; a submit needs the rest.
          *     `409 sku_taken` if the vendor already uses the SKU (case is ignored, archived products keep
          *     theirs).
          */
@@ -537,7 +537,8 @@ export interface paths {
          * Update Product
          * @description Replaces the content of the revision being edited. Editing an approved product leaves
          *     what is live untouched: it creates a new pending revision (`working`) that goes live only
-         *     when approved. `409 product_in_review` while a version is in review. The SKU cannot change.
+         *     when approved. `409 product_in_review` while a version is in review, `409 version_conflict`
+         *     when the `version` sent is not the current one. The SKU cannot change.
          */
         put: operations["update_product_v1_vendor_products__product_id__put"];
         post?: never;
@@ -563,8 +564,10 @@ export interface paths {
         put?: never;
         /**
          * Submit Product
-         * @description Sends the revision being edited for review. It needs at least one active variant and one
-         *     image (`422 product_incomplete`). The submitted revision is frozen.
+         * @description Sends the revision being edited for review. `422 product_incomplete` lists everything
+         *     missing in `details`, one item each, with `loc: [<requirement>]`: gender, category,
+         *     main_colour, fabric, description, photos, tryon_photos, variants, price_paise,
+         *     store_details. The submitted revision is frozen.
          */
         post: operations["submit_product_v1_vendor_products__product_id__submit_post"];
         delete?: never;
@@ -1085,7 +1088,8 @@ export interface components {
         };
         /**
          * CreateProductBody
-         * @description A new product. The `sku` is its identity and cannot be changed afterwards.
+         * @description A new product. The `sku` is its identity and cannot be changed afterwards; the server
+         *     makes one when it is left out.
          * @example {
          *       "category": "kurtas",
          *       "description": "Hand block printed on soft cotton.",
@@ -1094,8 +1098,13 @@ export interface components {
          *       "images": [
          *         {
          *           "alt_text": "Front view",
+         *           "angle": "front",
          *           "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
          *         }
+         *       ],
+         *       "main_colour": "Indigo",
+         *       "other_colours": [
+         *         "Ivory"
          *       ],
          *       "return_window_days": 7,
          *       "returnable": true,
@@ -1108,7 +1117,8 @@ export interface components {
          *           "mrp_paise": 199900,
          *           "price_paise": 149900,
          *           "size": "M",
-         *           "sku": "KURTA-001-M"
+         *           "sku": "KURTA-001-M",
+         *           "stock": 4
          *         }
          *       ],
          *       "weight_grams": 350
@@ -1116,17 +1126,24 @@ export interface components {
          */
         CreateProductBody: {
             /** Category */
-            category: string;
+            category?: string | null;
             /** Description */
             description?: string | null;
             /** Fabric */
             fabric?: string | null;
-            gender: components["schemas"]["Gender"];
+            gender?: components["schemas"]["Gender"] | null;
             /**
              * Images
              * @description The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.
              */
             images?: components["schemas"]["ImageBody"][];
+            /** Main Colour */
+            main_colour?: string | null;
+            /**
+             * Other Colours
+             * @description Up to 2, as `main_colour`.
+             */
+            other_colours?: string[];
             /** Return Window Days */
             return_window_days?: number | null;
             /**
@@ -1135,13 +1152,18 @@ export interface components {
              */
             returnable: boolean;
             /** Sku */
-            sku: string;
+            sku?: string | null;
             /** Subcategory */
             subcategory?: string | null;
             /** Title */
             title: string;
             /** Variants */
             variants?: components["schemas"]["VariantBody"][];
+            /**
+             * Version
+             * @description The product's `version` this edit is based on. When it is not the current one, nothing is saved (`409 version_conflict`). Not used on create.
+             */
+            version?: number | null;
             /** Weight Grams */
             weight_grams?: number | null;
         };
@@ -1235,6 +1257,8 @@ export interface components {
         ImageBody: {
             /** Alt Text */
             alt_text?: string | null;
+            /** @default extra */
+            angle: components["schemas"]["PhotoAngle"];
             /**
              * Asset Id
              * Format: uuid
@@ -1245,6 +1269,7 @@ export interface components {
         ImageOut: {
             /** Alt Text */
             alt_text: string | null;
+            angle: components["schemas"]["PhotoAngle"];
             /**
              * Asset Id
              * Format: uuid
@@ -1380,6 +1405,13 @@ export interface components {
             /** Upi Id */
             upi_id?: string | null;
         };
+        /**
+         * PhotoAngle
+         * @description The slot a photo fills: one each of front, back, detail and worn, up to 4 extras and up
+         *     to 5 try-on photos of real people wearing it.
+         * @enum {string}
+         */
+        PhotoAngle: "front" | "back" | "detail" | "worn" | "extra" | "tryon";
         /** PickupAddressIn */
         PickupAddressIn: {
             /** Area */
@@ -1403,8 +1435,13 @@ export interface components {
          *       "images": [
          *         {
          *           "alt_text": "Front view",
+         *           "angle": "front",
          *           "asset_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
          *         }
+         *       ],
+         *       "main_colour": "Indigo",
+         *       "other_colours": [
+         *         "Ivory"
          *       ],
          *       "return_window_days": 7,
          *       "returnable": true,
@@ -1416,7 +1453,8 @@ export interface components {
          *           "mrp_paise": 199900,
          *           "price_paise": 149900,
          *           "size": "M",
-         *           "sku": "KURTA-001-M"
+         *           "sku": "KURTA-001-M",
+         *           "stock": 4
          *         }
          *       ],
          *       "weight_grams": 350
@@ -1424,17 +1462,24 @@ export interface components {
          */
         ProductContentBody: {
             /** Category */
-            category: string;
+            category?: string | null;
             /** Description */
             description?: string | null;
             /** Fabric */
             fabric?: string | null;
-            gender: components["schemas"]["Gender"];
+            gender?: components["schemas"]["Gender"] | null;
             /**
              * Images
              * @description The photos in display order: each one's `position` is its place in this list, from 1. To reorder them, send the list in the new order.
              */
             images?: components["schemas"]["ImageBody"][];
+            /** Main Colour */
+            main_colour?: string | null;
+            /**
+             * Other Colours
+             * @description Up to 2, as `main_colour`.
+             */
+            other_colours?: string[];
             /** Return Window Days */
             return_window_days?: number | null;
             /**
@@ -1448,6 +1493,11 @@ export interface components {
             title: string;
             /** Variants */
             variants?: components["schemas"]["VariantBody"][];
+            /**
+             * Version
+             * @description The product's `version` this edit is based on. When it is not the current one, nothing is saved (`409 version_conflict`). Not used on create.
+             */
+            version?: number | null;
             /** Weight Grams */
             weight_grams?: number | null;
         };
@@ -1473,7 +1523,10 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Version */
+            /**
+             * Version
+             * @description Raised by every change to the product.
+             */
             version: number;
             working: components["schemas"]["RevisionOut"] | null;
         };
@@ -1513,7 +1566,7 @@ export interface components {
         /** ProductSummaryOut */
         ProductSummaryOut: {
             /** Category */
-            category: string;
+            category: string | null;
             /** Has Pending Changes */
             has_pending_changes: boolean;
             /**
@@ -1572,13 +1625,13 @@ export interface components {
         /** RevisionOut */
         RevisionOut: {
             /** Category */
-            category: string;
+            category: string | null;
             /** Description */
             description: string | null;
             /** Fabric */
             fabric: string | null;
             /** Gender */
-            gender: string;
+            gender: string | null;
             /**
              * Id
              * Format: uuid
@@ -1586,6 +1639,10 @@ export interface components {
             id: string;
             /** Images */
             images: components["schemas"]["ImageOut"][];
+            /** Main Colour */
+            main_colour: string | null;
+            /** Other Colours */
+            other_colours: string[];
             /** Return Window Days */
             return_window_days: number | null;
             /** Returnable */
@@ -1998,7 +2055,9 @@ export interface components {
         /**
          * VariantBody
          * @description A sellable variant. Its `sku` is its identity: the same SKU in a later edit is the same
-         *     variant, so its size and colour cannot change (use a new SKU instead).
+         *     variant, so its size and colour cannot change (use a new SKU instead). Without a `sku`, the
+         *     product's variant of that size and colour is meant, or a code is made for a new one. A draft
+         *     may have no price yet.
          */
         VariantBody: {
             /**
@@ -2012,16 +2071,21 @@ export interface components {
              */
             is_active: boolean;
             /** Mrp Paise */
-            mrp_paise: number;
+            mrp_paise?: number | null;
             /** Price Paise */
-            price_paise: number;
+            price_paise?: number | null;
             /**
              * Size
              * @default
              */
             size: string;
             /** Sku */
-            sku: string;
+            sku?: string | null;
+            /**
+             * Stock
+             * @default 0
+             */
+            stock: number;
         };
         /** VariantOut */
         VariantOut: {
@@ -2035,13 +2099,15 @@ export interface components {
             /** Is Active */
             is_active: boolean;
             /** Mrp Paise */
-            mrp_paise: number;
+            mrp_paise: number | null;
             /** Price Paise */
-            price_paise: number;
+            price_paise: number | null;
             /** Size */
             size: string;
             /** Sku */
             sku: string;
+            /** Stock */
+            stock: number;
         };
         /** VendorSummary */
         VendorSummary: {

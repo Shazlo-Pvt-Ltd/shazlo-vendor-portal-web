@@ -1828,6 +1828,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Photos Missing */
+            photos_missing: number;
             /** Price Paise */
             price_paise: number | null;
             /** Review Id */

@@ -5,7 +5,7 @@ import { colourOf } from '../../lib/swatch'
 // vendor-api's `GET /v1/admin/reviews/{review_id}` (services/vendor-api/vendor_api/api/admin_reviews.py)
 // as the two review screens read it. The server's detail is one shape for every kind of review with a
 // free-form `content`; this is where it becomes a product review or a brand page review, and where
-// what the server does not keep yet (named photo slots, try-on photos, stock, #288) is left empty.
+// what a product saved before #288 does not have (colours, photo slots, try-on photos) is left empty.
 type Detail = components['schemas']['ReviewDetailOut']
 type Version = components['schemas']['VersionOut']
 type Rec = Record<string, unknown>
@@ -28,13 +28,22 @@ export function toStatus(status: string): ReviewStatus {
 }
 
 const GENDERS = ['women', 'men', 'unisex'] as const
+const SLOTS = ['front', 'back', 'detail', 'worn', 'extra'] as const
 
 // ---- Product -------------------------------------------------------------------------------------
 
 export function toProductVersion(content: Rec): M.ProductVersion {
   const variants = list(content.variants).map(rec).filter((v) => v.is_active !== false)
-  // The colours are the variants' colours, in the order they first appear.
-  const names = [...new Set(variants.map((v) => text(v.color).trim()).filter(Boolean))]
+  // The product's colours; one saved without them shows its variants' colours, in the order they appear.
+  const own = [content.main_colour, ...list(content.other_colours)].map((c) => text(c).trim()).filter(Boolean)
+  const names = text(content.main_colour).trim() ? own : [...new Set(variants.map((v) => text(v.color).trim()).filter(Boolean))]
+  const images = list(content.images)
+    .map(rec)
+    .filter((image) => text(image.url))
+    .sort((a, b) => (num(a.position) ?? 0) - (num(b.position) ?? 0))
+    .map((image, i) => ({ id: text(image.asset_id) || `photo-${i + 1}`, url: text(image.url), angle: text(image.angle) }))
+  // Photos from before slots existed have no angle: they are shown in order, nothing reported missing.
+  const slotted = images.some((image) => image.angle)
   const cheapest = variants.reduce<Rec | null>((best, v) => {
     const price = num(v.price_paise)
     return price !== null && (best === null || price < (num(best.price_paise) ?? Infinity)) ? v : best
@@ -54,14 +63,10 @@ export function toProductVersion(content: Rec): M.ProductVersion {
     // One row per size and colour would repeat the size; the sizes table lists each SKU once.
     variants: variants
       .filter((v) => text(v.sku))
-      .map((v) => ({ size: text(v.size), sku: text(v.sku), stock: null }))
+      .map((v) => ({ size: text(v.size), sku: text(v.sku), stock: num(v.stock) }))
       .filter((v) => !sizes.has(v.sku) && sizes.add(v.sku)),
-    photos: list(content.images)
-      .map(rec)
-      .filter((image) => text(image.url))
-      .sort((a, b) => (num(a.position) ?? 0) - (num(b.position) ?? 0))
-      .map((image, i) => ({ id: text(image.asset_id) || `photo-${i + 1}`, url: text(image.url), slot: null })),
-    try_on_photos: null,
+    photos: images.filter((image) => image.angle !== 'tryon').map(({ id, url, angle }) => ({ id, url, slot: slotted ? (SLOTS.find((s) => s === angle) ?? 'extra') : null })),
+    try_on_photos: slotted ? images.filter((image) => image.angle === 'tryon').map(({ id, url }) => ({ id, url })) : null,
     size_chart: null,
   }
 }

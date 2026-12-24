@@ -14,7 +14,7 @@ Versions are monotonic per aggregate and are the caller's to assign:
 - `brand_profile`: the aggregate is the vendor's brand page (its id is the vendor id);
   `published` carries the published profile's own `version`, unless the page's events have
   already gone past it (a suspension and reinstatement): the caller then gives the next one.
-- `product`: `Product.version`, which the catalog service raises whenever the live product changes.
+- `product`: `Product.version`, raised by every change to the product (so it has gaps here).
 - `vendor`: the number of the status change, counting the vendor's creation as the first (see
   `vendor_status_version`), so the first change an admin makes is version 2.
 - an `unpublished` event needs a version above the one last published, and is refused for
@@ -63,6 +63,9 @@ PRODUCER = "vendor-api"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # The contract's limit on `vendor.status_changed.payload.reason`.
 MAX_STATUS_REASON = 500
+# The contract's limit on `product.published.payload.images`, and where each slot goes in it.
+MAX_EVENT_IMAGES = 10
+_SLOT_ORDER = {"front": 0, "back": 1, "detail": 2, "worn": 3, "extra": 4, "tryon": 5}
 BRAND_UNPUBLISH_REASONS = frozenset({"withdrawn", "vendor_suspended", "rejected_after_publish"})
 PRODUCT_UNPUBLISH_REASONS = frozenset(
     {"withdrawn", "archived", "back_in_review", "vendor_suspended", "rejected_after_publish"}
@@ -278,7 +281,13 @@ def product_published(
         # The order the vendor created them in; variants made together fall back to the SKU.
         key=lambda pair: (pair[0].created_at or _EPOCH, pair[0].sku_key, str(pair[0].id)),
     )
-    images = sorted(snapshot.images, key=lambda pair: pair[0].position)
+    # The contract carries at most 10 images and no slots: the product's own photos in slot order
+    # (front first), then try-on photos while there is room. Photos from before slots keep their
+    # order.
+    images = sorted(
+        snapshot.images,
+        key=lambda pair: (_SLOT_ORDER.get(pair[0].angle or "extra", 4), pair[0].position),
+    )[:MAX_EVENT_IMAGES]
     if any(
         asset.status != AssetStatus.READY or asset.vendor_id != product.vendor_id
         for _, asset in images
@@ -302,13 +311,14 @@ def product_published(
                 size=variant.size or None,
                 color=variant.color or None,
                 price_paise=offer.price_paise,
-                mrp_paise=offer.mrp_paise,
+                # The contract needs an MRP; without one the product sells at its price.
+                mrp_paise=offer.mrp_paise or offer.price_paise,
             )
             for variant, offer in variants
         ],
         images=[
-            _present(url=asset.url, position=image.position, alt=image.alt_text)
-            for image, asset in images
+            _present(url=asset.url, position=position, alt=image.alt_text)
+            for position, (image, asset) in enumerate(images, start=1)
         ],
         weight_grams=revision.weight_grams,
         returnable=revision.returnable,

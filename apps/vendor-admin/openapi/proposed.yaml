@@ -26,37 +26,7 @@ info:
     - **"Instagram or website shows their own work" check.** A judgement call: who makes it, and
       where is it recorded?
     - **"Not on the blocked-sellers list" check.** There is no such list.
-    - **Missing required photos per product** (`photos_missing`, below), shown when approving
-      several at once. vendor-api has no named photo slots or try-on photos yet (#288).
 servers:
   - url: http://localhost:8002
 
-paths:
-  /v1/admin/vendors/{vendor_id}/products:
-    get:
-      x-proposal: true
-      x-extends: VendorProductsOut
-      summary: The vendor's products, each with the required photos it lacks
-      parameters:
-        - { name: vendor_id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
-        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0 } }
-      responses:
-        "200":
-          description: A page of the vendor's products
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: "../../../services/vendor-api/openapi.admin.json#/components/schemas/VendorProductsOut"
-                  - type: object
-                    properties:
-                      items:
-                        type: array
-                        items:
-                          allOf:
-                            - $ref: "../../../services/vendor-api/openapi.admin.json#/components/schemas/VendorProductOut"
-                            - type: object
-                              properties:
-                                photos_missing: { type: integer, minimum: 0, x-proposal: true }
-        "404": { description: vendor_not_found }
+paths: {}

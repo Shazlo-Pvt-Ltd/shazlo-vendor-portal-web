@@ -329,6 +329,7 @@ class ReviewQueueService:
                 "price_paise": rv.price_paise,
                 "mrp_paise": rv.mrp_paise,
                 "is_active": rv.is_active,
+                "stock": rv.stock,
             }
             for v, rv in variant_rows
         ]
@@ -338,6 +339,7 @@ class ReviewQueueService:
                 "asset_id": str(image.asset_id),
                 "url": url,
                 "alt_text": image.alt_text,
+                "angle": image.angle,
             }
             for image, url in image_rows
         ]

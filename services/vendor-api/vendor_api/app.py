@@ -58,6 +58,8 @@ from vendor_api.services.tokens import VendorTokens
 
 # Far above the longest real sign-up (every text at its limit is under 100 KB).
 SIGNUP_MAX_BYTES = 256 * 1024
+# Well over the largest product (100 sizes, 13 photos, a 4,000 character description).
+PRODUCT_MAX_BYTES = 256 * 1024
 
 
 def check_seller_settings(settings: Settings) -> None:
@@ -129,7 +131,15 @@ def create_seller_app(
     app.state.size_charts = SizeChartService()
 
     # Added first, so it runs inside CORS and the request ID: its refusal carries both.
-    app.add_middleware(BodyLimitMiddleware, limits={"/v1/auth/signup": SIGNUP_MAX_BYTES})
+    app.add_middleware(
+        BodyLimitMiddleware,
+        limits={
+            "/v1/auth/signup": SIGNUP_MAX_BYTES,
+            "/v1/vendor/products": PRODUCT_MAX_BYTES,
+            "/v1/vendor/products/import": None,  # reads its own, larger limit as it streams
+            "/v1/vendor/products/*": PRODUCT_MAX_BYTES,
+        },
+    )
     # Credentials on: the refresh token is the HttpOnly `vendor_refresh` cookie.
     add_middleware(
         app,

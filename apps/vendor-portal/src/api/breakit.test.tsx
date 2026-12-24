@@ -329,25 +329,6 @@ describe('two tabs editing the same field (product version, proposed)', () => {
     expect(kurta.working!.content.fabric).toBe('Changed in tab B')
     expect(kurta.working!.content.images.find((i) => i.asset_id === worn.asset_id)!.angle).toBe('back')
   })
-
-  it('with vendor-api as it is today (no version check) the later save wins, as before', async () => {
-    const w = await signedIn()
-    db().proposals.productVersions = false
-    const kurta = bySku('KS-AJR-014')
-    let puts = 0
-    server.use(
-      http.put(`*/v1/vendor/products/${kurta.id}`, () => {
-        puts += 1
-        kurta.working!.content.title = 'Title from tab B'
-      }),
-    )
-    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper: w })
-    await act(async () => {
-      await update.result.current.mutateAsync({ title: 'Title from tab A' })
-    })
-    expect(puts).toBe(1)
-    expect(kurta.working!.content.title).toBe('Title from tab A')
-  })
 })
 
 describe('store details against vendor-api\'s real rules (PR #281)', () => {

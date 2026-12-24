@@ -471,7 +471,7 @@ describe('decisions that name their product (proposed)', () => {
   })
 })
 
-describe('the product version (proposed)', () => {
+describe('the product version', () => {
   it('every save sends the version it has just read, and the version moves on', async () => {
     const { wrapper } = await signedIn()
     const kurta = bySku('KS-DAB-042')
