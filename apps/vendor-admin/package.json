@@ -12,7 +12,6 @@
     "api:check": "openapi-typescript ../../services/vendor-api/openapi.admin.json -o src/api/schema.d.ts --check",
     "api:proposed": "openapi-typescript openapi/proposed.yaml -o src/api/proposed.d.ts",
     "api:proposed:check": "openapi-typescript openapi/proposed.yaml -o src/api/proposed.d.ts --check",
-    "api:legacy": "openapi-typescript openapi/vendor-admin.yaml -o src/api/legacy.d.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "headers:placeholder": "node scripts/write-vercel-headers.mjs --placeholder"

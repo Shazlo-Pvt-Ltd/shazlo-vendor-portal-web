@@ -1,5 +1,5 @@
-import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
-import { screen, waitFor, within } from '@testing-library/react'
+import { VENDOR_IDS, PRODUCT_IDS, productReviewId } from '@shazlo/mock-vendor-api'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { renderModule } from '../../test/render'
@@ -17,7 +17,16 @@ const AJRAKH = 'Ajrakh Block-Print Kurta'
 const DABU = 'Dabu Print Wrap Skirt'
 const SHIRT = 'Handloom Cotton Shirt — Rust'
 const POCHAMPALLY = 'Pochampally Ikat Kurta'
-const ROUTE = '*/api/v1/admin/vendors/:id/products/approve'
+const ROUTE = '*/v1/admin/reviews/bulk-approve'
+
+type Sent = { reviews: { review_id: string; version: number }[] }
+const sentFor = (db: Db, id: string) => ({ review_id: productReviewId(id), version: product(db, id).resubmission + 1 })
+const extraId = (i: number) => `7b0d0000-0000-4000-8000-${String(1000 + i).padStart(12, '0')}`
+// `n` more products waiting from Kalki Studio.
+function addWaiting(db: Db, n: number) {
+  const ajrakh = product(db, PRODUCT_IDS.ajrakh)
+  for (let i = 1; i <= n; i += 1) db.products.push({ ...structuredClone(ajrakh), id: extraId(i), submitted: { ...structuredClone(ajrakh.submitted), title: `Extra kurta ${i}` } })
+}
 
 async function openProducts(id: string, name: string, before?: (db: Db) => void) {
   const view = renderModule({ route: `/vendors/${id}?tab=products` })
@@ -108,7 +117,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(within(list()).queryAllByRole('checkbox')).toHaveLength(0)
     // Each opens its review, by the review's id, once the queue has said which review that is.
     await waitFor(() => expect(within(list()).getAllByRole('link')).toHaveLength(4))
-    expect(within(list()).getByRole('link', { name: new RegExp(AJRAKH) })).toHaveAttribute('href', '/review/product/rev_p_ajrakh')
+    expect(within(list()).getByRole('link', { name: new RegExp(AJRAKH) })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}`)
   })
 
   it('ticks two of Kalki Studio’s four and approves them, each as its own decision', async () => {
@@ -126,7 +135,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
       expect(box.closest('a')).toBeNull()
       expect(box.closest('li')!.querySelector('a')).toHaveAttribute('href', expect.stringMatching(/^\/review\/product\//))
     }
-    expect(within(list()).getByRole('link', { name: new RegExp(AJRAKH) })).toHaveAttribute('href', '/review/product/rev_p_ajrakh')
+    expect(within(list()).getByRole('link', { name: new RegExp(AJRAKH) })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}`)
 
     await user.click(tickFor(AJRAKH))
     await user.click(tickFor(POCHAMPALLY))
@@ -145,19 +154,19 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved 2 products from Kalki Studio' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
-    // Sent with the version the reviewer saw.
-    expect(bodies).toEqual([{ products: [{ id: 'p_ajrakh', submitted_at: product(db, 'p_ajrakh').submittedAt }, { id: 'p_pochampally', submitted_at: product(db, 'p_pochampally').submittedAt }] }])
-    for (const id of ['p_ajrakh', 'p_pochampally']) {
+    // Sent as review ids with the version the reviewer saw. The mock raised neither.
+    expect(bodies).toEqual([{ reviews: [sentFor(db, PRODUCT_IDS.ajrakh), sentFor(db, PRODUCT_IDS.pochampally)] }])
+    for (const id of [PRODUCT_IDS.ajrakh, PRODUCT_IDS.pochampally]) {
       expect(product(db, id).status).toBe('approved')
       expect(product(db, id).history[0]).toMatchObject({ event: 'approved', by: 'Priya Mehta' })
     }
-    expect(product(db, 'p_dabu_skirt').status).toBe('pending_review')
-    expect(product(db, 'p_handloom').status).toBe('pending_review')
+    expect(product(db, PRODUCT_IDS.dabuSkirt).status).toBe('pending_review')
+    expect(product(db, PRODUCT_IDS.handloom).status).toBe('pending_review')
     // One decision and one publishing event each, as when approving one at a time.
     expect(db.decisions).toHaveLength(decisions + 2)
     expect(db.decisions.slice(0, 2).map((d) => [d.subjectId, d.decision, d.reviewer])).toEqual([
-      ['p_pochampally', 'approved', 'Priya Mehta'],
-      ['p_ajrakh', 'approved', 'Priya Mehta'],
+      [PRODUCT_IDS.pochampally, 'approved', 'Priya Mehta'],
+      [PRODUCT_IDS.ajrakh, 'approved', 'Priya Mehta'],
     ])
     expect(db.outbox).toHaveLength(events + 2)
     expect(db.outbox.slice(0, 2).map((e) => [e.event_type, e.subject])).toEqual([
@@ -196,7 +205,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(within(dialog).getAllByRole('listitem')).toHaveLength(4)
     await user.click(within(dialog).getByRole('button', { name: 'Approve 4 products' }))
     expect(await screen.findByText('Approved 4 products from Kalki Studio. They are being published to the Shazlo app.')).toBeInTheDocument()
-    for (const id of ['p_ajrakh', 'p_dabu_skirt', 'p_handloom', 'p_pochampally']) expect(product(db, id).status).toBe('approved')
+    for (const id of [PRODUCT_IDS.ajrakh, PRODUCT_IDS.dabuSkirt, PRODUCT_IDS.handloom, PRODUCT_IDS.pochampally]) expect(product(db, id).status).toBe('approved')
     // An edit to a live product updates it; the three new ones are published.
     expect(db.outbox.slice(0, 4).map((e) => e.event_type).sort()).toEqual(['product.published', 'product.published', 'product.published', 'product.published'])
     expect(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.live_products).toBe(live + 3)
@@ -219,7 +228,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     await user.click(within(dialog).getByRole('button', { name: 'Approve 1 product' }))
     expect(await screen.findByText('Approved 1 product from Nila Handloom. It is being published to the Shazlo app.')).toBeInTheDocument()
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved 1 product from Nila Handloom' })
-    expect(product(db, 'p_phulkari').status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.phulkari).status).toBe('approved')
   })
 
   it('says which products lack required photos before approving them', async () => {
@@ -232,7 +241,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     // It is a warning, not a block: the reviewer may still approve it.
     await user.click(within(dialog).getByRole('button', { name: 'Approve 1 product' }))
     expect(await screen.findByText('Approved 1 product from Indigo Loom. It is being published to the Shazlo app.')).toBeInTheDocument()
-    expect(product(db, 'p_dabu_set').status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.dabuSet).status).toBe('approved')
   })
 
   it('holds the dialog while the approval is on its way', async () => {
@@ -261,13 +270,13 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     // A closing dialog is gone in about 200 ms (MUI's fade); this one is still there after 500.
     await expect(waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), { timeout: 500 })).rejects.toThrow()
     expect(screen.getByRole('dialog', { name: 'Approve 2 products from Kalki Studio?' })).toBeInTheDocument()
-    expect(product(db, 'p_ajrakh').status).toBe('pending_review')
+    expect(product(db, PRODUCT_IDS.ajrakh).status).toBe('pending_review')
 
     release()
     expect(await screen.findByText('Approved 2 products from Kalki Studio. They are being published to the Shazlo app.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(product(db, 'p_ajrakh').status).toBe('approved')
-    expect(product(db, 'p_dabu_skirt').status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.ajrakh).status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.dabuSkirt).status).toBe('approved')
   })
 
   it('approves the others when one was already decided, and says which and why', async () => {
@@ -275,7 +284,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     for (const title of [AJRAKH, DABU, POCHAMPALLY]) await user.click(tickFor(title))
     const dialog = await openDialog(user, 3)
     // Someone else approves the skirt while the dialog is open.
-    product(db, 'p_dabu_skirt').status = 'approved'
+    product(db, PRODUCT_IDS.dabuSkirt).status = 'approved'
     const decisions = db.decisions.length
     await user.click(within(dialog).getByRole('button', { name: 'Approve 3 products' }))
 
@@ -284,12 +293,12 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(within(alert).getByText('Not approved:')).toBeInTheDocument()
     const [item] = within(alert).getAllByRole('listitem')
     expect(item).toHaveTextContent(`${DABU}: Someone already decided it.`)
-    expect(within(item!).getByRole('link', { name: DABU })).toHaveAttribute('href', '/review/product/rev_p_dabu_skirt')
+    expect(within(item!).getByRole('link', { name: DABU })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.dabuSkirt)}`)
     expect(shell.toasts()).toContainEqual({ level: 'warning', message: 'Approved 2 of 3 products from Kalki Studio' })
-    expect(product(db, 'p_ajrakh').status).toBe('approved')
-    expect(product(db, 'p_pochampally').status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.ajrakh).status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.pochampally).status).toBe('approved')
     expect(db.decisions).toHaveLength(decisions + 2)
-    expect(db.decisions.some((d, i) => i < 2 && d.subjectId === 'p_dabu_skirt')).toBe(false)
+    expect(db.decisions.some((d, i) => i < 2 && d.subjectId === PRODUCT_IDS.dabuSkirt)).toBe(false)
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
@@ -299,16 +308,16 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     await user.click(tickFor(SHIRT))
     const dialog = await openDialog(user, 2)
     // The brand submits the shirt again while the dialog is open.
-    const shirt = product(db, 'p_handloom')
-    shirt.submittedAt = new Date(Date.parse(shirt.submittedAt) + 60_000).toISOString()
+    const shirt = product(db, PRODUCT_IDS.handloom)
+    shirt.resubmission += 1
     await user.click(within(dialog).getByRole('button', { name: 'Approve 2 products' }))
 
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('Approved 1 of 2 products from Kalki Studio.')).toBeInTheDocument()
     expect(within(alert).getByRole('listitem')).toHaveTextContent(`${SHIRT}: The brand changed it since you looked. Open it to review the new version.`)
-    expect(within(alert).getByRole('link', { name: SHIRT })).toHaveAttribute('href', '/review/product/rev_p_handloom')
+    expect(within(alert).getByRole('link', { name: SHIRT })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.handloom)}`)
     expect(shirt.status).toBe('pending_review')
-    expect(product(db, 'p_ajrakh').status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.ajrakh).status).toBe('approved')
 
     // The new version still waits, unticked.
     await waitFor(() => expect(screen.queryByRole('checkbox', { name: `Select ${AJRAKH}` })).not.toBeInTheDocument())
@@ -321,8 +330,8 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     await user.click(tickFor(AJRAKH))
     await user.click(tickFor(DABU))
     const dialog = await openDialog(user, 2)
-    product(db, 'p_ajrakh').status = 'rejected'
-    product(db, 'p_dabu_skirt').status = 'approved'
+    product(db, PRODUCT_IDS.ajrakh).status = 'rejected'
+    product(db, PRODUCT_IDS.dabuSkirt).status = 'approved'
     await user.click(within(dialog).getByRole('button', { name: 'Approve 2 products' }))
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('None of the 2 products were approved.')).toBeInTheDocument()
@@ -342,15 +351,15 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(within(alert).getByText('That did not go through')).toBeInTheDocument()
     expect(within(alert).getByText('Something went wrong on our side. Try again in a moment.')).toBeInTheDocument()
     expect(screen.getByRole('dialog', { name: 'Approve 2 products from Kalki Studio?' })).toBeInTheDocument()
-    expect(product(db, 'p_ajrakh').status).toBe('pending_review')
+    expect(product(db, PRODUCT_IDS.ajrakh).status).toBe('pending_review')
     expect(tickFor(AJRAKH, true)).toBeChecked()
     expect(tickFor(POCHAMPALLY, true)).toBeChecked()
     expect(within(toolbar(true)).getByText('2 selected')).toBeInTheDocument()
 
     // A validation error from the API is shown the same way.
-    server.use(http.post(ROUTE, () => HttpResponse.json({ error: { code: 'validation_error', message: 'Approve up to 50 products at a time.', request_id: 'req-test', details: [{ loc: ['body', 'products'], msg: 'Approve up to 50 products at a time.', type: 'value_error' }] } }, { status: 422 })))
+    server.use(http.post(ROUTE, () => HttpResponse.json({ error: { code: 'validation_error', message: 'List each review only once.', request_id: 'req-test', details: [{ loc: ['body', 'products'], msg: 'List each review only once.', type: 'value_error' }] } }, { status: 422 })))
     await user.click(within(dialog).getByRole('button', { name: 'Approve 2 products' }))
-    expect(await within(dialog).findByText('Approve up to 50 products at a time.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('List each review only once.')).toBeInTheDocument()
 
     // Offline, then back: trying again goes through.
     server.use(http.post(ROUTE, () => HttpResponse.error()))
@@ -359,7 +368,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     server.resetHandlers()
     await user.click(within(dialog).getByRole('button', { name: 'Approve 2 products' }))
     expect(await screen.findByText('Approved 2 products from Kalki Studio. They are being published to the Shazlo app.')).toBeInTheDocument()
-    expect(product(db, 'p_ajrakh').status).toBe('approved')
+    expect(product(db, PRODUCT_IDS.ajrakh).status).toBe('approved')
   })
 
   it('sends nothing on Cancel or Escape', async () => {
@@ -378,8 +387,8 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     expect(bodies).toEqual([])
-    expect(product(db, 'p_dabu_skirt').status).toBe('pending_review')
-    expect(product(db, 'p_handloom').status).toBe('pending_review')
+    expect(product(db, PRODUCT_IDS.dabuSkirt).status).toBe('pending_review')
+    expect(product(db, PRODUCT_IDS.handloom).status).toBe('pending_review')
     expect(within(toolbar()).getByText('2 selected')).toBeInTheDocument()
   })
 
@@ -413,20 +422,100 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     expect(db.products.filter((p) => p.vendorId === VENDOR_IDS.kalki && p.status === 'approved')).toHaveLength(4)
   })
 
-  it('approves up to 50 at a time', async () => {
-    // 47 more waiting from Kalki Studio: 51 in all.
-    const { user } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio', (db) => {
-      const ajrakh = product(db, 'p_ajrakh')
-      for (let i = 1; i <= 47; i += 1) db.products.push({ ...structuredClone(ajrakh), id: `p_extra_${i}`, submitted: { ...structuredClone(ajrakh.submitted), title: `Extra kurta ${i}` } })
+  it('selects any number and approves them in requests of 100, one after another', async () => {
+    const { user, db } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio', (db) => addWaiting(db, 99))
+    const bodies = spyOnApprove()
+    await user.click(within(toolbar()).getByRole('checkbox', { name: 'Select all 103 waiting products' }))
+    const dialog = await openDialog(user, 103)
+    await user.click(within(dialog).getByRole('button', { name: 'Approve 103 products' }))
+    expect(await screen.findByText('Approved 103 products from Kalki Studio. They are being published to the Shazlo app.', {}, { timeout: 20_000 })).toBeInTheDocument()
+    expect((bodies as Sent[]).map((b) => b.reviews.length)).toEqual([100, 3])
+    expect(new Set((bodies as Sent[]).flatMap((b) => b.reviews.map((r) => r.review_id))).size).toBe(103)
+    expect(db.products.filter((p) => p.vendorId === VENDOR_IDS.kalki && p.status === 'approved')).toHaveLength(103)
+  })
+
+  it('says what was and was not approved when a later request gets no answer, even while offline', async () => {
+    const { user, db } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio', (db) => addWaiting(db, 199))
+    let requests = 0
+    server.use(
+      http.post(ROUTE, () => {
+        requests += 1
+        if (requests < 2) return
+        // The connection is gone: the vendor cannot be read again either.
+        server.use(http.get('*/v1/admin/vendors/*', () => HttpResponse.error()), http.post(ROUTE, () => HttpResponse.error()))
+        return HttpResponse.error()
+      }),
+    )
+    await user.click(within(toolbar()).getByRole('checkbox', { name: 'Select all 203 waiting products' }))
+    const dialog = await openDialog(user, 203)
+    await user.click(within(dialog).getByRole('button', { name: 'Approve 203 products' }))
+    const alert = await screen.findByRole('alert', {}, { timeout: 30_000 })
+    expect(within(alert).getByText('Approved 100 of 203 products from Kalki Studio.')).toBeInTheDocument()
+    expect(within(alert).getByText('103 not approved:')).toBeInTheDocument()
+    const items = within(alert).getAllByRole('listitem')
+    expect(items).toHaveLength(103)
+    expect(items[0]).toHaveTextContent('No answer came back. It may have been approved: check it before trying again.')
+    expect(items.at(-1)).toHaveTextContent('It was not sent. Try again.')
+    expect(requests).toBe(2)
+    expect(db.products.filter((p) => p.vendorId === VENDOR_IDS.kalki && p.status === 'approved')).toHaveLength(100)
+    // The page it was on stays, though it could not be read again.
+    expect(screen.getByRole('heading', { level: 1, name: 'Kalki Studio', hidden: true })).toBeInTheDocument()
+  })
+
+  it('says why when the brand is suspended while the dialog is open', async () => {
+    const { user, db } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio')
+    await user.click(tickFor(AJRAKH))
+    const dialog = await openDialog(user, 1)
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = 'suspended'
+    await user.click(within(dialog).getByRole('button', { name: 'Approve 1 product' }))
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('listitem')).toHaveTextContent(`${AJRAKH}: This vendor is suspended. Reactivate it before approving.`)
+    // Read again, the brand has no ticks, and its products still open.
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Approve waiting products' })).not.toBeInTheDocument())
+    expect(within(list()).getByRole('link', { name: new RegExp(AJRAKH) })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}`)
+  })
+
+  it.each([
+    ['two clicks of one double-click', { detail: 2 }],
+    ['two clicks before the button redraws', { detail: 1 }],
+  ])('sends one request for %s', async (_, second) => {
+    const { user } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio')
+    const bodies = spyOnApprove()
+    await user.click(tickFor(AJRAKH))
+    const dialog = await openDialog(user, 1)
+    const confirm = within(dialog).getByRole('button', { name: 'Approve 1 product' })
+    act(() => {
+      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, ...second }))
     })
-    await user.click(within(toolbar()).getByRole('checkbox', { name: 'Select all 51 waiting products' }))
-    expect(within(toolbar()).getByText('51 selected')).toBeInTheDocument()
-    const approve = within(toolbar()).getByRole('button', { name: 'Approve 51 products' })
-    expect(approve).toBeDisabled()
-    expect(approve).toHaveAccessibleDescription('Approve up to 50 products at a time. Untick some to go on.')
-    await user.click(tickFor('Extra kurta 47'))
-    expect(within(toolbar()).getByRole('button', { name: 'Approve 50 products' })).toBeEnabled()
-    expect(screen.queryByText('Approve up to 50 products at a time. Untick some to go on.')).not.toBeInTheDocument()
+    await screen.findByText('Approved 1 product from Kalki Studio. It is being published to the Shazlo app.')
+    expect(bodies).toHaveLength(1)
+  })
+
+  it('puts the keyboard back on the button when the request fails', async () => {
+    const { user } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio')
+    server.use(http.post(ROUTE, () => HttpResponse.error()))
+    await user.click(tickFor(AJRAKH))
+    const dialog = await openDialog(user, 1)
+    within(dialog).getByRole('button', { name: 'Approve 1 product' }).focus()
+    await user.keyboard('{Enter}')
+    await within(dialog).findByRole('alert')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Approve 1 product' })).toHaveFocus())
+  })
+
+  it('reads only vendor-api’s routes', async () => {
+    const paths: string[] = []
+    const seen = ({ request }: { request: Request }) => paths.push(new URL(request.url).pathname)
+    server.events.on('request:start', seen)
+    const { user } = await openProducts(VENDOR_IDS.kalki, 'Kalki Studio')
+    await user.click(tickFor(AJRAKH))
+    const dialog = await openDialog(user, 1)
+    await user.click(within(dialog).getByRole('button', { name: 'Approve 1 product' }))
+    await screen.findByText('Approved 1 product from Kalki Studio. It is being published to the Shazlo app.')
+    server.events.removeListener('request:start', seen)
+    expect(paths.filter((p) => !p.startsWith('/v1/admin/'))).toEqual([])
+    // A review's link comes with the product, so the queue is not read for it.
+    expect(paths.filter((p) => p.startsWith('/v1/admin/queue'))).toEqual([])
   })
 
   it('fills the screen with the dialog on a phone', async () => {

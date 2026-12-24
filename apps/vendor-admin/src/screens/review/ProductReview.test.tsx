@@ -1,4 +1,4 @@
-import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,8 +19,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// A review is keyed by its own id; the mock names a product's `rev_<product id>`.
-const rev = (productId: string) => `rev_${productId}`
+// A review is keyed by its own id, not the product's.
+const rev = (productId: string) => productReviewId(productId)
 
 async function open(id: string, title: string) {
   const view = renderModule({ route: `/review/product/${rev(id)}` })
@@ -39,21 +39,21 @@ async function tickAll(user: ReturnType<typeof renderModule>['user']) {
 
 describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
   it('shows the header, pills, subtitle and tells the shell its title', async () => {
-    const { shell } = await open('p_ajrakh', AJRAKH)
+    const { shell } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     expect(screen.getByText('Pending review')).toBeInTheDocument()
     expect(screen.getByText('Resubmission #1')).toBeInTheDocument()
     expect(screen.getByText('Kalki Studio · KS-AJR-014 · submitted today, 11:40 · waiting 2 h')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Review queue' })).toHaveAttribute('href', '/queue')
-    await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/product/${rev('p_ajrakh')}`, title: AJRAKH }))
+    await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/product/${rev(PRODUCT_IDS.ajrakh)}`, title: AJRAKH }))
   })
 
   it('offers no comparison with the version sent back: vendor-api compares with the live version only', async () => {
-    await open('p_ajrakh', AJRAKH)
+    await open(PRODUCT_IDS.ajrakh, AJRAKH)
     expect(screen.queryByRole('region', { name: /^Compared with the/ })).toBeNull()
   })
 
   it('shows what the product is: gender, type, colours with swatches, material and description', async () => {
-    await open('p_pochampally', 'Pochampally Ikat Kurta')
+    await open(PRODUCT_IDS.pochampally, 'Pochampally Ikat Kurta')
     const about = screen.getByRole('region', { name: 'About the product' })
     const value = (term: string) => within(about).getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
     expect(value('Gender')).toHaveTextContent('Women')
@@ -67,7 +67,7 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
   })
 
   it('shows a multicolour swatch and no other colours', async () => {
-    await open('p_potli', 'Mirror-Work Potli Bag')
+    await open(PRODUCT_IDS.potli, 'Mirror-Work Potli Bag')
     const about = screen.getByRole('region', { name: 'About the product' })
     const value = (term: string) => within(about).getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
     expect(value('Gender')).toHaveTextContent('Unisex')
@@ -77,7 +77,7 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
   })
 
   it('shows the price with MRP, and that the app shows the lower one', async () => {
-    await open('p_ajrakh', AJRAKH)
+    await open(PRODUCT_IDS.ajrakh, AJRAKH)
     const price = screen.getByRole('region', { name: 'Price' })
     const value = (term: string) => within(price).getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
     expect(value('Selling price')).toHaveTextContent('₹2,499')
@@ -86,7 +86,7 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
   })
 
   it('lists the sizes without stock (vendor-api keeps none yet), and the history with the reason quoted', async () => {
-    await open('p_ajrakh', AJRAKH)
+    await open(PRODUCT_IDS.ajrakh, AJRAKH)
     const sizes = screen.getByRole('region', { name: 'Sizes and stock' })
     expect(within(sizes).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Size', 'Code'])
     expect(within(sizes).queryByRole('rowheader', { name: 'Total' })).toBeNull()
@@ -102,7 +102,7 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
   })
 
   it('lists the photos in order, without slot names, and reports nothing missing', async () => {
-    const { user } = await open('p_ajrakh', AJRAKH)
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     const photos = screen.getByRole('region', { name: 'Photos' })
     expect(within(photos).getByRole('img', { name: `Photo 1 of ${AJRAKH}` })).toBeInTheDocument()
     const product = within(photos).getByRole('group', { name: 'Product photos' })
@@ -118,7 +118,7 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
 
 describe('A-05 Product review: approving', () => {
   it('keeps Approve disabled until every check is ticked', async () => {
-    const { user } = await open('p_ajrakh', AJRAKH)
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     const approve = screen.getByRole('button', { name: 'Approve and publish' })
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Tick every check to approve')
@@ -138,7 +138,7 @@ describe('A-05 Product review: approving', () => {
         return undefined
       }),
     )
-    const { user, db, shell } = await open('p_ajrakh', AJRAKH)
+    const { user, db, shell } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     const events = db.outbox.length
     await tickAll(user)
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
@@ -146,12 +146,12 @@ describe('A-05 Product review: approving', () => {
     expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
     // The decision names the version the reviewer looked at (a resubmission is version 2).
     expect(approvals).toEqual([{ version: 2 }])
-    expect(db.products.find((p) => p.id === 'p_ajrakh')!.status).toBe('approved')
+    expect(db.products.find((p) => p.id === PRODUCT_IDS.ajrakh)!.status).toBe('approved')
     expect(db.outbox).toHaveLength(events + 1)
     expect(db.outbox[0]).toMatchObject({ event_type: 'product.published', subject: AJRAKH, status: 'pending', attempts: 0 })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: `Approved ${AJRAKH}. Publishing to the app.` })
     // Last in the queue, so the next item offered is the oldest one still waiting.
-    expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', `/review/product/${rev('p_patola')}`)
+    expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', `/review/product/${rev(PRODUCT_IDS.patola)}`)
     expect(screen.getByRole('link', { name: 'Back to the queue' })).toHaveAttribute('href', '/queue')
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Approve and publish' })).toBeNull()
@@ -161,19 +161,19 @@ describe('A-05 Product review: approving', () => {
   })
 
   it('goes to the next item from the outcome', async () => {
-    const { user, router } = await open('p_handloom', 'Handloom Cotton Shirt — Rust')
+    const { user, router } = await open(PRODUCT_IDS.handloom, 'Handloom Cotton Shirt — Rust')
     await tickAll(user)
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
     await user.click(await screen.findByRole('link', { name: 'Next item' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Dabu Print Wrap Skirt' })).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe(`/review/product/${rev('p_dabu_skirt')}`)
+    expect(router.state.location.pathname).toBe(`/review/product/${rev(PRODUCT_IDS.dabuSkirt)}`)
     // A fresh item starts with a fresh checklist.
     expect(screen.getByRole('checkbox', { name: CHECKS[0] })).not.toBeChecked()
   })
 
   it('shows the decided state when someone else decided first (409 review_already_decided)', async () => {
-    const { user, db } = await open('p_ajrakh', AJRAKH)
-    const p = db.products.find((x) => x.id === 'p_ajrakh')!
+    const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    const p = db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!
     p.status = 'approved'
     p.history.unshift({ at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), event: 'approved', by: 'Rahul Desai' })
     await tickAll(user)
@@ -186,10 +186,10 @@ describe('A-05 Product review: approving', () => {
   })
 
   it('shows the new version when the seller edited it while it was open (409 stale_review), with the checks to do again', async () => {
-    const { user, db } = await open('p_ajrakh', AJRAKH)
+    const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await tickAll(user)
     // The seller sent the item back to themselves and resubmitted: the same review, a newer version.
-    const p = db.products.find((x) => x.id === 'p_ajrakh')!
+    const p = db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!
     p.resubmission += 1
     p.submitted.title = 'Ajrakh Block-Print Kurta (new cut)'
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
@@ -208,7 +208,7 @@ describe('A-05 Product review: approving', () => {
 
   it('shows an error and keeps the decision open when approving fails', async () => {
     server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/approve`, () => HttpResponse.json({ error: { code: 'internal_error', message: 'Something went wrong on our side.', request_id: 'r' } }, { status: 500 })))
-    const { user } = await open('p_ajrakh', AJRAKH)
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await tickAll(user)
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong on our side.')
@@ -223,7 +223,7 @@ describe('A-05 Product review: approving', () => {
         return undefined
       }),
     )
-    const { user } = await open('p_ajrakh', AJRAKH)
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await tickAll(user)
     const approve = screen.getByRole('button', { name: 'Approve and publish' })
     await user.dblClick(approve)
@@ -241,7 +241,7 @@ describe('A-06 Send back', () => {
         return undefined
       }),
     )
-    const { user, db, shell } = await open('p_ajrakh', AJRAKH)
+    const { user, db, shell } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await user.click(screen.getByRole('button', { name: 'Send back' }))
     const dialog = await screen.findByRole('dialog', { name: `Send back ${AJRAKH}` })
     const message = within(dialog).getByRole('textbox', { name: 'Message to the seller' })
@@ -262,7 +262,7 @@ describe('A-06 Send back', () => {
     expect(await screen.findByText('Sent back. kiran@kalkistudio.in will see your message on the product.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(rejections).toEqual([{ version: 2, reason_code: 'photos', reason: `${template} The back photo is blurred.` }])
-    const p = db.products.find((x) => x.id === 'p_ajrakh')!
+    const p = db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!
     expect(p.status).toBe('rejected')
     expect(p.history[0]).toMatchObject({ event: 'rejected', by: 'Priya Mehta', note: `${template} The back photo is blurred.` })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: `Sent back ${AJRAKH}. kiran@kalkistudio.in will see your message.` })
@@ -271,7 +271,7 @@ describe('A-06 Send back', () => {
   })
 
   it('asks for a reason and at least 10 characters, and focuses the first problem', async () => {
-    const { user, db } = await open('p_ajrakh', AJRAKH)
+    const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await user.click(screen.getByRole('button', { name: 'Send back' }))
     const dialog = await screen.findByRole('dialog', { name: `Send back ${AJRAKH}` })
     await user.click(within(dialog).getByRole('button', { name: 'Send back to seller' }))
@@ -286,12 +286,12 @@ describe('A-06 Send back', () => {
     expect(await within(dialog).findByText('Write at least 10 characters so the seller knows what to fix.')).toBeInTheDocument()
     expect(message).toHaveAttribute('aria-invalid', 'true')
     expect(message).toHaveFocus()
-    expect(db.products.find((x) => x.id === 'p_ajrakh')!.status).toBe('pending_review')
+    expect(db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!.status).toBe('pending_review')
   })
 
   it('shows the server’s field errors on the fields', async () => {
     server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/reject`, () => HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: 'r', details: [{ loc: ['body', 'reason'], msg: 'Say which photo is missing.', type: 'value_error' }] } }, { status: 422 })))
-    const { user } = await open('p_ajrakh', AJRAKH)
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await user.click(screen.getByRole('button', { name: 'Send back' }))
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('radio', { name: 'Product photos' }))
@@ -301,8 +301,8 @@ describe('A-06 Send back', () => {
   })
 
   it('shows the decided state when someone else sent it back first', async () => {
-    const { user, db } = await open('p_ajrakh', AJRAKH)
-    const p = db.products.find((x) => x.id === 'p_ajrakh')!
+    const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    const p = db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!
     p.status = 'rejected'
     p.history.unshift({ at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), event: 'rejected', by: 'Rahul Desai', note: 'Blurry.' })
     await user.click(screen.getByRole('button', { name: 'Send back' }))
@@ -314,18 +314,18 @@ describe('A-06 Send back', () => {
   })
 
   it('closes without sending on Cancel', async () => {
-    const { user, db } = await open('p_ajrakh', AJRAKH)
+    const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await user.click(screen.getByRole('button', { name: 'Send back' }))
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(db.products.find((x) => x.id === 'p_ajrakh')!.status).toBe('pending_review')
+    expect(db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!.status).toBe('pending_review')
   })
 })
 
 describe('A-05 Product review: other kinds of submission', () => {
   it('labels an edit to a live product and compares with the live version', async () => {
-    await open('p_handloom', 'Handloom Cotton Shirt — Rust')
+    await open(PRODUCT_IDS.handloom, 'Handloom Cotton Shirt — Rust')
     expect(screen.getByText('Edit to live product')).toBeInTheDocument()
     expect(screen.queryByText(/Resubmission/)).toBeNull()
     expect(screen.getByRole('heading', { name: 'Compared with the live version' })).toBeInTheDocument()
@@ -339,9 +339,9 @@ describe('A-05 Product review: other kinds of submission', () => {
   })
 
   it('truncates the description in the comparison until asked', async () => {
-    const view = renderModule({ route: `/review/product/${rev('p_handloom')}` })
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.handloom)}` })
     const long = 'Handloom cotton shirt in rust, woven on a pit loom in Kutch and finished by hand. Soft after the first wash and made to last. Wash cold, dry in the shade.'
-    view.db.products.find((p) => p.id === 'p_handloom')!.submitted.description = long
+    view.db.products.find((p) => p.id === PRODUCT_IDS.handloom)!.submitted.description = long
     await screen.findByRole('heading', { level: 1, name: 'Handloom Cotton Shirt — Rust' }, { timeout: 10_000 })
     const { user } = view
     const row = rowOf(compareTable(), /^Description/)
@@ -352,7 +352,7 @@ describe('A-05 Product review: other kinds of submission', () => {
   })
 
   it('hides the comparison for a first submission', async () => {
-    await open('p_dabu_skirt', 'Dabu Print Wrap Skirt')
+    await open(PRODUCT_IDS.dabuSkirt, 'Dabu Print Wrap Skirt')
     expect(screen.queryByRole('region', { name: /^Compared with the/ })).toBeNull()
     expect(screen.queryByText('New')).toBeNull()
     expect(screen.getByRole('region', { name: 'About the product' })).toHaveTextContent('Dabu Print Wrap Skirt in hand block-printed cotton')
@@ -362,23 +362,23 @@ describe('A-05 Product review: other kinds of submission', () => {
   })
 
   it('says when the selling price is above the MRP', async () => {
-    const view = renderModule({ route: `/review/product/${rev('p_patola')}` })
-    view.db.products.find((x) => x.id === 'p_patola')!.submitted.price_paise = 5999_00
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.patola)}` })
+    view.db.products.find((x) => x.id === PRODUCT_IDS.patola)!.submitted.price_paise = 5999_00
     await screen.findByRole('heading', { level: 1, name: 'Patola Silk Stole' }, { timeout: 10_000 })
     const price = screen.getByRole('region', { name: 'Price' })
     expect(within(price).getByText('The selling price is above the MRP. The app shows the lower price, ₹5,499.')).toBeInTheDocument()
   })
 
   it('shows an MRP that was not given', async () => {
-    await open('p_pochampally', 'Pochampally Ikat Kurta')
+    await open(PRODUCT_IDS.pochampally, 'Pochampally Ikat Kurta')
     const price = screen.getByRole('region', { name: 'Price' })
     expect(within(price).getByText('MRP', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Not given')
     expect(within(price).getByText('Shoppers see ₹2,299.')).toBeInTheDocument()
   })
 
   it('shows a decided product read-only', async () => {
-    const view = renderModule({ route: `/review/product/${rev('p_potli')}` })
-    const p = view.db.products.find((x) => x.id === 'p_potli')!
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.potli)}` })
+    const p = view.db.products.find((x) => x.id === PRODUCT_IDS.potli)!
     p.status = 'rejected'
     p.history.unshift({ at: new Date(NOW.getTime() - 30 * 60_000).toISOString(), event: 'rejected', by: 'Rahul Desai', note: 'Price is above the MRP.' })
     await screen.findByRole('heading', { level: 1, name: 'Mirror-Work Potli Bag' })
@@ -409,8 +409,8 @@ describe('A-05 Product review: other kinds of submission', () => {
   })
 
   it('shows 13 photos and a very long description without breaking the page', async () => {
-    const view = renderModule({ route: `/review/product/${rev('p_potli')}` })
-    const p = view.db.products.find((x) => x.id === 'p_potli')!
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.potli)}` })
+    const p = view.db.products.find((x) => x.id === PRODUCT_IDS.potli)!
     const first = p.submitted.photos[0]!
     p.submitted.photos = Array.from({ length: 13 }, (_, n) => ({ ...first, id: `ph-${n}`, slot: 'extra' as const }))
     p.submitted.description = 'Hand-mirrored, ' + 'very '.repeat(2000) + 'pretty.'
@@ -422,8 +422,8 @@ describe('A-05 Product review: other kinds of submission', () => {
   })
 
   it('shows a submission with no photos, and one whose photo address is gone', async () => {
-    const view = renderModule({ route: `/review/product/${rev('p_potli')}` })
-    const p = view.db.products.find((x) => x.id === 'p_potli')!
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.potli)}` })
+    const p = view.db.products.find((x) => x.id === PRODUCT_IDS.potli)!
     p.submitted.photos = []
     await screen.findByRole('heading', { level: 1, name: 'Mirror-Work Potli Bag' }, { timeout: 10_000 })
     expect(within(screen.getByRole('region', { name: 'Photos' })).getByText('No photos in this submission.')).toBeInTheDocument()
@@ -431,7 +431,7 @@ describe('A-05 Product review: other kinds of submission', () => {
   })
 
   it('opens for a vendor that was suspended after it submitted', async () => {
-    const view = renderModule({ route: `/review/product/${rev('p_ajrakh')}` })
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.ajrakh)}` })
     view.db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = 'suspended'
     await screen.findByRole('heading', { level: 1, name: AJRAKH }, { timeout: 10_000 })
     expect(screen.getByText('Kalki Studio · KS-AJR-014 · submitted today, 11:40 · waiting 2 h')).toBeInTheDocument()
@@ -440,16 +440,16 @@ describe('A-05 Product review: other kinds of submission', () => {
 
 describe('A-05 Product review: moving through the queue', () => {
   it('links to the previous and next items, which can be brand pages', async () => {
-    const { user, router } = await open('p_handloom', 'Handloom Cotton Shirt — Rust')
-    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', `/review/brand/rev_brand_${VENDOR_IDS.morpankh}`)
+    const { user, router } = await open(PRODUCT_IDS.handloom, 'Handloom Cotton Shirt — Rust')
+    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', `/review/brand/${brandReviewId(VENDOR_IDS.morpankh)}`)
     await user.click(screen.getByRole('link', { name: 'Next item in the queue' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Dabu Print Wrap Skirt' })).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe(`/review/product/${rev('p_dabu_skirt')}`)
+    expect(router.state.location.pathname).toBe(`/review/product/${rev(PRODUCT_IDS.dabuSkirt)}`)
   })
 
   it('disables Next at the end of the queue', async () => {
-    const { user } = await open('p_ajrakh', AJRAKH)
-    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', `/review/product/${rev('p_dabu_set')}`)
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    expect(screen.getByRole('link', { name: 'Previous item in the queue' })).toHaveAttribute('href', `/review/product/${rev(PRODUCT_IDS.dabuSet)}`)
     const next = screen.getByRole('button', { name: 'Next item in the queue' })
     expect(next).toBeDisabled()
     await user.hover(next.parentElement!)
@@ -458,7 +458,7 @@ describe('A-05 Product review: moving through the queue', () => {
 
   it('still opens, with no neighbours, when the queue cannot be read', async () => {
     server.use(http.get(`${VENDOR_API_URL}/v1/admin/queue`, () => HttpResponse.json({ error: { code: 'internal_error', message: 'Down', request_id: 'r' } }, { status: 500 })))
-    await open('p_handloom', 'Handloom Cotton Shirt — Rust')
+    await open(PRODUCT_IDS.handloom, 'Handloom Cotton Shirt — Rust')
     expect(screen.getByRole('button', { name: 'Previous item in the queue' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Next item in the queue' })).toBeDisabled()
   })
@@ -471,7 +471,7 @@ describe('A-05 Product review: moving through the queue', () => {
   })
 
   it('says the same for a brand page review opened as a product', async () => {
-    renderModule({ route: `/review/product/rev_brand_${VENDOR_IDS.morpankh}` })
+    renderModule({ route: `/review/product/${brandReviewId(VENDOR_IDS.morpankh)}` })
     expect(await screen.findByRole('heading', { name: 'We could not find this product' })).toBeInTheDocument()
   })
 
@@ -484,9 +484,20 @@ describe('A-05 Product review: moving through the queue', () => {
         return undefined
       }),
     )
-    const { user } = renderModule({ route: `/review/product/${rev('p_ajrakh')}` })
+    const { user } = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.ajrakh)}` })
     expect(await screen.findByText('We could not load this submission')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: AJRAKH })).toBeInTheDocument()
+  })
+
+  // Not a "someone else decided it" conflict: the reason is the vendor's status.
+  it('says to reactivate the vendor when a suspended vendor’s product is approved', async () => {
+    const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = 'suspended'
+    await tickAll(user)
+    await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
+    expect(await screen.findByText('This vendor is suspended. Reactivate it before approving.')).toBeInTheDocument()
+    expect(screen.queryByText(/someone else/i)).not.toBeInTheDocument()
+    expect(db.products.find((p) => p.id === PRODUCT_IDS.ajrakh)!.status).toBe('pending_review')
   })
 })

@@ -1,4 +1,4 @@
-import { mockModuleToken } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, ADMIN_IDS } from '@shazlo/mock-vendor-api'
 import { newMessageId, PROTOCOL } from '@shazlo/shell-protocol'
 import { act, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -12,8 +12,8 @@ export const VENDOR_API_URL = 'http://vendor-api.test'
 export const SHELL_ORIGIN = 'http://localhost:5192'
 
 const ADMINS = {
-  naman: { id: 'a_naman', email: 'naman@shazlo.store', roles: ['super_admin'], name: 'Naman Sinha' },
-  priya: { id: 'a_priya', email: 'priya@shazlo.store', roles: ['vendor_reviewer'], name: 'Priya Mehta' },
+  naman: { id: ADMIN_IDS.naman, email: 'naman@shazlo.store', roles: ['super_admin'], name: 'Naman Sinha' },
+  priya: { id: ADMIN_IDS.priya, email: 'priya@shazlo.store', roles: ['vendor_reviewer'], name: 'Priya Mehta' },
 } as const
 
 // A message on the wire (ADR 0001), as the shell would build it.

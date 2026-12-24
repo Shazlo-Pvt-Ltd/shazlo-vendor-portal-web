@@ -14,7 +14,7 @@ import { useModuleTitle, useRuntime } from '../../runtime/runtime'
 import { EventCards } from './parts/EventCards'
 import { EventDetails } from './parts/EventDetails'
 import { EventsTable } from './parts/EventsTable'
-import { onePress, useFocusAfter } from './parts/press'
+import { onePress, useFocusAfter } from '../../components/press'
 
 type OutboxEvent = M.OutboxEvent
 type Counts = M.OutboxPage['counts']

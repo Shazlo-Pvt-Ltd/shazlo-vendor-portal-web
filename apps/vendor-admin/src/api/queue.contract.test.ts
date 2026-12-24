@@ -12,7 +12,7 @@ const get = async (query = ''): Promise<{ status: number; body: Page }> => {
   return { status: res.status, body: (await res.json()) as Page }
 }
 
-const PAGE_KEYS = ['counts', 'items', 'limit', 'offset', 'total', 'vendors']
+const PAGE_KEYS = ['counts', 'items', 'limit', 'next_after', 'offset', 'total', 'vendors']
 const ITEM_KEYS = ['change', 'detail', 'id', 'kind', 'resubmission', 'subject_id', 'submitted_at', 'thumbnail_url', 'title', 'vendor']
 
 describe('mock vendor-api: GET /v1/admin/queue', () => {
@@ -92,5 +92,41 @@ describe('mock vendor-api: GET /v1/admin/queue', () => {
   it('needs a token', async () => {
     const res = await fetch('http://mock.test/v1/admin/queue')
     expect(res.status).toBe(401)
+  })
+})
+
+describe('mock vendor-api: the queue cursor', () => {
+  it.each(['oldest', 'newest'])('walks every item once, %s first, while items are decided between pages', async (sort) => {
+    const everything = (await get(`?sort=${sort}&limit=100`)).body.items.map((i) => i.id)
+    const seen: string[] = []
+    let after = ''
+    for (;;) {
+      const { body } = await get(`?sort=${sort}&limit=3${after}`)
+      seen.push(...body.items.map((i) => i.id))
+      if (!after) {
+        const product = body.items.find((i) => i.kind === 'product')!
+        const res = await fetch(`http://mock.test/v1/admin/reviews/${product.id}/reject`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ version: product.resubmission + 1, reason: 'Not this one.' }) })
+        expect(res.status).toBe(200)
+      }
+      if (body.next_after === null) break
+      after = `&after=${body.next_after}`
+    }
+    expect(seen).toEqual(everything)
+  })
+
+  it('answers 422 for a cursor it did not give, and for a cursor with an offset', async () => {
+    const { body } = await get('?limit=2')
+    for (const bad of ['?after=', '?after=nonsense', `?after=${body.next_after}&offset=0`]) expect((await get(bad)).status, bad).toBe(422)
+  })
+
+  it('leaves out a suspended vendor’s items', async () => {
+    const before = (await get('?limit=100')).body
+    const vendor = before.items.find((i) => i.kind === 'product')!.vendor.id
+    await fetch(`http://mock.test/v1/admin/vendors/${vendor}/suspend`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'Counterfeit complaints.' }) })
+    const after = (await get('?limit=100')).body
+    expect(after.items.some((i) => i.vendor.id === vendor)).toBe(false)
+    expect(after.vendors.some((v) => v.id === vendor)).toBe(false)
+    expect(after.total).toBeLessThan(before.total)
+    expect(after.counts.all).toBe(after.total)
   })
 })

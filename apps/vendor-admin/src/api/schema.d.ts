@@ -235,6 +235,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/reviews/bulk-approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Reviews
+         * @description Approves up to 100 pending **product** reviews. Each is its own transaction with the same
+         *     rules, audit event and publishing as approving it alone, so one that fails neither undoes nor
+         *     stops the others: the answer is `200` with a result per review, in the order sent.
+         */
+        post: operations["approve_reviews_v1_admin_reviews_bulk_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/reviews/{review_id}": {
         parameters: {
             query?: never;
@@ -777,6 +799,60 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** BulkApproveOut */
+        BulkApproveOut: {
+            /** Results */
+            results: components["schemas"]["BulkResultOut"][];
+        };
+        /**
+         * BulkApproveRequest
+         * @example {
+         *       "reviews": [
+         *         {
+         *           "review_id": "9f1c2b9e-6f3a-4b7e-9d0a-1c2d3e4f5a6b",
+         *           "version": 1
+         *         }
+         *       ]
+         *     }
+         */
+        BulkApproveRequest: {
+            /** Reviews */
+            reviews: components["schemas"]["BulkReviewItem"][];
+        };
+        /** BulkResultOut */
+        BulkResultOut: {
+            /** At */
+            at: string | null;
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "approved" | "failed";
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+        };
+        /**
+         * BulkReviewItem
+         * @example {
+         *       "version": 3
+         *     }
+         */
+        BulkReviewItem: {
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+            /** Version */
+            version: number;
+        };
         /** ChangeOut */
         ChangeOut: {
             /** After */
@@ -1268,6 +1344,8 @@ export interface components {
             items: components["schemas"]["QueueItemOut"][];
             /** Limit */
             limit: number;
+            /** Next After */
+            next_after: string | null;
             /** Offset */
             offset: number;
             /** Total */
@@ -1750,6 +1828,8 @@ export interface components {
             id: string;
             /** Price Paise */
             price_paise: number | null;
+            /** Review Id */
+            review_id: string | null;
             /** Status */
             status: string;
             /** Submitted At */
@@ -1758,6 +1838,8 @@ export interface components {
             thumbnail_url: string | null;
             /** Title */
             title: string;
+            /** Version */
+            version: number | null;
         };
         /** VendorProductsOut */
         VendorProductsOut: {
@@ -2045,6 +2127,8 @@ export interface operations {
                 sort?: "oldest" | "newest";
                 limit?: number;
                 offset?: number;
+                /** @description The `next_after` of the previous page: the items after it, by time and id, so a decision made meanwhile skips and repeats nothing. Not with `offset` */
+                after?: string | null;
             };
             header?: never;
             path?: never;
@@ -2095,6 +2179,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_reviews_v1_admin_reviews_bulk_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkApproveOut"];
                 };
             };
             /** @description Validation Error */

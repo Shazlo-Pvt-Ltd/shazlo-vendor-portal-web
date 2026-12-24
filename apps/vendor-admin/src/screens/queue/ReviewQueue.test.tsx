@@ -1,4 +1,4 @@
-import { VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -171,8 +171,8 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
       expect(getComputedStyle(r).cursor).toBe('pointer')
       expect(r.querySelector('[data-chevron]')!.closest('[aria-hidden="true"]')).not.toBeNull()
     }
-    expect(within(table).getByRole('link', { name: 'Ajrakh Block-Print Kurta' })).toHaveAttribute('href', '/review/product/rev_p_ajrakh')
-    expect(within(table).getByRole('link', { name: 'Nila Handloom brand page' })).toHaveAttribute('href', `/review/brand/rev_brand_${VENDOR_IDS.nila}`)
+    expect(within(table).getByRole('link', { name: 'Ajrakh Block-Print Kurta' })).toHaveAttribute('href', `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}`)
+    expect(within(table).getByRole('link', { name: 'Nila Handloom brand page' })).toHaveAttribute('href', `/review/brand/${brandReviewId(VENDOR_IDS.nila)}`)
     expect(within(table).getByRole('link', { name: 'Kaaya Ethnic' })).toHaveAttribute('href', `/vendors/${VENDOR_IDS.kaaya}`)
   })
 
@@ -295,13 +295,13 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
     // A click anywhere on the row opens the item (jsdom draws no cover, so this is the fallback).
     await user.click(within(row(table, 'Ajrakh Block-Print Kurta')).getByText('Kalki Studio'))
     await onPage('Ajrakh Block-Print Kurta')
-    expect(router.state.location.pathname).toBe('/review/product/rev_p_ajrakh')
+    expect(router.state.location.pathname).toBe(`/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}`)
     expect(router.state.historyAction).toBe('PUSH')
     const again = await backToQueue(router)
 
     await user.click(within(again).getByRole('link', { name: 'Nila Handloom brand page' }))
     await onPage('Nila Handloom · brand page')
-    expect(router.state.location.pathname).toBe(`/review/brand/rev_brand_${VENDOR_IDS.nila}`)
+    expect(router.state.location.pathname).toBe(`/review/brand/${brandReviewId(VENDOR_IDS.nila)}`)
     // One click, one history entry: back returns to the queue.
     const third = await backToQueue(router)
 
@@ -354,10 +354,10 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
         const q = new URL(request.url).searchParams
         seen.push(q)
         const limit = Number(q.get('limit') ?? 50)
-        const offset = Number(q.get('offset') ?? 0)
+        const offset = Number(q.get('after') ?? 0)
         const bad = overrides(offset)
         if (bad) return bad
-        return HttpResponse.json({ items: all.slice(offset, offset + limit), total: count, limit, offset, counts: { all: count, product: count, brand_page: 0, application: 0 }, vendors: count ? [vendor] : [] })
+        return HttpResponse.json({ items: all.slice(offset, offset + limit), total: count, limit, offset: 0, next_after: offset + limit < count ? String(offset + limit) : null, counts: { all: count, product: count, brand_page: 0, application: 0 }, vendors: count ? [vendor] : [] })
       }))
       return all
     }
@@ -399,7 +399,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
       await choose(user, 'Sort', 'Newest first')
       await waitFor(() => expect(seen.length).toBeGreaterThan(0))
       // A changed filter asks for page one again, and only page one.
-      expect(seen.map((q) => [q.get('sort'), q.get('offset') ?? '0'])).toEqual([['newest', '0']])
+      expect(seen.map((q) => [q.get('sort'), q.get('after')])).toEqual([['newest', null]])
       await waitFor(async () => expect(await rowCount()).toBe(50))
       expect(screen.getByText('Showing 50 of 120')).toBeInTheDocument()
     })
@@ -423,7 +423,7 @@ describe('A-04 Review queue', { timeout: 40_000 }, () => {
       await user.click(screen.getByRole('button', { name: 'Export CSV' }))
       await waitFor(() => expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Exported 230 rows' }), { timeout: 10_000 })
       // 230 items at the server's largest page size: three requests, one after another.
-      expect(seen.map((q) => [q.get('limit'), q.get('offset')])).toEqual([['100', '0'], ['100', '100'], ['100', '200']])
+      expect(seen.map((q) => [q.get('limit'), q.get('after'), q.get('offset')])).toEqual([['100', null, null], ['100', '100', null], ['100', '200', null]])
       const text = await new Promise<string>((resolve) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result))

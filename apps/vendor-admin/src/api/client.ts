@@ -1,4 +1,3 @@
-import type { paths as LegacyPaths } from './legacy'
 import type { paths as ProposedPaths } from './proposed'
 import type { paths as RealPaths } from './schema'
 
@@ -28,10 +27,5 @@ export type VendorApiPaths = {
       : never
 }
 
-/**
- * Every route the admin may call. `/api/v1/admin/*` is the screens' original hand-written API
- * (`legacy.d.ts`, served by `packages/mock-vendor-api`); only bulk approve is left on it (#337). When
- * that has moved to `/v1/admin/*`, delete `legacy.d.ts`, `openapi/vendor-admin.yaml` and the
- * `LegacyPaths` line below.
- */
-export type ApiPaths = VendorApiPaths & LegacyPaths
+/** Every route the admin may call: vendor-api's, under `/v1/admin`. */
+export type ApiPaths = VendorApiPaths

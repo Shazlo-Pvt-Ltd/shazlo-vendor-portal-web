@@ -374,6 +374,9 @@ export type VendorDetail = VendorSummary & {
         submitted_at: string;
         /** @description Required photos this version lacks, by the product review page's rule: each of front, back, detail and worn, and try-on photos short of 5 */
         photos_missing: number;
+        /** @description The waiting review and the version it is about; both null when nothing waits */
+        review_id: string | null;
+        version: number | null;
     }[];
     brand_live: boolean;
     history: History;
@@ -418,16 +421,16 @@ export type OutboxPage = {
     };
 };
 
-/** @description Several of one vendor's waiting products to approve at once (1 to 50, each once), each with the version the reviewer saw. */
+/** @description Several of one vendor's waiting products to approve at once, any number, each once, with the review and version the reviewer saw. */
 export type ApproveProductsBody = {
     products: {
         id: string;
-        /** Format: date-time */
-        submitted_at: string;
+        review_id: string;
+        version: number;
     }[];
 };
 
-/** @description Which products were approved, and which were not and why. */
+/** @description Which products were approved, and which were not and why, by product id. */
 export type ApproveProductsResult = {
     approved: {
         id: string;
@@ -436,8 +439,8 @@ export type ApproveProductsResult = {
     }[];
     failed: {
         id: string;
-        /** @description not_found: not one of this vendor's products; not_pending: already decided; changed: submitted again since the reviewer looked */
-        code: "not_found" | "not_pending" | "changed";
+        /** @description not_found: no such review; not_pending: already decided; changed: submitted again since the reviewer looked; unconfirmed: the request got no answer; not_sent: its request was never made or was refused whole; other: `message` says why */
+        code: "not_found" | "not_pending" | "changed" | "unconfirmed" | "not_sent" | "other";
         message: string;
     }[];
 };

@@ -1,11 +1,10 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import { aggregateOf, checksFor, percent, type BrandRecord, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
-import type { components } from './schema'
+import { ADMIN_IDS, aggregateOf, brandReviewId, checksFor, eventId, percent, productReviewId, type BrandRecord, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
+import type * as S from './types'
 
-type S = components['schemas']
-const API = '*/api/v1/admin'
 const QUEUE_URL = '*/v1/admin/queue'
 const REVIEWS_URL = '*/v1/admin/reviews/:id'
+const BULK_URL = '*/v1/admin/reviews/bulk-approve'
 const OUTBOX_URL = '*/v1/admin/outbox'
 const VENDORS_URL = '*/v1/admin/vendors'
 const VENDOR_URL = '*/v1/admin/vendors/:id'
@@ -17,8 +16,9 @@ const COMMISSION_URL = '*/v1/admin/vendors/:id/commission/:step'
 const REASON_MIN = 10
 const NOTE_MAX = 600
 const MAX_BPS = 4000
-// The most products one bulk approval takes.
-const BULK_MAX = 50
+// The most reviews one bulk approval takes.
+const BULK_MAX = 100
+const INACTIVE: Partial<Record<S.VendorStatus, string>> = { suspended: 'is suspended', rejected: 'was rejected' }
 
 // Tokens come from the identity mock's token exchange: mock.vendor-api.<adminId>.<name>.<expEpochSeconds>
 export function mockModuleToken(admin: { id: string; name: string }, expiresAt: number) {
@@ -36,7 +36,18 @@ function reviewerFrom(header: string | null, now: Date): { id: string; name: str
 // their name: the shell asks identity-api for the names (GET /v1/admins/names).
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const SEED_REVIEWERS: Record<string, string> = { 'Naman Sinha': uuid(1), 'Priya Mehta': uuid(2), 'Rahul Desai': uuid(3), 'Sneha Iyer': uuid(4), 'Kabir Shah': uuid(5) }
+const SEED_REVIEWERS: Record<string, string> = { 'Naman Sinha': ADMIN_IDS.naman, 'Priya Mehta': ADMIN_IDS.priya, 'Rahul Desai': ADMIN_IDS.rahul, 'Sneha Iyer': ADMIN_IDS.sneha, 'Kabir Shah': ADMIN_IDS.kabir }
+
+// vendor-api's queue cursor: opaque to the screens, the last item's time and id.
+const toCursor = (at: string, id: string) => btoa(`${Date.parse(at)}|${id}`)
+function fromCursor(cursor: string): { at: number; id: string } | null {
+  try {
+    const [at, id] = atob(cursor).split('|')
+    return at && id && Number.isFinite(Number(at)) && UUID.test(id) ? { at: Number(at), id } : null
+  } catch {
+    return null
+  }
+}
 
 // vendor-api's envelope: {error: {code, message, request_id, details?}}; a 422 lists pydantic-style problems.
 // The codes are vendor-api's own (vendor_not_found, review_not_found, outbox_event_not_found, the 409s);
@@ -47,7 +58,7 @@ function fail(status: number, code: string, message: string, fields?: Record<str
   return HttpResponse.json({ error: { code, message, request_id, ...(details ? { details } : {}) } }, { status, headers: { 'X-Request-Id': request_id } })
 }
 
-const ref = (v: VendorRecord): S['VendorRef'] => ({ id: v.id, name: v.brand_name })
+const ref = (v: VendorRecord): S.VendorRef => ({ id: v.id, name: v.brand_name })
 
 // A rate from the admin: whole basis points from 0 to 40%.
 function rateProblem(bps: unknown) {
@@ -56,27 +67,27 @@ function rateProblem(bps: unknown) {
   return null
 }
 
-type BulkItem = S['ApproveProductsBody']['products'][number]
+type BulkItem = { review_id: string; version: number }
 
-// A bulk approval's list: 1 to 50 products, each once, each with its id and the version the
-// reviewer saw. Anything else is a 422 and nothing is approved.
+// A bulk approval's list, as vendor-api's BulkApproveRequest reads it: 1 to 100 reviews, each once, each
+// with the version the reviewer saw. Anything else is a 422 and nothing is approved.
 function bulkProblem(body: unknown): { items: BulkItem[] } | { problem: ReturnType<typeof fail> } {
-  const invalid = (message: string) => ({ problem: fail(422, 'validation_error', message, { products: message }) })
-  const products = (body as { products?: unknown } | null)?.products
-  if (!Array.isArray(products) || products.length === 0) return invalid('Choose at least one product to approve.')
-  if (products.length > BULK_MAX) return invalid(`Approve up to ${BULK_MAX} products at a time.`)
+  const invalid = (message: string) => ({ problem: fail(422, 'validation_error', 'The request is not valid', { reviews: message }) })
+  const reviews = (body as { reviews?: unknown } | null)?.reviews
+  if (!Array.isArray(reviews) || reviews.length === 0) return invalid('Choose at least one review to approve.')
+  if (reviews.length > BULK_MAX) return invalid(`Approve up to ${BULK_MAX} reviews at a time.`)
   const wellFormed = (item: unknown): item is BulkItem => {
-    const { id, submitted_at: at } = (item ?? {}) as Record<string, unknown>
-    return typeof id === 'string' && id !== '' && typeof at === 'string' && !Number.isNaN(Date.parse(at))
+    const { review_id, version, ...rest } = (item ?? {}) as Record<string, unknown>
+    return typeof review_id === 'string' && UUID.test(review_id.toLowerCase()) && Number.isInteger(version) && (version as number) >= 1 && Object.keys(rest).length === 0
   }
-  if (!products.every(wellFormed)) return invalid('Each product needs its id and the submitted_at you saw.')
-  if (new Set(products.map((p) => p.id)).size !== products.length) return invalid('List each product only once.')
-  return { items: products }
+  if (!reviews.every(wellFormed)) return invalid('Each review needs its id and the version you saw.')
+  if (new Set(reviews.map((r) => r.review_id.toLowerCase())).size !== reviews.length) return invalid('List each review only once.')
+  return { items: reviews.map((r) => ({ review_id: r.review_id.toLowerCase(), version: r.version })) }
 }
 
 // The product review page's rule (vendor-admin ProductPhotos): front, back, detail and worn photos,
 // and 5 try-on photos. How many of those a version lacks.
-const REQUIRED_SLOTS: S['ProductPhoto']['slot'][] = ['front', 'back', 'detail', 'worn']
+const REQUIRED_SLOTS: S.ProductPhoto['slot'][] = ['front', 'back', 'detail', 'worn']
 const TRY_ONS = 5
 function photosMissing(version: ProductRecord['submitted']) {
   const slots = new Set(version.photos.map((photo) => photo.slot))
@@ -96,26 +107,24 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     return resolver(info, reviewer.name)
   }
 
-  function queueItems(db: MockVendorApi): S['QueueItem'][] {
-    const items: S['QueueItem'][] = []
-    for (const p of db.products.filter((x) => x.status === 'pending_review')) {
+  function queueItems(db: MockVendorApi): S.QueueItem[] {
+    const items: S.QueueItem[] = []
+    // A suspended or rejected vendor's submissions cannot be approved: they are not waiting while it is so.
+    const active = (vendorId: string) => !INACTIVE[vendorOf(vendorId).status]
+    for (const p of db.products.filter((x) => x.status === 'pending_review' && active(x.vendorId))) {
       const v = vendorOf(p.vendorId)
-      items.push({ id: productReviewId(p), kind: 'product', subject_id: p.id, title: p.submitted.title, detail: p.sku, vendor: ref(v), submitted_at: p.submittedAt, change: p.change, resubmission: p.resubmission, thumbnail_url: p.submitted.photos[0]?.url ?? null })
+      items.push({ id: productReviewId(p.id), kind: 'product', subject_id: p.id, title: p.submitted.title, detail: p.sku, vendor: ref(v), submitted_at: p.submittedAt, change: p.change, resubmission: p.resubmission, thumbnail_url: p.submitted.photos[0]?.url ?? null })
     }
-    for (const b of db.brands.filter((x) => x.status === 'pending_review')) {
+    for (const b of db.brands.filter((x) => x.status === 'pending_review' && active(x.vendorId))) {
       const v = vendorOf(b.vendorId)
-      items.push({ id: brandReviewId(b), kind: 'brand_page', subject_id: b.vendorId, title: `${v.brand_name} brand page`, detail: b.live ? 'Edit to a live page' : 'First brand page', vendor: ref(v), submitted_at: b.submittedAt, change: b.live ? 'edit' : 'new', resubmission: 0, thumbnail_url: b.draft.cover_url })
+      items.push({ id: brandReviewId(b.vendorId), kind: 'brand_page', subject_id: b.vendorId, title: `${v.brand_name} brand page`, detail: b.live ? 'Edit to a live page' : 'First brand page', vendor: ref(v), submitted_at: b.submittedAt, change: b.live ? 'edit' : 'new', resubmission: 0, thumbnail_url: b.draft.cover_url })
     }
     for (const v of db.vendors.filter((x) => x.status === 'applied' || x.status === 'under_review')) {
-      items.push({ id: `q_app_${v.id}`, kind: 'application', subject_id: v.id, title: v.brand_name, detail: `Vendor application · ${v.city}`, vendor: ref(v), submitted_at: v.application.applied_at, change: 'application', resubmission: 0, thumbnail_url: null })
+      items.push({ id: v.id, kind: 'application', subject_id: v.id, title: v.brand_name, detail: `Vendor application · ${v.city}`, vendor: ref(v), submitted_at: v.application.applied_at, change: 'application', resubmission: 0, thumbnail_url: null })
     }
     return items.sort((a, b) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at))
   }
 
-  // vendor-api reviews are keyed by the review's id. The mock has one review per waiting product or
-  // brand page, so its id comes from the record (and a decided record keeps its id).
-  const productReviewId = (p: ProductRecord) => `rev_${p.id}`
-  const brandReviewId = (b: BrandRecord) => `rev_brand_${b.vendorId}`
   // A submission's version: one more than the times it was sent back.
   const productVersion = (p: ProductRecord) => p.resubmission + 1
   const brandVersion = (b: BrandRecord) => (b.live ? 2 : 1)
@@ -123,15 +132,15 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   const wireStatus = (status: ProductRecord['status']) => (status === 'pending_review' ? 'pending' : status)
 
   // What each history entry was, as vendor-api's audit trail names it (actors are ids there, not names).
-  const eventsOf = (history: S['History'], vendorId: string) =>
-    [...history].reverse().map((e) => ({ action: e.event, actor_type: e.event === 'submitted' ? 'vendor' : 'admin', actor_id: e.event === 'submitted' ? null : 'a_priya', reason: e.note ?? null, detail: null, created_at: e.at, _vendor: vendorId }))
+  const eventsOf = (history: S.History, vendorId: string) =>
+    [...history].reverse().map((e) => ({ action: e.event, actor_type: e.event === 'submitted' ? 'vendor' : 'admin', actor_id: e.event === 'submitted' ? null : ADMIN_IDS.priya, reason: e.note ?? null, detail: null, created_at: e.at, _vendor: vendorId }))
 
   const vendorOut = (v: VendorRecord) => ({ id: v.id, name: v.brand_name, slug: v.brand_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), status: v.status === 'suspended' ? 'suspended' : 'approved' })
 
   // A product version as vendor-api's `content`: the fields it stores, the variants (one per size and
   // colour) and the images in order. Named photo slots, try-on photos, stock and the size chart are not
   // stored yet (#288), so they are not here.
-  function productContent(v: S['ProductVersion']) {
+  function productContent(v: S.ProductVersion) {
     const colours = [v.main_colour, ...v.other_colours]
     return {
       title: v.title,
@@ -148,18 +157,18 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     }
   }
 
-  function reviewShell(vendor: VendorRecord, id: string, status: ProductRecord['status'], submittedAt: string, version: number, title: string, history: S['History']) {
+  function reviewShell(vendor: VendorRecord, id: string, status: ProductRecord['status'], submittedAt: string, version: number, title: string, history: S.History) {
     const decision = history.find((e) => e.event === 'approved' || e.event === 'rejected')
     return {
       id,
       status: wireStatus(status),
       vendor: vendorOut(vendor),
-      submitted_by: `u_${vendor.id}`,
+      submitted_by: vendor.id.replace(/^.{8}/, '05e70000'),
       submitted_by_email: vendor.email,
       submitted_at: submittedAt,
       version,
       title,
-      reviewer_id: status === 'pending_review' ? null : 'a_priya',
+      reviewer_id: status === 'pending_review' ? null : ADMIN_IDS.priya,
       decided_at: status === 'pending_review' ? null : (decision?.at ?? null),
       reason: status === 'rejected' ? (decision?.note ?? null) : null,
       reason_code: null,
@@ -173,7 +182,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   function productDetail(p: ProductRecord) {
     const version = productVersion(p)
     return {
-      ...reviewShell(vendorOf(p.vendorId), productReviewId(p), p.status, p.submittedAt, version, p.submitted.title, p.history),
+      ...reviewShell(vendorOf(p.vendorId), productReviewId(p.id), p.status, p.submittedAt, version, p.submitted.title, p.history),
       subject: 'product',
       product_id: p.id,
       sku: p.sku,
@@ -187,7 +196,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
 
   // The brand page's fields under vendor-api's names, and which of them differ from the live page.
   const BRAND_WIRE = { tagline: 'tagline', story: 'about', cover_url: 'banner', logo_url: 'logo', instagram: 'instagram_handle', website: 'website_url' } as const
-  function brandContent(profile: S['BrandProfile'], vendor: VendorRecord) {
+  function brandContent(profile: S.BrandProfile, vendor: VendorRecord) {
     const asset = (url: string | null, id: string) => (url ? { asset_id: id, url } : null)
     return { brand_name: vendor.brand_name, tagline: profile.tagline, about: profile.story, logo: asset(profile.logo_url, `${vendor.id}-logo`), banner: asset(profile.cover_url, `${vendor.id}-banner`), website_url: profile.website, instagram_handle: profile.instagram.replace(/^@/, ''), categories: [], price_min_paise: null, price_max_paise: null }
   }
@@ -197,7 +206,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     const version = brandVersion(b)
     const changes = (Object.keys(BRAND_WIRE) as (keyof typeof BRAND_WIRE)[]).filter((k) => !b.live || b.live[k] !== b.draft[k]).map((k) => ({ field: BRAND_WIRE[k], before: b.live ? b.live[k] : null, after: b.draft[k] }))
     return {
-      ...reviewShell(vendor, brandReviewId(b), b.status, b.submittedAt, version, `${vendor.brand_name} brand page`, b.history),
+      ...reviewShell(vendor, brandReviewId(b.vendorId), b.status, b.submittedAt, version, `${vendor.brand_name} brand page`, b.history),
       subject: 'brand_profile',
       product_id: null,
       sku: null,
@@ -209,24 +218,24 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   }
 
   // A vendor's delivery as vendor-api's store details answer it (services/vendor_api/services/store_details.py).
-  const deliveryOut = (d: S['Delivery']) =>
+  const deliveryOut = (d: S.Delivery) =>
     d.by === 'shazlo' ? { mode: 'shazlo', pickup_address: { line1: d.pickup_address.line, area: d.pickup_address.area, city: d.pickup_address.city, pin: d.pickup_address.pin } } : { mode: 'own', areas: { all_india: d.all_india, places: d.places }, delivery_days: d.days }
 
   // The review a decision was about, as the queue named it. Some seeded decisions have no record
   // behind them: they have no review to open.
   const reviewIdOf = (db: MockVendorApi, d: MockVendorApi['decisions'][number]) => {
-    if (d.kind === 'product') return db.products.some((p) => p.id === d.subjectId) ? `rev_${d.subjectId}` : null
-    if (d.kind === 'brand_page') return db.brands.some((b) => b.vendorId === d.vendorId) ? `rev_brand_${d.vendorId}` : null
+    if (d.kind === 'product') return db.products.some((p) => p.id === d.subjectId) ? productReviewId(d.subjectId) : null
+    if (d.kind === 'brand_page') return db.brands.some((b) => b.vendorId === d.vendorId) ? brandReviewId(d.vendorId) : null
     return null
   }
 
-  const findProduct = (db: MockVendorApi, reviewId: string) => db.products.find((p) => productReviewId(p) === reviewId)
-  const findBrand = (db: MockVendorApi, reviewId: string) => db.brands.find((b) => brandReviewId(b) === reviewId)
+  const findProduct = (db: MockVendorApi, reviewId: string) => db.products.find((p) => productReviewId(p.id) === reviewId)
+  const findBrand = (db: MockVendorApi, reviewId: string) => db.brands.find((b) => brandReviewId(b.vendorId) === reviewId)
 
   function publish(db: MockVendorApi, event: OutboxRecord['event_type'], subject: string, vendor: VendorRecord, extra: Record<string, unknown> = {}) {
     db.seq += 1
     const kind = aggregateOf(event)
-    db.outbox.unshift({ id: `evt_${db.seq}`, vendor_id: vendor.id, vendor_name: vendor.brand_name, subject, aggregate_type: kind, aggregate_id: kind === 'vendor' ? vendor.id : `agg_${db.seq}`, event_type: event, version: 1, status: 'pending', attempts: 0, next_attempt_at: iso(), locked_at: null, last_error: null, last_attempt_at: null, created_at: iso(), sent_at: null, payload: { event, idempotency_key: `idem_${db.seq}`, vendor_id: vendor.id, subject, occurred_at: iso(), schema: 'docs/adr/0003-contract', ...extra }, history: [] })
+    db.outbox.unshift({ id: eventId(db.seq), vendor_id: vendor.id, vendor_name: vendor.brand_name, subject, aggregate_type: kind, aggregate_id: kind === 'vendor' ? vendor.id : eventId(db.seq).replace(/^.{8}/, 'a99e0000'), event_type: event, version: 1, status: 'pending', attempts: 0, next_attempt_at: iso(), locked_at: null, last_error: null, last_attempt_at: null, created_at: iso(), sent_at: null, payload: { event, idempotency_key: `idem_${db.seq}`, vendor_id: vendor.id, subject, occurred_at: iso(), schema: 'docs/adr/0003-contract', ...extra }, history: [] })
   }
 
   // The agreed rate changed. vendor-api sends the app no event for it.
@@ -332,9 +341,10 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     return { brand_name: v.brand_name, sells: v.sells, city: v.city, instagram_or_website: a.instagram_or_website, contact: null, delivery: deliveryOut(a.delivery), returns: a.returns, pay_on_delivery: a.pay_on_delivery, payout, business: { legal_name: a.legal_name, gstin: a.gst_number }, missing: [], complete: true, updated_at: null }
   }
 
-  function decide(db: MockVendorApi, kind: S['ItemKind'], id: string, title: string, vendorId: string, decision: 'approved' | 'rejected', reviewer: string) {
+  function decide(db: MockVendorApi, kind: S.ItemKind, id: string, title: string, vendorId: string, decision: 'approved' | 'rejected', reviewer: string) {
     db.seq += 1
-    db.decisions.unshift({ id: `d${db.seq}`, subjectId: id, kind, title, vendorId, decision, at: iso(), reviewer })
+    // As vendor-api names a recent decision: the review's id, or a numbered application.
+    db.decisions.unshift({ id: kind === 'product' ? productReviewId(id) : kind === 'brand_page' ? brandReviewId(vendorId) : `application-${db.seq}`, subjectId: id, kind, title, vendorId, decision, at: iso(), reviewer })
   }
 
   // Approving a waiting product, on its own or with others: it goes live, its history says who
@@ -348,6 +358,11 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     decide(db, 'product', p.id, p.submitted.title, p.vendorId, 'approved', reviewer)
   }
 
+  const inactiveMessage = (vendorId: string) => {
+    const why = INACTIVE[vendorOf(vendorId).status]
+    return why ? `This vendor ${why}. Reactivate it before approving.` : null
+  }
+
   return [
     // `GET /v1/admin/summary` (services/vendor-api/vendor_api/api/admin_summary.py).
     http.get('*/v1/admin/summary', guarded(() => {
@@ -355,7 +370,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       deliverDue(db)
       const items = queueItems(db)
       const day = new Date(db.now()).toISOString().slice(0, 10)
-      const count = (k: S['ItemKind']) => items.filter((i) => i.kind === k).length
+      const count = (k: S.ItemKind) => items.filter((i) => i.kind === k).length
       const today = db.decisions.filter((d) => d.at.slice(0, 10) === day).length
       return HttpResponse.json({
         waiting: { product: count('product'), brand_page: count('brand_page'), application: count('application'), over_24h: items.filter((i) => db.now().getTime() - Date.parse(i.submitted_at) > 24 * 3_600_000).length },
@@ -390,7 +405,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const db = getDb()
       const items = queueItems(db)
       const day = new Date(db.now()).toISOString().slice(0, 10)
-      const count = (k: S['ItemKind']) => items.filter((i) => i.kind === k).length
+      const count = (k: S.ItemKind) => items.filter((i) => i.kind === k).length
       const n = (value: number) => value.toLocaleString('en-US')
       const plural = (k: number, one: string, many: string) => (k === 1 ? one : many)
       const waiting = items.length
@@ -461,6 +476,10 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const offset = q.has('offset') ? Number(q.get('offset')) : 0
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(422, 'validation_error', 'Check the filters.', { limit: 'Use a page size from 1 to 100.' }, 'query')
       if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return fail(422, 'validation_error', 'Check the filters.', { offset: 'Use an offset from 0 to 100000.' }, 'query')
+      const after = q.get('after')
+      const cursor = after === null ? null : fromCursor(after)
+      if (after !== null && q.has('offset')) return fail(422, 'validation_error', 'The request is not valid', { after: 'Send `after` or `offset`, not both' }, 'query')
+      if (after !== null && !cursor) return fail(422, 'validation_error', 'The request is not valid', { after: 'Use the `next_after` of the previous page' }, 'query')
       if ((q.get('q') ?? '').length > 200) return fail(422, 'validation_error', 'Check the filters.', { q: 'Use at most 200 characters.' }, 'query')
       // vendor-api reads the filter as a UUID (any case) and answers 422 for anything else (#336).
       const vendor = q.get('vendor')?.toLowerCase()
@@ -471,18 +490,25 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       if (vendor) items = items.filter((i) => i.vendor.id === vendor)
       const text = q.get('q')?.trim().toLowerCase()
       if (text) items = items.filter((i) => `${i.title} ${i.detail} ${i.vendor.name}`.toLowerCase().includes(text))
-      const age = (i: S['QueueItem']) => db.now().getTime() - Date.parse(i.submitted_at)
+      const age = (i: S.QueueItem) => db.now().getTime() - Date.parse(i.submitted_at)
       if (q.get('submitted') === 'today') items = items.filter((i) => age(i) < 24 * 3_600_000)
       if (q.get('submitted') === '24h') items = items.filter((i) => age(i) >= 24 * 3_600_000 && age(i) < 48 * 3_600_000)
       if (q.get('submitted') === 'older') items = items.filter((i) => age(i) >= 48 * 3_600_000)
       if (q.get('resubmissions') === 'true') items = items.filter((i) => i.resubmission > 0)
       // Same time keeps a fixed order (by id), so paging never repeats or skips an item.
-      const order = (a: S['QueueItem'], b: S['QueueItem']) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      const order = (a: S.QueueItem, b: S.QueueItem) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
       items = [...items].sort(order)
       if (q.get('sort') === 'newest') items.reverse()
-      const count = (k: S['ItemKind']) => all.filter((i) => i.kind === k).length
+      const count = (k: S.ItemKind) => all.filter((i) => i.kind === k).length
       const vendors = [...new Map(all.map((i) => [i.vendor.id, i.vendor])).values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
-      return HttpResponse.json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset, counts: { all: all.length, product: count('product'), brand_page: count('brand_page'), application: count('application') }, vendors })
+      // The cursor starts the page after the last item sent, by time and id, so a decision made meanwhile
+      // moves nothing.
+      const direction = q.get('sort') === 'newest' ? -1 : 1
+      const rest = cursor ? items.filter((i) => direction * (Date.parse(i.submitted_at) - cursor.at || (i.id < cursor.id ? -1 : i.id > cursor.id ? 1 : 0)) > 0) : items.slice(offset)
+      const page = rest.slice(0, limit)
+      const last = page.at(-1)
+      const next_after = last && rest.length > limit ? toCursor(last.submitted_at, last.id) : null
+      return HttpResponse.json({ items: page, total: items.length, limit, offset, next_after, counts: { all: all.length, product: count('product'), brand_page: count('brand_page'), application: count('application') }, vendors })
     })),
 
     // `GET /v1/admin/reviews/{review_id}` and the two decisions (services/vendor-api/vendor_api/api/admin_reviews.py).
@@ -506,6 +532,8 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       if (!p && !b) return fail(404, 'review_not_found', 'Review not found')
       const record = (p ?? b)!
       if (record.status !== 'pending_review') return fail(409, 'review_already_decided', `This review is already ${record.status === 'approved' ? 'approved' : 'rejected'}`)
+      const inactive = inactiveMessage(record.vendorId)
+      if (inactive) return fail(409, 'vendor_not_active', inactive)
       if (body.version !== (p ? productVersion(p) : brandVersion(b!))) return fail(409, 'stale_review', 'This submission changed after you opened it.')
       if (p) {
         approveProduct(db, p, reviewer)
@@ -588,7 +616,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const q = new URL(request.url).searchParams
       const limit = Number(q.get('limit') ?? 50)
       const offset = Number(q.get('offset') ?? 0)
-      const items = db.products.filter((p) => p.vendorId === params.id).map((p) => ({ id: p.id, title: p.submitted.title, status: p.status, price_paise: p.submitted.price_paise, thumbnail_url: p.submitted.photos[0]?.url ?? null, submitted_at: p.submittedAt, photos_missing: photosMissing(p.submitted) }))
+      const items = db.products.filter((p) => p.vendorId === params.id).map((p) => ({ id: p.id, title: p.submitted.title, status: p.status, price_paise: p.submitted.price_paise, thumbnail_url: p.submitted.photos[0]?.url ?? null, submitted_at: p.submittedAt, review_id: p.status === 'pending_review' ? productReviewId(p.id) : null, version: p.status === 'pending_review' ? productVersion(p) : null, photos_missing: photosMissing(p.submitted) }))
       return HttpResponse.json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset })
     })),
 
@@ -690,29 +718,24 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       return HttpResponse.json(v.commission)
     })),
 
-    // Several of an approved vendor's waiting products at once. Each is approved exactly as on its own, unless
-    // it is not this vendor's, was already decided or changed since the reviewer looked.
-    http.post(`${API}/vendors/:id/products/approve`, guarded(async ({ params, request }, reviewer) => {
+    // `POST /v1/admin/reviews/bulk-approve`: several product reviews, each decided on its own, so one
+    // that fails neither undoes nor stops the others. The results are in the order sent.
+    http.post(BULK_URL, guarded(async ({ request }, reviewer) => {
       const db = getDb()
-      const v = db.vendors.find((x) => x.id === params.id)
-      if (!v) return fail(404, 'vendor_not_found', 'We could not find that vendor.')
       const checked = bulkProblem(await request.json().catch(() => null))
       if ('problem' in checked) return checked.problem
-      // Approving here publishes; a suspended or rejected brand's products are hidden from the app.
-      if (v.status !== 'approved') return fail(409, 'invalid_status_transition', 'Products can be approved together only for an approved brand.')
-      const result: S['ApproveProductsResult'] = { approved: [], failed: [] }
-      for (const item of checked.items) {
-        // Another vendor's product is not found here, whatever its state: this URL never approves it.
-        const p = db.products.find((x) => x.id === item.id && x.vendorId === v.id)
-        if (!p) result.failed.push({ id: item.id, code: 'not_found', message: 'We could not find this product for this brand.' })
-        else if (p.status !== 'pending_review') result.failed.push({ id: p.id, code: 'not_pending', message: `This product was already ${p.status === 'approved' ? 'approved' : 'sent back'}.` })
-        else if (Date.parse(p.submittedAt) !== Date.parse(item.submitted_at)) result.failed.push({ id: p.id, code: 'changed', message: 'The brand changed this product after you looked. Open it to review the new version.' })
-        else {
-          approveProduct(db, p, reviewer)
-          result.approved.push({ id: p.id, at: iso() })
-        }
-      }
-      return HttpResponse.json(result)
+      const results = checked.items.map(({ review_id, version }) => {
+        const failed = (code: string, message: string) => ({ review_id, outcome: 'failed', code, message, at: null })
+        const p = findProduct(db, review_id)
+        if (!p) return findBrand(db, review_id) ? failed('not_a_product_review', 'Only products are approved together') : failed('review_not_found', 'Review not found')
+        if (p.status !== 'pending_review') return failed('review_already_decided', `This review is already ${p.status === 'approved' ? 'approved' : 'rejected'}`)
+        const inactive = inactiveMessage(p.vendorId)
+        if (inactive) return failed('vendor_not_active', inactive)
+        if (version !== productVersion(p)) return failed('stale_review', 'This submission changed after you opened it.')
+        approveProduct(db, p, reviewer)
+        return { review_id, outcome: 'approved', code: null, message: null, at: iso() }
+      })
+      return HttpResponse.json({ results })
     })),
 
     // `/v1/admin/outbox*` (services/vendor-api/vendor_api/api/admin_outbox.py).

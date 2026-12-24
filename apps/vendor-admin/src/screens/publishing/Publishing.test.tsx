@@ -1,3 +1,4 @@
+import { ADMIN_IDS, eventId } from '@shazlo/mock-vendor-api'
 import { act, screen, waitFor, within, fireEvent } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -147,7 +148,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
   })
 
   it('opens an event from the link on its tab', async () => {
-    renderModule({ route: '/publishing?status=retrying&event=evt_0002' })
+    renderModule({ route: `/publishing?status=retrying&event=${eventId(2)}` })
     await waitForItems(['Linen Co-ord Set — Indigo'])
     const details = await screen.findByRole('region', { name: 'Event details' })
     expect(within(details).getByRole('heading', { name: 'Linen Co-ord Set — Indigo' })).toBeInTheDocument()
@@ -159,7 +160,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     const table = await waitForItems(ALL)
 
     await user.click(within(row(table, 'Phulkari Dupatta — Mustard')).getByText('product.published'))
-    expect(params(router).get('event')).toBe('evt_0001')
+    expect(params(router).get('event')).toBe(eventId(1))
     const details = await screen.findByRole('region', { name: 'Event details' })
     expect(within(details).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
     expect(within(details).getByText('product.published')).toBeInTheDocument()
@@ -176,7 +177,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     // Keyboard: focus a row and press Enter.
     row(table, 'Bandhani Silk Dupatta').focus()
     await user.keyboard('{Enter}')
-    expect(params(router).get('event')).toBe('evt_0005')
+    expect(params(router).get('event')).toBe(eventId(5))
     await waitFor(() => expect(within(details).getByRole('heading', { name: 'Bandhani Silk Dupatta' })).toBeInTheDocument())
     // Delivered events cannot be retried.
     expect(within(details).queryByRole('button', { name: 'Retry now' })).toBeNull()
@@ -188,7 +189,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
   })
 
   it('puts one event back in the queue and updates its row', async () => {
-    const { user, shell } = renderModule({ route: '/publishing?event=evt_0001' })
+    const { user, shell } = renderModule({ route: `/publishing?event=${eventId(1)}` })
     const table = await waitForItems(ALL)
     const details = await screen.findByRole('region', { name: 'Event details' })
     await user.click(within(details).getByRole('button', { name: 'Retry now' }))
@@ -204,10 +205,10 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
   })
 
   it('says an event was already delivered when someone else retried it first', async () => {
-    const { user, db } = renderModule({ route: '/publishing?event=evt_0001' })
+    const { user, db } = renderModule({ route: `/publishing?event=${eventId(1)}` })
     await waitForItems(ALL)
     const details = await screen.findByRole('region', { name: 'Event details' })
-    db.outbox.find((e) => e.id === 'evt_0001')!.status = 'sent'
+    db.outbox.find((e) => e.id === eventId(1))!.status = 'sent'
     await user.click(within(details).getByRole('button', { name: 'Retry now' }))
 
     // vendor-api's `invalid_outbox_status` keeps its own message; it is not a vendor's status.
@@ -241,7 +242,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
   })
 
   it('copies the payload, and says when the copy fails', async () => {
-    const { user, shell } = renderModule({ route: '/publishing?event=evt_0003' })
+    const { user, shell } = renderModule({ route: `/publishing?event=${eventId(3)}` })
     await waitForItems(ALL)
     // user-event installs its own clipboard; watch that one.
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined)
@@ -312,7 +313,7 @@ describe('A-10 Publishing: deep links from the Shazlo One home', { timeout: 40_0
   })
 
   it('keeps a chosen event open from the link along with the filter', async () => {
-    renderModule({ route: '/publishing?status=failed&event=evt_0001' })
+    renderModule({ route: `/publishing?status=failed&event=${eventId(1)}` })
     await waitForItems(SEED.failed)
     expect(within(await screen.findByRole('region', { name: 'Event details' })).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
   })
@@ -395,7 +396,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
       await held
     }))
     const { db, user } = renderModule({ route: '/publishing' })
-    db.outbox[0]!.history.unshift({ created_at: db.outbox[0]!.created_at, kind: 'retry', outcome: 'put back by an admin', actor_id: 'a_priya' })
+    db.outbox[0]!.history.unshift({ created_at: db.outbox[0]!.created_at, kind: 'retry', outcome: 'put back by an admin', actor_id: ADMIN_IDS.priya })
     const table = await waitForItems(ALL)
     await user.click(within(row(table, 'Phulkari Dupatta — Mustard')).getByText('product.published'))
     const details = await screen.findByRole('region', { name: 'Event details' })
@@ -410,12 +411,12 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
     expect(lines).toHaveLength(2)
     expect(lines[0]).toContain('Failed for good: HTTP 500')
     expect(lines[1]).toContain('Put back by Reviewer')
-    expect(within(details).queryByText('a_priya')).toBeNull()
+    expect(within(details).queryByText(ADMIN_IDS.priya)).toBeNull()
   })
 
   it('says when the event could not be loaded, and tries again', async () => {
     server.use(http.get('*/v1/admin/outbox/:id', () => HttpResponse.json({ error: { code: 'forbidden', message: 'Not this one.', request_id: 'r' } }, { status: 403 }), { once: true }))
-    const { user } = renderModule({ route: '/publishing?event=evt_0001' })
+    const { user } = renderModule({ route: `/publishing?event=${eventId(1)}` })
     await waitForItems(ALL)
     const details = await screen.findByRole('region', { name: 'Event details' })
     expect(await within(details).findByText('This event did not load', {}, { timeout: 10_000 })).toBeInTheDocument()
@@ -445,7 +446,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
   })
 
   it('keeps an event open when it leaves the tab', async () => {
-    const { user } = renderModule({ route: '/publishing?status=failed&event=evt_0001' })
+    const { user } = renderModule({ route: `/publishing?status=failed&event=${eventId(1)}` })
     const table = await waitForItems(['Phulkari Dupatta — Mustard'])
     const details = await screen.findByRole('region', { name: 'Event details' })
     await user.click(await within(details).findByRole('button', { name: 'Retry now' }))
@@ -457,10 +458,10 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
   })
 
   it('shows the server’s answer for an event it is sending right now', async () => {
-    const { user, db } = renderModule({ route: '/publishing?event=evt_0002' })
+    const { user, db } = renderModule({ route: `/publishing?event=${eventId(2)}` })
     await waitForItems(ALL)
     const details = await screen.findByRole('region', { name: 'Event details' })
-    Object.assign(db.outbox.find((e) => e.id === 'evt_0002')!, { status: 'sending', locked_at: new Date().toISOString() })
+    Object.assign(db.outbox.find((e) => e.id === eventId(2))!, { status: 'sending', locked_at: new Date().toISOString() })
     await user.click(within(details).getByRole('button', { name: 'Retry now' }))
     expect(await within(details).findByText('This event is being sent right now.')).toBeInTheDocument()
   })
@@ -478,7 +479,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
   it('is not put back by a 30 s refresh that was already on its way when an event was retried', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     try {
-      const { user, db } = renderModule({ route: '/publishing?event=evt_0001' })
+      const { user, db } = renderModule({ route: `/publishing?event=${eventId(1)}` })
       const table = await waitForItems(ALL)
       const details = await screen.findByRole('region', { name: 'Event details' })
       const retry = await within(details).findByRole('button', { name: 'Retry now' })
@@ -509,7 +510,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
   })
 
   it('keeps the keyboard on Retry now once the retry is done', async () => {
-    const { user } = renderModule({ route: '/publishing?event=evt_0001' })
+    const { user } = renderModule({ route: `/publishing?event=${eventId(1)}` })
     const details = await screen.findByRole('region', { name: 'Event details' })
     const retry = await within(details).findByRole('button', { name: 'Retry now' })
     let release = () => {}
@@ -551,7 +552,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
   }
 
   async function retryButton(name: RegExp) {
-    renderModule({ route: '/publishing?event=evt_0001' })
+    renderModule({ route: `/publishing?event=${eventId(1)}` })
     await waitForItems(ALL)
     await within(await screen.findByRole('region', { name: 'Event details' })).findByRole('button', { name: 'Retry now' })
     return screen.getByRole('button', { name })
@@ -610,7 +611,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
 
   it('breaks a long error with no spaces inside the card', async () => {
     const { db } = renderModule({ route: '/publishing' })
-    db.outbox.find((e) => e.id === 'evt_0001')!.last_error = 'x'.repeat(900)
+    db.outbox.find((e) => e.id === eventId(1))!.last_error = 'x'.repeat(900)
     const table = await waitForItems(ALL)
     fireEvent.click(row(table, 'Phulkari Dupatta — Mustard'))
     const details = await screen.findByRole('region', { name: 'Event details' })
@@ -618,7 +619,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
   })
 
   it('opens a 256 KB payload and copies all of it', async () => {
-    const { db, user } = renderModule({ route: '/publishing?event=evt_0001' })
+    const { db, user } = renderModule({ route: `/publishing?event=${eventId(1)}` })
     db.outbox[0]!.payload = { blob: 'x'.repeat(256 * 1024) }
     await waitForItems(ALL)
     const details = await screen.findByRole('region', { name: 'Event details' })

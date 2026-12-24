@@ -1,11 +1,10 @@
-import type { components } from './schema'
+import type * as S from './types'
 import { chartPhoto, swatch } from './swatch'
 
 // Seed data for the admin side of vendor-api: vendors with their sign-up details and commission,
 // products waiting for review, brand-page drafts and outbox events. Kalki Studio matches the seller
 // portal's seed.
-type S = components['schemas']
-export type Version = S['ProductVersion']
+export type Version = S.ProductVersion
 
 /** An outbox event as vendor-api keeps it: its statuses and attempt count, and what happened to it. */
 export interface OutboxRecord {
@@ -46,16 +45,16 @@ export interface ProductRecord {
   submitted: Version
   compareTo: Version | null
   compareLabel: 'sent_back' | 'live' | null
-  history: S['History']
+  history: S.History
 }
 
 export interface BrandRecord {
   vendorId: string
   status: 'pending_review' | 'approved' | 'rejected'
   submittedAt: string
-  live: S['BrandProfile'] | null
-  draft: S['BrandProfile']
-  history: S['History']
+  live: S.BrandProfile | null
+  draft: S.BrandProfile
+  history: S.History
 }
 
 // The vendor as the mock keeps it. `commission_bps` in responses is read from `commission.agreed_bps`.
@@ -66,19 +65,19 @@ export interface VendorRecord {
   email: string
   phone: string
   city: string
-  sells: S['Sells']
-  status: S['VendorStatus']
+  sells: S.Sells
+  status: S.VendorStatus
   live_products: number
   since: string
-  commission: S['Commission']
-  application: S['Application']
-  history: S['History']
+  commission: S.Commission
+  application: S.Application
+  history: S.History
 }
 
 export interface Decision {
   id: string
   subjectId: string
-  kind: S['ItemKind']
+  kind: S.ItemKind
   title: string
   vendorId: string
   decision: 'approved' | 'rejected'
@@ -107,7 +106,7 @@ export const percent = (bps: number) => `${(bps / 100).toLocaleString('en-IN')}%
 
 // ---- Products ----------------------------------------------------------------------------------
 
-const colour = (name: string, hex: string | null): S['Colour'] => ({ name, hex })
+const colour = (name: string, hex: string | null): S.Colour => ({ name, hex })
 const C = {
   indigo: colour('Indigo', '#2E3F6E'),
   madder: colour('Madder red', '#8C2F25'),
@@ -122,7 +121,7 @@ const C = {
 }
 
 // Kalki Studio's charts: a table for kurtas, a photo of their own chart for shirts.
-const KALKI_KURTAS: S['SizeChart'] = {
+const KALKI_KURTAS: S.SizeChart = {
   kind: 'table',
   product_type: 'Kurtas',
   measurements: ['Chest', 'Waist', 'Length', 'Shoulder'],
@@ -134,7 +133,7 @@ const KALKI_KURTAS: S['SizeChart'] = {
     { size: 'XL', cm: [108, 98, 108, 39.5] },
   ],
 }
-const KALKI_SHIRTS: S['SizeChart'] = {
+const KALKI_SHIRTS: S.SizeChart = {
   kind: 'photo',
   product_type: 'Shirts',
   url: chartPhoto([
@@ -146,17 +145,17 @@ const KALKI_SHIRTS: S['SizeChart'] = {
   ]),
 }
 
-type Slot = S['ProductPhoto']['slot']
+type Slot = S.ProductPhoto['slot']
 type VersionOptions = {
   gender?: Version['gender']
-  colour?: S['Colour']
-  others?: S['Colour'][]
+  colour?: S.Colour
+  others?: S.Colour[]
   material?: string
   description?: string
   slots?: Slot[]
   tryOn?: number
   stock?: number[]
-  chart?: S['SizeChart'] | null
+  chart?: S.SizeChart | null
 }
 
 function version(sku: string, title: string, rupees: number, mrp: number | null, type: string, opts: VersionOptions = {}): Version {
@@ -180,7 +179,7 @@ function version(sku: string, title: string, rupees: number, mrp: number | null,
   }
 }
 
-const brand = (tagline: string, story: string, basedIn: string, seed: string, extra: Partial<S['BrandProfile']> = {}): S['BrandProfile'] => ({
+const brand = (tagline: string, story: string, basedIn: string, seed: string, extra: Partial<S.BrandProfile> = {}): S.BrandProfile => ({
   tagline,
   story,
   based_in: basedIn,
@@ -195,38 +194,57 @@ const brand = (tagline: string, story: string, basedIn: string, seed: string, ex
 
 // ---- Vendors -----------------------------------------------------------------------------------
 
-const shazlo = (line: string, area: string, city: string, pin: string): S['Delivery'] => ({ by: 'shazlo', pickup_address: { line, area, city, pin } })
-const own = (places: string[] | 'all', days: '1_2' | '2_3' | '3_5' | '5_7'): S['Delivery'] => ({ by: 'own', all_india: places === 'all', places: places === 'all' ? [] : places, days })
-const bank = (holder: string, last4: string, ifsc: string, name: string): S['Payout'] => ({ method: 'bank', account_holder: holder, account_last4: last4, ifsc, bank_name: name })
-const upi = (masked: string): S['Payout'] => ({ method: 'upi', upi_masked: masked })
+const shazlo = (line: string, area: string, city: string, pin: string): S.Delivery => ({ by: 'shazlo', pickup_address: { line, area, city, pin } })
+const own = (places: string[] | 'all', days: '1_2' | '2_3' | '3_5' | '5_7'): S.Delivery => ({ by: 'own', all_india: places === 'all', places: places === 'all' ? [] : places, days })
+const bank = (holder: string, last4: string, ifsc: string, name: string): S.Payout => ({ method: 'bank', account_holder: holder, account_last4: last4, ifsc, bank_name: name })
+const upi = (masked: string): S.Payout => ({ method: 'upi', upi_masked: masked })
 
 // Commission as the seed starts it: [state, agreed %, proposed %, days since it changed, Shazlo's note].
-type CommissionSeed = [state: S['CommissionState'], agreed: number | null, proposed: number | null, days: number, note?: string]
+type CommissionSeed = [state: S.CommissionState, agreed: number | null, proposed: number | null, days: number, note?: string]
 
 interface VendorSeed {
   id: string
   name: string
   owner: string
   city: string
-  sells: S['Sells']
-  status: S['VendorStatus']
+  sells: S.Sells
+  status: S.VendorStatus
   live: number
   ageDays: number
   commission: CommissionSeed
   // What the brand proposed at sign-up, in %.
   signupProposal: number | null
   link: string | null
-  delivery: S['Delivery']
-  returns: [window: 0 | 7 | 14 | 30, condition: S['Returns']['condition'], refund: S['Returns']['refund_days']]
+  delivery: S.Delivery
+  returns: [window: 0 | 7 | 14 | 30, condition: S.Returns['condition'], refund: S.Returns['refund_days']]
   cod: [cash: boolean, upi: boolean]
-  payout: S['Payout']
+  payout: S.Payout
   legal: string | null
   gst: string | null
 }
 
 // The seed's vendor ids are UUIDs, as vendor-api's are: it answers 422 for a `vendor` filter that is not
 // one (#336). Named here so the seed and the tests can say which brand they mean.
-const vendorId = (n: number) => `5a2e0000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const idIn = (group: string) => (n: number) => `${group}-0000-4000-8000-${String(n).padStart(12, '0')}`
+const vendorId = idIn('5a2e0000')
+const productId = idIn('7b0d0000')
+export const eventId = idIn('0e7e0000')
+const aggregateId = idIn('a99e0000')
+
+export const PRODUCT_IDS = {
+  ajrakh: productId(1), dabuSkirt: productId(2), handloom: productId(3), pochampally: productId(4), phulkari: productId(5),
+  bandhejSaree: productId(6), potli: productId(7), dabuSet: productId(8), patola: productId(9),
+  // Decided before the seed starts: it has no record, only its decision.
+  bandhani: productId(90),
+} as const
+
+// The mock has one review per waiting product or brand page, so the review's id comes from the record's
+// (and a decided record keeps it).
+export const productReviewId = (id: string) => id.replace(/^.{8}/, '7e710000')
+export const brandReviewId = (vendor: string) => vendor.replace(/^.{8}/, '7eb00000')
+
+/** The admins of the seed, with identity-api's mock ids. */
+export const ADMIN_IDS = { naman: idIn('00000000')(1), priya: idIn('00000000')(2), rahul: idIn('00000000')(3), sneha: idIn('00000000')(4), kabir: idIn('00000000')(5) } as const
 export const VENDOR_IDS = {
   kalki: vendorId(1), nila: vendorId(2), morpankh: vendorId(3), kesariya: vendorId(4), indigo: vendorId(5),
   bandhej: vendorId(6), sutra: vendorId(7), kutch: vendorId(8), ambar: vendorId(9), rangrez: vendorId(10),
@@ -346,8 +364,8 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
     const applied = at(ageDays * D)
     const [state, agreed, proposed, days, note] = seed.commission
     const bps = (pct: number | null) => (pct == null ? null : Math.round(pct * 100))
-    const commission: S['Commission'] = { state, agreed_bps: bps(agreed), proposed_bps: bps(proposed), note: note ?? null, updated_at: state === 'not_set' && agreed == null && proposed == null ? null : at(days * D) }
-    const application: S['Application'] = {
+    const commission: S.Commission = { state, agreed_bps: bps(agreed), proposed_bps: bps(proposed), note: note ?? null, updated_at: state === 'not_set' && agreed == null && proposed == null ? null : at(days * D) }
+    const application: S.Application = {
       instagram_or_website: seed.link,
       delivery: seed.delivery,
       returns: { window_days: seed.returns[0], condition: seed.returns[1], refund_days: seed.returns[2] },
@@ -360,7 +378,7 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
       agreed_price_rule: true,
       applied_at: applied,
     }
-    const history: S['History'] = [{ at: applied, event: 'applied', by: owner }]
+    const history: S.History = [{ at: applied, event: 'applied', by: owner }]
     if (seed.signupProposal != null) history.unshift({ at: applied, event: 'commission_proposed', by: owner, note: `${seed.signupProposal}%` })
     if (status === 'approved' || status === 'suspended') history.unshift({ at: at((ageDays - 1) * D), event: 'invited', by: 'Priya Mehta', note: agreed != null && state !== 'not_set' ? `Commission ${agreed}%` : 'Commission to be agreed' })
     if (status === 'under_review') history.unshift({ at: at(2 * D), event: 'info_requested', by: 'Rahul Desai', note: 'Which pieces do you make yourselves, and which do you resell?' })
@@ -388,21 +406,21 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   type ProductSeed = [id: string, sku: string, vendor: string, title: string, rupees: number, mrp: number | null, type: string, ageHours: number, kind: 'new' | 'edit' | 'resubmission', opts: VersionOptions]
   const ONE_SIZE = { stock: [8] }
   const SEEDS: ProductSeed[] = [
-    ['p_ajrakh', 'KS-AJR-014', VENDOR_IDS.kalki, 'Ajrakh Block-Print Kurta', 2499, 2999, 'Kurtas', 2, 'resubmission', { colour: C.indigo, others: [C.madder], slots: ['front', 'back', 'detail', 'worn', 'extra'], stock: [4, 8, 10, 6, 3], chart: KALKI_KURTAS }],
-    ['p_dabu_skirt', 'KS-DAB-040', VENDOR_IDS.kalki, 'Dabu Print Wrap Skirt', 1450, 1650, 'Skirts', 19, 'new', { colour: C.indigo, material: 'Cotton cambric' }],
-    ['p_handloom', 'KS-HCS-003', VENDOR_IDS.kalki, 'Handloom Cotton Shirt — Rust', 1199, 1499, 'Shirts', 20, 'edit', { gender: 'men', colour: C.rust, material: '100% handloom cotton', stock: [0, 4, 6, 5, 2], chart: KALKI_SHIRTS }],
-    ['p_pochampally', 'KS-PIK-027', VENDOR_IDS.kalki, 'Pochampally Ikat Kurta', 2299, null, 'Kurtas', 6, 'new', { colour: C.maroon, others: [C.ivory, C.mustard], material: 'Cotton ikat, handwoven', chart: KALKI_KURTAS }],
-    ['p_phulkari', 'NH-PHK-008', VENDOR_IDS.nila, 'Phulkari Dupatta — Mustard', 2799, 3199, 'Dupattas', 27, 'new', { colour: C.mustard, others: [C.rani], material: 'Cotton with silk-thread phulkari', ...ONE_SIZE }],
-    ['p_bandhej_saree', 'BH-SAR-112', VENDOR_IDS.bandhej, 'Bandhej Cotton Saree — Rani', 3499, 3999, 'Sarees', 30, 'new', { colour: C.rani, others: [C.mustard], material: 'Mul cotton', ...ONE_SIZE }],
-    ['p_potli', 'KK-POT-021', VENDOR_IDS.kutch, 'Mirror-Work Potli Bag', 899, 999, 'Bags', 9, 'new', { gender: 'unisex', colour: C.multi, material: 'Cotton with mirror work', ...ONE_SIZE }],
-    ['p_dabu_set', 'IL-DAB-045', VENDOR_IDS.indigo, 'Indigo Dabu Kurta Set', 2899, 3299, 'Co-ord sets', 3, 'new', { colour: C.indigo, others: [C.ivory], material: 'Cotton (mul), natural indigo', tryOn: 2 }],
-    ['p_patola', 'AT-PAT-007', VENDOR_IDS.ambar, 'Patola Silk Stole', 4999, 5499, 'Stoles', 34, 'resubmission', { gender: 'unisex', colour: C.madder, others: [C.black, C.ivory], material: 'Pure silk, double ikat', ...ONE_SIZE }],
+    [PRODUCT_IDS.ajrakh, 'KS-AJR-014', VENDOR_IDS.kalki, 'Ajrakh Block-Print Kurta', 2499, 2999, 'Kurtas', 2, 'resubmission', { colour: C.indigo, others: [C.madder], slots: ['front', 'back', 'detail', 'worn', 'extra'], stock: [4, 8, 10, 6, 3], chart: KALKI_KURTAS }],
+    [PRODUCT_IDS.dabuSkirt, 'KS-DAB-040', VENDOR_IDS.kalki, 'Dabu Print Wrap Skirt', 1450, 1650, 'Skirts', 19, 'new', { colour: C.indigo, material: 'Cotton cambric' }],
+    [PRODUCT_IDS.handloom, 'KS-HCS-003', VENDOR_IDS.kalki, 'Handloom Cotton Shirt — Rust', 1199, 1499, 'Shirts', 20, 'edit', { gender: 'men', colour: C.rust, material: '100% handloom cotton', stock: [0, 4, 6, 5, 2], chart: KALKI_SHIRTS }],
+    [PRODUCT_IDS.pochampally, 'KS-PIK-027', VENDOR_IDS.kalki, 'Pochampally Ikat Kurta', 2299, null, 'Kurtas', 6, 'new', { colour: C.maroon, others: [C.ivory, C.mustard], material: 'Cotton ikat, handwoven', chart: KALKI_KURTAS }],
+    [PRODUCT_IDS.phulkari, 'NH-PHK-008', VENDOR_IDS.nila, 'Phulkari Dupatta — Mustard', 2799, 3199, 'Dupattas', 27, 'new', { colour: C.mustard, others: [C.rani], material: 'Cotton with silk-thread phulkari', ...ONE_SIZE }],
+    [PRODUCT_IDS.bandhejSaree, 'BH-SAR-112', VENDOR_IDS.bandhej, 'Bandhej Cotton Saree — Rani', 3499, 3999, 'Sarees', 30, 'new', { colour: C.rani, others: [C.mustard], material: 'Mul cotton', ...ONE_SIZE }],
+    [PRODUCT_IDS.potli, 'KK-POT-021', VENDOR_IDS.kutch, 'Mirror-Work Potli Bag', 899, 999, 'Bags', 9, 'new', { gender: 'unisex', colour: C.multi, material: 'Cotton with mirror work', ...ONE_SIZE }],
+    [PRODUCT_IDS.dabuSet, 'IL-DAB-045', VENDOR_IDS.indigo, 'Indigo Dabu Kurta Set', 2899, 3299, 'Co-ord sets', 3, 'new', { colour: C.indigo, others: [C.ivory], material: 'Cotton (mul), natural indigo', tryOn: 2 }],
+    [PRODUCT_IDS.patola, 'AT-PAT-007', VENDOR_IDS.ambar, 'Patola Silk Stole', 4999, 5499, 'Stoles', 34, 'resubmission', { gender: 'unisex', colour: C.madder, others: [C.black, C.ivory], material: 'Pure silk, double ikat', ...ONE_SIZE }],
   ]
   const products: ProductRecord[] = SEEDS.map(([id, sku, vendorId, title, rupees, mrp, type, ageHours, kind, opts]) => {
     const submitted = version(sku, title, rupees, mrp, type, opts)
     let compareTo: Version | null = null
     let compareLabel: ProductRecord['compareLabel'] = null
-    const history: S['History'] = [{ at: at(ageHours * H), event: 'submitted', by: vendors.find((v) => v.id === vendorId)!.owner_name }]
+    const history: S.History = [{ at: at(ageHours * H), event: 'submitted', by: vendors.find((v) => v.id === vendorId)!.owner_name }]
     if (kind === 'resubmission') {
       compareLabel = 'sent_back'
       if (sku === 'KS-AJR-014') {
@@ -465,12 +483,12 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
     const status = state === 'delivered' ? 'sent' : state === 'failed' ? 'dead' : 'pending'
     const outcome = state === 'delivered' ? 'sent (HTTP 200)' : state === 'failed' ? `failed for good: ${error}` : `failed, will try again in 10 min: ${error}`
     return {
-      id: `evt_${String(i + 1).padStart(4, '0')}`,
+      id: eventId(i + 1),
       vendor_id: vendor.id,
       vendor_name: vendor.brand_name,
       subject,
       aggregate_type: aggregateOf(event),
-      aggregate_id: aggregateOf(event) === 'vendor' ? vendor.id : `agg_${i + 1}`,
+      aggregate_id: aggregateOf(event) === 'vendor' ? vendor.id : aggregateId(i + 1),
       event_type: event,
       version: 1,
       status,
@@ -487,10 +505,10 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   })
 
   const decisions: Decision[] = [
-    { id: 'd1', subjectId: 'p_bandhani', kind: 'product', title: 'Bandhani Silk Dupatta', vendorId: VENDOR_IDS.kalki, decision: 'approved', at: at(3 * H), reviewer: 'Priya Mehta' },
-    { id: 'd2', subjectId: 'p_ajrakh', kind: 'product', title: 'Ajrakh Block-Print Kurta', vendorId: VENDOR_IDS.kalki, decision: 'rejected', at: at(10 * H), reviewer: 'Priya Mehta' },
-    { id: 'd3', subjectId: VENDOR_IDS.kalki, kind: 'brand_page', title: 'Kalki Studio brand page', vendorId: VENDOR_IDS.kalki, decision: 'approved', at: at(26 * H), reviewer: 'Naman Sinha' },
-    { id: 'd4', subjectId: VENDOR_IDS.morpankh, kind: 'application', title: 'Mor Pankh Clothing', vendorId: VENDOR_IDS.morpankh, decision: 'approved', at: at(3 * D), reviewer: 'Rahul Desai' },
+    { id: idIn('7e720000')(1), subjectId: PRODUCT_IDS.bandhani, kind: 'product', title: 'Bandhani Silk Dupatta', vendorId: VENDOR_IDS.kalki, decision: 'approved', at: at(3 * H), reviewer: 'Priya Mehta' },
+    { id: idIn('7e720000')(2), subjectId: PRODUCT_IDS.ajrakh, kind: 'product', title: 'Ajrakh Block-Print Kurta', vendorId: VENDOR_IDS.kalki, decision: 'rejected', at: at(10 * H), reviewer: 'Priya Mehta' },
+    { id: idIn('7e720000')(3), subjectId: VENDOR_IDS.kalki, kind: 'brand_page', title: 'Kalki Studio brand page', vendorId: VENDOR_IDS.kalki, decision: 'approved', at: at(26 * H), reviewer: 'Naman Sinha' },
+    { id: 'application-4', subjectId: VENDOR_IDS.morpankh, kind: 'application', title: 'Mor Pankh Clothing', vendorId: VENDOR_IDS.morpankh, decision: 'approved', at: at(3 * D), reviewer: 'Rahul Desai' },
   ]
 
   return { now, vendors, products, brands, outbox, decisions, seq: 100 }
