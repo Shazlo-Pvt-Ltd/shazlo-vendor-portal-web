@@ -254,7 +254,7 @@ async def test_a_page_drafted_before_a_suspension_is_approved_above_the_central_
     assert max(e.version for e in brand) == 5
 
 
-async def test_a_page_approved_while_suspended_does_not_collide_with_the_unpublish(
+async def test_a_page_is_not_approved_and_so_not_shown_again_while_the_vendor_is_suspended(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     vendor_id = tenants.a.vendor.id
@@ -264,9 +264,13 @@ async def test_a_page_approved_while_suspended_does_not_collide_with_the_unpubli
 
     response = await decide(tenants, review_id, "approve", {"version": 2})
 
-    assert response.status_code == 200
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "vendor_not_active"
     brand = [e for e in await outbox(session) if e.aggregate_type == "brand_profile"]
-    assert sorted(e.version for e in brand) == [1, 2, 3]
+    assert [(e.event_type, e.version) for e in sorted(brand, key=lambda e: e.version)] == [
+        ("brand_profile.published", 1),
+        ("brand_profile.unpublished", 2),  # the last word: shoppers do not see the page
+    ]
 
 
 # --- The fan-out itself ----------------------------------------------------------------------
