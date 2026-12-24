@@ -18,7 +18,7 @@ export function PageHeader({ title, subtitle, status, actions, eyebrow }: { titl
         {subtitle && (
           // Text is a paragraph. Anything else (a chip, a skeleton, a row of them) may hold a `<div>`, which a
           // `<p>` cannot contain, so it gets a `<div>` instead.
-          <Typography variant="body1" component={typeof subtitle === 'string' ? 'p' : 'div'} color="textSecondary" sx={{ mt: 1, maxWidth: '68ch' }}>
+          <Typography variant="body1" component={typeof subtitle === 'string' ? 'p' : 'div'} color="textSecondary" sx={{ mt: 1, maxWidth: '68ch', overflowWrap: 'anywhere' }}>
             {subtitle}
           </Typography>
         )}
