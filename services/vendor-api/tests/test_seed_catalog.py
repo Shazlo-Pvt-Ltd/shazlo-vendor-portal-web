@@ -301,7 +301,7 @@ async def test_a_reviewer_can_work_through_the_seeded_queue(
         SEED_SLUG: [1, 2],
         SEED_PENDING_SLUG: [1],
         "KURTA-DEMO-01": [1, 2],
-        "TOTE-DEMO-03": [1],
+        "TOTE-DEMO-03": [2],
     }
 
 

@@ -135,7 +135,8 @@ def _waiting_products() -> Any:
         .select_from(ProductImage)
         .join(Asset, Asset.id == ProductImage.asset_id)
         .where(ProductImage.revision_id == ProductRevision.id)
-        .order_by(ProductImage.position)
+        # The front photo when there is one, else the first.
+        .order_by(func.coalesce(ProductImage.angle, "") != "front", ProductImage.position)
         .limit(1)
         .correlate(ProductRevision)
         .scalar_subquery()

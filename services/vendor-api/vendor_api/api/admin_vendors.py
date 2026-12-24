@@ -244,6 +244,9 @@ class VendorProductOut(BaseModel):
     thumbnail_url: str | None
     # When the version shown was submitted.
     submitted_at: datetime | None
+    # How many of the 4 named and 5 try-on photos the version shown lacks; 0 for one saved
+    # before photos had slots.
+    photos_missing: int
 
 
 class VendorProductsOut(BaseModel):

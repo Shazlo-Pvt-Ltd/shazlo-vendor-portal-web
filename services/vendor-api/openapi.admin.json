@@ -3077,6 +3077,10 @@
             "title": "Id",
             "type": "string"
           },
+          "photos_missing": {
+            "title": "Photos Missing",
+            "type": "integer"
+          },
           "price_paise": {
             "anyOf": [
               {
@@ -3126,7 +3130,8 @@
           "status",
           "price_paise",
           "thumbnail_url",
-          "submitted_at"
+          "submitted_at",
+          "photos_missing"
         ],
         "title": "VendorProductOut",
         "type": "object"

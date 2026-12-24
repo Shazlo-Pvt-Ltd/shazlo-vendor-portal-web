@@ -308,14 +308,12 @@ class ReviewDecisionService:
             "product_version": product.version,
             "live_revision_version": live.version if live else None,
         }
+        product.version += 1  # every change raises it; the central app must hear of a new live
         if approving:
-            was_live = product.live_revision_id is not None
             # One UPDATE: the revision cannot be both live and pending (a check constraint).
             product.live_revision_id = revision.id
             product.pending_revision_id = None
             product.status = ProductStatus.APPROVED
-            if was_live:
-                product.version += 1  # the live content changed: the central app must hear of it
         elif product.live_revision_id is None:
             product.status = ProductStatus.REJECTED
         # A live product that is rejected stays approved, with its live revision; the rejected

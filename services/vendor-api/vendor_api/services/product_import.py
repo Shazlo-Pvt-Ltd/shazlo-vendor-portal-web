@@ -51,10 +51,8 @@ from vendor_api.db.models import (
 )
 from vendor_api.services.import_sheet import MAX_CELL_CHARS, Cell, SheetRow, read_sheet
 from vendor_api.services.products import (
-    ImageInput,
     ProductContent,
     ProductService,
-    VariantInput,
     conflict_of,
 )
 
@@ -452,19 +450,7 @@ class ProductImportService:
             self._map_validation_errors(group, error)
             group.status = "rejected"
             return
-        group.content = ProductContent(
-            title=body.title,
-            description=body.description,
-            category=body.category,
-            subcategory=body.subcategory,
-            gender=body.gender,
-            fabric=body.fabric,
-            weight_grams=body.weight_grams,
-            returnable=body.returnable,
-            return_window_days=body.return_window_days,
-            variants=[VariantInput(**v.model_dump()) for v in body.variants],
-            images=[ImageInput(**i.model_dump()) for i in body.images],
-        )
+        group.content = body.to_content()
 
     def _payload(self, group: Group) -> dict[str, object]:
         first = group.rows[0].values
@@ -544,7 +530,13 @@ class ProductImportService:
             )
         }
         variant_keys = sorted(
-            {v.sku.lower() for group in live if group.content for v in group.content.variants}
+            {
+                v.sku.lower()
+                for group in live
+                if group.content
+                for v in group.content.variants
+                if v.sku  # every sheet row has one
+            }
         )
         owners: dict[str, str] = {}
         if variant_keys:
@@ -561,7 +553,7 @@ class ProductImportService:
             if group.content is None:
                 continue
             for row, variant in zip(group.rows, group.content.variants, strict=True):
-                owner = owners.get(variant.sku.lower())
+                owner = owners.get((variant.sku or "").lower())
                 if owner is not None and owner != group.key:
                     group.fail(
                         row.number,
@@ -632,7 +624,7 @@ class ProductImportService:
             for v, rv in rows
         }
         wanted = {
-            v.sku.lower(): (v.size, v.color, v.price_paise, v.mrp_paise, v.is_active)
+            (v.sku or "").lower(): (v.size, v.color, v.price_paise, v.mrp_paise, v.is_active)
             for v in content.variants
         }
         return stored == wanted
