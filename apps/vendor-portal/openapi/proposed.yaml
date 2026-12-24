@@ -21,19 +21,17 @@ info:
     - When vendor-api ships a route, move it into `openapi.json` and delete it here; then run
       `npm run api:generate` and `npm run api:proposed` in `apps/vendor-portal`.
 
-    Not in the plan's list, but needed to keep Build 2's screens working (agree with vendor-api):
-    drafts may have no category, gender or price (submit lists what is missing).
-
     Added after the first review, to replace reads the portal makes today: list rows with price,
     stock, photo, colour, gender and the working state, with list filters and sorts
-    (`GET /v1/vendor/products`); `product_id` and `was_live` on submissions; and a `version` check on the product
-    `PUT` (409 `version_conflict`).
+    (`GET /v1/vendor/products`); and `product_id` and `was_live` on submissions.
     Shipped by vendor-api in PR #281 and so removed from here: the store details
     (`GET /v1/vendor/store-details` and a `PUT` per section), the IFSC lookup, the commission
     (`GET /v1/vendor/commission` and the proposal; it is not on the session or `/v1/vendor/me`) and
     the size charts.
     Shipped by #288 and removed too: sign-up with the store details, and the brand page's
-    `based_in`, optional price range and categories taken from `sells`.
+    `based_in`, optional price range and categories taken from `sells`; and product content (colours,
+    stock, photo slots, drafts without category, gender or price, server-made codes, the submit
+    requirements and the `version` check on the product `PUT`).
 servers:
   - url: http://localhost:8002
 
