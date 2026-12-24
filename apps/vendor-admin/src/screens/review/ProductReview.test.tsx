@@ -225,6 +225,54 @@ describe('A-05 Product review: approving', () => {
     expect(screen.getByRole('button', { name: 'Approve and publish' })).toBeEnabled()
   })
 
+  // On a phone the decision buttons are at the bottom and the message is at the top of a long page.
+  describe('brings the answer to a refused decision into view', () => {
+    const scrolled = vi.fn<(el: Element) => void>()
+    beforeEach(() => {
+      scrolled.mockClear()
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled(this)
+      }
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    })
+    const approve = (user: ReturnType<typeof renderModule>['user']) => user.click(screen.getByRole('button', { name: 'Approve and publish' }))
+    const lastShown = () => scrolled.mock.lastCall?.[0]
+
+    it('a failure, each time it happens', async () => {
+      server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/approve`, () => HttpResponse.error()))
+      const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+      await tickAll(user)
+      expect(scrolled).not.toHaveBeenCalled()
+      await approve(user)
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1))
+      expect(lastShown()).toContainElement(screen.getByRole('alert'))
+      await approve(user)
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2))
+      expect(lastShown()).toContainElement(screen.getByRole('alert'))
+    })
+
+    it('someone else decided first', async () => {
+      const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+      const p = db.products.find((x) => x.id === PRODUCT_IDS.ajrakh)!
+      p.status = 'approved'
+      p.history.unshift({ at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), event: 'approved', by: 'Rahul Desai' })
+      await tickAll(user)
+      await approve(user)
+      const who = await screen.findByText('Already approved by Reviewer · Today, 13:35')
+      await waitFor(() => expect(lastShown()).toContainElement(who))
+    })
+
+    it('but not an approval that worked, which the shell’s message reports', async () => {
+      const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+      await tickAll(user)
+      await approve(user)
+      expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
+      expect(scrolled).not.toHaveBeenCalled()
+    })
+  })
+
   it('sends one approval for two clicks that land before it redraws, and blames nobody else', async () => {
     let approvals = 0
     server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/approve`, () => void (approvals += 1)))

@@ -1,5 +1,5 @@
 import { Stack } from '@mui/material'
-import { Banner, PageHeader, StatusPill } from '@shazlo/ui'
+import { PageHeader, StatusPill } from '@shazlo/ui'
 import { useState } from 'react'
 import { useParams } from 'react-router'
 import { ApiError } from '../../api/http'
@@ -11,7 +11,7 @@ import { useModuleTitle } from '../../runtime/runtime'
 import { DecisionBar, DecisionCard, useChecklist } from './DecisionCard'
 import { AboutCard, CompareCard, PriceCard, SizeChartCard, SizesCard } from './ProductDetails'
 import { ProductPhotos } from './ProductPhotos'
-import { decidedOf, HistoryCard, LoadError, NotFound, OutcomeBanner, QueueNav, ReviewColumns, ReviewSkeleton, submittedLine, submitterOf } from './parts'
+import { decidedOf, DecisionResult, HistoryCard, LoadError, NotFound, QueueNav, ReviewColumns, ReviewSkeleton, submittedLine, submitterOf } from './parts'
 import { SendBackDialog } from './SendBackDialog'
 import { useDecision } from './useDecision'
 
@@ -64,8 +64,7 @@ function Review({ id }: { id: string }) {
       <QueueNav prev={data.prev} next={data.next} />
       <PageHeader title={title} status={pills} subtitle={copy.subtitle(data.vendor.name, data.sku, submittedLine(data.submitted_at))} />
       <Stack spacing={3}>
-        <OutcomeBanner decided={decided} decision={decision} history={data.history} next={data.next} seller={seller} where="product" />
-        {decision.failure && <Banner tone="error" title={decision.failure} />}
+        <DecisionResult decided={decided} decision={decision} history={data.history} next={data.next} seller={seller} where="product" />
         <ReviewColumns
           main={
             <>

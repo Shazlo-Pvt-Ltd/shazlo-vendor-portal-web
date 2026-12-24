@@ -167,9 +167,16 @@ describe('A-07 Brand page review: what vendor-api does not have', () => {
     const b = db.brands.find((x) => x.vendorId === VENDOR_IDS.nila)!
     b.status = 'approved'
     b.history.unshift({ at: new Date(NOW.getTime() - 5 * 60_000).toISOString(), event: 'approved', by: 'Rahul Desai' })
+    const scrolled = vi.fn<(el: Element) => void>()
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this)
+    }
     for (const name of CHECKS) await user.click(screen.getByRole('checkbox', { name }))
     await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
-    expect(await screen.findByText('Already approved by Reviewer · Today, 13:35')).toBeInTheDocument()
+    const who = await screen.findByText('Already approved by Reviewer · Today, 13:35')
+    // It is at the top of the page, and on a phone the button is at the bottom.
+    await waitFor(() => expect(scrolled.mock.lastCall?.[0]).toContainElement(who))
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     expect(screen.getByText('Someone else decided this while you were reviewing.')).toBeInTheDocument()
   })
 })

@@ -161,6 +161,15 @@ own admin through identity-api with a temporary password, using the seeded super
 | `security.spec.ts` | Forged `title`, `toast` and `logout` from the shell's own window and from another origin's window are ignored (checked after a real toast from the module, with a watcher for a forged toast the real one replaced); the shell refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options`, and a real frame checked after its `load`); the module refuses any framer but the shell; no token in an address, a `Referer`, web storage or a readable cookie |
 | `roles.spec.ts` | A vendor reviewer gets the 403 page for Admins & roles (and no admin route is called), opens the Vendors module, and loses the session when deactivated; a super admin sees the list |
 | `accessibility.spec.ts` | axe, WCAG 2.1 A and AA (serious and critical fail): sign-in, the password change, Home, a module page (the shell around the frame), Admins & roles, the invite dialog, the 403 page |
+| `work.spec.ts` | The admin's work in Vendors, at 1440 and 390 px (the `chromium` and `phone` projects), with axe over the shell and the module: approve a product, send back a brand page, approve a vendor application, approve a proposed commission and set one, retry a failed event, sign out. Results are read back from vendor-admin-api |
+| `work-breaking.spec.ts` | vendor-admin-api unreachable, also as a phone approves; identity-api unreachable; a slow connection with a double click; a token refused mid-approval; a reviewer deactivated between two loads; two reviewers on one item; the module opened outside the shell |
+
+The `work` specs need things nobody has decided yet, so each test makes its own with
+`vendor_api.cli seed-dev --work` (ENV=dev only): an application, a product and a brand page in review,
+a commission proposal and a failed event, printed as one line of JSON. It runs in the stack's
+`vendor-cli` container. To run vendor-api on your machine instead, set `E2E_SEED_COMMAND` (the whole
+command, split on spaces) and `E2E_SEED_CWD` (`services/vendor-api`), with that service's settings in
+the environment. Each batch is new, so the specs run again and again on one database.
 
 CI runs them in `.github/workflows/e2e-shazlo-one.yml` on changes to the shell, the module, the protocol,
 the APIs or the compose files. On a laptop with Docker, from the repository root (bash):
