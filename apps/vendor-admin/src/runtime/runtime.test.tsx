@@ -33,6 +33,8 @@ describe('module runtime (ADR 0001, module side)', () => {
     await screen.findByRole('heading', { level: 1, name: 'Review queue' })
     shell.navigate('/vendors')
     await waitFor(() => expect(router.state.location.pathname).toBe('/vendors'))
+    // The shell has its own history entry for this page. One more in the frame would be a Back that does nothing.
+    expect(router.state.historyAction).toBe('REPLACE')
   })
 
   it('asks the shell for a new token on 401, then retries with it', async () => {
