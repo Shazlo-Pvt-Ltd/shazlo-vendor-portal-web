@@ -295,9 +295,11 @@ async def test_a_file_that_is_not_utf8_says_how_to_save_it(tenants: Tenants) -> 
     assert "UTF-8" in response.json()["error"]["message"]
 
 
-async def test_a_file_with_only_the_column_names_reports_no_rows(tenants: Tenants) -> None:
+async def test_a_file_with_only_the_column_names_is_refused(tenants: Tenants) -> None:
     response = await upload(tenants, tenants.a, product_csv([]))
-    assert summary(response)["rows_read"] == 0 and response.json()["committed"] is False
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "invalid_file" and "no products" in error["message"]
 
 
 async def test_the_old_columns_are_refused_with_the_new_template_named(

@@ -1228,6 +1228,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
         const missing = sheet.problems.map((p) => p.column).filter(Boolean)
         return fail(db, 422, 'missing_columns', `The file has no column named ${missing.join(', ')}`)
       }
+      if (sheet.rowsRead === 0) return fail(db, 422, 'invalid_file', 'It has the column names but no products. Add one row for each product')
       const rejected = new Set(sheet.problems.map((p) => p.row))
       const existing = new Set(db.products.filter((p) => p.vendor_id === vendor.id).map((p) => (p.working ?? p.live)?.content.title.toLowerCase()))
       const write = mode === 'import' || (mode === 'all_or_nothing' && sheet.problems.length === 0)

@@ -166,6 +166,8 @@ def read_sheet(
     missing = [name for name in required if name not in seen]
     if missing:
         raise ApiError(422, "missing_columns", "The file has no column named " + ", ".join(missing))
+    if len(records) == 1:
+        raise invalid_file("It has the column names but no products. Add one row for each product")
     ignored = [
         str(cell.value).strip()
         for name, cell in zip(names, header, strict=False)

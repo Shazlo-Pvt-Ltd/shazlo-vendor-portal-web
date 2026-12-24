@@ -413,6 +413,10 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     await upload(user, sheet([HEADER, ...Array.from({ length: 1001 }, (_, i) => row.replace('Chanderi Clean Kurta', `Kurta ${i}`))].join('\n'), 'long.csv'))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('This file has more than 1,000 rows. Split it into smaller files and upload each one.')
 
+    // The template with no products filled in.
+    await upload(user, sheet(`${HEADER}\n`, 'blank.csv'))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/^We could not read this file\. It has the column names but no products\. Add one row for each product\./)
+
     // A sheet without the template's columns.
     await upload(user, sheet('name,price\nShirt,1', 'other.csv'))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/^We could not read this file\. The file has no column named .+ Compare it with the template\.$/)

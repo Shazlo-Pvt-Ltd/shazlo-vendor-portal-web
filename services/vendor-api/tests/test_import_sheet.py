@@ -66,8 +66,11 @@ def test_a_csv_is_read_into_rows_keyed_by_column() -> None:
     assert sheet.ignored_columns == []
 
 
-def test_a_header_only_file_has_no_rows() -> None:
-    assert read(csv_bytes([])).rows == []
+def test_a_header_only_file_is_refused() -> None:
+    with pytest.raises(ApiError) as refused:
+        read(csv_bytes([]))
+    assert (refused.value.status_code, refused.value.code) == (422, "invalid_file")
+    assert "no products" in refused.value.message
 
 
 def test_the_byte_order_mark_excel_adds_is_ignored() -> None:
