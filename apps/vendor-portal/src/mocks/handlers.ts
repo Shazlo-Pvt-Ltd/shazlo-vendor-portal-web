@@ -1151,7 +1151,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (!read.ok) return badJson(db)
       const { version: expected, ...body } = read.body
       if (expected !== undefined && !isIntIn(expected, 1, Number.MAX_SAFE_INTEGER)) return invalid(db, { version: 'Input should be greater than or equal to 1' })
-      if (db.proposals.productVersions && expected !== undefined && expected !== product.version) {
+      if (expected !== undefined && expected !== product.version) {
         return fail(db, 409, 'version_conflict', 'This product changed after you opened it. Nothing was saved; open it again to see the change.')
       }
       const existing = [...(product.live?.content.variants ?? []), ...(product.working?.content.variants ?? [])]

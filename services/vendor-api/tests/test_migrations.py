@@ -39,6 +39,7 @@ FUNCTIONS = (
     "protect_submitted_revision_content",
     "protect_review_record",
     "protect_outbox_event",
+    "require_finished_details_on_submit",
 )
 
 
@@ -145,8 +146,8 @@ def test_the_outbox_migration_alone_can_be_undone_and_redone(
         try:
             command.downgrade(alembic_config, "0007")
             assert "outbox_events" not in _tables(migrated_db)
-            # Its trigger function goes with it; everything earlier stays.
-            assert _function_count(engine) == len(FUNCTIONS) - 1
+            # Its trigger function goes with it (and 0020's); everything earlier stays.
+            assert _function_count(engine) == len(FUNCTIONS) - 2
             assert _tables(migrated_db) >= BEFORE_OUTBOX
         finally:
             command.upgrade(alembic_config, "head")
@@ -181,7 +182,7 @@ def test_the_claim_token_migration_alone_can_be_undone_and_redone(
             # The table, its trigger and the function stay, as 0008 made them.
             assert "outbox_events" in _tables(migrated_db)
             assert "claim_token" not in _outbox_trigger_function(engine)
-            assert _function_count(engine) == len(FUNCTIONS)
+            assert _function_count(engine) == len(FUNCTIONS) - 1  # 0020's went
         finally:
             command.upgrade(alembic_config, "head")
         assert "claim_token" in _outbox_columns(engine)
@@ -483,4 +484,113 @@ def test_downgrading_0019_keeps_vendors_that_have_no_product_type_or_prices(
             connection.execute(
                 text("DELETE FROM vendors WHERE email = ANY(:emails)"), {"emails": list(emails)}
             )
+        engine.dispose()
+
+
+def test_0020_can_be_undone_and_redone_over_products_of_the_new_shape(
+    alembic_config: Config, migrated_db: str
+) -> None:
+    """An unfinished draft with 13 photos survives the downgrade in the old shape, and the
+    upgrade leaves photos from before with no slot and variants with no stock."""
+    engine = create_engine(sync_url(migrated_db))
+    try:
+        with engine.begin() as connection:
+
+            def make(statement: str, **values: object) -> object:
+                return connection.scalar(text(statement + " RETURNING id"), values)
+
+            vendor = make(
+                "INSERT INTO vendors (name, slug, email, phone, contact_name, product_type, "
+                "price_min_paise, price_max_paise) VALUES ('M', 'mig-0020', 'v@mig20.test', "
+                "'1', 'C', 'apparel', 0, 0)"
+            )
+            user = make(
+                "INSERT INTO vendor_users (vendor_id, email, role, status, password_hash) "
+                "VALUES (:v, 'o@mig20.test', 'owner', 'active', 'x')",
+                v=vendor,
+            )
+            product = make("INSERT INTO products (vendor_id, sku) VALUES (:v, 'M-1')", v=vendor)
+            revision = make(
+                "INSERT INTO product_revisions (product_id, vendor_id, version, title, "
+                "main_colour, created_by) VALUES (:p, :v, 1, 'Draft', 'Rust', :u)",
+                p=product,
+                v=vendor,
+                u=user,
+            )
+            variant = make(
+                "INSERT INTO product_variants (product_id, vendor_id, sku) "
+                "VALUES (:p, :v, 'M-1-M')",
+                p=product,
+                v=vendor,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO product_revision_variants (revision_id, variant_id, product_id, "
+                    "price_paise, stock) VALUES (:r, :n, :p, NULL, 3)"
+                ),
+                {"r": revision, "n": variant, "p": product},
+            )
+            for position in range(1, 14):
+                asset = make(
+                    "INSERT INTO assets (vendor_id, kind, public_id, url, created_by) VALUES "
+                    "(:v, 'product_image', :i, 'https://img.test/x.jpg', :u)",
+                    v=vendor,
+                    i=f"mig20/{position}",
+                    u=user,
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO product_images (revision_id, vendor_id, asset_id, position, "
+                        "angle) VALUES (:r, :v, :a, :n, 'extra')"
+                    ),
+                    {"r": revision, "v": vendor, "a": asset, "n": position},
+                )
+        try:
+            command.downgrade(alembic_config, "0019")
+            with engine.connect() as connection:
+                mine = {"r": revision}
+                assert (
+                    connection.scalar(
+                        text("SELECT count(*) FROM product_images WHERE revision_id = :r"), mine
+                    )
+                    == 10
+                )
+                assert connection.execute(
+                    text("SELECT category, gender FROM product_revisions WHERE id = :r"), mine
+                ).one() == ("uncategorised", "unisex")
+        finally:
+            command.upgrade(alembic_config, "head")
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT count(*), count(angle) FROM product_images WHERE revision_id = :r"),
+                {"r": revision},
+            ).one() == (10, 0)
+            assert connection.execute(
+                text("SELECT main_colour, other_colours FROM product_revisions WHERE id = :r"),
+                {"r": revision},
+            ).one() == (None, [])
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            of_vendor = {"v": vendor}
+            connection.execute(
+                text(
+                    "DELETE FROM product_revision_variants WHERE product_id IN "
+                    "(SELECT id FROM products WHERE vendor_id = :v)"
+                ),
+                of_vendor,
+            )
+            for table in (
+                "product_images",
+                "product_revisions",
+                "product_variants",
+                "products",
+                "assets",
+                "vendor_users",
+            ):
+                connection.execute(
+                    text(f"DELETE FROM {table} WHERE vendor_id = :v"),  # noqa: S608
+                    of_vendor,
+                )
+            connection.execute(text("DELETE FROM vendors WHERE id = :v"), of_vendor)
         engine.dispose()

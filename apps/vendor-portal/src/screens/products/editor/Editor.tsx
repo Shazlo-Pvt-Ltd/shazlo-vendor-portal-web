@@ -91,6 +91,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const values = useWatch({ control }) as EditorValues
 
   const [locked, setLocked] = useState<Locked>(null)
+  const lockRef = useRef<HTMLDivElement>(null)
   const [outcome, setOutcome] = useState<'sent' | 'changesSent' | null>(null)
   // What the last refused send listed; each one shows until it is fixed.
   const [asked, setAsked] = useState<{ keys: SubmitRequirement[]; fields: Record<string, string> } | null>(null)
@@ -195,6 +196,11 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     }
     document.getElementById(target)?.focus()
   }
+
+  // Saving stopped and the fields went read-only: bring the reason into view, it may be far above.
+  useEffect(() => {
+    if (locked) lockRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [locked])
 
   // ---- phone steps -----------------------------------------------------------------------------
   const toStep = (next: number) => {
@@ -509,6 +515,9 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
       return { step: copy.steps.names[key], value, onChange: () => toStep(i) }
     })
 
+    // On the first step and the check page (its own); why saving stopped shows on every step.
+    const bannersHere = step === 0 || (locked !== null && !onCheck)
+
     return (
       <>
         <PageHeader
@@ -523,9 +532,9 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
           title={stepName(step)}
           subtitle={joined(productName, current ? statusWords(current) : null, saveNote)}
         />
-        <Stack spacing={1.5} sx={{ mb: errorBanner || (step === 0 && statusBanners.length) ? 3 : 0 }}>
+        <Stack ref={lockRef} spacing={1.5} sx={{ mb: errorBanner || (bannersHere && statusBanners.length) ? 3 : 0 }}>
           {errorBanner}
-          {step === 0 && statusBanners}
+          {bannersHere && statusBanners}
         </Stack>
         {onCheck ? (
           <>
@@ -578,7 +587,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
         actions={actions}
       />
       {banners.length > 0 && (
-        <Stack spacing={1.5} sx={{ mb: 3 }}>
+        <Stack ref={lockRef} spacing={1.5} sx={{ mb: 3 }}>
           {banners}
         </Stack>
       )}

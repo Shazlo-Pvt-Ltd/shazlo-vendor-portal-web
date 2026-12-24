@@ -21,63 +21,7 @@ export interface paths {
          */
         get: operations["listProducts"];
         put?: never;
-        /**
-         * A new draft product
-         * @description As today, with Build 2's fields (`ProposedCreateProductBody`). The code (`sku`) is optional:
-         *     the server makes one when it is left out. `409 sku_taken` if a given code is in use.
-         */
-        post: operations["createProduct"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/vendor/products/{product_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                product_id: string;
-            };
-            cookie?: never;
-        };
-        /** One product, live and working revisions (with Build 2's fields) */
-        get: operations["getProduct"];
-        /**
-         * Replaces the content of the revision being edited (with Build 2's fields)
-         * @description As today (`409 product_in_review` while a version is in review; the code cannot change), with
-         *     `ProposedProductContentBody`. Proposed: the body may carry the product's `version` as the
-         *     editor last read it (the style of the admin review decisions). If the product has changed
-         *     since, nothing is saved and the answer is `409 version_conflict`, so an edit never overwrites
-         *     a change it did not see. Every change to a product raises its `version` (`ProposedProductOut`).
-         */
-        put: operations["replaceProductContent"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/vendor/products/{product_id}/submit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                product_id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sends the revision being edited for review
-         * @description `422 product_incomplete` lists every missing requirement in `details`, one item each, with
-         *     `loc: [<SubmitRequirement>]` (see `ProductIncompleteDetail`), including `store_details`
-         *     while the store details are incomplete. `409 nothing_to_submit` / `product_in_review` as today.
-         */
-        post: operations["submitProduct"];
         delete?: never;
         options?: never;
         head?: never;
@@ -169,131 +113,6 @@ export interface components {
             msg: string;
             type: string;
         };
-        /**
-         * @description front, back, detail and worn are the 4 required product photos (one each); extra holds up to 4 more; tryon holds the 5 required try-on photos of real people wearing it.
-         * @enum {string}
-         */
-        PhotoAngle: "front" | "back" | "detail" | "worn" | "extra" | "tryon";
-        /** @description ImageBody plus the photo's slot. */
-        ProposedImageBody: {
-            /** Format: uuid */
-            asset_id: string;
-            alt_text?: string | null;
-            /** @description Defaults to extra. At most one each of front, back, detail and worn; 4 extra; 5 tryon. */
-            angle?: components["schemas"]["PhotoAngle"];
-        };
-        /** @description ImageOut plus the photo's slot. */
-        ProposedImageOut: components["schemas"]["ImageOut"] & {
-            angle: components["schemas"]["PhotoAngle"];
-        };
-        /**
-         * @description VariantBody with `stock` added and `sku`, `price_paise` and `mrp_paise` optional: the server
-         *     makes the code, and a draft may have sizes before it has a price (submit then lists
-         *     `price_paise`). The price is the same on every variant of a product.
-         */
-        ProposedVariantBody: {
-            /** @description Now optional; the server makes one. */
-            sku?: string;
-            /** @description Empty when left out. */
-            size?: string;
-            /** @description Empty when left out. */
-            color?: string;
-            /** @description True when left out. */
-            is_active?: boolean;
-            /** @description Now optional on a draft. */
-            price_paise?: number | null;
-            /** @description Now optional; the selling price cannot be above it. */
-            mrp_paise?: number | null;
-            /** @description Units in stock; 0 means sold out, and 0 when left out (so current clients keep working). */
-            stock?: number;
-        };
-        /** @description VariantOut with `stock` added and `price_paise`/`mrp_paise` nullable (a draft may have no price yet). */
-        ProposedVariantOut: {
-            /** Format: uuid */
-            id: string;
-            sku: string;
-            size: string;
-            color: string;
-            price_paise: number | null;
-            mrp_paise: number | null;
-            is_active: boolean;
-            stock: number;
-        };
-        /**
-         * @description ProductContentBody with `main_colour` and `other_colours` added; `variants` and `images` as
-         *     the proposed bodies; images up to 13 (4 named + 4 extra + 5 try-on); `category` (the product
-         *     type) and `gender` optional and nullable on a draft (submit lists them). Material is the
-         *     existing `fabric`.
-         */
-        ProposedProductContentBody: {
-            title: string;
-            /** @description The product type, like kurtas. Now optional on a draft. */
-            category?: string | null;
-            /** @description Now optional on a draft. */
-            gender?: components["schemas"]["Gender"] | null;
-            subcategory?: string | null;
-            description?: string | null;
-            /** @description The material, like "100% linen". */
-            fabric?: string | null;
-            weight_grams?: number | null;
-            /** @description False when left out. */
-            returnable?: boolean;
-            return_window_days?: number | null;
-            /** @description Any colour name (trimmed, the listed colours in their own spelling) or a hex code, kept as `#RRGGBB` in capitals; 422 for a hex code that is not one. */
-            main_colour?: string | null;
-            /** @description Up to 2, each a name or hex code as `main_colour`, different from the main colour and from each other (case does not matter). */
-            other_colours?: string[];
-            variants?: components["schemas"]["ProposedVariantBody"][];
-            images?: components["schemas"]["ProposedImageBody"][];
-            /** @description The product's `version` this edit is based on. Optional; when it is not the current one, 409 version_conflict and nothing is saved. Not used on create. */
-            version?: number;
-        };
-        /** @description ProposedProductContentBody plus an optional `sku` (the server makes one when it is left out). */
-        ProposedCreateProductBody: components["schemas"]["ProposedProductContentBody"] & {
-            sku?: string;
-        };
-        /** @description RevisionOut with `main_colour` and `other_colours` added, the proposed variants and images, and `category`/`gender` nullable on a draft. */
-        ProposedRevisionOut: {
-            /** Format: uuid */
-            id: string;
-            version: number;
-            /** @description `live`, or for the working revision editing, in_review, rejected or withdrawn. */
-            state: string;
-            title: string;
-            description: string | null;
-            category: string | null;
-            subcategory: string | null;
-            gender: string | null;
-            fabric: string | null;
-            weight_grams: number | null;
-            returnable: boolean;
-            return_window_days: number | null;
-            main_colour: string | null;
-            other_colours: string[];
-            variants: components["schemas"]["ProposedVariantOut"][];
-            images: components["schemas"]["ProposedImageOut"][];
-            /** Format: date-time */
-            submitted_at: string | null;
-            review: components["schemas"]["ProductReviewOut"] | null;
-            /** Format: date-time */
-            updated_at: string;
-        };
-        /** @description ProductOut with both revisions as ProposedRevisionOut, and `version` raised by every change to the product (each content save, submit, decision and archive), not only when what is live changes, so an edit can say which version it is based on. */
-        ProposedProductOut: {
-            /** Format: uuid */
-            id: string;
-            sku: string;
-            /** @description draft, pending_review, approved, rejected or archived. */
-            status: string;
-            /** @description Raised by every change to the product (proposed; today only when what is live changes). */
-            version: number;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            updated_at: string;
-            live: components["schemas"]["ProposedRevisionOut"] | null;
-            working: components["schemas"]["ProposedRevisionOut"] | null;
-        };
         /** @enum {string} */
         ProductSort: "updated_desc" | "price_asc" | "price_desc" | "stock_asc";
         /** @description ProductSummaryOut plus what a list row shows, taken from the revision being edited or reviewed, else the live one (as `title` and `category` are today). */
@@ -329,21 +148,6 @@ export interface components {
             items?: components["schemas"]["ProposedSubmissionOut"][];
         };
         /**
-         * @description What a submit can find missing, in this order. photos - fewer than the 4 named photos
-         *     (front, back, detail, worn); tryon_photos - fewer than 5 try-on photos; variants - no size
-         *     in stock list; price_paise - no selling price, or above the MRP; store_details - the store
-         *     details are incomplete.
-         * @enum {string}
-         */
-        SubmitRequirement: "title" | "gender" | "category" | "main_colour" | "fabric" | "description" | "photos" | "tryon_photos" | "variants" | "price_paise" | "store_details";
-        /** @description One item of `422 product_incomplete`'s `details`. */
-        ProductIncompleteDetail: {
-            loc: components["schemas"]["SubmitRequirement"][];
-            msg: string;
-            /** @enum {string} */
-            type: "missing";
-        };
-        /**
          * Gender
          * @enum {string}
          */
@@ -351,7 +155,7 @@ export interface components {
         /** ProductSummaryOut */
         ProductSummaryOut: {
             /** Category */
-            category: string;
+            category: string | null;
             /** Has Pending Changes */
             has_pending_changes: boolean;
             /**
@@ -383,34 +187,6 @@ export interface components {
             offset: number;
             /** Total */
             total: number;
-        };
-        /** ImageOut */
-        ImageOut: {
-            /** Alt Text */
-            alt_text: string | null;
-            /**
-             * Asset Id
-             * Format: uuid
-             */
-            asset_id: string;
-            /**
-             * Position
-             * @description Place in the display order, from 1. `images` is sorted by it.
-             */
-            position: number;
-            /** Url */
-            url: string;
-        };
-        /** ProductReviewOut */
-        ProductReviewOut: {
-            /** Decided At */
-            decided_at: string | null;
-            /** Reason */
-            reason: string | null;
-            /** Reason Code */
-            reason_code: string | null;
-            /** Status */
-            status: string;
         };
         /**
          * SubmissionOut
@@ -647,113 +423,6 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            422: components["responses"]["Error"];
-        };
-    };
-    createProduct: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProposedCreateProductBody"];
-            };
-        };
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProposedProductOut"];
-                };
-            };
-            401: components["responses"]["Error"];
-            409: components["responses"]["Error"];
-            422: components["responses"]["Error"];
-        };
-    };
-    getProduct: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                product_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Product */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProposedProductOut"];
-                };
-            };
-            401: components["responses"]["Error"];
-            404: components["responses"]["Error"];
-        };
-    };
-    replaceProductContent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                product_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProposedProductContentBody"];
-            };
-        };
-        responses: {
-            /** @description Saved */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProposedProductOut"];
-                };
-            };
-            401: components["responses"]["Error"];
-            404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
-            422: components["responses"]["Error"];
-        };
-    };
-    submitProduct: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                product_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description In review */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProposedProductOut"];
-                };
-            };
-            401: components["responses"]["Error"];
-            404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };

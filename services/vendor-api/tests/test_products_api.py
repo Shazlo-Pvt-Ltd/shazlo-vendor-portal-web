@@ -9,6 +9,7 @@ import httpx
 import pytest
 from conftest import Tenant, Tenants
 from factories import saved_asset, submittable_revision
+from product_content import complete_store, photos
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,14 +108,19 @@ async def create(
 async def make_ready(
     tenants: Tenants, session: AsyncSession, tenant: Tenant, sku: str = "KURTA-01", **changes: Any
 ) -> dict[str, Any]:
-    """A created product with one variant and one image: complete enough to submit."""
-    asset_id = await image(session, tenant)
-    response = await create(
-        tenants, tenant, sku, images=[{"asset_id": str(asset_id), "alt_text": "Front"}], **changes
-    )
+    """A created product with everything a submit needs."""
+    complete = await submittable(session, tenant)
+    response = await create(tenants, tenant, sku, **{**complete, **changes})
     assert response.status_code == 201, response.text
     body: dict[str, Any] = response.json()
     return body
+
+
+async def submittable(session: AsyncSession, tenant: Tenant) -> dict[str, Any]:
+    """What `content()` lacks before a submit: finished store details, a colour and the photos."""
+    await refreshed(session, tenant)
+    await complete_store(session, tenant.vendor.id)
+    return {"main_colour": "Indigo", "images": await photos(session, tenant)}
 
 
 async def put(
@@ -268,10 +274,11 @@ async def test_reordering_an_approved_products_images_leaves_the_live_order(
 async def test_a_refused_reorder_leaves_the_order_as_it_was(
     tenants: Tenants, session: AsyncSession
 ) -> None:
-    ids = [str(await image(session, tenants.a)) for _ in range(3)]
+    complete = await submittable(session, tenants.a)
+    images = complete["images"]
+    ids = [i["asset_id"] for i in images]
     theirs = {"asset_id": str(await image(session, tenants.b))}
-    images = [{"asset_id": i} for i in ids]
-    created = (await create(tenants, tenants.a, images=images)).json()
+    created = (await create(tenants, tenants.a, **complete)).json()
 
     repeated = [images[1], images[0], images[1]]
     borrowed = [images[2], theirs, images[0]]
@@ -320,7 +327,7 @@ async def test_a_variant_sku_used_by_another_product_of_the_vendor_is_refused(
         ({"title": "   "}, "title"),
         ({"title": "x" * 201}, "title"),
         ({"description": "x" * 4001}, "description"),
-        ({"category": ""}, "category"),
+        ({"category": "c" * 101}, "category"),
         ({"gender": "kids"}, "gender"),
         ({"fabric": "x" * 81}, "fabric"),
         ({"weight_grams": 0}, "weight_grams"),
@@ -336,7 +343,7 @@ async def test_a_variant_sku_used_by_another_product_of_the_vendor_is_refused(
         ({"variants": [variant() for _ in range(2)]}, None),
         ({"variants": [variant(f"S{i}", size=str(i)) for i in range(101)]}, "variants"),
         ({"images": [{"asset_id": "nope"}]}, "asset_id"),
-        ({"images": [{"asset_id": str(uuid.uuid4())} for _ in range(11)]}, "images"),
+        ({"images": [{"asset_id": str(uuid.uuid4())} for _ in range(14)]}, "images"),
     ],
 )
 async def test_content_the_published_contract_would_refuse_is_a_422(
@@ -351,7 +358,7 @@ async def test_content_the_published_contract_would_refuse_is_a_422(
 
 
 async def test_unknown_fields_are_refused(tenants: Tenants) -> None:
-    for extra in ({"status": "approved"}, {"vendor_id": str(tenants.b.vendor.id)}, {"version": 9}):
+    for extra in ({"status": "approved"}, {"vendor_id": str(tenants.b.vendor.id)}, {"revision": 9}):
         response = await create(tenants, tenants.a, **extra)
         assert response.status_code == 422
 
@@ -516,10 +523,8 @@ async def test_submitting_a_pending_revision_leaves_an_approved_product_approved
     tenants: Tenants, session: AsyncSession
 ) -> None:
     product = await approved(session, tenants.a)
-    asset_id = await image(session, tenants.a)
-    await put(
-        tenants, tenants.a, product.id, variants=LIVE_VARIANTS, images=[{"asset_id": str(asset_id)}]
-    )
+    complete = await submittable(session, tenants.a)
+    await put(tenants, tenants.a, product.id, variants=LIVE_VARIANTS, **complete)
     body = (await submit(tenants, tenants.a, product.id)).json()
     assert body["status"] == "approved"
     assert body["working"]["state"] == "in_review"
@@ -574,21 +579,24 @@ async def test_a_product_needs_an_image_and_an_active_variant_to_be_submitted(
     response = await submit(tenants, tenants.a, no_image["id"])
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "product_incomplete"
-    assert "image" in response.json()["error"]["message"]
+    assert "photos" in {d["loc"][0] for d in response.json()["error"]["details"]}
 
-    asset_id = await image(session, tenants.a)
+    complete = await submittable(session, tenants.a)
     inactive = (
         await create(
             tenants,
             tenants.a,
             "INACTIVE",
             variants=[variant("INACTIVE-M", is_active=False)],
-            images=[{"asset_id": str(asset_id)}],
+            **complete,
         )
     ).json()
     response = await submit(tenants, tenants.a, inactive["id"])
     assert response.status_code == 422
-    assert "variant" in response.json()["error"]["message"]
+    assert [d["loc"] for d in response.json()["error"]["details"]] == [
+        ["variants"],
+        ["price_paise"],
+    ]
     assert await count(session, Review) == 0
     assert (await get(tenants, tenants.a, inactive["id"])).json()["status"] == "draft"
 
@@ -633,9 +641,16 @@ async def test_a_rejected_product_is_reworked_in_a_new_revision(
     assert shown["working"]["review"]["reason"] == "Blurry photos"
 
     # A PUT replaces everything, so the image is listed again (the same asset may be reused).
-    again = [{"asset_id": created["working"]["images"][0]["asset_id"]}]
+    again = [{"asset_id": i["asset_id"], "angle": i["angle"]} for i in created["working"]["images"]]
     reworked = (
-        await put(tenants, tenants.a, created["id"], title="Better photos", images=again)
+        await put(
+            tenants,
+            tenants.a,
+            created["id"],
+            title="Better photos",
+            main_colour="Indigo",
+            images=again,
+        )
     ).json()
     assert reworked["status"] == "draft"
     assert (reworked["working"]["version"], reworked["working"]["state"]) == (2, "editing")
@@ -695,7 +710,7 @@ async def test_archiving_an_approved_product_takes_it_off_sale_and_raises_its_ve
 
     assert (await delete(tenants, tenants.a, product.id)).status_code == 204
     body = (await get(tenants, tenants.a, product.id)).json()
-    assert (body["status"], body["version"]) == ("archived", 2)
+    assert (body["status"], body["version"]) == ("archived", 3)  # the edit, then the archive
     assert body["live"]["title"] == "Block-print kurta"  # the history stays
     # The unsubmitted edit is gone; the live (submitted) revision is kept.
     assert await count(session, ProductRevision, ProductRevision.product_id == product.id) == 1

@@ -56,19 +56,3 @@ export const PRODUCT_STATUSES = ['draft', 'pending_review', 'approved', 'rejecte
 export function productStatusFromApi(value: unknown): ProductStatus {
   return oneOf(PRODUCT_STATUSES, value) ?? 'draft'
 }
-
-// ---- product codes -------------------------------------------------------------------------------
-
-// Crockford's base 32: no I, L, O or U, so a code read aloud or retyped is not mistaken.
-const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
-
-/**
- * A product code the portal makes until vendor-api makes its own (the proposal makes `sku`
- * optional). Sellers see it as "Code", never "SKU".
- */
-export function newProductCode(): string {
-  const bytes = new Uint8Array(8)
-  crypto.getRandomValues(bytes)
-  // 32 letters: the low five bits of a byte pick one uniformly (a mask, not a modulo).
-  return `P-${Array.from(bytes, (b) => CODE_ALPHABET[b & 0b11111]).join('')}`
-}

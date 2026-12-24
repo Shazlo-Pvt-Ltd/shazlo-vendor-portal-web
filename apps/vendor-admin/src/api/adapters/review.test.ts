@@ -79,7 +79,26 @@ describe('toProductVersion', () => {
     expect(v.variants.map((x) => x.sku)).toEqual(['K-S', 'K-M', 'K-S-MAD'])
   })
 
-  it('leaves out what vendor-api does not keep: photo slots, try-on photos, stock, size chart', () => {
+  it('shows the product colours, photo slots, try-on photos and stock', () => {
+    const v = toProductVersion(
+      productContent({
+        main_colour: 'Rust',
+        other_colours: ['#A4502B'],
+        variants: [{ sku: 'K-S', size: 'S', color: '', price_paise: 100, mrp_paise: null, is_active: true, stock: 7 }],
+        images: [
+          { position: 3, asset_id: 't', url: 'https://img/t.jpg', alt_text: null, angle: 'tryon' },
+          { position: 1, asset_id: 'f', url: 'https://img/f.jpg', alt_text: null, angle: 'front' },
+          { position: 2, asset_id: 'x', url: 'https://img/x.jpg', alt_text: null, angle: null },
+        ],
+      }),
+    )
+    expect([v.main_colour, ...v.other_colours]).toEqual([{ name: 'Rust', hex: '#A4502B' }, { name: '#A4502B', hex: '#A4502B' }])
+    expect(v.photos.map((p) => [p.id, p.slot])).toEqual([['f', 'front'], ['x', 'extra']])
+    expect(v.try_on_photos).toEqual([{ id: 't', url: 'https://img/t.jpg' }])
+    expect(v.variants).toEqual([{ size: 'S', sku: 'K-S', stock: 7 }])
+  })
+
+  it('leaves out what a product saved before them lacks: photo slots, try-on photos, stock, size chart', () => {
     const v = toProductVersion(productContent())
     expect(v.photos.every((p) => p.slot === null)).toBe(true)
     expect(v.try_on_photos).toBeNull()

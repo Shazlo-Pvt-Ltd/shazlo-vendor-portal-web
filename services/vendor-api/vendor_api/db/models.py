@@ -614,6 +614,7 @@ class ProductRevision(Base):
         CheckConstraint(
             "NOT returnable OR return_window_days IS NOT NULL", name="return_window_required"
         ),
+        CheckConstraint("cardinality(other_colours) <= 2", name="other_colours_max"),
         UniqueConstraint("product_id", "version"),
         UniqueConstraint("id", "product_id"),
         UniqueConstraint("id", "vendor_id"),
@@ -634,9 +635,13 @@ class ProductRevision(Base):
     version: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(String(4000))
-    category: Mapped[str] = mapped_column(String(100))
+    # Empty on a draft until the seller chooses; needed to submit.
+    category: Mapped[str | None] = mapped_column(String(100))
     subcategory: Mapped[str | None] = mapped_column(String(100))
-    gender: Mapped[str] = mapped_column(String(8))
+    gender: Mapped[str | None] = mapped_column(String(8))
+    # Colour names or `#RRGGBB` codes; the portal draws the swatches.
+    main_colour: Mapped[str | None] = mapped_column(String(32))
+    other_colours: Mapped[list[str]] = mapped_column(ARRAY(String(32)), server_default=text("'{}'"))
     fabric: Mapped[str | None] = mapped_column(String(80))
     weight_grams: Mapped[int | None] = mapped_column(Integer)
     returnable: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -696,6 +701,7 @@ class ProductRevisionVariant(Base):
     __tablename__ = "product_revision_variants"
     __table_args__ = (
         CheckConstraint("price_paise > 0", name="price_positive"),
+        CheckConstraint("stock BETWEEN 0 AND 1000000", name="stock_range"),
         CheckConstraint("mrp_paise >= price_paise", name="mrp_at_least_price"),
         ForeignKeyConstraint(
             ["revision_id", "product_id"],
@@ -716,15 +722,18 @@ class ProductRevisionVariant(Base):
     revision_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    price_paise: Mapped[int] = mapped_column(BigInteger)
-    mrp_paise: Mapped[int] = mapped_column(BigInteger)
+    # Empty on a draft until the seller prices it; needed to submit.
+    price_paise: Mapped[int | None] = mapped_column(BigInteger)
+    mrp_paise: Mapped[int | None] = mapped_column(BigInteger)
+    stock: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
 
 class ProductImage(Base):
-    """An ordered image of a revision. At most 10 (`position` 1 to 10, unique per revision).
+    """An ordered image of a revision. At most 13 (`position` 1 to 13, unique per revision), with
+    the slot it fills (`angle`, empty on photos from before slots).
 
     The asset must belong to the same vendor as the revision: `(vendor_id, asset_id)` is a
     composite foreign key to `assets (vendor_id, id)`, and `(revision_id, vendor_id)` ties the
@@ -733,8 +742,18 @@ class ProductImage(Base):
 
     __tablename__ = "product_images"
     __table_args__ = (
-        CheckConstraint("position BETWEEN 1 AND 10", name="position_range"),
+        CheckConstraint("position BETWEEN 1 AND 13", name="position_range"),
+        CheckConstraint(
+            "angle IN ('front', 'back', 'detail', 'worn', 'extra', 'tryon')", name="angle_values"
+        ),
         UniqueConstraint("revision_id", "position"),
+        Index(
+            "uq_product_images_named_angle",
+            "revision_id",
+            "angle",
+            unique=True,
+            postgresql_where=text("angle IN ('front', 'back', 'detail', 'worn')"),
+        ),
         ForeignKeyConstraint(
             ["revision_id", "vendor_id"],
             ["product_revisions.id", "product_revisions.vendor_id"],
@@ -758,6 +777,7 @@ class ProductImage(Base):
     asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     position: Mapped[int] = mapped_column(Integer)
     alt_text: Mapped[str | None] = mapped_column(String(200))
+    angle: Mapped[str | None] = mapped_column(String(8))
     created_at: Mapped[datetime] = _created_at()
 
 

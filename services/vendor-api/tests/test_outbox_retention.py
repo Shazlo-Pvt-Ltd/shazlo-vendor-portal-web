@@ -92,15 +92,15 @@ async def test_archiving_an_old_published_product_still_withdraws_it(
 ) -> None:
     product_id = await publish_product(tenants, session, "OLD-1")
     assert await clean_up(session, later) == 0  # its only event is the latest: it stays
-    assert versions_of(await outbox(session), product_id) == [1]
+    assert versions_of(await outbox(session), product_id) == [2]  # the approval raised it
 
     assert await archive(tenants, product_id) == 204
 
     events = await outbox(session)
     (unpublished,) = of_type(events, "product.unpublished")
-    assert (unpublished.aggregate_id, unpublished.version) == (product_id, 2)
+    assert (unpublished.aggregate_id, unpublished.version) == (product_id, 3)
     assert unpublished.payload["reason"] == "archived"
-    assert await product_version(session, product_id) == 2
+    assert await product_version(session, product_id) == 3
     contract().validate(envelope(unpublished))
 
 
@@ -122,7 +122,7 @@ async def test_suspending_a_vendor_with_old_listings_still_hides_them(
     ]
     assert {e.aggregate_id for e in hidden} == {vendor_id, first, second}
     assert {e.payload["reason"] for e in hidden} == {"vendor_suspended"}
-    assert all(e.version == 2 for e in hidden)
+    assert {e.aggregate_id: e.version for e in hidden} == {vendor_id: 2, first: 3, second: 3}
 
 
 async def test_reinstating_a_vendor_whose_suspension_events_are_old_shows_everything_again(
@@ -149,9 +149,14 @@ async def test_reinstating_a_vendor_whose_suspension_events_are_old_shows_everyt
     assert await act(tenants, vendor_id, "approve") == 200
 
     events = await outbox(session)
-    again = [e for e in events if e.event_type.endswith(".published") and e.version == 3]
+    again = [
+        e
+        for e in events
+        if e.event_type.endswith(".published")
+        and e.version == {vendor_id: 3, live: 4}.get(e.aggregate_id)
+    ]
     assert {e.aggregate_id for e in again} == {vendor_id, live}  # what was archived stays hidden
-    assert versions_of(events, archived) == [2]  # (its first event was cleaned up)
+    assert versions_of(events, archived) == [3]  # (its first event was cleaned up)
     for event in again:
         contract().validate(envelope(event))
 

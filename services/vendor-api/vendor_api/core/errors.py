@@ -48,6 +48,7 @@ class ApiError(Exception):
     code: str
     message: str
     headers: dict[str, str] | None
+    details: Any
 
     def __init__(
         self,
@@ -55,8 +56,10 @@ class ApiError(Exception):
         code: str,
         message: str,
         headers: dict[str, str] | None = None,
+        details: Any = None,
     ) -> None:
         super().__init__(message)
+        self.details = details
         self.status_code = status_code
         self.code = code
         self.message = message
@@ -106,7 +109,14 @@ class FieldProblems(Exception):
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError) -> JSONResponse:
-        return error_response(request, exc.status_code, exc.code, exc.message, headers=exc.headers)
+        return error_response(
+            request,
+            exc.status_code,
+            exc.code,
+            exc.message,
+            details=exc.details,
+            headers=exc.headers,
+        )
 
     @app.exception_handler(FieldProblems)
     async def field_problems(request: Request, exc: FieldProblems) -> JSONResponse:

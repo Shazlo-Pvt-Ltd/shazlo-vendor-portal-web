@@ -3220,6 +3220,10 @@
             "title": "Id",
             "type": "string"
           },
+          "photos_missing": {
+            "title": "Photos Missing",
+            "type": "integer"
+          },
           "price_paise": {
             "anyOf": [
               {
@@ -3293,6 +3297,7 @@
           "price_paise",
           "thumbnail_url",
           "submitted_at",
+          "photos_missing",
           "review_id",
           "version"
         ],

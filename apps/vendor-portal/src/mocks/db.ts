@@ -233,7 +233,7 @@ export interface MockDb {
    * vendor-api does today: plain list rows and no list filters, no `product_id` on submissions, no
    * version check on a product save.
    */
-  proposals: { productSummaries: boolean; submissionProductIds: boolean; productVersions: boolean }
+  proposals: { productSummaries: boolean; submissionProductIds: boolean }
 }
 
 // ---- ids -----------------------------------------------------------------------------------------
@@ -496,7 +496,7 @@ export function createDb({ now = () => new Date() }: { now?: () => Date } = {}):
     uploads: new Map(),
     submissions: [],
     faults: [],
-    proposals: { productSummaries: true, submissionProductIds: true, productVersions: true },
+    proposals: { productSummaries: true, submissionProductIds: true },
   }
 
   const kalki: VendorRecord = { id: nextId(db), name: 'Kalki Studio', slug: 'kalki-studio', status: 'approved', created_at: at(30 * D) }

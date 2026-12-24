@@ -34,5 +34,6 @@ const UNKNOWN_HEX = '#BDB6AB'
 export function colourOf(name: string): M.Colour {
   const key = name.trim().toLowerCase()
   if (key === 'multicolour' || key === 'multicolor' || key === 'multi') return { name: name.trim(), hex: null }
-  return { name: name.trim(), hex: HEX[key] ?? UNKNOWN_HEX }
+  // A seller may give a hex code instead of a name; it is its own swatch.
+  return { name: name.trim(), hex: HEX[key] ?? (/^#[0-9a-f]{6}$/.test(key) ? key.toUpperCase() : UNKNOWN_HEX) }
 }

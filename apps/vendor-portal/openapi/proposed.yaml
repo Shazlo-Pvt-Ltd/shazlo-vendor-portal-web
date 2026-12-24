@@ -21,19 +21,17 @@ info:
     - When vendor-api ships a route, move it into `openapi.json` and delete it here; then run
       `npm run api:generate` and `npm run api:proposed` in `apps/vendor-portal`.
 
-    Not in the plan's list, but needed to keep Build 2's screens working (agree with vendor-api):
-    drafts may have no category, gender or price (submit lists what is missing).
-
     Added after the first review, to replace reads the portal makes today: list rows with price,
     stock, photo, colour, gender and the working state, with list filters and sorts
-    (`GET /v1/vendor/products`); `product_id` and `was_live` on submissions; and a `version` check on the product
-    `PUT` (409 `version_conflict`).
+    (`GET /v1/vendor/products`); and `product_id` and `was_live` on submissions.
     Shipped by vendor-api in PR #281 and so removed from here: the store details
     (`GET /v1/vendor/store-details` and a `PUT` per section), the IFSC lookup, the commission
     (`GET /v1/vendor/commission` and the proposal; it is not on the session or `/v1/vendor/me`) and
     the size charts.
     Shipped by #288 and removed too: sign-up with the store details, and the brand page's
-    `based_in`, optional price range and categories taken from `sells`.
+    `based_in`, optional price range and categories taken from `sells`; and product content (colours,
+    stock, photo slots, drafts without category, gender or price, server-made codes, the submit
+    requirements and the `version` check on the product `PUT`).
 servers:
   - url: http://localhost:8002
 
@@ -63,65 +61,6 @@ paths:
         '200': { description: A page of products, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedProductPageOut' } } } }
         '401': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
-    post:
-      operationId: createProduct
-      x-proposal: true
-      summary: A new draft product
-      description: |
-        As today, with Build 2's fields (`ProposedCreateProductBody`). The code (`sku`) is optional:
-        the server makes one when it is left out. `409 sku_taken` if a given code is in use.
-      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedCreateProductBody' } } } }
-      responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedProductOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-  /v1/vendor/products/{product_id}:
-    parameters:
-      - { name: product_id, in: path, required: true, schema: { type: string, format: uuid } }
-    get:
-      operationId: getProduct
-      x-proposal: true
-      summary: One product, live and working revisions (with Build 2's fields)
-      responses:
-        '200': { description: Product, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedProductOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-    put:
-      operationId: replaceProductContent
-      x-proposal: true
-      summary: Replaces the content of the revision being edited (with Build 2's fields)
-      description: |
-        As today (`409 product_in_review` while a version is in review; the code cannot change), with
-        `ProposedProductContentBody`. Proposed: the body may carry the product's `version` as the
-        editor last read it (the style of the admin review decisions). If the product has changed
-        since, nothing is saved and the answer is `409 version_conflict`, so an edit never overwrites
-        a change it did not see. Every change to a product raises its `version` (`ProposedProductOut`).
-      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedProductContentBody' } } } }
-      responses:
-        '200': { description: Saved, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedProductOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-  /v1/vendor/products/{product_id}/submit:
-    parameters:
-      - { name: product_id, in: path, required: true, schema: { type: string, format: uuid } }
-    post:
-      operationId: submitProduct
-      x-proposal: true
-      summary: Sends the revision being edited for review
-      description: |
-        `422 product_incomplete` lists every missing requirement in `details`, one item each, with
-        `loc: [<SubmitRequirement>]` (see `ProductIncompleteDetail`), including `store_details`
-        while the store details are incomplete. `409 nothing_to_submit` / `product_in_review` as today.
-      responses:
-        '200': { description: In review, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedProductOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-
   /v1/vendor/submissions:
     get:
       operationId: listSubmissions
@@ -214,140 +153,6 @@ components:
         type: { type: string }
 
     # ---- 4. products ---------------------------------------------------------------------------
-    PhotoAngle:
-      type: string
-      x-proposal: true
-      enum: [front, back, detail, worn, extra, tryon]
-      description: front, back, detail and worn are the 4 required product photos (one each); extra holds up to 4 more; tryon holds the 5 required try-on photos of real people wearing it.
-    ProposedImageBody:
-      type: object
-      x-proposal: true
-      x-extends: ImageBody
-      additionalProperties: false
-      description: ImageBody plus the photo's slot.
-      required: [asset_id]
-      properties:
-        asset_id: { type: string, format: uuid }
-        alt_text: { type: [string, 'null'], maxLength: 200 }
-        angle: { x-proposal: true, $ref: '#/components/schemas/PhotoAngle', description: 'Defaults to extra. At most one each of front, back, detail and worn; 4 extra; 5 tryon.' }
-    ProposedImageOut:
-      x-proposal: true
-      x-extends: ImageOut
-      description: ImageOut plus the photo's slot.
-      allOf:
-        - $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ImageOut'
-        - type: object
-          required: [angle]
-          properties:
-            angle: { x-proposal: true, $ref: '#/components/schemas/PhotoAngle' }
-    ProposedVariantBody:
-      type: object
-      x-proposal: true
-      x-replaces: VariantBody
-      additionalProperties: false
-      description: |
-        VariantBody with `stock` added and `sku`, `price_paise` and `mrp_paise` optional: the server
-        makes the code, and a draft may have sizes before it has a price (submit then lists
-        `price_paise`). The price is the same on every variant of a product.
-      properties:
-        sku: { type: string, minLength: 1, maxLength: 64, description: 'Now optional; the server makes one.' }
-        size: { type: string, maxLength: 32, description: 'Empty when left out.' }
-        color: { type: string, maxLength: 32, description: 'Empty when left out.' }
-        is_active: { type: boolean, description: 'True when left out.' }
-        price_paise: { type: [integer, 'null'], exclusiveMinimum: 0, maximum: 1000000000000, description: 'Now optional on a draft.' }
-        mrp_paise: { type: [integer, 'null'], exclusiveMinimum: 0, maximum: 1000000000000, description: 'Now optional; the selling price cannot be above it.' }
-        stock: { x-proposal: true, type: integer, minimum: 0, maximum: 1000000, description: 'Units in stock; 0 means sold out, and 0 when left out (so current clients keep working).' }
-    ProposedVariantOut:
-      type: object
-      x-proposal: true
-      x-replaces: VariantOut
-      description: VariantOut with `stock` added and `price_paise`/`mrp_paise` nullable (a draft may have no price yet).
-      required: [id, sku, size, color, price_paise, mrp_paise, is_active, stock]
-      properties:
-        id: { type: string, format: uuid }
-        sku: { type: string }
-        size: { type: string }
-        color: { type: string }
-        price_paise: { type: [integer, 'null'] }
-        mrp_paise: { type: [integer, 'null'] }
-        is_active: { type: boolean }
-        stock: { x-proposal: true, type: integer, minimum: 0 }
-    ProposedProductContentBody:
-      type: object
-      x-proposal: true
-      x-replaces: ProductContentBody
-      additionalProperties: false
-      description: |
-        ProductContentBody with `main_colour` and `other_colours` added; `variants` and `images` as
-        the proposed bodies; images up to 13 (4 named + 4 extra + 5 try-on); `category` (the product
-        type) and `gender` optional and nullable on a draft (submit lists them). Material is the
-        existing `fabric`.
-      required: [title]
-      properties:
-        title: { type: string, minLength: 1, maxLength: 200 }
-        category: { type: [string, 'null'], minLength: 1, maxLength: 100, description: 'The product type, like kurtas. Now optional on a draft.' }
-        gender: { oneOf: [{ $ref: '../../../services/vendor-api/openapi.json#/components/schemas/Gender' }, { type: 'null' }], description: 'Now optional on a draft.' }
-        subcategory: { type: [string, 'null'], maxLength: 100 }
-        description: { type: [string, 'null'], maxLength: 4000 }
-        fabric: { type: [string, 'null'], maxLength: 80, description: 'The material, like "100% linen".' }
-        weight_grams: { type: [integer, 'null'], exclusiveMinimum: 0, maximum: 1000000 }
-        returnable: { type: boolean, description: 'False when left out.' }
-        return_window_days: { type: [integer, 'null'], minimum: 0, maximum: 30 }
-        main_colour: { x-proposal: true, type: [string, 'null'], maxLength: 32, description: 'Any colour name (trimmed, the listed colours in their own spelling) or a hex code, kept as `#RRGGBB` in capitals; 422 for a hex code that is not one.' }
-        other_colours: { x-proposal: true, type: array, maxItems: 2, items: { type: string, maxLength: 32 }, description: 'Up to 2, each a name or hex code as `main_colour`, different from the main colour and from each other (case does not matter).' }
-        variants: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ProposedVariantBody' } }
-        images: { type: array, maxItems: 13, items: { $ref: '#/components/schemas/ProposedImageBody' } }
-        version: { x-proposal: true, type: integer, minimum: 1, description: "The product's `version` this edit is based on. Optional; when it is not the current one, 409 version_conflict and nothing is saved. Not used on create." }
-    ProposedCreateProductBody:
-      x-proposal: true
-      x-replaces: CreateProductBody
-      description: ProposedProductContentBody plus an optional `sku` (the server makes one when it is left out).
-      allOf:
-        - $ref: '#/components/schemas/ProposedProductContentBody'
-        - type: object
-          properties:
-            sku: { type: string, minLength: 1, maxLength: 64 }
-    ProposedRevisionOut:
-      type: object
-      x-proposal: true
-      x-replaces: RevisionOut
-      description: RevisionOut with `main_colour` and `other_colours` added, the proposed variants and images, and `category`/`gender` nullable on a draft.
-      required: [id, version, state, title, description, category, subcategory, gender, fabric, weight_grams, returnable, return_window_days, main_colour, other_colours, variants, images, submitted_at, review, updated_at]
-      properties:
-        id: { type: string, format: uuid }
-        version: { type: integer }
-        state: { type: string, description: '`live`, or for the working revision editing, in_review, rejected or withdrawn.' }
-        title: { type: string }
-        description: { type: [string, 'null'] }
-        category: { type: [string, 'null'] }
-        subcategory: { type: [string, 'null'] }
-        gender: { type: [string, 'null'] }
-        fabric: { type: [string, 'null'] }
-        weight_grams: { type: [integer, 'null'] }
-        returnable: { type: boolean }
-        return_window_days: { type: [integer, 'null'] }
-        main_colour: { x-proposal: true, type: [string, 'null'] }
-        other_colours: { x-proposal: true, type: array, items: { type: string } }
-        variants: { type: array, items: { $ref: '#/components/schemas/ProposedVariantOut' } }
-        images: { type: array, items: { $ref: '#/components/schemas/ProposedImageOut' } }
-        submitted_at: { type: [string, 'null'], format: date-time }
-        review: { oneOf: [{ $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ProductReviewOut' }, { type: 'null' }] }
-        updated_at: { type: string, format: date-time }
-    ProposedProductOut:
-      type: object
-      x-proposal: true
-      x-replaces: ProductOut
-      description: ProductOut with both revisions as ProposedRevisionOut, and `version` raised by every change to the product (each content save, submit, decision and archive), not only when what is live changes, so an edit can say which version it is based on.
-      required: [id, sku, status, version, created_at, updated_at, live, working]
-      properties:
-        id: { type: string, format: uuid }
-        sku: { type: string }
-        status: { type: string, description: 'draft, pending_review, approved, rejected or archived.' }
-        version: { x-proposal: true, type: integer, minimum: 1, description: 'Raised by every change to the product (proposed; today only when what is live changes).' }
-        created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
-        live: { oneOf: [{ $ref: '#/components/schemas/ProposedRevisionOut' }, { type: 'null' }] }
-        working: { oneOf: [{ $ref: '#/components/schemas/ProposedRevisionOut' }, { type: 'null' }] }
     ProductSort:
       type: string
       x-proposal: true
@@ -397,21 +202,3 @@ components:
         - type: object
           properties:
             items: { type: array, items: { $ref: '#/components/schemas/ProposedSubmissionOut' } }
-    SubmitRequirement:
-      type: string
-      x-proposal: true
-      enum: [title, gender, category, main_colour, fabric, description, photos, tryon_photos, variants, price_paise, store_details]
-      description: |
-        What a submit can find missing, in this order. photos - fewer than the 4 named photos
-        (front, back, detail, worn); tryon_photos - fewer than 5 try-on photos; variants - no size
-        in stock list; price_paise - no selling price, or above the MRP; store_details - the store
-        details are incomplete.
-    ProductIncompleteDetail:
-      type: object
-      x-proposal: true
-      description: One item of `422 product_incomplete`'s `details`.
-      required: [loc, msg, type]
-      properties:
-        loc: { type: array, minItems: 1, maxItems: 1, items: { $ref: '#/components/schemas/SubmitRequirement' } }
-        msg: { type: string }
-        type: { type: string, enum: [missing] }
