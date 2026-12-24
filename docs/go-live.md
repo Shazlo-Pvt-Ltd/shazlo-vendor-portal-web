@@ -219,7 +219,3 @@ Each is built with `npm run build` in its folder (the repository is an npm works
 - One database login serves every vendor: the database does not separate one vendor's rows from another's (the application does).
 - A module token already issued lives up to 5 minutes after an admin is deactivated ([identity-api README](../services/identity-api/README.md)).
 - Still open: #300, #321, #324, #223; the module summary format needs @suryaraj09's agreement (#338).
-
-## Docs that are out of date
-
-Not fixed here: the database section of the [vendor-api README](../services/vendor-api/README.md) describes migrations only up to `0010`.

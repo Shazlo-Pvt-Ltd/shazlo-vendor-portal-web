@@ -161,7 +161,7 @@ vendor_api/
   core/         settings, JSON logging, request-ID middleware, error handlers, security wiring, validation helpers
   db/           models, declarative base (constraint naming convention), async engine and sessions,
                 vendor-scoped queries (scoped.py)
-  migrations/   Alembic env and versions 0001 to 0010 (runs on a sync psycopg engine)
+  migrations/   Alembic env and versions `0001` onwards (runs on a sync psycopg engine)
   services/     business logic, free of HTTP concerns: signup, auth, credentials, team, email, brand profiles,
                 products, import, assets and Cloudinary, review queue, diff and decisions, vendor accounts,
                 submissions, central events, outbox, publisher, reconciliation, seed
@@ -559,7 +559,7 @@ Signup verification, staff invites and password reset send email (issue #80). Th
 
 ## Database
 
-Async SQLAlchemy 2 with `asyncpg` for the app; Alembic runs on a sync engine (psycopg 3). Migration `0001` is an empty baseline; `0002` adds the vendor and vendor-user tables; `0003` adds assets and brand profiles; `0004` adds products; `0005` adds reviews; `0006` freezes submitted content and decided reviews (triggers), requires a pending revision for a product in review, and indexes the review foreign keys; `0007` adds `detail` to `review_events`; `0008` adds the `outbox_events` table; `0009` adds its `claim_token`; `0010` adds the `outbox_event_log` table.
+Async SQLAlchemy 2 with `asyncpg` for the app; Alembic runs on a sync engine (psycopg 3). Migration `0001` is an empty baseline; `0002` adds the vendor and vendor-user tables; `0003` adds assets and brand profiles; `0004` adds products; `0005` adds reviews; `0006` freezes submitted content and decided reviews (triggers), requires a pending revision for a product in review, and indexes the review foreign keys; `0007` adds `detail` to `review_events`; `0008` adds the `outbox_events` table; `0009` adds its `claim_token`; `0010` adds the `outbox_event_log` table; `0011` adds store details, per-brand commission and size charts; `0012` gives each app its own database role and `0017` and `0018` narrow what those roles may do; `0013` adds the category of a rejection's reason; `0014` adds a marker per app, so a setting that differs between them is caught; `0015` adds the indexes behind the admins' summary; `0016` moves pending staff invites to their own table; `0019` adds the store details given at sign-up and the brand page's newer fields; `0020` adds colours, stock and photo slots to products and lets a draft be unfinished.
 
 | Table | Notes |
 |---|---|
