@@ -77,9 +77,11 @@ An event is `dead` after a permanent answer (`400`, `409`, `413`, `422`) or its 
      again and supersedes it, so a dead event is not a lost vendor.
    - `5xx` for a long time: the central app was down. Retry once it is back.
    - `409 event_id_conflict`: the central app saw this id with other content. Do not retry; ask them.
-4. Retry: `POST /v1/admin/outbox/{id}/retry`. Only a `dead` event can be retried (`409` otherwise),
-   its attempts start again, and the log records your admin id. It is sent in its turn and never
-   before an earlier version of the same aggregate that is still waiting.
+4. Retry: `POST /v1/admin/outbox/{id}/retry`, or `POST /v1/admin/outbox/retry-dead` for every dead
+   event at once. A dead event's attempts start again, and the log records your admin id. It is sent
+   in its turn and never before an earlier version of the same aggregate that is still waiting.
+   The single retry also takes a `pending` event and only makes it due now (its attempts are not
+   reset, so it still dies after the 8th); a `sending` or `sent` one is `409`.
 
 A dead event does not block newer versions of the same aggregate: they carry the full state.
 

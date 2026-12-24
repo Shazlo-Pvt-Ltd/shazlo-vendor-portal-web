@@ -295,10 +295,11 @@ async def test_publishing_counts_what_was_delivered_waits_retries_and_failed(
     await outbox(session, tenants, "sent", sent_at=hours_ago(30))  # too old to count
     await outbox(session, tenants, "pending")
     await outbox(session, tenants, "pending", attempts=2, last_error="HTTP 503")
-    await outbox(session, tenants, "sending", locked_at=hours_ago(0.01))
+    # Being sent counts as retrying, as the Publishing list files it (the claim counts the attempt).
+    await outbox(session, tenants, "sending", attempts=1, locked_at=hours_ago(0.01))
     await outbox(session, tenants, "dead", attempts=8, last_error="HTTP 503 (after 8 attempts)")
     body = await summary(tenants)
-    assert body["publishing"] == {"delivered_24h": 1, "waiting": 2, "retrying": 1, "failed": 1}
+    assert body["publishing"] == {"delivered_24h": 1, "waiting": 1, "retrying": 2, "failed": 1}
 
 
 # --- Recent decisions ------------------------------------------------------------------------

@@ -75,7 +75,7 @@ describe('A-07 Brand page review: an edit to a live page', () => {
     expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
     const b = db.brands.find((x) => x.vendorId === VENDOR_IDS.nila)!
     expect(b.status).toBe('approved')
-    expect(db.outbox[0]).toMatchObject({ event: 'brand_profile.published', subject: 'Nila Handloom' })
+    expect(db.outbox[0]).toMatchObject({ event_type: 'brand_profile.published', subject: 'Nila Handloom' })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved the Nila Handloom brand page. Publishing to the app.' })
     // The item after this one in the queue is offered next.
     expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', '/review/product/rev_p_dabu_set')

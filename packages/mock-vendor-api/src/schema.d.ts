@@ -4,41 +4,6 @@
  */
 
 export interface paths {
-    "/api/v1/admin/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Counts for the shell home and the queue header */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Summary"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/queue": {
         parameters: {
             query?: never;
@@ -376,119 +341,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/outbox": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: {
-                    status?: components["schemas"]["OutboxStatus"];
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Events to the consumer app */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["OutboxPage"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/outbox/{id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retried */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["OutboxEvent"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/outbox/retry-failed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retried every failed event */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            retried: number;
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -506,8 +358,6 @@ export interface components {
         ItemKind: "product" | "brand_page" | "application";
         /** @enum {string} */
         VendorStatus: "applied" | "under_review" | "approved" | "rejected" | "suspended";
-        /** @enum {string} */
-        OutboxStatus: "waiting" | "retrying" | "failed" | "delivered";
         /** @enum {string} */
         Sells: "women" | "men" | "both";
         /** @enum {string} */
@@ -594,39 +444,6 @@ export interface components {
         VendorRef: {
             id: string;
             name: string;
-        };
-        Summary: {
-            queue: {
-                all: number;
-                product: number;
-                brand_page: number;
-                application: number;
-                over_24h: number;
-            };
-            decided_today: number;
-            median_minutes: number | null;
-            resubmissions: number;
-            /** @description Vendors whose proposed commission waits for Shazlo */
-            commission_proposals: number;
-            publishing: {
-                waiting: number;
-                retrying: number;
-                failed: number;
-                delivered_24h: number;
-            };
-            recent: {
-                id: string;
-                /** @description Product id, or the vendor id for brand pages and applications */
-                subject_id: string;
-                kind: components["schemas"]["ItemKind"];
-                title: string;
-                vendor: components["schemas"]["VendorRef"];
-                /** @enum {string} */
-                decision: "approved" | "rejected";
-                /** Format: date-time */
-                at: string;
-                reviewer: string;
-            }[];
         };
         QueueItem: {
             id: string;
@@ -858,35 +675,6 @@ export interface components {
             }[];
             brand_live: boolean;
             history: components["schemas"]["History"];
-        };
-        OutboxEvent: {
-            id: string;
-            /** @enum {string} */
-            event: "product.published" | "product.updated" | "product.unpublished" | "brand_profile.published" | "vendor.status_changed" | "vendor.commission_changed";
-            subject: string;
-            vendor: components["schemas"]["VendorRef"];
-            status: components["schemas"]["OutboxStatus"];
-            tries: number;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            last_attempt_at: string | null;
-            /** Format: date-time */
-            next_attempt_at: string | null;
-            last_error: string | null;
-            payload: {
-                [key: string]: unknown;
-            };
-        };
-        OutboxPage: {
-            items: components["schemas"]["OutboxEvent"][];
-            counts: {
-                all: number;
-                waiting: number;
-                retrying: number;
-                failed: number;
-                delivered: number;
-            };
         };
     };
     responses: {

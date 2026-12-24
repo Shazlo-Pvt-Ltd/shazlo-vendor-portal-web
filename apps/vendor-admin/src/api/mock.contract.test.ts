@@ -179,6 +179,20 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/commission/send-back`, { body: { note: 'Too short' } })).status).toBe(409)
   expect((await send('post', `/v1/admin/vendors/${UNKNOWN_VENDOR}/commission/set`, { body: { commission_bps: 1000 } })).status).toBe(404)
 
+  // The outbox: the list and its filters, one event, and the two retries.
+  ok((await send('get', '/v1/admin/outbox?state=failed&limit=100&offset=0')).status)
+  ok((await send('get', `/v1/admin/outbox?status=sent&aggregate_type=product&vendor_id=${VENDOR_IDS.kalki}`)).status)
+  for (const query of ['state=dead', 'status=failed', 'limit=101', 'offset=-1']) expect((await send('get', `/v1/admin/outbox?${query}`)).status).toBe(422)
+  const failed = db.outbox.find((e) => e.status === 'dead')!
+  ok((await send('get', `/v1/admin/outbox/${failed.id}`)).status)
+  expect((await send('get', '/v1/admin/outbox/nope')).status).toBe(404)
+  ok((await send('post', `/v1/admin/outbox/${failed.id}/retry`)).status)
+  ok((await send('post', `/v1/admin/outbox/${failed.id}/retry`)).status) // waiting now: brought forward
+  const delivered = db.outbox.find((e) => e.status === 'sent')!
+  expect((await send('post', `/v1/admin/outbox/${delivered.id}/retry`)).status).toBe(409)
+  expect((await send('post', '/v1/admin/outbox/nope/retry')).status).toBe(404)
+  ok((await send('post', '/v1/admin/outbox/retry-dead')).status)
+
   // The vendor list, page and actions.
   ok((await send('get', '/v1/admin/vendors?status=approved&sort=products')).status)
   ok((await send('get', '/v1/admin/vendors')).status)
@@ -198,18 +212,10 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kalki}/archive`, { body: {} })).status).toBe(404)
 
   // The screens' original /api/v1/admin routes.
-  ok((await send('get', '/api/v1/admin/summary')).status)
   const waiting = db.products.find((p) => p.vendorId === VENDOR_IDS.nila && p.status === 'pending_review')
   expect(waiting, 'the seed keeps a waiting product for Nila Handloom').toBeDefined()
   ok((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [{ id: waiting!.id, submitted_at: waiting!.submittedAt }] } })).status)
   expect((await send('post', `/api/v1/admin/vendors/${VENDOR_IDS.nila}/products/approve`, { body: { products: [] } })).status).toBe(422)
-  ok((await send('get', '/api/v1/admin/outbox?status=failed')).status)
-  const failed = db.outbox.find((e) => e.status === 'failed')!
-  ok((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status)
-  expect((await send('post', `/api/v1/admin/outbox/${failed.id}/retry`)).status).toBe(409)
-  expect((await send('post', '/api/v1/admin/outbox/nope/retry')).status).toBe(404)
-  ok((await send('post', '/api/v1/admin/outbox/retry-failed')).status)
-
   return { exchanges, handlers }
 }
 
@@ -268,9 +274,9 @@ describe('the mock vendor-api against the contract', () => {
         found: 'content type text/plain is not documented for GET /v1/admin/module-summary 200',
       },
       {
-        what: 'a legacy route sends a status its spec does not list',
-        drift: changed('get', '*/api/v1/admin/outbox', onSuccess((a) => (a.body.items[0].status = 'on_hold'))),
-        found: 'GET /api/v1/admin/outbox 200 (vendor-admin.yaml): data/items/0/status must be equal to one of the allowed values',
+        what: 'the outbox list sends a field its spec does not have',
+        drift: changed('get', '*/v1/admin/outbox', onSuccess((a) => (a.body.items[0].mock_only = true))),
+        found: 'GET /v1/admin/outbox 200 (openapi.admin.json): data/items/0 must NOT have additional properties',
       },
       {
         what: 'an error is not vendor-api’s envelope',
@@ -306,6 +312,26 @@ describe('the mock vendor-api against the contract', () => {
     expect(problems({ ...base, method: 'get', path: '/v1/admin/queue', status: 401, body: { error: { code: 'unauthorized', message: 'x', request_id: 'other' } } })).not.toEqual([])
     expect(problems({ ...base, method: 'get', path: '/api/v1/admin/vendors', status: 200, body: { items: [] } })).not.toEqual([])
     expect(problems({ ...base, method: 'get', path: '/v1/admin/nothing-here', status: 200, body: {} })).not.toEqual([])
+  })
+
+  it('retries the way the server does: back in the queue at once, delivered a little later', async () => {
+    let now = new Date('2026-11-21T10:00:00Z')
+    const db = createMockVendorApi({ now: () => now })
+    const handlers = createVendorApiHandlers(() => db)
+    const call = async (method: string, path: string) => {
+      const token = mockModuleToken({ id: 'a_priya', name: 'Priya Mehta' }, Math.floor(now.getTime() / 1000) + 300)
+      const response = await getResponse(handlers, new Request(`https://api.test${path}`, { method, headers: { Authorization: `Bearer ${token}` } }))
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return (await response!.json()) as any
+    }
+    const retried = await call('POST', '/v1/admin/outbox/evt_0001/retry')
+    expect([retried.status, retried.attempts, retried.history.at(-1).kind]).toEqual(['pending', 0, 'retry'])
+    expect((await call('GET', '/v1/admin/outbox/evt_0001')).status).toBe('pending')
+    now = new Date(now.getTime() + 60_000)
+    const after = await call('GET', '/v1/admin/outbox/evt_0001')
+    expect([after.status, after.attempts]).toEqual(['sent', 1])
+    // Nothing else moved on its own: a waiting event nobody touched is still waiting.
+    expect((await call('GET', '/v1/admin/outbox/evt_0003')).status).toBe('pending')
   })
 
   it('documents every proposed operation as a proposal, and the mock answers each one', () => {

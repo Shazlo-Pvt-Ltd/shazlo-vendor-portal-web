@@ -1,9 +1,9 @@
 import { Box, Button, Dialog, Skeleton, Stack, Tab, Tabs, Typography } from '@mui/material'
 import { Banner, EmptyState, PageHeader, StatFigure } from '@shazlo/ui'
 import { RefreshCw } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { useOutbox, useRetryEvent, useRetryFailed, useSummary } from '../../api/queries'
+import { useOutbox, useOutboxEvent, useRetryEvent, useRetryFailed, useSummary } from '../../api/queries'
 import type * as M from '../../api/model'
 import { TabLabel, tabSx, tabsSx } from '../../components/tabs'
 import { publishingCopy as copy } from '../../copy/publishing'
@@ -14,6 +14,7 @@ import { useModuleTitle, useRuntime } from '../../runtime/runtime'
 import { EventCards } from './parts/EventCards'
 import { EventDetails } from './parts/EventDetails'
 import { EventsTable } from './parts/EventsTable'
+import { onePress, useFocusAfter } from './parts/press'
 
 type OutboxEvent = M.OutboxEvent
 type Counts = M.OutboxPage['counts']
@@ -54,12 +55,15 @@ function Figures() {
 }
 
 // The page's main action. With nothing failed it stays visible but disabled, and says why.
-function RetryAll({ failed, pending, onRetry }: { failed: number | undefined; pending: boolean; onRetry: () => void }) {
+function RetryAll({ failed, pending, onRetry, otherwise }: { failed: number | undefined; pending: boolean; onRetry: () => void; otherwise: () => HTMLElement | null | undefined }) {
   const reasonId = useId()
+  const button = useRef<HTMLButtonElement>(null)
+  // With nothing left to retry the button stays disabled: the keyboard goes to the chosen tab.
+  useFocusAfter(pending, () => [button.current, otherwise()])
   const none = failed === 0
   return (
     <Stack spacing={0.5} sx={{ alignItems: { xs: 'stretch', sm: 'flex-start', md: 'flex-end' }, ...phoneFullWidth }}>
-      <Button variant="contained" startIcon={<RefreshCw {...icon} />} onClick={onRetry} disabled={failed === undefined || none || pending} aria-describedby={none ? reasonId : undefined}>
+      <Button ref={button} variant="contained" startIcon={<RefreshCw {...icon} />} {...onePress(onRetry)} disabled={failed === undefined || none || pending} aria-describedby={none ? reasonId : undefined}>
         {pending ? copy.retryAllRunning : copy.retryAll(failed ?? 0)}
       </Button>
       {none && (
@@ -83,16 +87,29 @@ export default function Publishing() {
   const selectedId = search.get('event')
 
   const query = useOutbox(status)
-  // Every event, so a chosen one stays in the panel when it leaves the current tab (a retried
-  // failure becomes delivered). On the All tab this is the same request.
-  const all = useOutbox()
   const { data } = query
   const retryOne = useRetryEvent()
   const retryFailed = useRetryFailed()
   const [retryError, setRetryError] = useState<{ id: string; text: string } | null>(null)
   const [retryAllError, setRetryAllError] = useState<string | null>(null)
+  // What is being sent now (event ids, and '' for all of them), known at once, before any redraw.
+  const sending = useRef(new Set<string>())
+  const tabs = useRef<HTMLDivElement>(null)
 
-  const selected: OutboxEvent | undefined = selectedId ? (data?.items.find((e) => e.id === selectedId) ?? all.data?.items.find((e) => e.id === selectedId)) : undefined
+  async function once(key: string, send: () => Promise<void>) {
+    if (sending.current.has(key)) return
+    sending.current.add(key)
+    try {
+      await send()
+    } finally {
+      sending.current.delete(key)
+    }
+  }
+
+  // The chosen event is read on its own, so it stays in the panel when it leaves the tab (a retried
+  // failure is waiting again). Until it arrives the card shows what the list knows.
+  const detail = useOutboxEvent(selectedId)
+  const selected: OutboxEvent | undefined = selectedId && !detail.missing ? (detail.data ?? data?.items.find((e) => e.id === selectedId)) : undefined
 
   function setParam(key: 'status' | 'event', value: string | undefined, replace = false) {
     setSearch(
@@ -129,9 +146,9 @@ export default function Publishing() {
     }
   }
 
-  async function copyPayload(event: OutboxEvent) {
+  async function copyPayload() {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(event.payload, null, 2))
+      await navigator.clipboard.writeText(JSON.stringify(detail.data?.payload, null, 2))
       toast('success', copy.details.copied)
     } catch {
       toast('error', copy.details.copyFailed)
@@ -175,20 +192,21 @@ export default function Publishing() {
     table = compact ? <EventCards items={data?.items} fetching={query.isFetching} selectedId={selectedId} onSelect={select} /> : <EventsTable items={data?.items} fetching={query.isFetching} selectedId={selectedId} onSelect={select} />
   }
 
-  const details = selected ? (
+  const details = selectedId ? (
     <EventDetails
       event={selected}
-      retrying={retryOne.isPending && retryOne.variables === selected.id}
-      retryError={retryError?.id === selected.id ? retryError.text : null}
-      onRetry={() => void retry(selected)}
-      onCopy={() => void copyPayload(selected)}
+      detail={detail}
+      retrying={retryOne.isPending && retryOne.variables === selectedId}
+      retryError={retryError?.id === selectedId ? retryError.text : null}
+      onRetry={() => selected && void once(selected.id, () => retry(selected))}
+      onCopy={() => void copyPayload()}
       onClose={closeDetails}
     />
   ) : null
 
   return (
     <>
-      <PageHeader title={copy.title} subtitle={copy.subtitle} actions={<RetryAll failed={data?.counts.failed} pending={retryFailed.isPending} onRetry={() => void retryAll()} />} />
+      <PageHeader title={copy.title} subtitle={copy.subtitle} actions={<RetryAll failed={data?.counts.failed} pending={retryFailed.isPending} onRetry={() => void once('', retryAll)} otherwise={() => tabs.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')} />} />
       <Stack spacing={3}>
         <Figures />
         <Stack spacing={2}>
@@ -198,9 +216,25 @@ export default function Publishing() {
             </Banner>
           )}
           {errorBanner}
-          <StatusTabs value={status ?? 'all'} counts={data?.counts} onChange={(key) => setParam('status', key === 'all' ? undefined : key)} />
+          <Box ref={tabs} sx={{ minWidth: 0 }}>
+            <StatusTabs value={status ?? 'all'} counts={data?.counts} onChange={(key) => setParam('status', key === 'all' ? undefined : key)} />
+          </Box>
           <Box sx={{ display: 'grid', gap: 3, alignItems: 'start', gridTemplateColumns: details && !compact ? { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 320px' } : 'minmax(0, 1fr)' }}>
-            <Box sx={{ minWidth: 0 }}>{table}</Box>
+            <Stack spacing={2} sx={{ minWidth: 0 }}>
+              {table}
+              {data && data.items.length > 0 && data.total > data.items.length && (
+                <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <Typography variant="body2" color="textSecondary">
+                    {copy.showing(data.items.length, data.total)}
+                  </Typography>
+                  {query.hasNextPage && (
+                    <Button variant="outlined" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+                      {query.isFetchingNextPage ? copy.showingMore : copy.showMore}
+                    </Button>
+                  )}
+                </Stack>
+              )}
+            </Stack>
             {details && !compact && <Box sx={{ position: { md: 'sticky' }, top: { md: 16 }, minWidth: 0 }}>{details}</Box>}
           </Box>
         </Stack>
