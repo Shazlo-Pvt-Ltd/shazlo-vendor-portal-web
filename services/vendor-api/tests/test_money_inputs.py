@@ -58,6 +58,10 @@ def test_the_valid_bodies_are_accepted(
 def test_an_amount_that_is_not_an_integer_is_refused(
     model: type[BaseModel], valid: dict[str, Any], field: str, amount: Any
 ) -> None:
+    if model is VariantBody and amount is None:
+        # A draft may have no price yet; submit asks for it.
+        assert getattr(model.model_validate({**valid, field: None}), field) is None
+        return
     if model is SignupRequest and amount is None:
         # Sign-up's range is optional: null is "not given", but never one end only.
         both = {**valid, "price_min_paise": None, "price_max_paise": None}
