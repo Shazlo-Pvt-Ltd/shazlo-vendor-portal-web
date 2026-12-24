@@ -160,7 +160,7 @@ export function StoreDetailsPage() {
       </Box>
     )
   } else if (isMissingRoute(details.error)) {
-    // vendor-api without the store-details routes (openapi/proposed.yaml): nothing to retry.
+    // vendor-api without the store-details routes: nothing to retry.
     content = (
       <Stack spacing={3}>
         <Banner tone="info" title={copy.page.unavailable}>

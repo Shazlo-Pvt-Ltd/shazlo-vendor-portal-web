@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { getResponse, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { addAsset, DEMO_LOGIN } from '../mocks/db'
-import { createHandlers, decideCommission } from '../mocks/handlers'
+import { decideCommission } from '../mocks/handlers'
 import { CommissionRuleError } from '../mocks/storeRules'
 import type { SessionStore } from '../session/store'
 import { validApplication } from '../test/fixtures'
@@ -233,31 +233,6 @@ describe('edits that race', () => {
     })
     expect(kurta.working!.content.description).toBe('Typed while the photo uploaded.')
     expect(kurta.working!.content.images.some((i) => i.angle === 'back')).toBe(true)
-  })
-})
-
-describe('list rows that are only partly there', () => {
-  it('a page where one row lacks the proposed fields is read the old way, not shown half empty', async () => {
-    const w = await signedIn()
-    let details = 0
-    server.use(
-      http.get('*/v1/vendor/products/:id', () => {
-        details += 1
-      }),
-      http.get('*/v1/vendor/products', async ({ request }) => {
-        const url = new URL(request.url)
-        if (url.searchParams.get('limit') === '1') return undefined
-        const answer = await getResponse(createHandlers(() => db()), request.clone())
-        const real = (await answer!.json()) as { items: Record<string, unknown>[]; total: number; limit: number; offset: number }
-        // A proxy or an older replica drops one field from one row.
-        const { thumbnail_url: _dropped, ...partial } = real.items[0]!
-        return HttpResponse.json({ ...real, items: [partial, ...real.items.slice(1)] })
-      }),
-    )
-    const { result } = renderHook(() => useProducts({ status: 'approved', limit: 5 }), { wrapper: w })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(details).toBe(5)
-    expect(result.current.data!.items.every((p) => typeof p.thumbnail_url === 'string')).toBe(true)
   })
 })
 

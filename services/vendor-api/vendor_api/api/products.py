@@ -29,6 +29,7 @@ from vendor_api.services.products import (
     ImageInput,
     ProductContent,
     ProductService,
+    ProductSort,
     ProductSummary,
     ProductView,
     RevisionView,
@@ -419,6 +420,17 @@ class ProductSummaryOut(BaseModel):
     category: str | None
     has_pending_changes: bool
     updated_at: datetime
+    # The price and MRP of the first priced size on offer, in paise, and the stock of all sizes
+    # on offer. Null on a product without one.
+    price_paise: int | None
+    mrp_paise: int | None
+    stock: int | None
+    # The front photo, or else the first one.
+    thumbnail_url: str | None
+    main_colour: str | None
+    gender: str | None
+    # `editing`, `in_review`, `rejected` or `withdrawn`; null when there is only the live version.
+    working_state: str | None
 
 
 class ProductPageOut(BaseModel):
@@ -492,6 +504,13 @@ def summary_out(item: ProductSummary) -> ProductSummaryOut:
         category=item.category,
         has_pending_changes=product.pending_revision_id is not None,
         updated_at=product.updated_at,
+        price_paise=item.price_paise,
+        mrp_paise=item.mrp_paise,
+        stock=item.stock,
+        thumbnail_url=item.thumbnail_url,
+        main_colour=item.main_colour,
+        gender=item.gender,
+        working_state=item.working_state,
     )
 
 
@@ -509,10 +528,24 @@ async def list_products(
     q: Annotated[
         DatabaseText | None, Query(max_length=100, description="Part of the SKU or title")
     ] = None,
+    gender: Literal["women", "men", "unisex"] | None = None,
+    in_stock: Annotated[
+        bool | None,
+        Query(
+            description=(
+                "true: some stock (total above 0); false: sold out (every size 0). Products "
+                "with no sizes match neither."
+            )
+        ),
+    ] = None,
+    sort: Annotated[
+        ProductSort,
+        Query(description="Products without a price come last in both price orders."),
+    ] = ProductSort.UPDATED_DESC,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> ProductPageOut:
-    """The vendor's products, most recently changed first."""
+    """The vendor's products, most recently changed first unless `sort` says otherwise."""
     no_store(response)
     page = await products.list_products(
         db,
@@ -520,6 +553,9 @@ async def list_products(
         status=ProductStatus(status) if status else None,
         category=category.strip() if category else None,
         search=q.strip() if q else None,
+        gender=gender,
+        in_stock=in_stock,
+        sort=sort,
         limit=limit,
         offset=offset,
     )

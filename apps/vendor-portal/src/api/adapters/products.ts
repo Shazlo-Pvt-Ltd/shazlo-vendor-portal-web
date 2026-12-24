@@ -7,7 +7,7 @@
 import { isNamedAngle, MAX_OTHER_COLOURS, sortSizes } from '../../lib/catalog'
 import { remapFieldErrors } from '../errors'
 import type { PhotoAngle, Product, ProductHistoryEntry, ProductInput, ProductSummary, ProductVersion, ReviewState, SubmitRequirement, Variant, WorkingVersion } from '../model'
-import type { CreateProductBody, ImageBody, ImageOut, ProductContentBody, ProductOut, ProductSummaryIn, RevisionOut, VariantBody, VariantOut } from '../wire'
+import type { CreateProductBody, ImageBody, ImageOut, ProductContentBody, ProductOut, ProductSummaryOut, RevisionOut, VariantBody, VariantOut } from '../wire'
 import {
   asArray,
   genderFromApi,
@@ -134,35 +134,8 @@ export function productFromApi(out: ProductOut): Product {
   }
 }
 
-/** The list row for a product the portal has read in full. */
-export function summaryFromProduct(p: Product): ProductSummary {
-  const front = p.images.find((i) => i.angle === 'front') ?? p.images[0]
-  return {
-    id: p.id,
-    title: p.title,
-    sku: p.sku,
-    category: p.category,
-    main_colour: p.main_colour,
-    status: p.status,
-    price_paise: p.price_paise,
-    mrp_paise: p.mrp_paise,
-    stock: p.variants.length > 0 ? p.variants.reduce((sum, v) => sum + v.stock, 0) : null,
-    thumbnail_url: front?.url ?? null,
-    updated_at: p.updated_at,
-    edit_in_review: p.edit_in_review,
-    publishing: false,
-  }
-}
-
-const SUMMARY_FIELDS = ['price_paise', 'mrp_paise', 'stock', 'thumbnail_url', 'main_colour', 'gender', 'working_state'] as const
-
-/** True when a list row has the proposed fields (vendor-api with the proposal), so no product need be read in full. */
-export function hasSummaryFields(row: object): boolean {
-  return SUMMARY_FIELDS.every((field) => field in row)
-}
-
-/** A list row that carries its own fields (proposed `ProposedProductSummaryOut`) as the list shows it. */
-export function summaryFromApi(row: ProductSummaryIn): ProductSummary {
+/** A list row as the list shows it. */
+export function summaryFromApi(row: ProductSummaryOut): ProductSummary {
   const status = productStatusFromApi(row.status)
   const stock = typeof row.stock === 'number' && Number.isFinite(row.stock) ? Math.max(0, Math.trunc(row.stock)) : null
   return {

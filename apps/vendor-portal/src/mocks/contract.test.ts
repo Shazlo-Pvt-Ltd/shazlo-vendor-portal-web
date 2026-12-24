@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { parseYaml } from '@redocly/openapi-core'
 import Ajv2020 from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
 import { getResponse, type RequestHandler } from 'msw'
@@ -9,14 +8,12 @@ import { describe, expect, it } from 'vitest'
 import { createDb, DEMO_INVITED, DEMO_LOGIN, DEMO_STAFF, type MockDb } from './db'
 import { createHandlers } from './handlers'
 
-// Every answer the mock API gives must be what vendor-api documents: the real routes in
-// services/vendor-api/openapi.json, the proposed ones in openapi/proposed.yaml (which wins where
-// both define a method). Errors must be vendor-api's envelope. The scenario below calls every mock
+// Every answer the mock API gives must be what vendor-api documents in
+// services/vendor-api/openapi.json. Errors must be vendor-api's envelope. The scenario below calls every mock
 // route at least once with success, and the main error answers.
 
 type Doc = { paths: Record<string, Record<string, { responses?: Record<string, { content?: Record<string, { schema?: unknown }> }> }>> }
 
-const REAL_REF = '../../../services/vendor-api/openapi.json#'
 // The upload routes stand in for Cloudinary, not vendor-api: compared by exact origin, never by a
 // string prefix (which "https://api.cloudinary.com.evil.example" would also pass).
 const UPLOAD_ORIGIN = 'https://api.cloudinary.com'
@@ -30,24 +27,35 @@ function isUploadRoute(path: string): boolean {
 }
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const real = JSON.parse(read('../../../../services/vendor-api/openapi.json')) as Doc
-const proposed = parseYaml(read('../../openapi/proposed.yaml').split(REAL_REF).join('openapi.json#')) as Doc
 
 const ajv = new Ajv2020({ strict: false, allErrors: true })
 addFormats(ajv)
 ajv.addSchema({ ...real, $id: 'openapi.json' })
-ajv.addSchema({ ...proposed, $id: 'proposed.yaml' })
+// Every error from vendor-api (`core/errors.py`); `X-Request-ID` carries the same id.
+ajv.addSchema({
+  $id: 'error',
+  type: 'object',
+  required: ['error'],
+  properties: {
+    error: {
+      type: 'object',
+      required: ['code', 'message'],
+      properties: {
+        code: { type: 'string' },
+        message: { type: 'string' },
+        request_id: { type: ['string', 'null'] },
+        details: { type: ['array', 'object', 'null'] },
+      },
+    },
+  },
+})
 
-const METHODS = ['get', 'put', 'post', 'delete', 'patch']
 const templateRegex = (template: string) => new RegExp(`^${template.replace(/\{[^}]+\}/g, '[^/]+')}$`)
 
-/** The operation that documents a request: the proposal's, else the real one. */
-function operation(method: string, path: string): { doc: 'proposed.yaml' | 'openapi.json'; template: string } | null {
-  for (const [name, doc] of [['proposed.yaml', proposed], ['openapi.json', real]] as const) {
-    for (const [template, item] of Object.entries(doc.paths)) {
-      if (templateRegex(template).test(path) && item[method]) return { doc: name, template }
-    }
-  }
-  return null
+/** The path template that documents a request. */
+function operation(method: string, path: string): string | null {
+  const found = Object.entries(real.paths).find(([template, item]) => templateRegex(template).test(path) && item[method])
+  return found?.[0] ?? null
 }
 
 const pointer = (...parts: string[]) => parts.map((p) => p.replace(/~/g, '~0').replace(/\//g, '~1')).join('/')
@@ -64,7 +72,7 @@ interface Exchange {
 function problems(x: Exchange): string[] {
   const out: string[] = []
   if (x.status >= 400) {
-    const validate = ajv.getSchema('proposed.yaml#/components/schemas/ErrorEnvelope')!
+    const validate = ajv.getSchema('error')!
     if (!validate(x.body)) out.push(`error envelope: ${ajv.errorsText(validate.errors)}`)
     const id = (x.body as { error?: { request_id?: unknown } } | null)?.error?.request_id
     if (!x.requestId || x.requestId !== id) out.push('X-Request-ID must be sent and equal error.request_id')
@@ -72,16 +80,15 @@ function problems(x: Exchange): string[] {
   }
   const op = operation(x.method, x.path)
   if (!op) return [`no documented operation for ${x.method.toUpperCase()} ${x.path}`]
-  const doc = op.doc === 'proposed.yaml' ? proposed : real
-  const responses = doc.paths[op.template]![x.method]!.responses ?? {}
+  const responses = real.paths[op]![x.method]!.responses ?? {}
   const documented = responses[String(x.status)]
-  if (!documented) return [`status ${x.status} is not documented in ${op.doc} for ${x.method.toUpperCase()} ${op.template}`]
+  if (!documented) return [`status ${x.status} is not documented for ${x.method.toUpperCase()} ${op}`]
   if (x.status === 204) return x.body === null ? [] : ['a 204 must have no body']
   const type = x.contentType.split(';')[0]!.trim()
   const content = documented.content?.[type]
-  if (!content) return [`content type ${type} is not documented for ${x.method.toUpperCase()} ${op.template} ${x.status}`]
+  if (!content) return [`content type ${type} is not documented for ${x.method.toUpperCase()} ${op} ${x.status}`]
   if (type !== 'application/json') return []
-  const ref = `${op.doc}#/${pointer('paths', op.template, x.method, 'responses', String(x.status), 'content', type, 'schema')}`
+  const ref = `openapi.json#/${pointer('paths', op, x.method, 'responses', String(x.status), 'content', type, 'schema')}`
   const validate = ajv.getSchema(ref)
   if (!validate) return [`no schema at ${ref}`]
   if (!validate(x.body)) out.push(`${x.method.toUpperCase()} ${x.path} ${x.status}: ${ajv.errorsText(validate.errors)}`)
@@ -115,7 +122,7 @@ function harness(db: MockDb) {
 }
 
 describe('the mock API against the contract', () => {
-  it('answers every route as openapi.json or proposed.yaml says', async () => {
+  it('answers every route as openapi.json says', async () => {
     const db = createDb({ now: () => new Date('2026-11-21T10:00:00Z') })
     const { send, exchanges, handlers, setToken } = harness(db)
     const ok = (status: number) => expect(status).toBeLessThan(300)
@@ -310,19 +317,5 @@ describe('the mock API against the contract', () => {
     expect(problems({ ...base, method: 'get', path: '/v1/vendor/me', status: 401, body: { detail: 'Not authenticated' } })).not.toEqual([])
     expect(problems({ ...base, method: 'get', path: '/v1/vendor/me', status: 401, body: { error: { code: 'unauthorized', message: 'x', request_id: 'other' } } })).not.toEqual([])
     expect(problems({ ...base, method: 'get', path: '/v1/vendor/nothing-here', status: 200, body: {} })).not.toEqual([])
-  })
-
-  it('documents every proposed operation and added field as a proposal', () => {
-    const doc = parseYaml(read('../../openapi/proposed.yaml')) as Doc & { components: { schemas: Record<string, Record<string, unknown>> } }
-    for (const [path, item] of Object.entries(doc.paths)) {
-      for (const method of METHODS) {
-        const op = item[method] as Record<string, unknown> | undefined
-        if (op) expect({ path, method, proposal: op['x-proposal'] }).toEqual({ path, method, proposal: true })
-      }
-    }
-    // A schema that extends or replaces a real one names it.
-    for (const [name, schema] of Object.entries(doc.components.schemas)) {
-      if (name.startsWith('Proposed')) expect({ name, names: Boolean(schema['x-extends'] ?? schema['x-replaces']) }).toEqual({ name, names: true })
-    }
   })
 })

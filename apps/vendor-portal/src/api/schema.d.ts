@@ -461,7 +461,7 @@ export interface paths {
         };
         /**
          * List Products
-         * @description The vendor's products, most recently changed first.
+         * @description The vendor's products, most recently changed first unless `sort` says otherwise.
          */
         get: operations["list_products_v1_vendor_products_get"];
         put?: never;
@@ -1570,10 +1570,17 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ProductSort
+         * @enum {string}
+         */
+        ProductSort: "updated_desc" | "price_asc" | "price_desc" | "stock_asc";
         /** ProductSummaryOut */
         ProductSummaryOut: {
             /** Category */
             category: string | null;
+            /** Gender */
+            gender: string | null;
             /** Has Pending Changes */
             has_pending_changes: boolean;
             /**
@@ -1581,10 +1588,20 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Main Colour */
+            main_colour: string | null;
+            /** Mrp Paise */
+            mrp_paise: number | null;
+            /** Price Paise */
+            price_paise: number | null;
             /** Sku */
             sku: string;
             /** Status */
             status: string;
+            /** Stock */
+            stock: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
             /** Title */
             title: string;
             /**
@@ -1594,6 +1611,8 @@ export interface components {
             updated_at: string;
             /** Version */
             version: number;
+            /** Working State */
+            working_state: string | null;
         };
         /**
          * ProposalIn
@@ -1921,6 +1940,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Product Id */
+            product_id: string | null;
             /** Reason */
             reason: string | null;
             /** Reason Code */
@@ -1946,6 +1967,8 @@ export interface components {
             title: string | null;
             /** Version */
             version: number;
+            /** Was Live */
+            was_live: boolean;
         };
         /**
          * SubmissionPageOut
@@ -1954,6 +1977,7 @@ export interface components {
          *         {
          *           "decided_at": "2026-11-11T12:00:00Z",
          *           "id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+         *           "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
          *           "reason": "The photos are too dark to see the print.",
          *           "reason_code": "photos",
          *           "sku": "KRT-001",
@@ -1961,14 +1985,16 @@ export interface components {
          *           "subject": "product",
          *           "submitted_at": "2026-11-10T09:30:00Z",
          *           "title": "Indigo block-print kurta",
-         *           "version": 2
+         *           "version": 2,
+         *           "was_live": true
          *         },
          *         {
          *           "id": "7a1c2d3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d",
          *           "status": "pending",
          *           "subject": "brand_profile",
          *           "submitted_at": "2026-11-09T08:00:00Z",
-         *           "version": 3
+         *           "version": 3,
+         *           "was_live": false
          *         }
          *       ],
          *       "limit": 25,
@@ -2764,6 +2790,11 @@ export interface operations {
                 category?: string | null;
                 /** @description Part of the SKU or title */
                 q?: string | null;
+                gender?: ("women" | "men" | "unisex") | null;
+                /** @description true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither. */
+                in_stock?: boolean | null;
+                /** @description Products without a price come last in both price orders. */
+                sort?: components["schemas"]["ProductSort"];
                 limit?: number;
                 offset?: number;
             };

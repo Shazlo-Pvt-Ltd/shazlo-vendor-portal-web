@@ -4,9 +4,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import delete, exists, func, insert, or_, select
+from sqlalchemy import BigInteger, delete, exists, func, insert, or_, select, true
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -128,6 +130,17 @@ class ImageView:
     angle: str
 
 
+def _revision_state(submitted_at: datetime | None, review_status: str | None) -> str:
+    if review_status is None:
+        return "editing" if submitted_at is None else "in_review"
+    return {
+        ReviewStatus.PENDING: "in_review",
+        ReviewStatus.APPROVED: "approved",
+        ReviewStatus.REJECTED: "rejected",
+        ReviewStatus.WITHDRAWN: "withdrawn",
+    }[ReviewStatus(review_status)]
+
+
 @dataclass(frozen=True)
 class RevisionView:
     revision: ProductRevision
@@ -140,14 +153,8 @@ class RevisionView:
     def state(self) -> str:
         """`editing` (not submitted), `in_review`, `rejected` or `withdrawn`; `approved` is the
         live revision."""
-        if self.review is None:
-            return "editing" if self.revision.submitted_at is None else "in_review"
-        return {
-            ReviewStatus.PENDING: "in_review",
-            ReviewStatus.APPROVED: "approved",
-            ReviewStatus.REJECTED: "rejected",
-            ReviewStatus.WITHDRAWN: "withdrawn",
-        }[ReviewStatus(self.review.status)]
+        status = self.review.status if self.review else None
+        return _revision_state(self.revision.submitted_at, status)
 
 
 @dataclass(frozen=True)
@@ -164,6 +171,24 @@ class ProductSummary:
     # From the latest revision: the one the vendor last worked on.
     title: str
     category: str | None
+    gender: str | None
+    main_colour: str | None
+    # From its active sizes: the price of the first priced one (in the order the product shows
+    # them), and the stock of all. None without one.
+    price_paise: int | None
+    mrp_paise: int | None
+    stock: int | None
+    # The front photo, or else the first.
+    thumbnail_url: str | None
+    # `editing`, `in_review`, `rejected` or `withdrawn`; None when there is only the live version.
+    working_state: str | None
+
+
+class ProductSort(StrEnum):
+    UPDATED_DESC = "updated_desc"
+    PRICE_ASC = "price_asc"
+    PRICE_DESC = "price_desc"
+    STOCK_ASC = "stock_asc"
 
 
 @dataclass(frozen=True)
@@ -177,6 +202,29 @@ class ProductPage:
 def _like(text: str) -> str:
     escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _size_totals() -> Any:
+    """Price, MRP and stock over the active sizes of the revision in the row beside it."""
+    priced = (ProductRevisionVariant.is_active, ProductRevisionVariant.price_paise.is_not(None))
+
+    def first(column: Any) -> Any:
+        in_order = aggregate_order_by(column, ProductVariant.sku_key)
+        return func.array_agg(in_order, type_=ARRAY(BigInteger)).filter(*priced)[1]
+
+    return (
+        select(
+            first(ProductRevisionVariant.price_paise).label("price_paise"),
+            first(ProductRevisionVariant.mrp_paise).label("mrp_paise"),
+            func.sum(ProductRevisionVariant.stock)
+            .filter(ProductRevisionVariant.is_active)
+            .label("stock"),
+        )
+        .join(ProductVariant, ProductVariant.id == ProductRevisionVariant.variant_id)
+        .where(ProductRevisionVariant.revision_id == ProductRevision.id)
+        .correlate(ProductRevision)
+        .lateral("size_totals")
+    )
 
 
 class ProductService:
@@ -214,11 +262,15 @@ class ProductService:
         status: ProductStatus | None,
         category: str | None,
         search: str | None,
+        gender: str | None = None,
+        in_stock: bool | None = None,
+        sort: ProductSort = ProductSort.UPDATED_DESC,
         limit: int,
         offset: int,
     ) -> ProductPage:
-        """The vendor's products, most recently changed first. Archived ones are left out unless
-        `status=archived` asks for them."""
+        """The vendor's products, most recently changed first unless `sort` says otherwise.
+        Archived ones are left out unless `status=archived` asks for them. Everything a row shows
+        comes from the latest revision, in the same few queries whatever the page holds."""
         newest = aliased(ProductRevision)
         latest = (
             select(newest.id)
@@ -228,7 +280,13 @@ class ProductService:
             .correlate(Product)
             .scalar_subquery()
         )
+        sizes = _size_totals()
         conditions: list[Any] = []
+        if gender:
+            conditions.append(ProductRevision.gender == gender)
+        if in_stock is not None:
+            # A product with no sizes has no stock figure: it is neither.
+            conditions.append(sizes.c.stock > 0 if in_stock else sizes.c.stock == 0)
         if status is not None:
             conditions.append(Product.status == status)
         else:
@@ -245,19 +303,80 @@ class ProductService:
             )
         base = (
             scoped_select(Product, vendor_id)
-            .add_columns(ProductRevision.title, ProductRevision.category)
-            .join(ProductRevision, ProductRevision.id == latest)
+            .add_columns(ProductRevision, sizes.c.price_paise, sizes.c.mrp_paise, sizes.c.stock)
+            .join_from(Product, ProductRevision, ProductRevision.id == latest)
+            .outerjoin(sizes, true())
             .where(*conditions)
         )
+        first_by: dict[ProductSort, list[Any]] = {
+            ProductSort.UPDATED_DESC: [],
+            ProductSort.PRICE_ASC: [sizes.c.price_paise.asc().nulls_last()],
+            ProductSort.PRICE_DESC: [sizes.c.price_paise.desc().nulls_last()],
+            ProductSort.STOCK_ASC: [func.coalesce(sizes.c.stock, 0).asc()],
+        }
         total = await db.scalar(select(func.count()).select_from(base.order_by(None).subquery()))
-        rows = await db.execute(
-            base.order_by(Product.updated_at.desc(), Product.id)
+        result = await db.execute(
+            # Equal rows keep one order (the id is unique), so pages neither repeat nor skip.
+            base.order_by(*first_by[sort], Product.updated_at.desc(), Product.id)
             .limit(limit)
             .offset(offset)
             .execution_options(populate_existing=True)
         )
-        items = [ProductSummary(row[0], row.title, row.category) for row in rows]
+        rows = result.all()
+        revision_ids = [row.ProductRevision.id for row in rows]
+        thumbnails = await self._thumbnails(db, vendor_id, revision_ids)
+        reviews = await self._review_statuses(db, vendor_id, revision_ids)
+        items = []
+        for row in rows:
+            product, revision = row.Product, row.ProductRevision
+            state = None
+            if revision.id != product.live_revision_id:
+                state = _revision_state(revision.submitted_at, reviews.get(revision.id))
+            items.append(
+                ProductSummary(
+                    product=product,
+                    title=revision.title,
+                    category=revision.category,
+                    gender=revision.gender,
+                    main_colour=revision.main_colour,
+                    price_paise=row.price_paise,
+                    mrp_paise=row.mrp_paise,
+                    stock=row.stock,
+                    thumbnail_url=thumbnails.get(revision.id),
+                    # An archived product's last version stays approved: nothing is being worked on.
+                    working_state=None if state == "approved" else state,
+                )
+            )
         return ProductPage(items, total or 0, limit, offset)
+
+    async def _thumbnails(
+        self, db: AsyncSession, vendor_id: uuid.UUID, revision_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, str]:
+        result = await db.execute(
+            select(ProductImage.revision_id, Asset.url)
+            .join(Asset, Asset.id == ProductImage.asset_id)
+            .where(ProductImage.vendor_id == vendor_id, ProductImage.revision_id.in_(revision_ids))
+            .distinct(ProductImage.revision_id)
+            .order_by(
+                ProductImage.revision_id,
+                func.coalesce(ProductImage.angle == "front", False).desc(),
+                ProductImage.position,
+            )
+        )
+        return {row.revision_id: row.url for row in result}
+
+    async def _review_statuses(
+        self, db: AsyncSession, vendor_id: uuid.UUID, revision_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID | None, str]:
+        """The status of each revision's latest review."""
+        result = await db.execute(
+            scoped_select(Review, vendor_id)
+            .with_only_columns(Review.product_revision_id, Review.status)
+            .where(Review.product_revision_id.in_(revision_ids))
+            .distinct(Review.product_revision_id)
+            .order_by(Review.product_revision_id, Review.created_at.desc())
+        )
+        return {row.product_revision_id: row.status for row in result}
 
     async def get(
         self, db: AsyncSession, vendor_id: uuid.UUID, product_id: uuid.UUID

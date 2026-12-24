@@ -2025,6 +2025,16 @@
         "title": "ProductReviewOut",
         "type": "object"
       },
+      "ProductSort": {
+        "enum": [
+          "updated_desc",
+          "price_asc",
+          "price_desc",
+          "stock_asc"
+        ],
+        "title": "ProductSort",
+        "type": "string"
+      },
       "ProductSummaryOut": {
         "properties": {
           "category": {
@@ -2038,6 +2048,17 @@
             ],
             "title": "Category"
           },
+          "gender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gender"
+          },
           "has_pending_changes": {
             "title": "Has Pending Changes",
             "type": "boolean"
@@ -2047,6 +2068,39 @@
             "title": "Id",
             "type": "string"
           },
+          "main_colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Colour"
+          },
+          "mrp_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mrp Paise"
+          },
+          "price_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Paise"
+          },
           "sku": {
             "title": "Sku",
             "type": "string"
@@ -2054,6 +2108,28 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "stock": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
           },
           "title": {
             "title": "Title",
@@ -2067,6 +2143,17 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "working_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working State"
           }
         },
         "required": [
@@ -2077,7 +2164,14 @@
           "title",
           "category",
           "has_pending_changes",
-          "updated_at"
+          "updated_at",
+          "price_paise",
+          "mrp_paise",
+          "stock",
+          "thumbnail_url",
+          "main_colour",
+          "gender",
+          "working_state"
         ],
         "title": "ProductSummaryOut",
         "type": "object"
@@ -3100,6 +3194,18 @@
             "title": "Id",
             "type": "string"
           },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
           "reason": {
             "anyOf": [
               {
@@ -3170,6 +3276,10 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "was_live": {
+            "title": "Was Live",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3182,7 +3292,9 @@
           "reason",
           "reason_code",
           "submitted_at",
-          "decided_at"
+          "decided_at",
+          "product_id",
+          "was_live"
         ],
         "title": "SubmissionOut",
         "type": "object"
@@ -3194,6 +3306,7 @@
               {
                 "decided_at": "2026-11-11T12:00:00Z",
                 "id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
+                "product_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c",
                 "reason": "The photos are too dark to see the print.",
                 "reason_code": "photos",
                 "sku": "KRT-001",
@@ -3201,14 +3314,16 @@
                 "subject": "product",
                 "submitted_at": "2026-11-10T09:30:00Z",
                 "title": "Indigo block-print kurta",
-                "version": 2
+                "version": 2,
+                "was_live": true
               },
               {
                 "id": "7a1c2d3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d",
                 "status": "pending",
                 "subject": "brand_profile",
                 "submitted_at": "2026-11-09T08:00:00Z",
-                "version": 3
+                "version": 3,
+                "was_live": false
               }
             ],
             "limit": 25,
@@ -4428,7 +4543,7 @@
     },
     "/v1/vendor/products": {
       "get": {
-        "description": "The vendor's products, most recently changed first.",
+        "description": "The vendor's products, most recently changed first unless `sort` says otherwise.",
         "operationId": "list_products_v1_vendor_products_get",
         "parameters": [
           {
@@ -4490,6 +4605,56 @@
               ],
               "description": "Part of the SKU or title",
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gender",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "women",
+                    "men",
+                    "unisex"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Gender"
+            }
+          },
+          {
+            "description": "true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither.",
+            "in": "query",
+            "name": "in_stock",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: some stock (total above 0); false: sold out (every size 0). Products with no sizes match neither.",
+              "title": "In Stock"
+            }
+          },
+          {
+            "description": "Products without a price come last in both price orders.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProductSort",
+              "default": "updated_desc",
+              "description": "Products without a price come last in both price orders."
             }
           },
           {

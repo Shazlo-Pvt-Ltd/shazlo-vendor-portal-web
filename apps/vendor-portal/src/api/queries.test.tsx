@@ -397,7 +397,7 @@ describe('team', () => {
   })
 })
 
-describe('list rows that carry their own fields (proposed)', () => {
+describe('list rows that carry their own fields', () => {
   it('a list of 18 products is one request, with no product read in full', async () => {
     const { wrapper } = await signedIn()
     const requests = recordRequests()
@@ -409,18 +409,6 @@ describe('list rows that carry their own fields (proposed)', () => {
     const shirt = result.current.data!.items.find((p) => p.sku === 'KS-HCS-003')!
     expect(shirt).toMatchObject({ edit_in_review: true, price_paise: 119900, stock: 22, main_colour: 'Rust' })
     expect(shirt.thumbnail_url).toMatch(/^blob:/)
-  })
-
-  it('without them (vendor-api today) it reads each product in full, and shows the same list', async () => {
-    const { wrapper } = await signedIn()
-    const fast = renderHook(() => useProducts({ status: 'approved', limit: 25 }), { wrapper })
-    await waitFor(() => expect(fast.result.current.isSuccess).toBe(true))
-    db().proposals.productSummaries = false
-    const requests = recordRequests()
-    const slow = renderHook(() => useProducts({ status: 'approved', limit: 25 }), { wrapper: setup().wrapper })
-    await waitFor(() => expect(slow.result.current.isSuccess).toBe(true))
-    expect(requests.details()).toHaveLength(18)
-    expect(slow.result.current.data).toEqual(fast.result.current.data)
   })
 
   it('filters by gender and sold-out stock, and sorts by price, on the server in one request each', async () => {
@@ -456,7 +444,7 @@ describe('list rows that carry their own fields (proposed)', () => {
   })
 })
 
-describe('decisions that name their product (proposed)', () => {
+describe('decisions that name their product', () => {
   it('link to the product without reading the product list', async () => {
     const { wrapper } = await signedIn()
     const requests = recordRequests()
@@ -466,17 +454,6 @@ describe('decisions that name their product (proposed)', () => {
     expect(requests.lists()).toHaveLength(0)
   })
 
-  it('without the product id (vendor-api today) read the product list to link them, with the same result', async () => {
-    const { wrapper } = await signedIn()
-    const withIds = renderHook(() => useReviews('rejected'), { wrapper })
-    await waitFor(() => expect(withIds.result.current.isSuccess).toBe(true))
-    db().proposals.submissionProductIds = false
-    const requests = recordRequests()
-    const withoutIds = renderHook(() => useReviews('rejected'), { wrapper: setup().wrapper })
-    await waitFor(() => expect(withoutIds.result.current.isSuccess).toBe(true))
-    expect(requests.lists().length).toBeGreaterThan(0)
-    expect(withoutIds.result.current.data).toEqual(withIds.result.current.data)
-  })
 })
 
 describe('the product version', () => {

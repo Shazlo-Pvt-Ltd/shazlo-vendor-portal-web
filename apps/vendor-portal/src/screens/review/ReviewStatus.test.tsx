@@ -134,21 +134,6 @@ describe('V-09 Review status: lists', () => {
     expect(decided).toHaveTextContent('“The cover photo shows another brand’s logo.”')
   })
 
-  it('finds the product by its code when vendor-api does not name it', async () => {
-    db().proposals.submissionProductIds = false
-    await renderApp({ route: '/review?tab=rejected' })
-    const decided = await screen.findByRole('region', { name: 'Recently decided' })
-    expect(await within(decided).findByRole('link', { name: 'Fix and resubmit Ajrakh Block-Print Kurta' })).toHaveAttribute('href', `/products/${bySku('KS-AJR-014').id}`)
-  })
-
-  it('sends a product it cannot find to Products, not to a broken address', async () => {
-    db().proposals.submissionProductIds = false
-    db().submissions.push({ id: nextId(db()), vendor_id: kalki().id, subject: 'product', product_id: null, was_live: false, sku: 'KS-OLD-001', title: 'Old kurta', version: 1, status: 'rejected', reason: 'Blurry.', submitted_at: new Date(NOW.getTime() - 60 * MINUTE).toISOString(), decided_at: new Date(NOW.getTime() - 30 * MINUTE).toISOString() })
-    await renderApp({ route: '/review?tab=rejected' })
-    const decided = await screen.findByRole('region', { name: 'Recently decided' })
-    expect(await within(decided).findByRole('link', { name: 'Fix and resubmit Old kurta' })).toHaveAttribute('href', '/products')
-  })
-
   it('shows a reason exactly as written: line breaks kept, markup as text', async () => {
     const product = bySku('KS-DAB-040')
     decide(db(), { productId: product.id }, { approve: false, reason: 'Two things:\n1. Steam the skirt.\n2. <b>Retake</b> the back photo.' })

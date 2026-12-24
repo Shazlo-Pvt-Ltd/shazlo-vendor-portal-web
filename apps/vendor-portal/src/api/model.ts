@@ -1,6 +1,6 @@
 /**
  * The seller portal's view models: what the screens read and write. Screens never see vendor-api's
- * shapes (`schema.d.ts`, `proposed.d.ts`); `src/api/adapters/*` translate, and `src/api/queries.ts`
+ * shapes (`schema.d.ts`); `src/api/adapters/*` translate, and `src/api/queries.ts`
  * returns these. The Build 2 types keep the names, fields and meaning of Build 2's draft contract,
  * so the screens did not change; `Schemas['X']` still names each one.
  */
