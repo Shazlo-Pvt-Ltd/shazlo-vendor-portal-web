@@ -132,21 +132,12 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Safari itself: the Mac's, and an iPhone's and an iPad's in the iOS Simulator.
+  # Safari itself: the Mac's, and an iPhone's and an iPad's in the iOS Simulator. One after another in
+  # one job: Mac runners are scarce, and jobs that wait too long for one are cancelled.
   safari:
-    name: real Safari, ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: mac, simulator: "" }
-          - { name: iphone, simulator: iPhone 17 }
-          - { name: ipad, simulator: iPad mini (A17 Pro) }
+    name: real Safari
     runs-on: macos-26
-    timeout-minutes: 30
-    env:
-      SAFARI_NAME: safari-${{ matrix.name }}
-      SIMULATOR: ${{ matrix.simulator }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,28 +149,26 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
-      - name: Start the simulator
-        if: matrix.simulator != ''
-        run: |
-          xcrun simctl list runtimes
-          udid=$(xcrun simctl create device-tests "$SIMULATOR")
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          # Safari's first start is slow; do it before safaridriver's own time limit runs.
-          xcrun simctl launch "$udid" com.apple.mobilesafari
-          sleep 15
-          echo "SAFARI_UDID=$udid" >> "$GITHUB_ENV"
       - name: Start safaridriver
         run: |
           sudo safaridriver --enable
           safaridriver --version
           nohup safaridriver -p 4723 > safaridriver.log 2>&1 &
-      - run: npx playwright test -c test/devices/playwright.safari.config.ts
+      - name: A Mac
+        run: npx playwright test -c test/devices/playwright.safari.config.ts --output test-results/safari-mac
+        env:
+          SAFARI_NAME: safari-mac
+      - name: An iPhone
+        if: always()
+        run: bash .github/scripts/ios-safari-tests.sh iphone "iPhone 17"
+      - name: An iPad
+        if: always()
+        run: bash .github/scripts/ios-safari-tests.sh ipad "iPad mini (A17 Pro)"
       - name: Keep the pictures and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: devices-safari-${{ matrix.name }}
+          name: devices-safari
           path: |
             apps/*/test-results/
             test-results/
