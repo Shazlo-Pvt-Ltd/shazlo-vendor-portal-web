@@ -35,6 +35,8 @@ export default function Payouts() {
       panel={{
         topic: 'payout',
         notice,
+        // The last save's notice says nothing about this one.
+        onSubmit: () => setSaved(null),
         onSaved: (next) => {
           setSaved(next)
           setSaves((n) => n + 1)

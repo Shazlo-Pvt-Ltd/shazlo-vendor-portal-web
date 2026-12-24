@@ -53,6 +53,7 @@ export const PAYOUT_METHODS = ['bank', 'upi'] as const satisfies readonly Schema
 export const MAX_DELIVERY_PLACES = 50
 export const STORE_NAME_MAX = 80
 export const LEGAL_NAME_MAX = 120
+const HOLDER_NAME_MAX = 200
 
 const e = catalogCopy.errors
 
@@ -139,6 +140,7 @@ export function checkPayout(input: unknown): FieldErrors {
   const out: FieldErrors = {}
   if (p.method === 'bank') {
     if (!text(p.holder_name)) out.holder_name = e.payout.holderRequired
+    else if (text(p.holder_name).length > HOLDER_NAME_MAX) out.holder_name = e.payout.holderLong
     const account = text(p.account_number)
     if (!account) out.account_number = e.payout.accountRequired
     else if (!isValidAccountNumber(account)) out.account_number = e.payout.accountFormat

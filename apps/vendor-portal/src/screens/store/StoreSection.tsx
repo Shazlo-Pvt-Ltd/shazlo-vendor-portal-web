@@ -35,8 +35,9 @@ const PAYOUT_CHANGE_ORDER: readonly string[] = [...FIELD_ORDER.payout, PASSWORD]
 const passwordSlots = { htmlInput: { maxLength: 256 } }
 
 // A topic shown as a page of its own (Payouts): no link back to Store details, and a save stays on
-// the page, which shows `notice` under its title.
-export type Panel = { topic: Topic; notice: ReactNode; onSaved: (saved: SavedState) => void }
+// the page, which shows `notice` under its title. `onSubmit` runs at every press of Save, before the
+// answers are checked.
+export type Panel = { topic: Topic; notice: ReactNode; onSubmit: () => void; onSaved: (saved: SavedState) => void }
 
 // Store details › one topic (spec §5): the same fields as sign-up, with Save instead of Continue.
 // On phones it is a full-screen task (the route says so): Back in the top bar, Save in a sticky footer.
@@ -137,6 +138,12 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
   useEffect(() => registerSensitiveReset(() => setPassword('')), [])
   // Saved once: a second press before the page moves on (isPending is a render late) sends nothing.
   const saving = useRef(false)
+  const refusal = useRef<HTMLDivElement>(null)
+  // Why it was not saved is said at the top; Save is at the end of the page.
+  const refused = failure !== null || wait.active
+  useEffect(() => {
+    if (refused) refusal.current?.scrollIntoView?.({ block: 'center' })
+  }, [refused])
   const payout = answers.payout
   const ifsc = useIfsc(topic === 'payout' && payout.method === 'bank' ? payout.ifsc : null)
 
@@ -160,6 +167,7 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     setFailure(null)
+    panel?.onSubmit()
     const values = answers[topic]
     const problems = problemsOf(values, password)
     const lookup = topic === 'payout' && payout.method === 'bank' && !problems.ifsc ? unknownIfsc(ifsc.error) : {}
@@ -206,12 +214,12 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
       <PageHeader title={TOPIC_TITLES[topic]} subtitle={copy.section.intro[topic]} />
       {panel?.notice && <Box sx={{ mb: 3 }}>{panel.notice}</Box>}
       {failure && (
-        <Box sx={{ mb: 3 }}>
+        <Box ref={refusal} sx={{ mb: 3 }}>
           <Banner tone="error" title={failure} />
         </Box>
       )}
       {wait.active && (
-        <Box sx={{ mb: 3 }}>
+        <Box ref={refusal} sx={{ mb: 3 }}>
           <WaitBanner seconds={wait.remaining} />
         </Box>
       )}

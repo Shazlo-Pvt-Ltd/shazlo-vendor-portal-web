@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF } from '../../mocks/db'
 import { renderApp } from '../../test/render'
 import { addNewSeller, NEW_SELLER } from '../overview/testing'
@@ -48,6 +48,49 @@ describe('Payouts page', () => {
     // Nothing secret stays in the form.
     await waitFor(() => expect(field('Account number')).toHaveValue(''))
     expect(screen.getByLabelText('Your Shazlo password')).toHaveValue('')
+  })
+
+  it('takes "Payouts saved" away on the next Save, and brings a failed save into view', async () => {
+    const shown: Element[] = []
+    const before = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this)
+    }
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = before
+    })
+    const { user } = await renderApp({ route: '/payouts' })
+    const fill = async () => {
+      await user.click(await screen.findByRole('radio', { name: 'UPI ID' }, SLOW))
+      await paste(user, screen.getByRole('textbox', { name: 'UPI ID' }), 'kalki@okhdfcbank')
+      await paste(user, screen.getByLabelText('Your Shazlo password'), DEMO_LOGIN.password)
+    }
+    await fill()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Payouts saved', {}, SLOW)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Some answers need fixing')).toBeInTheDocument()
+    expect(screen.queryByText('Payouts saved')).toBeNull()
+
+    for (const [fault, message] of [
+      [{ status: 500, code: 'internal', message: 'It broke, try again.' }, /It broke, try again\./],
+      [{ status: 429, code: 'rate_limited', message: 'Too many attempts.' }, /Too many attempts/],
+    ] as const) {
+      await fill()
+      shown.length = 0
+      db().faults.push({ path: '/v1/vendor/store-details/payout', method: 'PUT', ...fault })
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(shown.some((el) => message.test(el.textContent ?? ''))).toBe(true), SLOW)
+    }
+  })
+
+  it('says a very long account holder name is too long, before sending it', async () => {
+    const { user } = await renderApp({ route: '/payouts' })
+    await user.click(await screen.findByRole('radio', { name: 'Bank account' }, SLOW))
+    await paste(user, screen.getByRole('textbox', { name: 'Account holder name' }), 'K'.repeat(401))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('link', { name: 'Keep the name to 200 characters.' })).toBeInTheDocument()
   })
 
   it('blocks adding products until the payout is saved', async () => {

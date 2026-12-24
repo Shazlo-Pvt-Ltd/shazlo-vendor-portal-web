@@ -1,4 +1,4 @@
-import { Box } from '@mui/material'
+import { Box, GlobalStyles } from '@mui/material'
 import { neutral } from '@shazlo/ui'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { GUTTER, TAB_BAR_HEIGHT, useNavMode } from './layout'
@@ -84,31 +84,35 @@ export function StickyFooter({ children, label }: { children: ReactNode; label?:
   }
 
   return (
-    <Box
-      role={label ? 'region' : undefined}
-      aria-label={label}
-      data-sticky-footer=""
-      sx={{
-        position: 'sticky',
-        bottom,
-        zIndex: 15,
-        display: 'flex',
-        gap: 1.5,
-        alignItems: 'center',
-        justifyContent: 'flex-end',
-        mt: 3,
-        // Cancels the shell's space under the page, so the bar rests flush at the end.
-        mb: `calc(-1 * ${pageEnd})`,
-        mx: `-${gutter}px`,
-        px: `${gutter}px`,
-        pt: 1.5,
-        pb: paddingBottom,
-        bgcolor: neutral.surface,
-        borderTop: `1px solid ${neutral.line}`,
-        ...(phone && { '& > *': { flex: '1 1 0', minWidth: 0, minHeight: 48 } }),
-      }}
-    >
-      {children}
-    </Box>
+    <>
+      {/* The browser scrolls a field reached by Tab clear of the bar, not half under it. */}
+      <GlobalStyles styles={{ html: { scrollPaddingBottom: overTabBar ? 160 : 96 } }} />
+      <Box
+        role={label ? 'region' : undefined}
+        aria-label={label}
+        data-sticky-footer=""
+        sx={{
+          position: 'sticky',
+          bottom,
+          zIndex: 15,
+          display: 'flex',
+          gap: 1.5,
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          mt: 3,
+          // Cancels the shell's space under the page, so the bar rests flush at the end.
+          mb: `calc(-1 * ${pageEnd})`,
+          mx: `-${gutter}px`,
+          px: `${gutter}px`,
+          pt: 1.5,
+          pb: paddingBottom,
+          bgcolor: neutral.surface,
+          borderTop: `1px solid ${neutral.line}`,
+          ...(phone && { '& > *': { flex: '1 1 0', minWidth: 0, minHeight: 48 } }),
+        }}
+      >
+        {children}
+      </Box>
+    </>
   )
 }
