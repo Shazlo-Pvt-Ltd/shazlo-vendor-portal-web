@@ -992,6 +992,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (versions.some((v) => v.state === 'pending_review')) {
         return fail(db, 409, 'review_pending', 'A version of the brand profile is already in review. You can keep editing the draft, but submit it after that review is decided')
       }
+      // A draft without categories takes them from who the store sells for, as vendor-api does.
+      const { sells } = storeOf(db, vendor.id)
+      if (draft.content.categories.length === 0 && sells) draft.content.categories = sells === 'both' ? ['women', 'men'] : [sells]
       if (draft.content.categories.length === 0) return fail(db, 422, 'profile_incomplete', 'Add at least one category before you submit')
       const now = iso()
       draft.state = 'pending_review'

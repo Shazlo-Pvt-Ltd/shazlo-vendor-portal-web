@@ -217,9 +217,15 @@ export interface paths {
         put?: never;
         /**
          * Signup
-         * @description Creates a pending vendor and its owner, and emails a verification link.
+         * @description Creates a pending vendor, its owner and what it told us about its store (the brand and
+         *     contact sections, any `store_details` sections and a proposed commission), all or nothing,
+         *     and emails a verification link.
          *
-         *     A registered email gets the same answer, and an "you already have an account" email.
+         *     The store details follow the rules and messages of
+         *     `PUT /v1/vendor/store-details/{section}`; a payout needs no current password here and sends
+         *     no "payout changed" email. `price_rule_accepted` must be true
+         *     (422 `price_rule_not_accepted`). A registered email gets the same answer, and an "you already
+         *     have an account" email: nothing of it is changed.
          */
         post: operations["signup_v1_auth_signup_post"];
         delete?: never;
@@ -373,7 +379,8 @@ export interface paths {
         put?: never;
         /**
          * Submit
-         * @description Sends the draft for review. It needs at least one category, and only one version can be in
+         * @description Sends the draft for review. It needs at least one category (a draft with none takes them
+         *     from who the store details say the brand sells for), and only one version can be in
          *     review at a time (409 `review_pending`). While it waits, the vendor can keep editing a new
          *     draft. The submitted version can no longer be changed.
          */
@@ -935,6 +942,7 @@ export interface components {
          *     contract (ADR 0003), so what is saved here can always be published.
          * @example {
          *       "about": "A small studio in Jaipur.",
+         *       "based_in": "Jaipur, Rajasthan",
          *       "brand_name": "Atelier Rao",
          *       "categories": [
          *         "kurtas",
@@ -953,6 +961,8 @@ export interface components {
             about?: string | null;
             /** Banner Asset Id */
             banner_asset_id?: string | null;
+            /** Based In */
+            based_in?: string | null;
             /** Brand Name */
             brand_name: string;
             /** Categories */
@@ -962,9 +972,9 @@ export interface components {
             /** Logo Asset Id */
             logo_asset_id?: string | null;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise?: number;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise?: number;
             /** Tagline */
             tagline?: string | null;
             /** Website Url */
@@ -978,6 +988,8 @@ export interface components {
             banner_asset_id: string | null;
             /** Banner Url */
             banner_url: string | null;
+            /** Based In */
+            based_in: string | null;
             /** Brand Name */
             brand_name: string;
             /** Categories */
@@ -1153,6 +1165,8 @@ export interface components {
             banner_asset_id: string | null;
             /** Banner Url */
             banner_url: string | null;
+            /** Based In */
+            based_in: string | null;
             /** Brand Name */
             brand_name: string;
             /** Categories */
@@ -1697,10 +1711,31 @@ export interface components {
             /** Upload Url */
             upload_url: string;
         };
+        /**
+         * SignupPayoutIn
+         * @description Where the money goes, as sign-up takes it: the account has no password to confirm yet.
+         */
+        SignupPayoutIn: {
+            /** Account Number */
+            account_number?: string | null;
+            /** Holder Name */
+            holder_name?: string | null;
+            /** Ifsc */
+            ifsc?: string | null;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank" | "upi";
+            /** Upi Id */
+            upi_id?: string | null;
+        };
         /** SignupRequest */
         SignupRequest: {
             /** Brand Name */
             brand_name: string;
+            /** City */
+            city: string;
             /** Contact Name */
             contact_name: string;
             /** Email */
@@ -1710,15 +1745,37 @@ export interface components {
             /** Phone */
             phone: string;
             /** Price Max Paise */
-            price_max_paise: number;
+            price_max_paise?: number | null;
             /** Price Min Paise */
-            price_min_paise: number;
+            price_min_paise?: number | null;
+            /** Price Rule Accepted */
+            price_rule_accepted: boolean;
             /** Product Type */
-            product_type: string;
+            product_type?: string | null;
+            /** Proposed Commission Bps */
+            proposed_commission_bps?: number | null;
+            /**
+             * Sells
+             * @enum {string}
+             */
+            sells: "women" | "men" | "both";
+            store_details?: components["schemas"]["SignupStoreDetails"] | null;
             /** Terms Accepted */
             terms_accepted: boolean;
             /** Website Or Instagram */
             website_or_instagram?: string | null;
+        };
+        /**
+         * SignupStoreDetails
+         * @description The sections a brand may fill in at sign-up, each the body of its `PUT`. The brand and
+         *     contact sections come from the sign-up's own fields.
+         */
+        SignupStoreDetails: {
+            business?: components["schemas"]["BusinessIn"] | null;
+            delivery?: components["schemas"]["DeliveryIn"] | null;
+            payment?: components["schemas"]["PaymentIn"] | null;
+            payout?: components["schemas"]["SignupPayoutIn"] | null;
+            returns?: components["schemas"]["ReturnsIn"] | null;
         };
         /** SizeChartIn */
         SizeChartIn: {

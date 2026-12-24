@@ -22,8 +22,8 @@ export type CommissionProposalIn = Real['ProposalIn']
 export type MessageOut = Real['Message']
 
 // ---- sign-up -------------------------------------------------------------------------------------
-export type SignupBody = Proposed['ProposedSignupRequest']
-export type SignupStoreDetails = Proposed['SignupStoreDetails']
+export type SignupBody = Real['SignupRequest']
+export type SignupStoreDetails = Real['SignupStoreDetails']
 
 // ---- store details (real since PR 281) ----------------------------------------------------------
 /** Flat, as Build 2 drew it; the topics are loosely typed objects, read defensively. */
@@ -71,9 +71,9 @@ export type AssetKind = Real['AssetKind']
 export type SignResponse = Real['SignResponse']
 
 // ---- brand profile -------------------------------------------------------------------------------
-export type DraftOut = Proposed['ProposedDraftOut']
-export type BrandProfileOut = Proposed['ProposedBrandProfileOut']
-export type BrandProfileBody = Proposed['ProposedBrandProfileBody']
+export type DraftOut = Real['DraftOut']
+export type BrandProfileOut = Real['BrandProfileOut']
+export type BrandProfileBody = Real['BrandProfileBody']
 
 // ---- size charts (real since PR 281) ------------------------------------------------------------
 export type SizeChartOut = Real['SizeChartOut']

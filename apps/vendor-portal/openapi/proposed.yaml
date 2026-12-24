@@ -22,7 +22,6 @@ info:
       `npm run api:generate` and `npm run api:proposed` in `apps/vendor-portal`.
 
     Not in the plan's list, but needed to keep Build 2's screens working (agree with vendor-api):
-    `based_in` on the brand profile; `proposed_commission_bps` and `price_rule_accepted` on sign-up;
     drafts may have no category, gender or price (submit lists what is missing).
 
     Added after the first review, to replace reads the portal makes today: list rows with price,
@@ -32,30 +31,13 @@ info:
     Shipped by vendor-api in PR #281 and so removed from here: the store details
     (`GET /v1/vendor/store-details` and a `PUT` per section), the IFSC lookup, the commission
     (`GET /v1/vendor/commission` and the proposal; it is not on the session or `/v1/vendor/me`) and
-    the size charts. The sign-up's `store_details` below now names vendor-api's own section bodies.
+    the size charts.
+    Shipped by #288 and removed too: sign-up with the store details, and the brand page's
+    `based_in`, optional price range and categories taken from `sells`.
 servers:
   - url: http://localhost:8002
 
 paths:
-  # ---- 1. Sign-up -----------------------------------------------------------------------------
-  /v1/auth/signup:
-    post:
-      operationId: signup
-      x-proposal: true
-      summary: Sign up with the store details
-      description: |
-        As today (a pending vendor and its owner, a verification email, the same 202 whether or not
-        the email exists), plus Build 2's sign-up: who the brand sells for, the city it ships from,
-        and optionally the store details, a proposed commission and the price rule. `product_type`
-        and the price range become optional: the requirements PDF does not ask for them.
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/ProposedSignupRequest' } } }
-      responses:
-        '202': { description: Accepted, content: { application/json: { schema: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/Message' } } } }
-        '422': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/Error' }
-
   # ---- 4. Products ----------------------------------------------------------------------------
   /v1/vendor/products:
     get:
@@ -199,46 +181,6 @@ paths:
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
         '401': { $ref: '#/components/responses/Error' }
 
-  # ---- 7. Brand profile -----------------------------------------------------------------------
-  /v1/vendor/brand-profile:
-    get:
-      operationId: getBrandDraft
-      x-proposal: true
-      summary: The draft to edit (with `based_in`)
-      responses:
-        '200': { description: Draft, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedDraftOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-    put:
-      operationId: saveBrandDraft
-      x-proposal: true
-      summary: Replaces the draft's content (price range optional, `based_in` added)
-      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedBrandProfileBody' } } } }
-      responses:
-        '200': { description: Saved, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedDraftOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-  /v1/vendor/brand-profile/published:
-    get:
-      operationId: getPublishedBrand
-      x-proposal: true
-      summary: The published version (with `based_in`)
-      description: '`404 no_published_profile` until a version is approved.'
-      responses:
-        '200': { description: Published, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedBrandProfileOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-  /v1/vendor/brand-profile/submit:
-    post:
-      operationId: submitBrandDraft
-      x-proposal: true
-      summary: Sends the draft for review (with `based_in`)
-      description: 'Today vendor-api refuses a draft with no `categories` (422 `profile_incomplete`), and Build 2 no longer asks for them on the brand page: the store details already say who the brand sells for (`sells`). Proposed: when the draft has no categories, take them from `sells` (women → [women], men → [men], both → [women, men]) and answer 422 `profile_incomplete` only when `sells` is not known either. Until then the portal writes them into the draft itself before sending.'
-      responses:
-        '200': { description: In review, content: { application/json: { schema: { $ref: '#/components/schemas/ProposedBrandProfileOut' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-
 components:
   responses:
     Error:
@@ -270,63 +212,6 @@ components:
         loc: { type: array, items: { type: [string, integer] } }
         msg: { type: string }
         type: { type: string }
-
-    # ---- 1. sign-up ----------------------------------------------------------------------------
-    Sells:
-      type: string
-      x-proposal: true
-      enum: [women, men, both]
-      description: Who the brand sells for.
-    ProposedSignupRequest:
-      type: object
-      x-proposal: true
-      x-replaces: SignupRequest
-      additionalProperties: false
-      description: |
-        SignupRequest with `sells`, `city`, `store_details`, `proposed_commission_bps` and
-        `price_rule_accepted` added, and `product_type`, `price_min_paise`, `price_max_paise` made
-        optional. The brand section of the store details comes from `sells`, `city` and
-        `website_or_instagram`; the contact section from `contact_name`, `phone` and `email`.
-      required: [brand_name, contact_name, email, phone, password, terms_accepted, sells, city, price_rule_accepted]
-      properties:
-        brand_name: { type: string, minLength: 1, maxLength: 200 }
-        contact_name: { type: string, minLength: 1, maxLength: 200 }
-        email: { type: string, minLength: 3, maxLength: 320 }
-        phone: { type: string, pattern: '^\+?[0-9][0-9 ()-]{5,29}[0-9]$' }
-        password: { type: string, minLength: 1, maxLength: 128 }
-        terms_accepted: { type: boolean }
-        website_or_instagram: { type: [string, 'null'], maxLength: 300 }
-        product_type: { type: string, minLength: 1, maxLength: 100, description: 'Now optional.' }
-        price_min_paise: { type: integer, minimum: 0, maximum: 1000000000000, description: 'Now optional.' }
-        price_max_paise: { type: integer, minimum: 0, maximum: 1000000000000, description: 'Now optional.' }
-        sells: { x-proposal: true, $ref: '#/components/schemas/Sells' }
-        city: { x-proposal: true, type: string, minLength: 1, maxLength: 120, description: 'City or area the brand ships from.' }
-        store_details: { x-proposal: true, $ref: '#/components/schemas/SignupStoreDetails' }
-        proposed_commission_bps: { x-proposal: true, type: integer, minimum: 0, maximum: 4000, description: 'Optional. Left out when a rate was agreed with the team.' }
-        price_rule_accepted: { x-proposal: true, type: boolean, description: '"My price on Shazlo will never be higher than anywhere else." Must be true (422 price_rule_not_accepted).' }
-    SignupStoreDetails:
-      type: object
-      x-proposal: true
-      additionalProperties: false
-      description: The store-details sections given at sign-up; each one optional, each the same body as its `PUT /v1/vendor/store-details/{section}`.
-      properties:
-        delivery: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/DeliveryIn' }
-        returns: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/ReturnsIn' }
-        payment: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/PaymentIn' }
-        payout: { $ref: '#/components/schemas/SignupPayoutIn' }
-        business: { $ref: '../../../services/vendor-api/openapi.json#/components/schemas/BusinessIn' }
-    SignupPayoutIn:
-      type: object
-      x-proposal: true
-      additionalProperties: false
-      description: "The payout section's PayoutIn without `current_password`. Changing the payout in Store details asks for the owner's password (vendor-api issue 381); a brand signing up has none to confirm yet."
-      required: [method]
-      properties:
-        method: { type: string, enum: [bank, upi] }
-        holder_name: { type: [string, 'null'], maxLength: 400 }
-        account_number: { type: [string, 'null'], maxLength: 64 }
-        ifsc: { type: [string, 'null'], maxLength: 64 }
-        upi_id: { type: [string, 'null'], maxLength: 400 }
 
     # ---- 4. products ---------------------------------------------------------------------------
     PhotoAngle:
@@ -530,42 +415,3 @@ components:
         loc: { type: array, minItems: 1, maxItems: 1, items: { $ref: '#/components/schemas/SubmitRequirement' } }
         msg: { type: string }
         type: { type: string, enum: [missing] }
-
-    # ---- 7. brand profile ----------------------------------------------------------------------
-    ProposedBrandProfileBody:
-      type: object
-      x-proposal: true
-      x-replaces: BrandProfileBody
-      additionalProperties: false
-      description: BrandProfileBody with `price_min_paise`/`price_max_paise` optional and `based_in` added.
-      required: [brand_name]
-      properties:
-        brand_name: { type: string, minLength: 1, maxLength: 120 }
-        tagline: { type: [string, 'null'], maxLength: 160 }
-        about: { type: [string, 'null'], maxLength: 4000 }
-        logo_asset_id: { type: [string, 'null'], format: uuid }
-        banner_asset_id: { type: [string, 'null'], format: uuid }
-        website_url: { type: [string, 'null'], maxLength: 500 }
-        instagram_handle: { type: [string, 'null'], maxLength: 31 }
-        categories: { type: array, maxItems: 20, items: { type: string } }
-        price_min_paise: { type: integer, minimum: 0, maximum: 1000000000000, description: 'Now optional.' }
-        price_max_paise: { type: integer, minimum: 0, maximum: 1000000000000, description: 'Now optional.' }
-        based_in: { x-proposal: true, type: [string, 'null'], maxLength: 120, description: 'Where the brand is based, like "Ahmedabad, Gujarat"; shown on the brand page.' }
-    ProposedBrandProfileOut:
-      x-proposal: true
-      x-extends: BrandProfileOut
-      allOf:
-        - $ref: '../../../services/vendor-api/openapi.json#/components/schemas/BrandProfileOut'
-        - type: object
-          required: [based_in]
-          properties:
-            based_in: { x-proposal: true, type: [string, 'null'] }
-    ProposedDraftOut:
-      x-proposal: true
-      x-extends: DraftOut
-      allOf:
-        - $ref: '../../../services/vendor-api/openapi.json#/components/schemas/DraftOut'
-        - type: object
-          required: [based_in]
-          properties:
-            based_in: { x-proposal: true, type: [string, 'null'] }
