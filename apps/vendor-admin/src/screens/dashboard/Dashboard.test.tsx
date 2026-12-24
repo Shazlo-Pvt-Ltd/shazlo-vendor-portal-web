@@ -1,4 +1,4 @@
-import { mockModuleToken, VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { mockModuleToken, VENDOR_IDS, ADMIN_IDS } from '@shazlo/mock-vendor-api'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -20,7 +20,7 @@ type Db = ReturnType<typeof renderModule>['db']
 // The figures come from the seed in packages/mock-vendor-api. Vendor counts are read off the mock's
 // records; the summary's figures (its 24-hour and today windows) are asked of the mock itself.
 async function adminSummary(): Promise<S.Summary> {
-  const token = mockModuleToken({ id: 'a_priya', name: 'Priya Mehta' }, Math.floor(Date.now() / 1000) + 300)
+  const token = mockModuleToken({ id: ADMIN_IDS.priya, name: 'Priya Mehta' }, Math.floor(Date.now() / 1000) + 300)
   const response = await fetch(`${VENDOR_API_URL}/v1/admin/summary`, { headers: { Authorization: `Bearer ${token}` } })
   return toAdminSummary((await response.json()) as components['schemas']['AdminSummaryOut'])
 }
@@ -168,7 +168,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     // Before the page asks: one waiting product each for brands with none.
     const template = pendingProducts(db)[0]!
     const without = db.vendors.filter((v) => !db.products.some((p) => p.vendorId === v.id))
-    without.slice(0, 5).forEach((v, i) => db.products.push({ ...template, id: `p_extra_${i}`, sku: `EX-${i}`, vendorId: v.id }))
+    without.slice(0, 5).forEach((v, i) => db.products.push({ ...template, id: `7b0d0000-0000-4000-8000-0000000001${10 + i}`, sku: `EX-${i}`, vendorId: v.id }))
     const brands = expectedBrands(db)
     expect(brands.length).toBeGreaterThan(MAX_BRAND_ROWS)
 
@@ -184,7 +184,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
   it('counts every waiting product of a brand, past the queue’s first page', async () => {
     const { db } = renderModule({ route: '/dashboard' })
     const template = pendingProducts(db).find((p) => p.vendorId === VENDOR_IDS.kalki)!
-    for (let i = 0; i < 120; i += 1) db.products.push({ ...structuredClone(template), id: `p_many_${i}`, sku: `MANY-${i}` })
+    for (let i = 0; i < 120; i += 1) db.products.push({ ...structuredClone(template), id: `7b0d0000-0000-4000-8000-${String(5000 + i).padStart(12, '0')}`, sku: `MANY-${i}` })
     const kalki = expectedBrands(db).find((b) => b.name === 'Kalki Studio')!
     expect(kalki.count).toBe(124)
 

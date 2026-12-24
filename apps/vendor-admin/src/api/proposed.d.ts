@@ -69,6 +69,8 @@ export interface components {
             id: string;
             /** Price Paise */
             price_paise: number | null;
+            /** Review Id */
+            review_id: string | null;
             /** Status */
             status: string;
             /** Submitted At */
@@ -77,6 +79,8 @@ export interface components {
             thumbnail_url: string | null;
             /** Title */
             title: string;
+            /** Version */
+            version: number | null;
         };
         /** VendorProductsOut */
         VendorProductsOut: {

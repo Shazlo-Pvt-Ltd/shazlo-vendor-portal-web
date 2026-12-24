@@ -6,7 +6,7 @@ import type * as M from '../../../api/model'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative, formatStamp } from '../../../lib/format'
 import { outboxPillOf } from '../../../lib/status'
-import { onePress, useFocusAfter } from './press'
+import { onePress, useFocusAfter } from '../../../components/press'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.details

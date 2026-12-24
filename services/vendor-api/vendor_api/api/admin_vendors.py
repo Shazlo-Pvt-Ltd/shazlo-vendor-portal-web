@@ -244,6 +244,10 @@ class VendorProductOut(BaseModel):
     thumbnail_url: str | None
     # When the version shown was submitted.
     submitted_at: datetime | None
+    # The waiting review and the version it is about, for approving it (`bulk-approve`) or opening
+    # it; null when nothing waits.
+    review_id: uuid.UUID | None
+    version: int | None
 
 
 class VendorProductsOut(BaseModel):

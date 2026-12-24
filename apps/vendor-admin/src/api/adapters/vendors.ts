@@ -149,7 +149,7 @@ export function toHistory(vendor: DetailOut): M.History {
 
 export function toProduct(wire: ProductOut): M.VendorDetail['products'][number] {
   // Without `photos_missing` nothing is reported missing.
-  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing ?? 0 }
+  return { id: wire.id, title: wire.title, status: wire.status, price_paise: wire.price_paise ?? 0, thumbnail_url: wire.thumbnail_url, submitted_at: wire.submitted_at ?? '', photos_missing: wire.photos_missing ?? 0, review_id: wire.review_id ?? null, version: wire.version ?? null }
 }
 
 export function toVendorDetail(vendor: DetailOut, store: StoreOut, products: ProductOut[]): M.VendorDetail {

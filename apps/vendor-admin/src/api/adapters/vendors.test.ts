@@ -96,7 +96,7 @@ describe('vendor adapters', () => {
   })
 
   it('shows a product without a price or submission time, and reports no photos missing', () => {
-    const product = { id: 'p1', title: 'Kurta', status: 'rejected', price_paise: null, thumbnail_url: null, submitted_at: null }
-    expect(toVendorDetail(vendor(), noStore, [product, product]).products).toEqual([{ id: 'p1', title: 'Kurta', status: 'rejected', price_paise: 0, thumbnail_url: null, submitted_at: '', photos_missing: 0 }])
+    const product = { id: 'p1', title: 'Kurta', status: 'rejected', price_paise: null, thumbnail_url: null, submitted_at: null, review_id: null, version: null }
+    expect(toVendorDetail(vendor(), noStore, [product, product]).products).toEqual([{ id: 'p1', title: 'Kurta', status: 'rejected', price_paise: 0, thumbnail_url: null, submitted_at: '', photos_missing: 0, review_id: null, version: null }])
   })
 })

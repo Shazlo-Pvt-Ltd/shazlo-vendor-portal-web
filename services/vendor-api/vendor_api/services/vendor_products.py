@@ -31,6 +31,9 @@ class VendorProduct:
     price_paise: int | None
     thumbnail_url: str | None
     submitted_at: datetime | None
+    # The waiting review and the version it is about: what approving it takes.
+    review_id: uuid.UUID | None
+    version: int | None
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,8 @@ class VendorProductService:
                 ProductRevision.product_id.label("product_id"),
                 ProductRevision.id.label("revision_id"),
                 Review.submitted_at.label("submitted_at"),
+                Review.id.label("review_id"),
+                ProductRevision.version.label("version"),
             )
             .join(Review, Review.product_revision_id == ProductRevision.id)
             .where(
@@ -107,6 +112,8 @@ class VendorProductService:
                 price,
                 photo,
                 func.coalesce(waiting.c.submitted_at, ProductRevision.submitted_at),
+                waiting.c.review_id,
+                waiting.c.version,
             )
             .outerjoin(waiting, joined)
             .join(ProductRevision, ProductRevision.id == shown)

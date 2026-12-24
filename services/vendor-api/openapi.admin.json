@@ -497,6 +497,137 @@
         "title": "ApproveVendorRequest",
         "type": "object"
       },
+      "BulkApproveOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BulkResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "BulkApproveOut",
+        "type": "object"
+      },
+      "BulkApproveRequest": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "reviews": [
+              {
+                "review_id": "9f1c2b9e-6f3a-4b7e-9d0a-1c2d3e4f5a6b",
+                "version": 1
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/BulkReviewItem"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Reviews",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reviews"
+        ],
+        "title": "BulkApproveRequest",
+        "type": "object"
+      },
+      "BulkResultOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "outcome": {
+            "enum": [
+              "approved",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id",
+          "outcome",
+          "code",
+          "message",
+          "at"
+        ],
+        "title": "BulkResultOut",
+        "type": "object"
+      },
+      "BulkReviewItem": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "version": 3
+          }
+        ],
+        "properties": {
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "review_id"
+        ],
+        "title": "BulkReviewItem",
+        "type": "object"
+      },
       "ChangeOut": {
         "properties": {
           "after": {
@@ -1576,6 +1707,17 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -1598,7 +1740,8 @@
           "limit",
           "offset",
           "counts",
-          "vendors"
+          "vendors",
+          "next_after"
         ],
         "title": "QueuePageOut",
         "type": "object"
@@ -3088,6 +3231,18 @@
             ],
             "title": "Price Paise"
           },
+          "review_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Id"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -3118,6 +3273,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -3126,7 +3292,9 @@
           "status",
           "price_paise",
           "thumbnail_url",
-          "submitted_at"
+          "submitted_at",
+          "review_id",
+          "version"
         ],
         "title": "VendorProductOut",
         "type": "object"
@@ -3786,6 +3954,25 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "description": "The `next_after` of the previous page: the items after it, by time and id, so a decision made meanwhile skips and repeats nothing. Not with `offset`",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_after` of the previous page: the items after it, by time and id, so a decision made meanwhile skips and repeats nothing. Not with `offset`",
+              "maxLength": 128,
+              "title": "After"
+            }
           }
         ],
         "responses": {
@@ -3931,6 +4118,53 @@
           }
         ],
         "summary": "List Reviews",
+        "tags": [
+          "admin-reviews"
+        ]
+      }
+    },
+    "/v1/admin/reviews/bulk-approve": {
+      "post": {
+        "description": "Approves up to 100 pending **product** reviews. Each is its own transaction with the same\nrules, audit event and publishing as approving it alone, so one that fails neither undoes nor\nstops the others: the answer is `200` with a result per review, in the order sent.",
+        "operationId": "approve_reviews_v1_admin_reviews_bulk_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkApproveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve Reviews",
         "tags": [
           "admin-reviews"
         ]

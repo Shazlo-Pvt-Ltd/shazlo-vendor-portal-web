@@ -40,6 +40,7 @@ from vendor_api.db.models import (
     VendorStatusEvent,
 )
 from vendor_api.services.outbox_admin import state_condition
+from vendor_api.services.review_decisions import vendor_is_active
 
 IST = timezone(timedelta(hours=5, minutes=30))
 RECENT_LIMIT = 5
@@ -137,7 +138,9 @@ class AdminSummaryService:
                     func.count().filter(Review.subject == ReviewSubject.PRODUCT),
                     func.count().filter(Review.subject == ReviewSubject.BRAND_PROFILE),
                     func.count().filter(Review.submitted_at < cutoff),
-                ).where(Review.status == ReviewStatus.PENDING)
+                )
+                .join(Vendor, Vendor.id == Review.vendor_id)
+                .where(Review.status == ReviewStatus.PENDING, vendor_is_active())
             )
         ).one()
         applications = (
@@ -185,7 +188,8 @@ class AdminSummaryService:
             .select_from(Review)
             .outerjoin(BrandProfile, BrandProfile.id == Review.brand_profile_id)
             .outerjoin(ProductRevision, ProductRevision.id == Review.product_revision_id)
-            .where(Review.status == ReviewStatus.PENDING, version > 1)
+            .join(Vendor, Vendor.id == Review.vendor_id)
+            .where(Review.status == ReviewStatus.PENDING, version > 1, vendor_is_active())
         )
         return int(count or 0)
 

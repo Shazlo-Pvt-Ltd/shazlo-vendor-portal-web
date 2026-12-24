@@ -1,4 +1,4 @@
-import { createVendorApiHandlers, VENDOR_IDS } from '@shazlo/mock-vendor-api'
+import { createVendorApiHandlers, VENDOR_IDS, eventId } from '@shazlo/mock-vendor-api'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { getResponse, http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -337,8 +337,8 @@ describe('break-it: statuses the admin does not know', () => {
   ]
 
   it('opens the details of an outbox event in a status it does not know, with that status as sent', async () => {
-    server.use(...outboxWith('evt_0001'))
-    renderModule({ route: '/publishing?event=evt_0001' })
+    server.use(...outboxWith(eventId(1)))
+    renderModule({ route: `/publishing?event=${eventId(1)}` })
     const details = await screen.findByRole('region', { name: 'Event details' }, { timeout: 10_000 })
     expect(await within(details).findByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
     expect(within(details).getByText(NEW_STATUS)).toBeInTheDocument()
@@ -370,7 +370,7 @@ describe('break-it: statuses the admin does not know', () => {
 
     it('shows an outbox event card in a status it does not know, with that status as sent', async () => {
       setViewport(390)
-      server.use(...outboxWith('evt_0001'))
+      server.use(...outboxWith(eventId(1)))
       renderModule({ route: '/publishing' })
       const list = await cards('Outbox events')
       const card = (await within(list).findByRole('button', { name: 'Phulkari Dupatta — Mustard' }, { timeout: 10_000 })).closest('li')!
