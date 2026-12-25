@@ -1,7 +1,7 @@
 import { Box, Button, CircularProgress, CssBaseline, Stack, ThemeProvider, Typography } from '@mui/material'
 import { EmptyIllustration, Logo, theme } from '@shazlo/ui'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { createContext, Suspense, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { createContext, Suspense, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Outlet, RouterProvider, useLocation, useNavigationType, type createBrowserRouter } from 'react-router'
 import { ModuleRuntime, shellOrigin, useRuntime, type Host } from '../runtime/runtime'
 import { RouterContext } from './address'
@@ -25,15 +25,17 @@ function Panel({ title, body, action }: { title: string; body: string; action?: 
 
 // A new page starts at the top. The module is one document inside the shell's iframe, so without
 // this a page opened from the shell's menus or a dashboard card keeps the last page's scroll. Tabs
-// and filters (same path, new query) and replace navigations (the root redirect) are left alone.
+// and filters (same path, new query), the root redirect and the browser's own Back are left alone.
+// The shell's moves are replace navigations (runtime.tsx), so those count. Before the page is painted,
+// so it is never seen part-way down.
 function useScrollToTopOnNewPage() {
   const { pathname, hash } = useLocation()
   const type = useNavigationType()
   const previous = useRef(pathname)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const from = previous.current
     previous.current = pathname
-    if (from === pathname || type !== 'PUSH' || hash) return
+    if (from === pathname || from === '/' || type === 'POP' || hash) return
     window.scrollTo(0, 0)
   }, [pathname, hash, type])
 }
