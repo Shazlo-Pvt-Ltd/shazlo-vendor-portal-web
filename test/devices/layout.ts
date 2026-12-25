@@ -82,7 +82,8 @@ export function measure({ touch, iosZoom, minTarget, minFont }: MeasureInput): L
 
   const visible = (el: Element): boolean => {
     if (el.closest('[aria-hidden="true"], [inert]')) return false
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false
+    // Each asked for under its old name too: Chrome before 121 knows only those.
+    if (!el.checkVisibility({ opacityProperty: true, checkOpacity: true, visibilityProperty: true, checkVisibilityCSS: true, contentVisibilityAuto: true })) return false
     const box = el.getBoundingClientRect()
     // 1 px boxes are the visually-hidden pattern: there for screen readers, not for eyes.
     return box.width > 1 && box.height > 1

@@ -182,7 +182,8 @@ jobs:
   # one job: Mac runners are scarce, and jobs that wait too long for one are cancelled.
   safari:
     name: real Safari
-    runs-on: macos-26
+    # Not macos-26: GitHub often has none of those free, and gives up on the job.
+    runs-on: macos-15
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,6 +196,11 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: The newest Xcode, for the newest iOS
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcrun simctl list runtimes
       - name: Start safaridriver
         run: |
           sudo safaridriver --enable
@@ -206,10 +212,10 @@ jobs:
           SAFARI_NAME: safari-mac
       - name: An iPhone
         if: always()
-        run: bash .github/scripts/ios-safari-tests.sh iphone "iPhone 17"
+        run: bash .github/scripts/ios-safari-tests.sh iphone "iPhone 17" "iPhone 16"
       - name: An iPad
         if: always()
-        run: bash .github/scripts/ios-safari-tests.sh ipad "iPad mini (A17 Pro)"
+        run: bash .github/scripts/ios-safari-tests.sh ipad "iPad mini (A17 Pro)" "iPad (10th generation)"
       - name: Keep the pictures and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

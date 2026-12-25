@@ -123,7 +123,7 @@ function list({ bars }: { bars: boolean }): Control[] {
   const worth = (el: HTMLElement) => {
     const box = el.getBoundingClientRect()
     const drawn = el instanceof HTMLInputElement ? el.parentElement! : el
-    if (!drawn.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || box.width <= 1 || box.height <= 1) return false
+    if (!drawn.checkVisibility({ opacityProperty: true, checkOpacity: true, visibilityProperty: true, checkVisibilityCSS: true }) || box.width <= 1 || box.height <= 1) return false
     if (el.closest('[aria-hidden="true"], [inert]')) return false
     // A skip link waits above the screen until it takes focus.
     if (box.bottom <= 0 && getComputedStyle(el).position === 'absolute') return false
