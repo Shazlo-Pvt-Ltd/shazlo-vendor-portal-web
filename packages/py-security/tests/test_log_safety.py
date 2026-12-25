@@ -1,0 +1,103 @@
+"""Database errors in the logs: which one it was, never the values it quotes."""
+
+from collections.abc import Callable
+from types import SimpleNamespace
+
+import pytest
+
+from shazlo_security.log_safety import describe_database_error, format_exception
+
+VALUE = "asha@example.test"
+
+
+class PostgresLikeError(Exception):
+    """What asyncpg raises: the names as attributes, the row in the message."""
+
+    sqlstate = "23505"
+    table_name = "admins"
+    constraint_name = "uq_admins_email"
+
+
+class WrappedError(Exception):
+    """What SQLAlchemy raises around it."""
+
+    statement = "INSERT INTO admins ..."
+
+    def __init__(self, orig: Exception) -> None:
+        super().__init__(f"{orig} [SQL: ...]")
+        self.orig = orig
+
+
+def driver_error() -> PostgresLikeError:
+    return PostgresLikeError(f"duplicate key\nDETAIL:  Key (email)=({VALUE})\nx already exists.")
+
+
+def raised(make: Callable[[], None]) -> Exception:
+    with pytest.raises(Exception) as caught:  # noqa: PT011
+        make()
+    return caught.value
+
+
+def cause() -> None:
+    try:
+        raise driver_error()
+    except PostgresLikeError as error:
+        raise WrappedError(error) from error
+
+
+def context() -> None:
+    try:
+        cause()
+    except WrappedError:
+        raise RuntimeError("while cleaning up")  # noqa: B904
+
+
+def group() -> None:
+    raise ExceptionGroup("two", [ValueError("the other"), raised(context)])
+
+
+@pytest.mark.parametrize("make", [cause, context, group])
+def test_the_values_are_left_out_wherever_the_error_is(make: Callable[[], None]) -> None:
+    error = raised(make)
+    text = format_exception(error)
+    assert VALUE not in text
+    assert "DETAIL" not in text
+    # What is needed to find the problem stays: which rule, and where.
+    assert "sqlstate=23505, table=admins, constraint=uq_admins_email" in text
+    assert 'test_log_safety.py", line' in text
+    assert "in cause" in text
+
+
+def test_the_error_itself_is_not_changed() -> None:
+    error = raised(cause)
+    format_exception(error)
+    assert isinstance(error, WrappedError)
+    assert VALUE in str(error)
+    assert VALUE in str(error.orig)
+
+
+def test_other_errors_read_as_python_prints_them() -> None:
+    text = format_exception(raised(group))
+    assert "ValueError: the other" in text
+    assert "RuntimeError: while cleaning up" in text
+    assert text.index("PostgresLikeError") < text.index("WrappedError") < text.index("RuntimeError")
+    assert "direct cause" in text
+    assert "another exception occurred" in text
+
+
+def test_an_error_that_is_its_own_context_ends() -> None:
+    first, second = ValueError("first"), ValueError("second")
+    first.__context__, second.__context__ = second, first
+    assert format_exception(first).count("ValueError: first") == 1
+
+
+def test_one_line_names_the_error_with_psycopgs_names_too() -> None:
+    class PsycopgLikeError(Exception):
+        sqlstate = "23514"
+        diag = SimpleNamespace(table_name="vendors", constraint_name="ck_phone", column_name=None)
+
+    line = describe_database_error(PsycopgLikeError(VALUE))
+    assert line.endswith(
+        "PsycopgLikeError: [sqlstate=23514, table=vendors, constraint=ck_phone] message withheld"
+    )
+    assert "sqlstate=23514" in describe_database_error(WrappedError(PsycopgLikeError(VALUE)))
