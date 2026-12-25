@@ -4,16 +4,21 @@ import { deviceNamed } from '../../../test/devices/matrix'
 import { report } from '../../../test/devices/report'
 import { test } from '../../../test/devices/test'
 import { expectAccessible, freezeTime, savePayout, settle, signIn } from '../e2e/support'
+import { signUpPages, signUpSteps, signUpTo } from '../e2e/signUp'
 import { signedIn, signedOut } from './screens'
 
 // Every seller screen on every device in test/devices/matrix.ts, in demo mode: it opens, nothing is
 // covered, cut off, crooked or too small to press, and there is a way to somewhere else.
 
-async function expectSoundLayout(page: Page, testInfo: TestInfo) {
-  const { touch, ios } = deviceNamed(testInfo.project.name)
+async function still(page: Page) {
   await settle(page)
   // Dialogs and phone steps fade in; a moving box measures wrong.
   await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'))
+}
+
+async function expectSoundLayout(page: Page, testInfo: TestInfo) {
+  const { touch, ios } = deviceNamed(testInfo.project.name)
+  await still(page)
   const screen = await page.screenshot()
   await report(testInfo, 'portal', await layoutIssues(page, { touch, iosZoom: ios }), screen)
 }
@@ -25,6 +30,32 @@ for (const screen of signedOut) {
     await expect(page.getByRole('heading', { level: 1, name: screen.heading })).toBeVisible()
     await expectSoundLayout(page, testInfo)
     await expectAccessible(page, testInfo)
+  })
+}
+
+// Each page of the application: as it opens, then with every field it can ask for and every mistake shown.
+for (const title of signUpPages) {
+  test(`apply: ${title}`, async ({ page }, testInfo) => {
+    // Up to seven pages to fill in before this one.
+    test.slow()
+    const { touch, ios } = deviceNamed(testInfo.project.name)
+    await freezeTime(page)
+    await page.goto('/signup')
+    await signUpTo(page, title)
+    await still(page)
+    const opened = await layoutIssues(page, { touch, iosZoom: ios })
+    await expectAccessible(page, testInfo)
+    const step = signUpSteps.find((one) => one.title === title)
+    if (step) {
+      await step.most?.(page)
+      await page.getByRole('button', { name: 'Continue' }).click()
+      await expect(page.getByRole('heading', { name: 'Some answers need fixing' })).toBeVisible()
+      await still(page)
+      await expectAccessible(page, testInfo)
+    }
+    const screen = await page.screenshot()
+    await report(testInfo, 'portal', [...opened, ...(step ? await layoutIssues(page, { touch, iosZoom: ios }) : [])], screen)
+    await expect(page.getByRole('button', { name: 'Back' }).or(page.getByRole('link', { name: 'Back' })).first()).toBeVisible()
   })
 }
 

@@ -3,8 +3,25 @@
  * the Android device adb is connected to (an emulator in CI), so the same specs run on it. The
  * device reaches this machine's servers through `adb reverse` (docs/device-testing.md).
  */
-import { _android, test as base, type BrowserContext } from '@playwright/test'
+import { _android, test as base, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 import { onAndroid } from './matrix'
+
+/** Playwright keeps no pictures of a browser it did not start: what the phone showed when a test failed. */
+async function attachWhatItShowed(page: Page, testInfo: TestInfo) {
+  await testInfo.attach('the phone when it failed', { body: await page.screenshot(), contentType: 'image/png' })
+  const seen = await page.evaluate(() => {
+    const view = window.visualViewport
+    return {
+      address: location.href,
+      window: { width: innerWidth, height: innerHeight, scrolled: scrollY, page: document.documentElement.scrollHeight },
+      // Smaller than the window, or moved down in it: the on-screen keyboard is open.
+      seen: view && { width: view.width, height: view.height, top: view.offsetTop, scale: view.scale },
+      focus: document.activeElement?.outerHTML.slice(0, 200),
+      text: document.body.innerText.slice(0, 1000),
+    }
+  })
+  console.log(`${testInfo.title} failed on: ${JSON.stringify(seen)}`)
+}
 
 const androidTest = base.extend<object, { phone: BrowserContext }>({
   phone: [
@@ -21,7 +38,7 @@ const androidTest = base.extend<object, { phone: BrowserContext }>({
     { scope: 'worker', timeout: 120_000 },
   ],
   context: async ({ phone }, use) => use(phone),
-  page: async ({ phone, baseURL }, use) => {
+  page: async ({ phone, baseURL }, use, testInfo) => {
     const page = await phone.newPage()
     // One browser runs every test, so each starts signed out, as a fresh context would be.
     if (baseURL) {
@@ -35,6 +52,7 @@ const androidTest = base.extend<object, { phone: BrowserContext }>({
     // Playwright's clock needs a page made after it was installed; Chrome 113 opens the tab before that.
     await goto('about:blank')
     await use(page)
+    if (testInfo.status !== testInfo.expectedStatus) await attachWhatItShowed(page, testInfo).catch(() => {})
     await page.close()
   },
 })

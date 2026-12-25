@@ -41,7 +41,10 @@ export const DEVICES: Device[] = [
 export const ANDROID: Device = { name: 'android-chrome', use: {}, touch: true, ios: false }
 export const onAndroid = process.env.DEVICE_TARGET === 'android'
 
-export const deviceProjects = (): Project[] => (onAndroid ? [ANDROID] : DEVICES).map(({ name, use }) => ({ name, use }))
+// An emulator that has just started can take ten seconds over its first pages.
+const slow: Partial<Project> = { timeout: 90_000, expect: { timeout: 20_000 } }
+
+export const deviceProjects = (): Project[] => (onAndroid ? [ANDROID] : DEVICES).map(({ name, use }) => ({ name, use, ...(onAndroid && slow) }))
 
 export function deviceNamed(name: string): Device {
   const device = [...DEVICES, ANDROID].find((entry) => entry.name === name)

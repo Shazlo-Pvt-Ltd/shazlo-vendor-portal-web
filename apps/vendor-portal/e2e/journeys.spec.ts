@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { DEMO, freezeTime, signIn } from './support'
+import { CHECK_ANSWERS, signUpTo } from './signUp'
 
 // The seller journeys from the roadmap's definition of done, end to end in a real browser.
 
@@ -9,54 +10,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 test('a new brand applies to sell in seven short steps', async ({ page }) => {
   await freezeTime(page)
   await page.goto('/signup')
-  const step = (title: string) => expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
-  const next = () => page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByRole('button', { name: 'Start' }).click()
-
-  await step('Your brand')
-  await page.getByRole('textbox', { name: 'Store name' }).fill('Neel Indigo House')
-  await page.getByRole('group', { name: 'Who do you sell for?' }).getByRole('radio', { name: 'Both' }).check()
-  await page.getByRole('textbox', { name: 'City or area you ship from' }).fill('Jaipur')
-  await next()
-
-  await step('Contact')
-  await page.getByRole('textbox', { name: 'Your name' }).fill('Meera Joshi')
-  await page.getByRole('textbox', { name: 'Mobile number' }).fill('98290 12345')
-  await page.getByRole('textbox', { name: 'Email' }).fill('meera@neelindigo.in')
-  await page.getByLabel('Choose a password', { exact: true }).fill('indigo-house-2026')
-  await next()
-
-  await step('Delivery')
-  await page.getByRole('radio', { name: /^Shazlo delivery service/ }).check()
-  await page.getByRole('textbox', { name: 'House or shop number, building and street' }).fill('14 Bagru Road')
-  await page.getByRole('textbox', { name: 'Area' }).fill('Sanganer')
-  await page.getByRole('textbox', { name: 'City', exact: true }).fill('Jaipur')
-  await page.getByRole('textbox', { name: 'PIN code' }).fill('302029')
-  await next()
-
-  await step('Returns')
-  await page.getByRole('radio', { name: 'No returns' }).check()
-  await next()
-
-  await step('Payment on delivery')
-  await page.getByRole('checkbox', { name: 'UPI on delivery' }).check()
-  await next()
-
-  await step('Payouts')
-  await page.getByRole('radio', { name: 'UPI ID' }).check()
-  await page.getByRole('textbox', { name: 'UPI ID' }).fill('meera@okhdfcbank')
-  await next()
-
-  await step('Business details and commission')
-  await page.getByRole('textbox', { name: 'Legal business name' }).fill('Meera Joshi')
-  await page.getByRole('group', { name: 'Is your business registered for GST?' }).getByRole('radio', { name: /^No, not registered/ }).check()
-  await page.getByRole('radio', { name: 'Propose a rate' }).check()
-  await page.getByRole('textbox', { name: 'Rate you propose, in %' }).fill('12')
-  await page.getByRole('checkbox', { name: /I agree to the/ }).check()
-  await page.getByRole('checkbox', { name: /never be higher than my price anywhere else/ }).check()
-  await next()
-
-  await step('Check your answers')
+  await signUpTo(page, CHECK_ANSWERS)
   await page.getByRole('button', { name: 'Send application' }).click()
   await expect(page.getByRole('heading', { name: 'Application received' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
