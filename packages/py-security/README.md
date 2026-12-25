@@ -67,7 +67,7 @@ Cookie names are the service's business, and must differ per service: identity-a
 
 Plain ASGI middleware for a service's apps:
 
-- `BodyLimitMiddleware(limits=..., default=64 KiB)` refuses a request body that is too large (`413 content_too_large`) or takes too long to arrive (`408 request_timeout`, 30 seconds) on **every** path, before anything parses it or checks a token. `limits` names the paths that need more; `None` is for a route that streams its body under a limit of its own, and its entry names the method too (`"POST /files"`), so no other method on that path is exempt (only the time is limited, to 120 seconds). Add it first, so it runs inside CORS and the request ID.
+- `BodyLimitMiddleware(limits=..., default=64 KiB)` refuses a request body that is too large (`413 content_too_large`) or takes too long to arrive (`408 request_timeout`, 30 seconds) on **every** path, before anything parses it or checks a token. `limits` names the paths that need more; `None` is for a route that streams its body under a limit of its own, and its entry names the method too (`"POST /files"`), so no other method on that path is exempt (only the time is limited, to 120 seconds). An answer sent before the whole body is in closes the connection, after reading and dropping what still arrives for at most 5 seconds. Add it first, so it runs inside CORS and the request ID.
 - `SecurityHeadersMiddleware(production=...)` adds `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` and, in production, `Strict-Transport-Security` to every answer. An answer sent outside the middleware (an unhandled error's) takes them from `security_headers(production=...)`.
 
 ## Logs (`shazlo_security.log_safety`)

@@ -1,6 +1,7 @@
 """What every answer and every request body has in common: a size limit that runs before
 anything reads the body, and the security headers."""
 
+import asyncio
 import json
 import logging
 import sys
@@ -9,12 +10,14 @@ from typing import Any
 
 import httpx
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict
-from shazlo_security.asgi import DEFAULT_BODY_BYTES, security_headers
+from shazlo_security.asgi import DEFAULT_BODY_BYTES, BodyLimitMiddleware, security_headers
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from identity_api.app import create_app
 from identity_api.core.errors import MAX_DETAILS
@@ -38,7 +41,7 @@ def app(settings: Settings) -> FastAPI:
     return create_app(settings, readiness_checks={})
 
 
-def client_of(app: FastAPI) -> httpx.AsyncClient:
+def client_of(app: ASGIApp) -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     return httpx.AsyncClient(transport=transport, base_url="https://identity.test")
 
@@ -54,6 +57,7 @@ async def test_a_large_body_is_refused_unread_on_every_route(
     app: FastAPI, method: str, path: str, chunked: bool
 ) -> None:
     sent = 0
+    sent_before_answer: list[int] = []
 
     async def chunks() -> AsyncIterator[bytes]:
         nonlocal sent
@@ -61,9 +65,16 @@ async def test_a_large_body_is_refused_unread_on_every_route(
             sent += 1
             yield b" " * 16_384
 
+    async def watched(scope: Scope, receive: Receive, send: Send) -> None:
+        async def watched_send(message: Message) -> None:
+            sent_before_answer.append(sent)
+            await send(message)
+
+        await app(scope, receive, watched_send)
+
     body: Any = chunks() if chunked else b" " * (DEFAULT_BODY_BYTES + 1)
     headers = {"Origin": ORIGIN, "Content-Type": "application/json"}  # and no token
-    async with client_of(app) as http:
+    async with client_of(watched) as http:
         response = await http.request(method, path, content=body, headers=headers)
     assert response.status_code == 413
     error = response.json()["error"]
@@ -71,7 +82,35 @@ async def test_a_large_body_is_refused_unread_on_every_route(
     # Inside CORS and the request ID, so the shell can read it.
     assert response.headers["access-control-allow-origin"] == ORIGIN
     assert response.headers["X-Request-ID"] == error["request_id"]
-    assert sent <= DEFAULT_BODY_BYTES // 16_384 + 1
+    assert sent_before_answer[0] <= DEFAULT_BODY_BYTES // 16_384 + 1
+
+
+async def test_the_server_hangs_up_on_a_refused_body_that_keeps_coming(app: FastAPI) -> None:
+    limited = BodyLimitMiddleware(app, linger_seconds=0.3)
+    config = uvicorn.Config(limited, host="127.0.0.1", port=0, lifespan="off", log_config=None)
+    server = uvicorn.Server(config)
+    serving = asyncio.create_task(server.serve())
+    try:
+        async with asyncio.timeout(10):
+            while not server.started:
+                await asyncio.sleep(0.01)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(
+                b"POST /v1/auth/login HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999\r\n\r\n"
+            )
+            head = await reader.readuntil(b"\r\n\r\n")
+            assert head.startswith(b"HTTP/1.1 413")
+            assert b"content_too_large" in await reader.readuntil(b"}}")
+            with pytest.raises(ConnectionError):
+                while True:
+                    writer.write(b"x" * 1_000)
+                    await writer.drain()
+                    await asyncio.sleep(0.02)
+            writer.close()
+    finally:
+        server.should_exit = True
+        await serving
 
 
 def test_a_body_of_unknown_fields_gets_a_bounded_reply(settings: Settings) -> None:

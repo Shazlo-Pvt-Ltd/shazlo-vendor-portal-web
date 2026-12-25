@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from shazlo_security.asgi import DEFAULT_BODY_BYTES, security_headers
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from support import IDENTITY_ISSUER, JWKS_URL, Identity
 
 from vendor_api.admin_app import create_admin_app
@@ -50,7 +51,7 @@ def apps(settings: Settings, override: Any) -> dict[str, FastAPI]:
     }
 
 
-def client_of(app: FastAPI) -> httpx.AsyncClient:
+def client_of(app: ASGIApp) -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     return httpx.AsyncClient(transport=transport, base_url="https://vendor-api.test")
 
@@ -70,6 +71,7 @@ async def test_a_large_body_is_refused_unread_on_every_route(
     limit = DELIVERY_MAX_BYTES if path.startswith(larger) else DEFAULT_BODY_BYTES
     origin = PORTAL if surface == "seller" else MODULE
     sent = 0
+    sent_before_answer: list[int] = []
 
     async def chunks() -> AsyncIterator[bytes]:
         nonlocal sent
@@ -77,9 +79,16 @@ async def test_a_large_body_is_refused_unread_on_every_route(
             sent += 1
             yield b" " * CHUNK
 
+    async def watched(scope: Scope, receive: Receive, send: Send) -> None:
+        async def watched_send(message: Message) -> None:
+            sent_before_answer.append(sent)
+            await send(message)
+
+        await apps[surface](scope, receive, watched_send)
+
     body: Any = chunks() if chunked else b" " * (limit + 1)
     headers = {"Origin": origin, "Content-Type": "application/json"}  # and no token
-    async with client_of(apps[surface]) as http:
+    async with client_of(watched) as http:
         response = await http.request(method, path, content=body, headers=headers)
     assert response.status_code == 413
     error = response.json()["error"]
@@ -87,7 +96,7 @@ async def test_a_large_body_is_refused_unread_on_every_route(
     # Inside CORS and the request ID, so the front end can read it.
     assert response.headers["access-control-allow-origin"] == origin
     assert response.headers["X-Request-ID"] == error["request_id"]
-    assert sent <= limit // CHUNK + 1
+    assert sent_before_answer[0] <= limit // CHUNK + 1
 
 
 @pytest.mark.parametrize(

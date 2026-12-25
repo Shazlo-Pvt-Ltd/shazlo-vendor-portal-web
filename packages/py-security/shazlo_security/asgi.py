@@ -21,6 +21,9 @@ DEFAULT_BODY_BYTES = 64 * 1024
 # import 120.
 BODY_SECONDS = 30.0
 STREAMED_BODY_SECONDS = 120.0
+# How long an answer sent before the body is in waits for the rest of it (see `_hang_up`).
+LINGER_SECONDS = 5.0
+CLOSE = (b"connection", b"close")
 
 # For answers that are data, never a page: nothing in them may load, run or be framed.
 CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'"
@@ -49,6 +52,9 @@ class BodyLimitMiddleware:
     body itself, as a stream, under its own size limit: only the time is limited here. It names its
     method (`"POST /files"`), because another method on that path can reach a route that does not.
 
+    An answer sent before the whole body is in, by the route or here, closes the connection: the
+    server would otherwise go on reading the rest, for as long as the client sends it.
+
     Add it first, so it runs inside CORS and the request ID and its refusals carry both.
     """
 
@@ -60,6 +66,7 @@ class BodyLimitMiddleware:
         default: int = DEFAULT_BODY_BYTES,
         seconds: float = BODY_SECONDS,
         streamed_seconds: float = STREAMED_BODY_SECONDS,
+        linger_seconds: float = LINGER_SECONDS,
     ) -> None:
         self.app = app
         self.limits = dict(limits or {})
@@ -69,6 +76,7 @@ class BodyLimitMiddleware:
         self.default = default
         self.seconds = seconds
         self.streamed_seconds = streamed_seconds
+        self.linger_seconds = linger_seconds
 
     def _limit_for(self, method: str, path: str) -> int | None:
         for entry in (f"{method} {path}", path):
@@ -94,7 +102,7 @@ class BodyLimitMiddleware:
 
         declared = _declared_length(scope)
         if declared is not None and declared > limit:
-            await self._too_large(scope, send)
+            await self._too_large(scope, receive, send, more=True)
             return
         # Read it all here (at most `limit` and one chunk): a chunked body declares no length.
         body = bytearray()
@@ -106,14 +114,14 @@ class BodyLimitMiddleware:
                     if message["type"] != "http.request":  # the client went away
                         return
                     body += message.get("body", b"")
+                    more = message.get("more_body", False)
                     if len(body) > limit:
                         break
-                    more = message.get("more_body", False)
         except TimeoutError:
             await self._too_slow(scope, send)
             return
         if len(body) > limit:
-            await self._too_large(scope, send)
+            await self._too_large(scope, receive, send, more=more)
             return
 
         replayed = False
@@ -130,7 +138,7 @@ class BodyLimitMiddleware:
     async def _stream(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Hands the body to the app as it arrives, for as long as a streamed body may take."""
         deadline = asyncio.get_running_loop().time() + self.streamed_seconds
-        complete = started = False
+        complete = started = early = answered = False
 
         async def timed_receive() -> Message:
             nonlocal complete
@@ -145,8 +153,14 @@ class BodyLimitMiddleware:
             return message
 
         async def watched_send(message: Message) -> None:
-            nonlocal started
-            started = True
+            nonlocal started, early, answered
+            if message["type"] == "http.response.start":
+                started, early = True, not complete
+                if early:
+                    message = {**message, "headers": [*message.get("headers", []), CLOSE]}
+            elif early and not message.get("more_body", False):
+                answered = True  # ended below, once the app has let go of what it holds
+                message = {**message, "more_body": True}
             await send(message)
 
         try:
@@ -155,9 +169,31 @@ class BodyLimitMiddleware:
             if started:
                 raise
             await self._too_slow(scope, send)
+        else:
+            if answered:
+                await self._hang_up(receive, send)
 
-    async def _too_large(self, scope: Scope, send: Send) -> None:
-        await _refuse(scope, send, 413, "content_too_large", "The request is too large.")
+    async def _hang_up(self, receive: Receive, send: Send) -> None:
+        """Ends an answer that is complete but for its last, empty message; the server then closes
+        the connection. Closing while the client still sends can lose it the answer, so what
+        arrives is thrown away for a moment first."""
+        try:
+            async with asyncio.timeout(self.linger_seconds):
+                while (message := await receive())["type"] == "http.request":
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            pass
+        await send({"type": "http.response.body", "body": b""})
+
+    async def _too_large(self, scope: Scope, receive: Receive, send: Send, *, more: bool) -> None:
+        """`more`: part of the body has not been read."""
+        refusal = (413, "content_too_large", "The request is too large.")
+        if more:
+            await _refuse(scope, send, *refusal, CLOSE, more_body=True)
+            await self._hang_up(receive, send)
+        else:
+            await _refuse(scope, send, *refusal)
 
     async def _too_slow(self, scope: Scope, send: Send) -> None:
         # The rest of the body is not wanted, so the connection cannot be used again.
@@ -167,12 +203,18 @@ class BodyLimitMiddleware:
             408,
             "request_timeout",
             "The request took too long to arrive.",
-            (b"connection", b"close"),
+            CLOSE,
         )
 
 
 async def _refuse(
-    scope: Scope, send: Send, status: int, code: str, message: str, *extra: tuple[bytes, bytes]
+    scope: Scope,
+    send: Send,
+    status: int,
+    code: str,
+    message: str,
+    *extra: tuple[bytes, bytes],
+    more_body: bool = False,
 ) -> None:
     """The services' error shape, with the request ID their middleware put in the scope."""
     request_id = scope.get("state", {}).get("request_id")
@@ -184,7 +226,7 @@ async def _refuse(
         *extra,
     ]
     await send({"type": "http.response.start", "status": status, "headers": headers})
-    await send({"type": "http.response.body", "body": payload})
+    await send({"type": "http.response.body", "body": payload, "more_body": more_body})
 
 
 def security_headers(*, production: bool) -> dict[str, str]:

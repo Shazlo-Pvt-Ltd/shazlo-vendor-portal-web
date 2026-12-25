@@ -44,6 +44,7 @@ class Client:
         self.chunks = list(chunks)
         self.ends = ends
         self.read = 0
+        self.read_before_answer: int | None = None
         self.sent: list[Message] = []
 
     async def receive(self) -> Message:
@@ -54,6 +55,8 @@ class Client:
         return {"type": "http.request", "body": self.chunks[self.read - 1], "more_body": more}
 
     async def send(self, message: Message) -> None:
+        if self.read_before_answer is None:
+            self.read_before_answer = self.read
         self.sent.append(message)
 
     @property
@@ -91,7 +94,7 @@ async def test_a_declared_length_over_the_limit_is_refused_unread() -> None:
     app, client = App(), Client([b"a" * 11])
     await call(BodyLimitMiddleware(app, default=10), client, scope(length=b"11"))
     assert refusal(client) == (413, "content_too_large")
-    assert (client.read, app.body) == (0, None)
+    assert (client.read_before_answer, app.body) == (0, None)
 
 
 @pytest.mark.parametrize("length", [None, b"5", b"-5", b"x"])
@@ -99,7 +102,7 @@ async def test_reading_stops_at_the_limit_whatever_was_declared(length: bytes | 
     app, client = App(), Client([b"a" * 6] * 100)
     await call(BodyLimitMiddleware(app, default=10), client, scope(length=length))
     assert refusal(client) == (413, "content_too_large")
-    assert (client.read, app.body) == (2, None)
+    assert (client.read_before_answer, app.body) == (2, None)
 
 
 @pytest.mark.parametrize(
@@ -153,6 +156,42 @@ async def test_a_body_that_never_ends_is_given_up_on(path: str) -> None:
     assert refusal(client) == (408, "request_timeout")
     assert client.headers[b"connection"] == b"close"
     assert app.body is None
+
+
+async def unread(_: Scope, __: Receive, send: Send) -> None:
+    """A route that answers without reading its body, as one without a token does."""
+    await send({"type": "http.response.start", "status": 401, "headers": [(b"x-own", b"1")]})
+    await send({"type": "http.response.body", "body": b"no"})
+
+
+@pytest.mark.parametrize(
+    ("path", "length", "status"),
+    [("/x", b"999", 413), ("/x", None, 413), ("/upload/file", b"999", 401)],
+)
+@pytest.mark.parametrize("ends", [True, False])
+async def test_an_answer_before_the_end_of_the_body_closes_the_connection(
+    path: str, length: bytes | None, status: int, ends: bool
+) -> None:
+    client = Client([b"a" * 11] * 3, ends=ends)
+    limited = BodyLimitMiddleware(unread, limits=LIMITS, default=10, linger_seconds=0.05)
+    await call(limited, client, scope(path, length))
+    assert client.status == status
+    assert client.headers[b"connection"] == b"close"
+    assert client.read == 3  # what still arrived was read, and not for longer than the limit
+    # The whole answer goes out first; only then does an empty message end it.
+    _, answer, end = client.sent
+    assert answer["body"]
+    assert answer["more_body"] is True
+    assert (end["body"], end.get("more_body", False)) == (b"", False)
+
+
+@pytest.mark.parametrize("path", ["/x", "/upload/file"])
+async def test_a_body_that_was_read_leaves_the_connection_open(path: str) -> None:
+    for size in (5, 11):  # 11 is over the limit of /x, in its last message
+        client = Client([b"a" * size])
+        await call(BodyLimitMiddleware(App(), limits=LIMITS, default=10), client, scope(path))
+        assert b"connection" not in client.headers
+        assert len(client.sent) == 2
 
 
 async def test_the_time_limit_is_on_the_body_not_on_the_answer() -> None:
