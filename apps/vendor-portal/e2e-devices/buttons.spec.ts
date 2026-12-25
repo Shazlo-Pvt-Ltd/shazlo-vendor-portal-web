@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { describePresses, pressEverything } from '../../../test/devices/press'
 import { DEMO, FROZEN_NOW, savePayout, settle, signIn } from '../e2e/support'
+import { signUpPages, signUpTo } from '../e2e/signUp'
 import { signedIn } from './screens'
 
 // Everything a seller can press on every screen, pressed: it must do something a person can see, must
@@ -40,6 +41,23 @@ for (const [name, path, heading] of [
       await page.clock.setFixedTime(FROZEN_NOW)
       await page.goto(path)
       await drawn(page, heading)
+      return page
+    })
+  })
+}
+
+for (const title of signUpPages) {
+  test(`buttons: apply, ${title}`, async ({ page }) => {
+    await pressAll(page, async () => {
+      await page.goto('about:blank')
+      await page.clock.setFixedTime(FROZEN_NOW)
+      await page.goto('/signup')
+      // The answers are kept on the device: start from none.
+      await page.evaluate(() => sessionStorage.clear())
+      await page.evaluate(() => localStorage.clear())
+      await page.reload()
+      await signUpTo(page, title)
+      await settle(page)
       return page
     })
   })
