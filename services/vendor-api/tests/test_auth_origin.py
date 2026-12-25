@@ -257,6 +257,24 @@ async def test_a_plain_named_cookie_is_ignored_and_expired_when_cookies_are_secu
     assert "domain" not in f"{host}{plain}".lower()
 
 
+@pytest.mark.parametrize("path", ["/v1/auth/refresh", "/v1/auth/logout"])
+@pytest.mark.parametrize("space", [b"\xa0", b"\x85"], ids=["a0", "85"])
+async def test_a_name_that_only_resembles_the_host_cookie_is_ignored(
+    client: httpx.AsyncClient, sessions: RecordingSessions, path: str, space: bytes
+) -> None:
+    """Browsers see no `__Host-` prefix in such a name, so another host may have set it."""
+    real = f"{HOST_COOKIE_NAME}={TOKEN}".encode()
+    planted = space + f"{HOST_COOKIE_NAME}=planted".encode()
+    origin = (b"Origin", ORIGIN.encode())
+    response = await client.post(path, headers=[origin, (b"Cookie", planted)])
+    assert response.status_code == (401 if path.endswith("refresh") else 204)
+    assert sessions.calls == []
+    for cookies in (real + b"; " + planted, planted + b"; " + real):
+        sessions.calls.clear()
+        await client.post(path, headers=[origin, (b"Cookie", cookies)])
+        assert sessions.calls == [(path.rsplit("/", 1)[1], TOKEN)]
+
+
 async def test_without_secure_cookies_the_plain_name_is_used(
     api_settings: Settings, sessions: RecordingSessions, override: Callable[..., Settings]
 ) -> None:

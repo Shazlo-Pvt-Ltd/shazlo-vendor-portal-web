@@ -77,9 +77,9 @@ class VendorTokens:
         if claims.expires_at is None:  # the verifier always sets it
             raise InvalidTokenError("exp is required")
         # A token without the claim was issued before vendor-api added it, and counts as version 0
-        # (every user's when the column was added), so the deploy signs nobody out: a token that
-        # is refused for it is simply refreshed. Only a plain integer counts: `true`, `0.0` and
-        # `"0"` are refused, although Python would compare the first two equal to a number.
+        # (every user's when the column was added): it works until it expires, unless the user's
+        # sessions were ended since. Only a plain integer counts: `true`, `0.0` and `"0"` are
+        # refused, although Python would compare the first two equal to a number.
         version = claims.extra.get(SESSION_VERSION_CLAIM, 0)
         if isinstance(version, bool) or not isinstance(version, int):
             raise InvalidTokenError("session_version must be an integer")

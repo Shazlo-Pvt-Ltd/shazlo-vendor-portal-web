@@ -40,6 +40,7 @@ Three things make plain sharing harder than moving files:
 - the refresh-token store (families, rotation, reuse detection, generations): `refresh_tokens.py`;
 - the rate limiter, the guard and the client-IP helper: `rate_limit.py`, `client_ip.py`;
 - password hashing and the password policy: `passwords.py`;
+- reading the refresh cookie by its exact name: `cookies.py`;
 - the key ring, the token issuer and the JWKS document: `keys.py`, `tokens.py`.
 
 It does **not** hold logging, the request-ID middleware or the error handlers. Those stay in each service (about 180 lines, rarely change, and a difference between services does no harm). The error shape `{"error": {"code", "message", "request_id"}}` stays a convention, and each service tests it.

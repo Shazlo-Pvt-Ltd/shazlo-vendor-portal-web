@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 from redis.exceptions import RedisError
+from shazlo_security.cookies import read_cookie
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from shazlo_security.rate_limit import Check
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -414,7 +415,7 @@ def cookie_path(settings: Settings) -> str:
 def refresh_cookie(request: Request) -> str | None:
     """The refresh token the browser sent. With `cookie_secure` only the `__Host-` cookie counts:
     the plain name is ignored, never a fallback, because another host could have set it."""
-    return request.cookies.get(cookie_name(_settings(request)))
+    return read_cookie(request.headers.getlist("cookie"), cookie_name(_settings(request)))
 
 
 RefreshCookie = Annotated[str | None, Depends(refresh_cookie)]

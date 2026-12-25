@@ -1,6 +1,6 @@
 # shazlo-security
 
-Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, refresh-token sessions, the signing key ring and token issuer, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
+Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, reading the refresh cookie, refresh-token sessions, the signing key ring and token issuer, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
 
 ## Install (path dependency)
 
@@ -25,6 +25,10 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 - `PasswordConfig(time_cost, memory_cost_kib, parallelism)`: Argon2id cost. Defaults are the OWASP baseline; raising them rehashes on the next successful login.
 - `PasswordService(config)`: `hash`, and `verify_login(stored_hash | None, password)` which returns `PasswordCheck(ok, new_hash)`. An unknown account still pays for a full verification. The CPU-heavy calls run in a thread.
 - `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128. Besides the length it refuses the email address, a common password (`common_passwords.txt`, about 5,300 entries of 12 characters or more, matched in any letter case and read once at import) and one that is only the email's local part or Shazlo's name with digits or symbols; a longer phrase that contains such a word is fine. Call it when a password is set, never at login. The list is package data: a new data file must be named in `pyproject.toml`, or the wheel in the service images lacks it. Its source and license are at the top of the file.
+
+## Cookies (`shazlo_security.cookies`)
+
+`read_cookie(header_lines, name)` returns the value of the cookie with exactly that name, or `None` if it is missing or was sent with two different values. Use it, not Starlette's `request.cookies`, for a `__Host-` cookie: Starlette trims non-ASCII whitespace that browsers count as part of the name, and so would accept a cookie that another host set.
 
 ## Rate limiting (`shazlo_security.rate_limit`)
 
