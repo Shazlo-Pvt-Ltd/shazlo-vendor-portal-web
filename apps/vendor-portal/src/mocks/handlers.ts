@@ -546,6 +546,8 @@ const PRODUCT_SORTS = ['updated_desc', 'price_asc', 'price_desc', 'stock_asc'] a
 
 // ---- brand page ----------------------------------------------------------------------------------
 
+// The published contract's pattern (docs/adr/0003-contract, brand_profile.published website_url).
+const WEBSITE_URL = /^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,58}[A-Za-z0-9])(?:[/?#]|$)/
 const BRAND_FIELDS = ['brand_name', 'tagline', 'about', 'logo_asset_id', 'banner_asset_id', 'website_url', 'instagram_handle', 'categories', 'price_min_paise', 'price_max_paise', 'based_in']
 const HANDLE = /^[A-Za-z0-9._]{1,30}$/
 
@@ -568,7 +570,8 @@ function readBrand(db: MockDb, vendor: VendorRecord, body: Record<string, unknow
   const about = text('about', 4000)
   const basedIn = text('based_in', 120)
   const website = text('website_url', 500)
-  if (website && !/^https:\/\/\S+$/.test(website)) fields.website_url = 'Value error, must be an https:// address without spaces'
+  if (website && !/^https:\/\/\S+$/.test(website)) fields.website_url = 'Value error, must be an https:// address; spaces and other special characters must be %-encoded'
+  else if (website && !WEBSITE_URL.test(website)) fields.website_url = 'Value error, must be a domain name after https://, such as https://atelier.example/shop, without a user name, password, port or IP address'
   const handle = text('instagram_handle', 31)
   if (handle && !HANDLE.test(handle)) fields.instagram_handle = 'Value error, use 1 to 30 letters, digits, dots or underscores'
   const categories = Array.isArray(body.categories) ? body.categories.filter((c): c is string => typeof c === 'string').map((c) => c.trim()) : []

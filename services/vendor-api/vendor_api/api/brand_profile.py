@@ -13,7 +13,7 @@ from vendor_api.api.deps import CurrentVendorUser, current_vendor_user
 from vendor_api.core.validation import DatabaseText, VisibleText
 from vendor_api.db.session import get_session
 from vendor_api.services.brand_profiles import BrandContent, BrandProfileService, ProfileView
-from vendor_api.services.central_contract import is_contract_url
+from vendor_api.services.central_contract import is_contract_url, is_website_url
 
 router = APIRouter(prefix="/vendor/brand-profile", tags=["brand-profile"])
 
@@ -23,7 +23,6 @@ Current = Annotated[CurrentVendorUser, Depends(current_vendor_user)]
 # Money is integer paise. The cap (about 10 billion rupees) only keeps absurd values out.
 MAX_PAISE = 1_000_000_000_000
 MAX_CATEGORIES = 20
-HTTPS_URL = re.compile(r"^https://[^\s]+$")
 INSTAGRAM_HANDLE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 
 
@@ -102,11 +101,16 @@ class BrandProfileBody(BaseModel):
     @field_validator("website_url")
     @classmethod
     def _https_only(cls, value: str | None) -> str | None:
-        # The contract checks `format: uri` (RFC 3986) when the page is published, with the same
-        # checker: what it would refuse (a space, `<`, `"`, a letter outside ASCII, a broken
-        # %-escape) is refused here, while the vendor can still fix it.
-        if value is None or (HTTPS_URL.match(value) and is_contract_url(value)):
+        # The contract checks `format: uri` (RFC 3986) and the host when the page is published,
+        # with the same rules: what it would refuse (a space, `<`, `"`, a letter outside ASCII, a
+        # broken %-escape, a user name) is refused here, while the vendor can still fix it.
+        if value is None or is_website_url(value):
             return value
+        if is_contract_url(value):
+            raise ValueError(
+                "must be a domain name after https://, such as https://atelier.example/shop, "
+                "without a user name, password, port or IP address"
+            )
         if not (urlsplit(value).hostname or "").isascii():
             # An internationalised domain: browsers show it in Unicode, the URL needs punycode.
             raise ValueError(
