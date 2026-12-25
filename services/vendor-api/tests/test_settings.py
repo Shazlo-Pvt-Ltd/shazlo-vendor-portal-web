@@ -552,6 +552,16 @@ def test_bulk_import_is_a_known_rate_limited_endpoint() -> None:
     assert make(rate_limit_fail_closed=["bulk_import"]).rate_limit_fail_closed == ["bulk_import"]
 
 
+def test_vendor_writes_are_limited_generously_and_fail_open() -> None:
+    s = make()
+    for rule in (s.rate_limit_product_write_vendor, s.rate_limit_store_write_vendor):
+        # Short windows: the portal holds a refused save until `Retry-After`.
+        assert rule.window_seconds <= 60 <= rule.limit
+    writes = ["product_write", "store_write"]
+    assert not set(writes) & set(s.rate_limit_fail_closed)
+    assert make(rate_limit_fail_closed=writes).rate_limit_fail_closed == writes
+
+
 # --- Central app signing -----------------------------------------------------------------
 
 SECRET = "s" * 40

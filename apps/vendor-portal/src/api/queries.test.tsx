@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { http } from 'msw'
+import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
@@ -10,6 +10,7 @@ import { validApplication } from '../test/fixtures'
 import { setupMockApi } from '../test/server'
 import { signInDemoUser } from '../test/session'
 import { ApiError } from './errors'
+import { setAccessTokenProvider } from './session'
 import {
   useAddProductImage,
   useBrandPage,
@@ -491,6 +492,63 @@ describe('decisions that name their product', () => {
     expect(requests.lists()).toHaveLength(0)
   })
 
+})
+
+describe('too many product saves', () => {
+  /** vendor-api refuses the next `times` calls to `path`, one second each; counts every call. */
+  function busy(method: 'post' | 'put', path: string, times: number) {
+    const seen: number[] = []
+    server.use(
+      http[method](`*/v1/vendor/products${path}`, () => {
+        seen.push(Date.now())
+        if (seen.length > times) return undefined
+        return HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests. Try again later.' } }, { status: 429, headers: { 'Retry-After': '1' } })
+      }),
+    )
+    return seen
+  }
+
+  it('an autosave is held for Retry-After and then saved', async () => {
+    const { wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const seen = busy('put', `/${kurta.id}`, 2)
+    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    await act(async () => {
+      await update.result.current.mutateAsync({ material: 'Cotton mul' })
+    })
+    expect(kurta.working?.content.fabric).toBe('Cotton mul')
+    expect(seen).toHaveLength(3)
+    expect(seen[1]! - seen[0]!).toBeGreaterThanOrEqual(990)
+  })
+
+  it('a new product is held too, and made once', async () => {
+    savePayout()
+    const { wrapper } = await signedIn()
+    const seen = busy('post', '', 1)
+    const create = renderHook(() => useCreateProduct(), { wrapper })
+    await act(async () => {
+      await create.result.current.mutateAsync({ title: 'Kala Cotton Kurta' })
+    })
+    expect(seen).toHaveLength(2)
+    expect(db().products.filter((p) => p.working?.content.title === 'Kala Cotton Kurta')).toHaveLength(1)
+  })
+
+  it('a held save is dropped once the seller has signed out', async () => {
+    const { wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const seen = busy('put', `/${kurta.id}`, 5)
+    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    let held: Promise<unknown>
+    act(() => {
+      held = update.result.current.mutateAsync({ material: 'Cotton mul' }).catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(seen).toHaveLength(1))
+    setAccessTokenProvider(() => null)
+    await act(async () => {
+      expect(await held).toMatchObject({ status: 429 })
+    })
+    expect(seen).toHaveLength(1)
+  })
 })
 
 describe('the product version', () => {

@@ -27,6 +27,7 @@ import { downloadImportTemplate, importProducts } from './endpoints'
 import { ApiError, NetworkError } from './errors'
 import { getApiClient } from './instance'
 import { handleUnauthorized } from './session'
+import { untilAllowed } from './untilAllowed'
 import type {
   ApplicationReceipt,
   BrandPage,
@@ -663,7 +664,7 @@ async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut)
       const raw = await fetchProductRaw(id)
       try {
         const body = { ...change(raw), ...(Number.isInteger(raw.version) && raw.version > 0 ? { version: raw.version } : {}) }
-        const saved = await callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body }))
+        const saved = await untilAllowed(() => callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body })))
         return remember(qc, saved)
       } catch (error) {
         if (attempt === 1 && error instanceof ApiError && error.code === 'version_conflict') continue
@@ -697,7 +698,7 @@ export function useCreateProduct() {
   const qc = useQueryClient()
   return useProductWrite(async (input: Schemas['ProductInput']) => {
     try {
-      const raw = await callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input) }))
+      const raw = await untilAllowed(() => callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input) })))
       return remember(qc, raw)
     } catch (error) {
       throw submitErrors(error)
@@ -716,7 +717,7 @@ export function useSubmitProduct(id: string) {
   return useProductWrite(() =>
     serially(id, async () => {
       try {
-        return remember(qc, await callObject(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } })))
+        return remember(qc, await untilAllowed(() => callObject(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } }))))
       } catch (error) {
         throw submitErrors(error)
       }
@@ -733,7 +734,7 @@ export function useArchiveProduct(id: string) {
   return useProductWrite(() =>
     serially(id, async () => {
       const before = qc.getQueryData<Product>(keys.product(id)) ?? productFromApi(await fetchProductRaw(id))
-      await call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } }))
+      await untilAllowed(() => call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } })))
       try {
         return remember(qc, await fetchProductRaw(id))
       } catch (error) {
@@ -807,9 +808,11 @@ export function useBulkProducts() {
       for (const id of ids) {
         try {
           await serially(id, () =>
-            action === 'submit'
-              ? call(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } }))
-              : call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } })),
+            untilAllowed<unknown>(() =>
+              action === 'submit'
+                ? call(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } }))
+                : call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } })),
+            ),
           )
           results.push({ id, ok: true })
         } catch (error) {

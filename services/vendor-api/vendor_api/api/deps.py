@@ -7,7 +7,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from shazlo_auth import InvalidTokenError
 from shazlo_security.client_ip import Network, client_ip, rate_limit_subject
-from shazlo_security.rate_limit import RateLimitGuard
+from shazlo_security.rate_limit import Check, RateLimitGuard
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -153,3 +153,23 @@ def require_vendor_role(*roles: VendorUserRole) -> Callable[..., Awaitable[Curre
         return current
 
     return dependency
+
+
+async def limit_product_writes(
+    request: Request,
+    limits: Limits,
+    current: Annotated[CurrentVendorUser, Depends(current_vendor_user)],
+) -> None:
+    """Counts a change to the vendor's products (`429 rate_limited` over the limit)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_product_write_vendor
+    await limits.check("product_write", [Check("vendor", str(current.vendor.id), rule)])
+
+
+async def limit_store_writes(
+    request: Request,
+    limits: Limits,
+    current: Annotated[CurrentVendorUser, Depends(current_vendor_user)],
+) -> None:
+    """Counts a change to the vendor's store details or size charts (`429 rate_limited`)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_store_write_vendor
+    await limits.check("store_write", [Check("vendor", str(current.vendor.id), rule)])

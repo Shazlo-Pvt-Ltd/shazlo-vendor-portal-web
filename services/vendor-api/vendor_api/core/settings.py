@@ -31,6 +31,8 @@ RATE_LIMITED_ENDPOINTS = frozenset(
         "asset_sign",
         "asset_register",
         "bulk_import",
+        "product_write",
+        "store_write",
         "ifsc_lookup",
         "commission_proposal",
     }
@@ -169,6 +171,13 @@ class Settings(BaseSettings):
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
+    # Saving products (create, edit, submit, delete) and store details or size charts. Far above
+    # what a team editing at once sends (the portal saves a second after typing stops), it only
+    # stops a runaway client from filling the database. Keep the windows short: the portal holds a
+    # refused product save until `Retry-After` and sends it again. Not fail-closed by default, so
+    # a Redis outage never stops a seller from saving.
+    rate_limit_product_write_vendor: Rule = RateRule(limit=300, window_seconds=60)
+    rate_limit_store_write_vendor: Rule = RateRule(limit=60, window_seconds=60)
     # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
     rate_limit_ifsc_lookup_ip: Rule = RateRule(limit=60, window_seconds=60)
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
