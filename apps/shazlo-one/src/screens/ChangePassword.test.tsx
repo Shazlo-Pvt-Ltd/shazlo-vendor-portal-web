@@ -74,7 +74,13 @@ describe('Change password', () => {
     const { user, router, context } = await open()
     let answer = () => {}
     const gate = new Promise<void>((resolve) => { answer = resolve })
-    server.use(http.post('*/v1/auth/change-password', async () => { await gate }))
+    let givenUp = false
+    server.use(http.post('*/v1/auth/change-password', async ({ request }) => {
+      await gate
+      // The mock keeps the browser's cookie itself: a browser takes none from a call it has given up.
+      givenUp = request.signal.aborted
+      return givenUp ? HttpResponse.error() : undefined
+    }))
     await user.type(field('Temporary password'), TEMP)
     await user.type(field('New password'), NEW)
     await user.type(field('Confirm new password'), NEW)
@@ -82,7 +88,7 @@ describe('Change password', () => {
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })).toBeInTheDocument()
     answer()
-    // The sign-out that follows the late answer leaves no session to restore.
+    await waitFor(() => expect(givenUp).toBe(true))
     await waitFor(() => expect(localStorage).toHaveLength(0))
     expect(context.session.get()).toMatchObject({ status: 'signed_out', reason: 'signed_out' })
     await act(() => context.session.retry())
