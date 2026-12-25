@@ -27,6 +27,13 @@ describe('desktop shell (1024 px and wider)', () => {
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull()
   })
 
+  it('has no headings in its navigation: a heading there reads as the title of the page', async () => {
+    renderPortal({ route: '/products', width: LAPTOP })
+    const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
+    expect(within(nav).getByRole('link', { name: 'Products' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).queryAllByRole('heading')).toEqual([])
+  })
+
   it('shows staff every section except Team', async () => {
     renderPortal({ route: '/', width: LAPTOP, session: 'staff' })
     const nav = await screen.findByRole('navigation', { name: 'Seller sections' })

@@ -72,6 +72,8 @@ for (const [name, link, heading] of [
       if (await back.isVisible()) await back.click()
       await page.getByRole('link', { name: /^Products/ }).first().click()
       await page.getByRole('main').getByRole('link', { name: link }).click()
+      // The import opens over the products, which are drawn first.
+      if (link === 'Bulk import') await expect(page.getByRole('dialog', { name: 'Bulk import' })).toBeVisible()
       await drawn(page, heading)
       return page
     })

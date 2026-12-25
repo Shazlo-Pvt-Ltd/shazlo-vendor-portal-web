@@ -99,7 +99,7 @@ function SideNavItem({ item, active }: { item: NavItem; active: boolean }) {
         <ListItemIcon sx={{ minWidth: 32, color: active ? brand.navy : 'inherit' }}>
           <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
         </ListItemIcon>
-        <ListItemText primary={item.label} slotProps={{ primary: active ? { variant: 'h3', sx: display('body1') } : { variant: 'body1' } }} />
+        <ListItemText primary={item.label} slotProps={{ primary: active ? { variant: 'h3', component: 'span', sx: display('body1') } : { variant: 'body1' } }} />
         {item.count != null && (
           <>
             {/* Read as "Review status, 5 in review"; the visible number is the short form. */}
