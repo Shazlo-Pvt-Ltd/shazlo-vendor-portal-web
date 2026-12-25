@@ -51,7 +51,8 @@ export default function ProductEditor() {
   const refetch = () => void query.refetch()
   // "Load the latest" after the product changed elsewhere: read it again and start the form afresh.
   const [round, setRound] = useState(0)
-  const reload = () => void query.refetch().then(() => setRound((n) => n + 1))
+  // If that read fails, the form stays as it is, still locked, with the button to try again.
+  const reload = () => void query.refetch().then((read) => { if (!read.isError) setRound((n) => n + 1) })
 
   if (id === undefined || id === session.adopted) {
     return <Editor key={`new-${session.n}-${round}`} product={(id && product) || null} onCreated={(created) => setSession((s) => ({ ...s, adopted: created }))} onStale={refetch} onReload={reload} />

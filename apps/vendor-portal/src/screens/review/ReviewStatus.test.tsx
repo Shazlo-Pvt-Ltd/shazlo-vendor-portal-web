@@ -142,6 +142,14 @@ describe('V-09 Review status: lists', () => {
     expect(screen.queryByRole('button', { name: 'Show older items' })).toBeNull()
   })
 
+  it('shows every recent decision when the queue fills most of the page', async () => {
+    sendMany(db(), 43)
+    await renderApp({ route: '/review' })
+    const decided = await screen.findByRole('region', { name: 'Recently decided' })
+    // 48 waiting leave room for only two decisions on the page; all 21 are still listed.
+    await waitFor(() => expect(within(decided).getAllByRole('listitem')).toHaveLength(21))
+  })
+
   it('shows fifty at a time, and older ones on request until there are no more', async () => {
     sendMany(db(), 60)
     const { user } = await renderApp({ route: '/review?tab=waiting' })

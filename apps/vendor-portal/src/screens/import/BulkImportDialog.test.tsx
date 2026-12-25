@@ -391,6 +391,25 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     expect(contentOf(db, 'Khadi Clean Shirt').content.images).toHaveLength(2)
   })
 
+  it('asks before dropping photos that are still waiting to be added', async () => {
+    const { user, dialog, router } = await openWizard()
+    await toUpload(user, dialog)
+    await upload(user, sheet(CLEAN_CSV))
+    await user.click(await within(dialog).findByRole('button', { name: 'Save 2 drafts' }))
+    await user.upload(await within(dialog).findByLabelText('Photo files'), [jpeg('Khadi Clean Shirt - front.jpg')])
+    for (const name of ['Add photos later', 'Close']) {
+      await user.click(screen.getByRole('button', { name }))
+      const ask = await screen.findByRole('dialog', { name: 'Leave bulk import?' })
+      expect(ask).toHaveTextContent('1 photo has not been added yet.')
+      await user.click(within(ask).getByRole('button', { name: 'Stay' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Leave bulk import?' })).toBeNull())
+      expect(router.state.location.pathname).toBe('/products/import')
+    }
+    await user.click(screen.getByRole('button', { name: 'Add photos later' }))
+    await user.click(within(await screen.findByRole('dialog', { name: 'Leave bulk import?' })).getByRole('button', { name: 'Leave anyway' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+  })
+
   it('lets the seller skip photos and go to the drafts', async () => {
     const { user, dialog, router } = await openWizard()
     await toUpload(user, dialog)
