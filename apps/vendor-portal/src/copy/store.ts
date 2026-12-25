@@ -74,7 +74,10 @@ export const storeCopy = {
     upiHint: 'Like name@okhdfcbank.',
     accountMismatch: 'The account numbers do not match. Type the same number in both fields.',
     current: 'Now paid to',
-    changeNote: 'For your safety we show only the last 4 digits. Enter the full details to change them.',
+    changeNote: {
+      bank: 'For your safety we show only the last 4 digits. Enter the full details to change them.',
+      upi: 'For your safety we show only part of your UPI ID. Enter all of it to change it.',
+    },
     // Changing where the money goes asks for the owner's password again (vendor-api issue 381).
     password: 'Your Shazlo password',
     passwordHint: 'To keep your money safe, confirm it is you. We email your account address every time the payout changes.',

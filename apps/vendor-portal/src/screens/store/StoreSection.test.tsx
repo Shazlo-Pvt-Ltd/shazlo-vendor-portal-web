@@ -151,6 +151,14 @@ describe('Store details: changing one topic', () => {
     expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Enter the account number.', PASSWORD_REQUIRED])
   })
 
+  it.each([
+    ['a bank account', { method: 'bank', holder_name: 'Kalki Studio LLP', account_number: '50100123454821', ifsc: 'HDFC0001234' } as const, /only the last 4 digits/],
+    ['a UPI ID', { method: 'upi', upi_id: 'kalkistudio@okhdfcbank' } as const, /only part of your UPI ID/],
+  ])('says what it hides of %s', async (_, payout, note) => {
+    await openSection('payout', { prepare: () => void (store().payout = payout) })
+    expect(screen.getByText(/^For your safety we show/)).toHaveTextContent(note)
+  })
+
   it('asks for the owner\'s password to change the payout and sends it with the change (#381)', async () => {
     const bodies: Record<string, unknown>[] = []
     server.events.on('request:start', ({ request }) => {

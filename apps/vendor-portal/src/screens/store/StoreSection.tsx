@@ -240,7 +240,7 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
             {payoutLine(details.payout)}
           </Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>
-            {copy.payout.changeNote}
+            {copy.payout.changeNote[details.payout.method]}
           </Typography>
         </Box>
       )}
