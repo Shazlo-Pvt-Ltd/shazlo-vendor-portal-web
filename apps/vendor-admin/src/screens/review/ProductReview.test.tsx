@@ -172,6 +172,23 @@ describe('A-05 Product review: approving', () => {
     expect(screen.queryByText('Pending review')).toBeNull()
   })
 
+  it('does not say an approved product is publishing while its vendor waits for approval', async () => {
+    const view = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.ajrakh)}` })
+    const { user, db, shell } = view
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = 'applied'
+    await screen.findByRole('heading', { level: 1, name: AJRAKH }, { timeout: 10_000 })
+    const events = db.outbox.length
+    expect(screen.queryByRole('button', { name: 'Approve and publish' })).toBeNull()
+    await tickAll(user)
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(await screen.findByText('Approved. It goes to the app once the vendor is approved.')).toBeInTheDocument()
+    expect(shell.toasts()).toContainEqual({ level: 'success', message: `Approved ${AJRAKH}. It goes to the app once the vendor is approved.` })
+    expect(db.products.find((p) => p.id === PRODUCT_IDS.ajrakh)!.status).toBe('approved')
+    expect(db.outbox).toHaveLength(events)
+    expect(document.body).not.toHaveTextContent(/publish/i)
+  })
+
   it('changes the vendor’s page too, when that was open a moment before', async () => {
     let reads = 0
     server.use(http.get(`${VENDOR_API_URL}/v1/admin/vendors/:id/products`, () => { reads += 1 }))

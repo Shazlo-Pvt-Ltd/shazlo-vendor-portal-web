@@ -135,7 +135,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   const eventsOf = (history: S.History, vendorId: string) =>
     [...history].reverse().map((e) => ({ action: e.event, actor_type: e.event === 'submitted' ? 'vendor' : 'admin', actor_id: e.event === 'submitted' ? null : ADMIN_IDS.priya, reason: e.note ?? null, detail: null, created_at: e.at, _vendor: vendorId }))
 
-  const vendorOut = (v: VendorRecord) => ({ id: v.id, name: v.brand_name, slug: v.brand_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), status: v.status === 'suspended' ? 'suspended' : 'approved' })
+  const vendorOut = (v: VendorRecord) => ({ id: v.id, name: v.brand_name, slug: v.brand_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), status: v.status === 'applied' || v.status === 'under_review' ? 'pending' : v.status })
 
   // A product version as vendor-api's `content`: the variants (one per size and colour) and the images
   // in order, each with its slot. The size chart is not part of a product.
@@ -352,13 +352,14 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   }
 
   // Approving a waiting product, on its own or with others: it goes live, its history says who
-  // approved it, the app is told (one outbox event) and the decision is recorded.
+  // approved it, the app is told (one outbox event, unless the vendor itself still waits for approval)
+  // and the decision is recorded.
   function approveProduct(db: MockVendorApi, p: ProductRecord, reviewer: string) {
     p.status = 'approved'
     p.history.unshift({ at: iso(), event: 'approved', by: reviewer })
     const v = vendorOf(p.vendorId)
     v.live_products += p.change === 'new' ? 1 : 0
-    publish(db, 'product.published', p.submitted.title, v)
+    if (v.status === 'approved') publish(db, 'product.published', p.submitted.title, v)
     decide(db, 'product', p.id, p.submitted.title, p.vendorId, 'approved', reviewer)
   }
 
@@ -548,7 +549,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       page.live = page.draft
       page.history.unshift({ at: iso(), event: 'approved', by: reviewer })
       const v = vendorOf(page.vendorId)
-      publish(db, 'brand_profile.published', v.brand_name, v)
+      if (v.status === 'approved') publish(db, 'brand_profile.published', v.brand_name, v)
       decide(db, 'brand_page', page.vendorId, `${v.brand_name} brand page`, page.vendorId, 'approved', reviewer)
       return HttpResponse.json(brandDetail(page))
     })),

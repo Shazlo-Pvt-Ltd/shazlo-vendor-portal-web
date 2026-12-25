@@ -119,11 +119,12 @@ function Review({ id }: { id: string }) {
   useModuleTitle(data ? copy.title(vendor) : notFound ? copy.notFoundTitle : copy.pageTitle)
 
   const seller = data ? submitterOf(data.history, vendor) : ''
+  const held = data?.held ?? false
   const decision = useDecision({
     approve: useApproveReview(id, data?.version),
     reject: useRejectReview(id, data?.version),
     reload: () => void review.refetch(),
-    toasts: { approved: copy.toast.approved(vendor), sentBack: copy.toast.sentBack(vendor, seller) },
+    toasts: { approved: held ? copy.toast.approvedHeld(vendor) : copy.toast.approved(vendor), sentBack: copy.toast.sentBack(vendor, seller) },
   })
   const [sending, setSending] = useState(false)
   const checklist = useChecklist(copy.checks, data?.version)
@@ -151,7 +152,7 @@ function Review({ id }: { id: string }) {
       <QueueNav prev={data.prev} next={data.next} />
       <PageHeader title={copy.heading(vendor)} status={pills} subtitle={`${vendor} · ${submittedLine(data.submitted_at)}`} />
       <Stack spacing={3}>
-        <DecisionResult decided={decided} decision={decision} history={data.history} next={data.next} seller={seller} where="brand page" />
+        <DecisionResult decided={decided} held={held} decision={decision} history={data.history} next={data.next} seller={seller} where="brand page" />
         <ReviewColumns
           main={
             <>
@@ -166,13 +167,13 @@ function Review({ id }: { id: string }) {
           }
           side={
             <>
-              {!decided && <DecisionCard checklist={checklist} withActions={!phone} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
+              {!decided && <DecisionCard checklist={checklist} held={held} withActions={!phone} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
               <HistoryCard history={data.history} />
             </>
           }
         />
       </Stack>
-      {phone && !decided && <DecisionBar checklist={checklist} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
+      {phone && !decided && <DecisionBar checklist={checklist} held={held} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
       <SendBackDialog open={sending && !decided} subject={copy.title(vendor)} reasons={reviewCopy.brandReasons} onClose={() => setSending(false)} onSubmit={decision.sendBack} />
     </>
   )
