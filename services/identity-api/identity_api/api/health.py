@@ -20,10 +20,19 @@ CHECK_TIMEOUT_SECONDS = 2.0
 # could use up Postgres's max_connections. A dependency that goes down shows within this time.
 CACHE_SECONDS = 1.0
 
-# Whether the current login is a superuser, or a member of one (it can become that role).
-SUPERUSER_SQL = """
+# Whether the login has rights on the server beyond this database, itself or through a role it is
+# a member of (it can become that role). The session user counts too: a login set to start as
+# another role can go back to its own.
+SERVER_RIGHTS_SQL = """
 SELECT EXISTS (
-    SELECT FROM pg_roles r WHERE r.rolsuper AND pg_has_role(current_user, r.oid, 'MEMBER')
+    SELECT FROM pg_roles r
+    WHERE (
+        r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls OR r.rolreplication
+        OR r.rolname IN (
+            'pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files'
+        )
+    )
+    AND (pg_has_role(session_user, r.oid, 'MEMBER') OR pg_has_role(current_user, r.oid, 'MEMBER'))
 )
 """
 
@@ -98,17 +107,20 @@ def default_readiness_checks(settings: Settings) -> dict[str, ReadinessCheck]:
             await client.aclose()
 
     async def database_role() -> None:
-        # A superuser reaches past this service's database, to the server and its files. See
-        # docs/go-live.md for the login this service should have.
+        # A superuser or a provider's admin login reaches past this service's database, to the
+        # server. See docs/go-live.md for the login this service should have.
         dsn = libpq_url(settings.database_url)
         connection = await asyncpg.connect(dsn, timeout=CHECK_TIMEOUT_SECONDS)
         try:
-            superuser = await connection.fetchval(SUPERUSER_SQL)
+            too_powerful = await connection.fetchval(SERVER_RIGHTS_SQL)
         finally:
             await connection.close()
-        if superuser:
-            logger.error("the database login is a superuser; use the login in docs/go-live.md")
-            raise PermissionError("the database login is a superuser")
+        if too_powerful:
+            logger.error(
+                "the database login is a superuser or has other rights on the server; "
+                "use the login in docs/go-live.md"
+            )
+            raise PermissionError("the database login has rights on the server")
 
     checks: dict[str, ReadinessCheck] = {"postgres": postgres, "redis": redis}
     # Production only: the superuser of the local docker compose database is fine in dev.

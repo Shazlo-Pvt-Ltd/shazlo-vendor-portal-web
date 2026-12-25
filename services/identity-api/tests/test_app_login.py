@@ -1,4 +1,4 @@
-"""The database login of production: not a superuser (`/ready`), and only the rights in
+"""The database login of production: no rights on the server (`/ready`), and only the rights in
 app_login.sql, which are enough for the API."""
 
 import secrets
@@ -50,12 +50,16 @@ def test_production_readiness_checks_the_login_and_dev_does_not(settings: Settin
     assert set(prod) == {"postgres", "redis", "database_role"}
 
 
-async def test_production_readiness_refuses_a_superuser_and_what_can_become_one(
+async def test_production_readiness_refuses_a_login_with_rights_on_the_server(
     migrated_db: str, settings: Settings
 ) -> None:
     async def check(database_url: str) -> None:
         prod = settings.model_copy(update={"env": "prod", "database_url": database_url})
         await default_readiness_checks(prod)["database_role"]()
+
+    async def refused() -> None:
+        with pytest.raises(PermissionError, match="rights on the server"):
+            await check(login.render_as_string(hide_password=False))
 
     owner = await asyncpg.connect(libpq_url(migrated_db))
     role = f"t_identity_{uuid.uuid4().hex[:8]}"
@@ -63,15 +67,36 @@ async def test_production_readiness_refuses_a_superuser_and_what_can_become_one(
     login = make_url(libpq_url(migrated_db)).set(username=role, password=password)
     try:
         await owner.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
+        await owner.execute(f"CREATE ROLE {role}_group")
+        await owner.execute(f"GRANT {role}_group TO {role}")
         await check(login.render_as_string(hide_password=False))
 
-        await owner.execute(f'GRANT "{await owner.fetchval("SELECT current_user")}" TO {role}')
-        with pytest.raises(PermissionError, match="superuser"):
-            await check(login.render_as_string(hide_password=False))
-        with pytest.raises(PermissionError, match="superuser"):
-            await check(migrated_db)
+        # What a provider's admin login has without being a superuser: its own, or a group's.
+        for power in ("CREATEROLE", "CREATEDB", "BYPASSRLS", "REPLICATION"):
+            for holder in (role, f"{role}_group"):
+                await owner.execute(f"ALTER ROLE {holder} {power}")
+                await refused()
+                await owner.execute(f"ALTER ROLE {holder} NO{power}")
+        superuser = await owner.fetchval("SELECT current_user")
+        for group in (
+            "pg_execute_server_program",
+            "pg_read_server_files",
+            "pg_write_server_files",
+            superuser,
+        ):
+            await owner.execute(f'GRANT "{group}" TO {role}')
+            await refused()
+            await owner.execute(f'REVOKE "{group}" FROM {role}')
+        await check(login.render_as_string(hide_password=False))
+
+        # A superuser that starts as a plain role can go back to being one.
+        await owner.execute(f"ALTER ROLE {role} SUPERUSER")
+        await refused()
+        await owner.execute(f"ALTER ROLE {role} SET role = {role}_group")
+        await refused()
     finally:
         await owner.execute(f"DROP ROLE IF EXISTS {role}")
+        await owner.execute(f"DROP ROLE IF EXISTS {role}_group")
         await owner.close()
 
 
