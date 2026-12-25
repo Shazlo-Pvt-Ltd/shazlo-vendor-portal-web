@@ -32,6 +32,8 @@ const androidTest = base.extend<object, { phone: BrowserContext }>({
     // The phone's context was opened without this config's baseURL.
     const goto = page.goto.bind(page)
     page.goto = (url, options) => goto(new URL(url, baseURL).href, options)
+    // Playwright's clock needs a page made after it was installed; Chrome 113 opens the tab before that.
+    await goto('about:blank')
     await use(page)
     await page.close()
   },
