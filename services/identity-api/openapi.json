@@ -1331,24 +1331,6 @@
       "post": {
         "description": "Ends the cookie's session and clears the cookie. With Redis down the session cannot be\nended (it expires on its own): the answer is 503, and the cookie is cleared all the same.",
         "operationId": "logout_v1_auth_logout_post",
-        "parameters": [
-          {
-            "in": "cookie",
-            "name": "identity_refresh",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Identity Refresh"
-            }
-          }
-        ],
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -1393,24 +1375,6 @@
     "/v1/auth/refresh": {
       "post": {
         "operationId": "refresh_v1_auth_refresh_post",
-        "parameters": [
-          {
-            "in": "cookie",
-            "name": "identity_refresh",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Identity Refresh"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {

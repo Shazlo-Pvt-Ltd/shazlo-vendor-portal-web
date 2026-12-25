@@ -137,7 +137,7 @@ def create_seller_app(
     app.state.signup = SignupService(settings, app.state.passwords, app.state.store_details)
     app.state.size_charts = SizeChartService()
 
-    # Credentials on: the refresh token is the HttpOnly `vendor_refresh` cookie.
+    # Credentials on: the refresh token is the HttpOnly refresh cookie (api/auth.py).
     add_middleware(
         app,
         origins=settings.cors_allowed_origins,

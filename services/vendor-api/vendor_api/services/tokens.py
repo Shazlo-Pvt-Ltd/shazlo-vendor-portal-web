@@ -14,6 +14,8 @@ from vendor_api.db.models import VendorUserRole
 # vendor-api's own keys, admin tokens only against identity-api's JWKS) (ADR 0009).
 VENDOR_AUDIENCE = "vendor-api"
 VENDOR_ID_CLAIM = "vendor_id"
+# The user's `session_version` at issue time.
+SESSION_VERSION_CLAIM = "session_version"
 
 
 @dataclass(frozen=True)
@@ -23,15 +25,17 @@ class VendorClaims:
     role: VendorUserRole
     jti: str
     expires_at: datetime
+    session_version: int
 
 
 class VendorTokens:
     """Issues and verifies vendor-api's own access tokens.
 
-    A token carries the vendor user (`sub`), their vendor (`vendor_id`) and one role (`owner` or
-    `staff`). No email or name goes into it: login and `GET /v1/me` return those. The signing
-    and verifying code is `packages/py-security` and `packages/py-auth`; this class only fixes
-    vendor-api's audience, claim and roles.
+    A token carries the vendor user (`sub`), their vendor (`vendor_id`), one role (`owner` or
+    `staff`) and the user's `session_version`, so it ends with the user's sessions. No email or
+    name goes into it: login and `GET /v1/me` return those. The signing and verifying code is
+    `packages/py-security` and `packages/py-auth`; this class only fixes vendor-api's audience,
+    claims and roles.
     """
 
     def __init__(self, issuer: TokenIssuer, keyring: KeyRing, *, issuer_url: str) -> None:
@@ -45,13 +49,18 @@ class VendorTokens:
         )
 
     def issue(
-        self, *, user_id: uuid.UUID, vendor_id: uuid.UUID, role: VendorUserRole
+        self,
+        *,
+        user_id: uuid.UUID,
+        vendor_id: uuid.UUID,
+        role: VendorUserRole,
+        session_version: int = 0,
     ) -> IssuedToken:
         return self._issuer.issue(
             subject=user_id,
             roles=[VendorUserRole(role).value],
             audience=VENDOR_AUDIENCE,
-            extra_claims={VENDOR_ID_CLAIM: str(vendor_id)},
+            extra_claims={VENDOR_ID_CLAIM: str(vendor_id), SESSION_VERSION_CLAIM: session_version},
         )
 
     async def verify(self, token: str) -> VendorClaims:
@@ -67,4 +76,11 @@ class VendorTokens:
             ) from error
         if claims.expires_at is None:  # the verifier always sets it
             raise InvalidTokenError("exp is required")
-        return VendorClaims(claims.subject, vendor_id, role, claims.jti, claims.expires_at)
+        # A token without the claim was issued before vendor-api added it, and counts as version 0
+        # (every user's when the column was added): it works until it expires, unless the user's
+        # sessions were ended since. Only a plain integer counts: `true`, `0.0` and `"0"` are
+        # refused, although Python would compare the first two equal to a number.
+        version = claims.extra.get(SESSION_VERSION_CLAIM, 0)
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise InvalidTokenError("session_version must be an integer")
+        return VendorClaims(claims.subject, vendor_id, role, claims.jti, claims.expires_at, version)

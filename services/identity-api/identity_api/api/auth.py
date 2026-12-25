@@ -3,10 +3,11 @@ import uuid
 from typing import Annotated, cast
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Cookie, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from shazlo_auth import AccessClaims
+from shazlo_security.cookies import read_cookie
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from shazlo_security.rate_limit import Check, RateLimitGuard
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,8 +42,14 @@ from identity_api.services.auth import (
 
 logger = logging.getLogger(__name__)
 
+# The refresh cookie. Host-only (no Domain attribute), so the browser sends it back only to this
+# host. With `cookie_secure` its name has the `__Host-` prefix: browsers accept such a cookie only
+# from this host itself, over a secure connection, with Path=/ and no Domain, so a page on a
+# sibling subdomain cannot plant one of the same name (ADR 0009). It then goes to every path here,
+# but only the auth endpoints read it. Over plain local http (`COOKIE_SECURE=false`) browsers
+# refuse the prefix, so the plain name and the auth path are used.
 COOKIE_NAME = "identity_refresh"
-# The browser sends the cookie to the auth endpoints only.
+HOST_COOKIE_NAME = f"__Host-{COOKIE_NAME}"
 COOKIE_PATH = "/v1/auth"
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -52,7 +59,6 @@ KNOWN_LOGIN_PAIR_TTL_SECONDS = 30 * 24 * 3600
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Auth = Annotated[AuthService, Depends(get_auth_service)]
-RefreshCookie = Annotated[str | None, Cookie(alias=COOKIE_NAME)]
 Limits = Annotated[RateLimitGuard, Depends(get_rate_limits)]
 # The client IP as the rate limits count it: IPv6 per network (see `rate_limit_subject`).
 ClientIp = Annotated[str, Depends(get_rate_limit_ip)]
@@ -106,6 +112,23 @@ def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
 
 
+def cookie_name(settings: Settings) -> str:
+    return HOST_COOKIE_NAME if settings.cookie_secure else COOKIE_NAME
+
+
+def cookie_path(settings: Settings) -> str:
+    return "/" if settings.cookie_secure else COOKIE_PATH
+
+
+def refresh_cookie(request: Request) -> str | None:
+    """The refresh token the browser sent. With `cookie_secure` only the `__Host-` cookie counts:
+    the plain name is ignored, never a fallback, because another host could have set it."""
+    return read_cookie(request.headers.getlist("cookie"), cookie_name(_settings(request)))
+
+
+RefreshCookie = Annotated[str | None, Depends(refresh_cookie)]
+
+
 def _request_origin(request: Request) -> str | None:
     """The `Origin` header, or the origin part of `Referer` when a browser left Origin out."""
     origin = request.headers.get("origin")
@@ -154,24 +177,40 @@ def no_store(response: Response) -> None:
 
 def _set_cookie(response: Response, settings: Settings, session: AuthSession) -> None:
     response.set_cookie(
-        COOKIE_NAME,
+        cookie_name(settings),
         session.refresh.token,
         expires=session.refresh.expires_at,
-        path=COOKIE_PATH,
+        path=cookie_path(settings),
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
     )
+    _expire_plain_cookie(response, settings)
 
 
 def _clear_cookie(response: Response, settings: Settings) -> None:
+    # The same name, path and Secure as when it was set, or the browser ignores the deletion.
     response.delete_cookie(
-        COOKIE_NAME,
-        path=COOKIE_PATH,
+        cookie_name(settings),
+        path=cookie_path(settings),
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
     )
+    _expire_plain_cookie(response, settings)
+
+
+def _expire_plain_cookie(response: Response, settings: Settings) -> None:
+    """Has the browser drop the plain-named cookie of before the `__Host-` name. It is never
+    read again, so this only tidies up."""
+    if settings.cookie_secure:
+        response.delete_cookie(
+            COOKIE_NAME,
+            path=COOKIE_PATH,
+            secure=True,
+            httponly=True,
+            samesite=settings.cookie_samesite,
+        )
 
 
 def _session_response(
@@ -256,7 +295,7 @@ async def refresh(
     auth: Auth,
     limits: Limits,
     ip: ClientIp,
-    token: RefreshCookie = None,
+    token: RefreshCookie,
 ) -> SessionResponse | Response:
     settings = _settings(request)
     checks = [Check("ip", ip, settings.rate_limit_refresh_ip)]
@@ -300,7 +339,7 @@ async def refresh(
         (503, ("service_unavailable",)),
     ),
 )
-async def logout(request: Request, auth: Auth, token: RefreshCookie = None) -> Response:
+async def logout(request: Request, auth: Auth, token: RefreshCookie) -> Response:
     """Ends the cookie's session and clears the cookie. With Redis down the session cannot be
     ended (it expires on its own): the answer is 503, and the cookie is cleared all the same."""
     response = Response(status_code=204)

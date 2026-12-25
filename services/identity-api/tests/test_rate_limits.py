@@ -119,8 +119,8 @@ def refresh_cookie(response: httpx.Response) -> str | None:
     for header in response.headers.get_list("set-cookie"):
         cookie: SimpleCookie = SimpleCookie()
         cookie.load(header)
-        if "identity_refresh" in cookie:
-            return cookie["identity_refresh"].value
+        if "__Host-identity_refresh" in cookie:
+            return cookie["__Host-identity_refresh"].value
     return None
 
 
@@ -382,7 +382,7 @@ async def test_refresh_and_logout_answer_503_when_redis_is_down(
         assert token
         server.connected = False
         http.cookies.clear()
-        cookie = {"Cookie": f"identity_refresh={token}"}
+        cookie = {"Cookie": f"__Host-identity_refresh={token}"}
         refreshed = await http.post("/v1/auth/refresh", headers=cookie)
         logged_out = await http.post("/v1/auth/logout", headers=cookie)
         server.connected = True
@@ -431,7 +431,7 @@ async def test_refresh_and_token_fail_closed_when_configured_to(
         http.cookies.clear()
         if endpoint == "refresh":
             response = await http.post(
-                "/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"}
+                "/v1/auth/refresh", headers={"Cookie": f"__Host-identity_refresh={token}"}
             )
         else:
             response = await http.post(
@@ -511,14 +511,14 @@ async def test_refresh_is_limited_per_session_and_keeps_the_cookie(
         for _ in range(2):
             http.cookies.clear()
             response = await http.post(
-                "/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"}
+                "/v1/auth/refresh", headers={"Cookie": f"__Host-identity_refresh={token}"}
             )
             assert response.status_code == 200
             token = refresh_cookie(response)  # rotated: a new token, the same family
             assert token is not None
         http.cookies.clear()
         blocked = await http.post(
-            "/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"}
+            "/v1/auth/refresh", headers={"Cookie": f"__Host-identity_refresh={token}"}
         )
         assert blocked.status_code == 429
         assert blocked.json()["error"]["code"] == "rate_limited"

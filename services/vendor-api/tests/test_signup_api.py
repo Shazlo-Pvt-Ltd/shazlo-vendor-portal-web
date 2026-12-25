@@ -442,7 +442,8 @@ async def test_a_failure_after_the_answer_is_logged_without_the_address(
 
 
 @pytest.mark.parametrize(
-    "password", ["short", "elevenchars", EMAIL, EMAIL.upper(), "   " + EMAIL + "   "]
+    "password",
+    ["short", "elevenchars", "password1234", EMAIL, EMAIL.upper(), "   " + EMAIL + "   "],
 )
 async def test_a_weak_password_is_refused(api: Api, session: AsyncSession, password: str) -> None:
     response = await api.signup(password=password)
@@ -464,7 +465,7 @@ async def test_a_password_is_used_exactly_as_typed(api: Api, session: AsyncSessi
 
 
 async def test_the_password_policy_is_the_shared_one(api: Api) -> None:
-    long_enough = await api.signup(password="x" * 12, email="long@enough.test")
+    long_enough = await api.signup(password="loom-and-dye", email="long@enough.test")
     assert long_enough.status_code == 202
     too_long = await api.signup(password="x" * 129, email="too@long.test")
     assert too_long.status_code == 422

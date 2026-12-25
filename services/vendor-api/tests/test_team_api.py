@@ -263,7 +263,7 @@ async def test_set_password_signs_nobody_in(
     assert "set-cookie" not in response.headers
 
 
-@pytest.mark.parametrize("password", ["short", "elevenchars", "staff@atelier.test"])
+@pytest.mark.parametrize("password", ["short", "elevenchars", "password1234", "staff@atelier.test"])
 async def test_a_weak_password_can_be_corrected_with_the_same_link(
     api: Api, account: Account, sender: RecordingSender, session: AsyncSession, password: str
 ) -> None:
@@ -662,7 +662,7 @@ async def test_disabling_a_user_ends_their_sessions_and_blocks_sign_in(
     assert (await api.login(staff.email, STAFF_PASSWORD)).status_code == 401
     api.http.cookies.clear()
     refreshed = await api.http.post(
-        "/v1/auth/refresh", headers={"Cookie": f"vendor_refresh={refresh_token}"}
+        "/v1/auth/refresh", headers={"Cookie": f"__Host-vendor_refresh={refresh_token}"}
     )
     assert refreshed.status_code == 401
     # The access token already issued stops working at once too (the user is read each time).
@@ -843,7 +843,7 @@ async def test_resetting_the_password_ends_every_session_of_the_user(
     for token in (laptop, phone):
         api.http.cookies.clear()
         refreshed = await api.http.post(
-            "/v1/auth/refresh", headers={"Cookie": f"vendor_refresh={token}"}
+            "/v1/auth/refresh", headers={"Cookie": f"__Host-vendor_refresh={token}"}
         )
         assert refreshed.status_code == 401
     assert (await api.login(EMAIL, PASSWORD)).status_code == 401  # the old password is gone
@@ -877,7 +877,7 @@ async def test_a_reset_that_cannot_end_the_sessions_saves_nothing(
     assert (await set_password(api, link, NEW_PASSWORD)).status_code == 204  # link unspent
     api.http.cookies.clear()
     refreshed = await api.http.post(
-        "/v1/auth/refresh", headers={"Cookie": f"vendor_refresh={stolen}"}
+        "/v1/auth/refresh", headers={"Cookie": f"__Host-vendor_refresh={stolen}"}
     )
     assert refreshed.status_code == 401
 
@@ -1014,7 +1014,7 @@ async def test_a_staff_members_reset_does_not_touch_the_owners_sessions(
     await set_password(api, sender.tokens()[-1], NEW_PASSWORD)
     api.http.cookies.clear()
     owner_refresh = await api.http.post(
-        "/v1/auth/refresh", headers={"Cookie": f"vendor_refresh={owner_token}"}
+        "/v1/auth/refresh", headers={"Cookie": f"__Host-vendor_refresh={owner_token}"}
     )
     assert owner_refresh.status_code == 200
 

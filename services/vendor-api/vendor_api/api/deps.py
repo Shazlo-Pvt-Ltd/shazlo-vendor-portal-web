@@ -97,14 +97,21 @@ async def current_vendor_user(
 
     Both come from the database on every request, so disabling a user or suspending a vendor
     takes effect at once, not when the 15-minute token expires, and a role change applies
-    immediately. A token whose `vendor_id` is not the user's vendor is refused.
+    immediately. A token whose `vendor_id` is not the user's vendor is refused, and so is one
+    issued before the user's sessions last ended (a new password, disabled, enabled again): its
+    `session_version` is not the user's any more.
     """
     user = await db.scalar(
         select(VendorUser)
         .where(VendorUser.id == claims.user_id)
         .execution_options(populate_existing=True)
     )
-    if user is None or not user_may_sign_in(user) or user.vendor_id != claims.vendor_id:
+    if (
+        user is None
+        or not user_may_sign_in(user)
+        or user.vendor_id != claims.vendor_id
+        or user.session_version != claims.session_version
+    ):
         raise UNAUTHORIZED
     vendor = await db.scalar(
         select(Vendor).where(Vendor.id == user.vendor_id).execution_options(populate_existing=True)

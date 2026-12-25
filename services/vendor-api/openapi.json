@@ -3943,38 +3943,14 @@
     },
     "/v1/auth/logout": {
       "post": {
+        "description": "Ends the cookie's session and clears the cookie. With Redis down the session cannot be\nended (it expires on its own): the answer is 503, and the cookie is cleared all the same.",
         "operationId": "logout_v1_auth_logout_post",
-        "parameters": [
-          {
-            "in": "cookie",
-            "name": "vendor_refresh",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vendor Refresh"
-            }
-          }
-        ],
         "responses": {
           "204": {
             "description": "Successful Response"
           },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+          "503": {
+            "description": "`service_unavailable`: Redis, where sessions live, is down, so the session could not be ended. The cookie is cleared all the same."
           }
         },
         "summary": "Logout",
@@ -3986,24 +3962,6 @@
     "/v1/auth/refresh": {
       "post": {
         "operationId": "refresh_v1_auth_refresh_post",
-        "parameters": [
-          {
-            "in": "cookie",
-            "name": "vendor_refresh",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vendor Refresh"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -4013,15 +3971,8 @@
             },
             "description": "Successful Response"
           },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+          "503": {
+            "description": "`service_unavailable`: Redis, where sessions live, is down. The cookie is kept: retry shortly."
           }
         },
         "summary": "Refresh",

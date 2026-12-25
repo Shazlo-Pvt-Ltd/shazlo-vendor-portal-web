@@ -100,14 +100,16 @@ def refresh_token(response: httpx.Response) -> str:
     for header in response.headers.get_list("set-cookie"):
         cookie: SimpleCookie = SimpleCookie()
         cookie.load(header)
-        if "identity_refresh" in cookie:
-            return cookie["identity_refresh"].value
+        if "__Host-identity_refresh" in cookie:
+            return cookie["__Host-identity_refresh"].value
     raise AssertionError("no refresh cookie")
 
 
 async def refresh_with(client: httpx.AsyncClient, token: str) -> httpx.Response:
     client.cookies.clear()
-    return await client.post("/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"})
+    return await client.post(
+        "/v1/auth/refresh", headers={"Cookie": f"__Host-identity_refresh={token}"}
+    )
 
 
 @pytest.fixture
@@ -271,6 +273,7 @@ async def test_duplicate_of_the_seeded_super_admin_is_409(
         ({"roles": ["no_such_role"]}, 422, "unknown_role"),
         ({"roles": ["vendor_reviewer", "no_such_role"]}, 422, "unknown_role"),
         ({"password": "short"}, 422, "weak_password"),
+        ({"password": "password1234"}, 422, "weak_password"),
         ({"password": "x" * 129}, 422, "validation_error"),
         ({"password": NEW_PASSWORD, "email": "not-an-email"}, 422, "validation_error"),
         ({"roles": []}, 422, "validation_error"),
@@ -695,7 +698,11 @@ async def test_reset_password(
 
 @pytest.mark.parametrize(
     ("password", "status", "code"),
-    [("short", 422, "weak_password"), ("x" * 129, 422, "validation_error")],
+    [
+        ("short", 422, "weak_password"),
+        ("password1234", 422, "weak_password"),
+        ("x" * 129, 422, "validation_error"),
+    ],
 )
 async def test_reset_password_applies_the_policy(
     client: httpx.AsyncClient,

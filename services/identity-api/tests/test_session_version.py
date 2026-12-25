@@ -332,7 +332,7 @@ async def test_reactivation_does_not_revive_sessions_a_deactivation_failed_to_en
     admin = await make_admin()
     boss = await sign_in(client, BOSS)
     await sign_in(client, REVIEWER)
-    stolen_cookie = client.cookies["identity_refresh"]
+    stolen_cookie = client.cookies["__Host-identity_refresh"]
 
     break_revoke_all(client, monkeypatch)
     with pytest.raises(RedisConnectionError):
@@ -341,7 +341,7 @@ async def test_reactivation_does_not_revive_sessions_a_deactivation_failed_to_en
     assert (await set_active(client, boss, admin.id, True)).status_code == 200
 
     client.cookies.clear()
-    client.cookies.set("identity_refresh", stolen_cookie)
+    client.cookies.set("__Host-identity_refresh", stolen_cookie)
     refreshed = await client.post("/v1/auth/refresh")
     assert refreshed.status_code == 401, refreshed.text
     assert refreshed.json()["error"]["code"] == "invalid_refresh_token"
@@ -396,7 +396,7 @@ async def test_a_reactivation_that_cannot_end_the_old_sessions_changes_nothing(
 
 async def refresh_with(client: httpx.AsyncClient, cookie: str) -> httpx.Response:
     client.cookies.clear()
-    client.cookies.set("identity_refresh", cookie)
+    client.cookies.set("__Host-identity_refresh", cookie)
     return await client.post("/v1/auth/refresh")
 
 
@@ -428,7 +428,7 @@ async def test_a_reset_ends_the_sessions_even_when_redis_fails_after_it(
     cookies = []
     for email in (REVIEWER, REVIEWER, "other@shazlo.test"):
         await sign_in(client, email)
-        cookies.append(client.cookies["identity_refresh"])
+        cookies.append(client.cookies["__Host-identity_refresh"])
     *stolen, others = cookies
 
     break_revoke_all(client, monkeypatch)
@@ -454,7 +454,7 @@ async def test_a_change_password_that_cannot_start_the_new_session_ends_the_old_
     """Redis fails after the change committed, while the new session is being written."""
     await make_admin()
     await sign_in(client, REVIEWER)
-    stolen = client.cookies["identity_refresh"]
+    stolen = client.cookies["__Host-identity_refresh"]
     token = await sign_in(client, REVIEWER)
 
     async def redis_down(*_args: object, **_kwargs: object) -> None:
@@ -486,7 +486,7 @@ async def test_a_session_from_before_families_kept_the_version_lasts_until_the_f
         await redis.hdel(key, "subject_version")
     refreshed = await client.post("/v1/auth/refresh")
     assert refreshed.status_code == 200, refreshed.text
-    old = client.cookies["identity_refresh"]
+    old = client.cookies["__Host-identity_refresh"]
 
     break_revoke_all(client, monkeypatch)
     with pytest.raises(RedisConnectionError):

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 from redis.exceptions import RedisError
+from shazlo_security.cookies import read_cookie
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from shazlo_security.rate_limit import Check
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,9 +57,15 @@ from vendor_api.services.store_details import (
 )
 
 # The refresh cookie. Host-only (no Domain attribute), so the browser sends it back only to this
-# service, and only to the auth endpoints. Its own name (identity-api's is `identity_refresh`)
-# as well, in case both are ever served from one host.
+# host. With `cookie_secure` its name has the `__Host-` prefix: browsers accept such a cookie only
+# from this host itself, over a secure connection, with Path=/ and no Domain, so a page on a
+# sibling subdomain cannot plant one of the same name (ADR 0009). It then goes to every path here,
+# but only the auth endpoints read it. Over plain local http (`COOKIE_SECURE=false`) browsers
+# refuse the prefix, so the plain name and the auth path are used.
+# Its own name (identity-api's is `identity_refresh`) as well, in case both are ever served from
+# one host.
 COOKIE_NAME = "vendor_refresh"
+HOST_COOKIE_NAME = f"__Host-{COOKIE_NAME}"
 COOKIE_PATH = "/v1/auth"
 
 logger = logging.getLogger(__name__)
@@ -71,7 +78,6 @@ KNOWN_LOGIN_PAIR_TTL_SECONDS = 30 * 24 * 3600
 Db = Annotated[AsyncSession, Depends(get_session)]
 TaskSessions = Annotated[SessionFactory, Depends(get_session_factory)]
 Sessions = Annotated[AuthService, Depends(get_sessions)]
-RefreshCookie = Annotated[str | None, Cookie(alias=COOKIE_NAME)]
 
 # ASCII only: the database stores emails lower-cased and checks that, and lower-casing a
 # non-ASCII address can differ between Python and Postgres. A plain addr-spec (dot-atom local
@@ -436,10 +442,29 @@ def vendor_summary(vendor: Vendor) -> VendorSummary:
 
 
 ORIGIN_NOT_ALLOWED = ApiError.kind(403, "origin_not_allowed", "Request origin is not allowed")
+# Sessions live in Redis: while it is down, a refresh cannot rotate and a logout cannot revoke.
+SESSIONS_UNAVAILABLE = ApiError.kind(503, "service_unavailable", "Service temporarily unavailable")
 
 
 def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
+
+def cookie_name(settings: Settings) -> str:
+    return HOST_COOKIE_NAME if settings.cookie_secure else COOKIE_NAME
+
+
+def cookie_path(settings: Settings) -> str:
+    return "/" if settings.cookie_secure else COOKIE_PATH
+
+
+def refresh_cookie(request: Request) -> str | None:
+    """The refresh token the browser sent. With `cookie_secure` only the `__Host-` cookie counts:
+    the plain name is ignored, never a fallback, because another host could have set it."""
+    return read_cookie(request.headers.getlist("cookie"), cookie_name(_settings(request)))
+
+
+RefreshCookie = Annotated[str | None, Depends(refresh_cookie)]
 
 
 def _request_origin(request: Request) -> str | None:
@@ -476,24 +501,40 @@ CookieOrigin = [Depends(require_allowed_origin)]
 
 def _set_cookie(response: Response, settings: Settings, session: AuthSession) -> None:
     response.set_cookie(
-        COOKIE_NAME,
+        cookie_name(settings),
         session.refresh.token,
         expires=session.refresh.expires_at,
-        path=COOKIE_PATH,
+        path=cookie_path(settings),
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
     )
+    _expire_plain_cookie(response, settings)
 
 
 def _clear_cookie(response: Response, settings: Settings) -> None:
+    # The same name, path and Secure as when it was set, or the browser ignores the deletion.
     response.delete_cookie(
-        COOKIE_NAME,
-        path=COOKIE_PATH,
+        cookie_name(settings),
+        path=cookie_path(settings),
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
     )
+    _expire_plain_cookie(response, settings)
+
+
+def _expire_plain_cookie(response: Response, settings: Settings) -> None:
+    """Has the browser drop the plain-named cookie of before the `__Host-` name. It is never
+    read again, so this only tidies up."""
+    if settings.cookie_secure:
+        response.delete_cookie(
+            COOKIE_NAME,
+            path=COOKIE_PATH,
+            secure=True,
+            httponly=True,
+            samesite=settings.cookie_samesite,
+        )
 
 
 def _session_response(
@@ -630,7 +671,17 @@ async def set_password(
     return response
 
 
-@router.post("/refresh", response_model=None, dependencies=CookieOrigin)
+@router.post(
+    "/refresh",
+    response_model=None,
+    dependencies=CookieOrigin,
+    responses={
+        503: {
+            "description": "`service_unavailable`: Redis, where sessions live, is down. The "
+            "cookie is kept: retry shortly."
+        }
+    },
+)
 async def refresh(
     request: Request,
     response: Response,
@@ -638,7 +689,7 @@ async def refresh(
     sessions: Sessions,
     limits: Limits,
     ip: ClientIp,
-    token: RefreshCookie = None,
+    token: RefreshCookie,
 ) -> SessionResponse | Response:
     settings = _settings(request)
     checks = [Check("ip", ip, settings.rate_limit_refresh_ip)]
@@ -654,7 +705,11 @@ async def refresh(
     try:
         if not token:
             raise INVALID_REFRESH_TOKEN
-        session = await sessions.refresh(db, token)
+        try:
+            session = await sessions.refresh(db, token)
+        except RedisError as error:
+            _log_sessions_unavailable("refresh", error)
+            raise SESSIONS_UNAVAILABLE from None
     except ApiError as error:
         # Answered here, so Starlette's handler never clears the traceback: an error object
         # raised again by every failed refresh would keep each request's frames.
@@ -663,21 +718,50 @@ async def refresh(
         no_store(failure)
         # A rejected token is of no further use: have the browser drop it. Not on a conflict:
         # the browser already holds the new cookie the concurrent request set, and clearing it
-        # here would log the user out.
-        if error.code != REFRESH_CONFLICT.code:
+        # here would log the user out. Nor while Redis is down: the token may be good, and the
+        # client retries with it.
+        if error.code not in (REFRESH_CONFLICT.code, SESSIONS_UNAVAILABLE.code):
             _clear_cookie(failure, settings)
         return failure
     return _session_response(response, settings, session)
 
 
-@router.post("/logout", status_code=204, dependencies=CookieOrigin)
-async def logout(request: Request, sessions: Sessions, token: RefreshCookie = None) -> Response:
-    if token:
-        await sessions.logout(token)
+@router.post(
+    "/logout",
+    status_code=204,
+    dependencies=CookieOrigin,
+    responses={
+        503: {
+            "description": "`service_unavailable`: Redis, where sessions live, is down, so the "
+            "session could not be ended. The cookie is cleared all the same."
+        }
+    },
+)
+async def logout(request: Request, sessions: Sessions, token: RefreshCookie) -> Response:
+    """Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+    ended (it expires on its own): the answer is 503, and the cookie is cleared all the same."""
     response = Response(status_code=204)
+    if token:
+        try:
+            await sessions.logout(token)
+        except RedisError as error:
+            _log_sessions_unavailable("logout", error)
+            response = error_response(
+                request,
+                SESSIONS_UNAVAILABLE.status_code,
+                SESSIONS_UNAVAILABLE.code,
+                SESSIONS_UNAVAILABLE.message,
+            )
     no_store(response)
     _clear_cookie(response, _settings(request))
     return response
+
+
+def _log_sessions_unavailable(endpoint: str, error: RedisError) -> None:
+    # No traceback: every refresh hits this while Redis is down.
+    logger.warning(
+        "sessions unavailable", extra={"endpoint": endpoint, "error": type(error).__name__}
+    )
 
 
 @router.post("/change-password")

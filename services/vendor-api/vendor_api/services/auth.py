@@ -232,15 +232,16 @@ class AuthService:
         current_password: str,
         new_password: str,
     ) -> AuthSession:
-        """Sets a new password, ends every refresh family and every unused reset link, and starts
-        one new session.
-
-        The access tokens already issued stay valid until they expire (at most 15 minutes).
-        """
+        """Sets a new password, ends every refresh family, every unused reset link and every access
+        token issued before (by moving the user's `session_version` on), and starts one new
+        session."""
+        # The version `current_vendor_user` checked the asking token against.
+        token_version = user.session_version
         # Locked until the commit: a reset, a disabling or another change that committed since
         # the request read the user is seen here, and none can come between this and the save.
         await db.refresh(user, ["password_hash", "status", "session_version"], with_for_update=True)
-        if not user_may_sign_in(user):
+        # A moved `session_version` means the asking token was ended meanwhile.
+        if not user_may_sign_in(user) or user.session_version != token_version:
             raise INVALID_CREDENTIALS
         check = await self._passwords.verify_login(user.password_hash, current_password)
         if not check.ok:
@@ -295,5 +296,8 @@ class AuthService:
 
     def _access_token(self, user: VendorUser) -> IssuedToken:
         return self._tokens.issue(
-            user_id=user.id, vendor_id=user.vendor_id, role=VendorUserRole(user.role)
+            user_id=user.id,
+            vendor_id=user.vendor_id,
+            role=VendorUserRole(user.role),
+            session_version=user.session_version,
         )

@@ -1143,9 +1143,7 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: {
-                identity_refresh?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -1190,9 +1188,7 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: {
-                identity_refresh?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
