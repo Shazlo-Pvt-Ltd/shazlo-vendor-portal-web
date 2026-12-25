@@ -66,7 +66,8 @@ What each one covers:
   and that local-looking hosts (`localhost`, `postgres`, `*.example`, ...) get no free pass. An
   inline gitleaks comment allows nothing (`--ignore-gitleaks-allow`), what a merge commit itself
   changed is scanned too (`--diff-merges=remerge`), files git takes for binary are read as text
-  (`--text`), and the files of the checkout are scanned as well as the commits. A merge of more than
+  (`--text`), SVG, PDF, glTF and `.bin` files, which the default rules skip by name, are scanned in
+  a step of their own, and the files of the checkout are scanned as well as the commits. A merge of more than
   two parents fails the job, because git cannot show what it changed: merge the branches one at a
   time. A whole-history scan leaves out two large binaries in the old history (named in the
   workflow), which take many minutes to read as text; a pull request that touches them is scanned.

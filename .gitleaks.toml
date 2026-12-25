@@ -7,6 +7,9 @@
 # each path is how gitleaks names a file whose merge conflict the scanned commit resolved. Inline
 # gitleaks comments in a file allow nothing (the scans ignore them).
 #
+# The defaults also skip some files by name (images, fonts, office files, lockfiles, node_modules).
+# secret-scan.yml scans the text among them that a person may edit (SVG, PDF, glTF, .bin) apart.
+#
 # Never allowlist a real credential here. Rotate it at the provider first; after that, a finding
 # that only remains in history can be silenced by its fingerprint in a .gitleaksignore file at the
 # repository root (there is none yet; docs/security-scanning.md explains the format).
