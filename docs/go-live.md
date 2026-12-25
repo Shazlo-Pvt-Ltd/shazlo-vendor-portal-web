@@ -198,7 +198,7 @@ Give the proxy limits of its own, as a second layer in front of the ones in the 
 
 ### Step 8: legacy backend (already hosted)
 
-After rotating, update `MONGODB_URI` and the `CLOUDINARY_*` values, set `TRUST_PROXY` and `CORS_ORIGIN`, and keep `LEGACY_ADMIN_ENABLED` unset. See [backend/README.md](../backend/README.md). For `app/`, `VITE_PORTAL_URL` is the portal link on the seller page.
+After rotating, update `MONGODB_URI` and the `CLOUDINARY_*` values, set `TRUST_PROXY` and `CORS_ORIGIN` (every address the site is served from, `https://shazlo.store` and `https://www.shazlo.store` included), and keep `LEGACY_ADMIN_ENABLED` unset. The service does not start without the first two, or with the third on. See [backend/README.md](../backend/README.md). For `app/`, `VITE_PORTAL_URL` is the portal link on the seller page.
 
 ### Step 9: module registry
 

@@ -111,8 +111,8 @@ export const registerBrand = async (req, res) => {
 
     // The first registration is kept and this one is not stored, so it must not look like a
     // success: a correction sent through the form again (a new phone number) would be lost
-    // without the sender knowing. 409 lets the form say so. Like the waitlist's repeat answer,
-    // this tells anyone whether an address is registered, but nothing else about that brand.
+    // without the sender knowing. 409 lets the form say so. Unlike the waitlist's answer, this
+    // tells anyone whether an address is registered, but nothing else about that brand.
     if (!brand) {
       return res.status(409).json({
         message: "This email is already registered",

@@ -2,6 +2,10 @@ import mongoose from "mongoose";
 import WaitlistUser, { WAITLIST_FIELD_LIMITS } from "../models/WaitlistUser.js";
 import { isValidEmail, overLongField } from "../lib/validation.js";
 
+// One answer for a new address and a repeated one, so the form does not tell a stranger who is on
+// the waitlist.
+const onTheWaitlist = (res) => res.status(201).json({ message: "You are on the waitlist" });
+
 export const addToWaitlist = async (req, res) => {
   try {
     // Express 5 leaves req.body undefined when the request has no body.
@@ -43,31 +47,18 @@ export const addToWaitlist = async (req, res) => {
     // Check duplicate email. Two sign-ups with the same address can both pass this check; the
     // unique index then refuses the second insert, handled below.
     const existing = await WaitlistUser.findOne({ email: normalizedEmail });
-    if (existing) {
-      return res.status(200).json({
-        message: "Email already added",
-        alreadyAdded: true,
-      });
-    }
+    if (existing) return onTheWaitlist(res);
 
     // Create user
     try {
       await WaitlistUser.create({ name, email: normalizedEmail, gender, city });
     } catch (err) {
       // E11000: the same address was stored while this request was between the check and the
-      // insert. The user is on the waitlist, so answer as for any repeat.
+      // insert. The user is on the waitlist.
       if (err?.code !== 11000) throw err;
-      return res.status(200).json({
-        message: "Email already added",
-        alreadyAdded: true,
-      });
     }
 
-    return res.status(201).json({
-      message: "Successfully added to waitlist",
-      alreadyAdded: false,
-    });
-
+    return onTheWaitlist(res);
   } catch (err) {
     // The checks above should leave nothing for the schema to refuse; if it does, the request
     // was still the client's fault.
