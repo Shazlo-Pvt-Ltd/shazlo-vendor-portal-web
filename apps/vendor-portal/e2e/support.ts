@@ -20,10 +20,6 @@ export async function signIn(page: Page, next = '/') {
 }
 
 /**
- * Saves a UPI payout for the demo store on /payouts (sign in there first). The demo seed has none,
- * and products cannot be added until one is saved. A reload would forget it: move on by links.
- */
-/**
  * Android's keyboard, and the bar over it, cover the bottom of the page and push the page up. A
  * person sees that; Playwright presses where the button would be without them.
  */
@@ -32,6 +28,10 @@ export async function putKeyboardAway(page: Page) {
   await expect.poll(() => page.evaluate(() => Math.round(window.innerHeight - window.visualViewport!.height * window.visualViewport!.scale))).toBeLessThan(2)
 }
 
+/**
+ * Saves a UPI payout for the demo store on /payouts (sign in there first). The demo seed has none,
+ * and products cannot be added until one is saved. A reload would forget it: move on by links.
+ */
 export async function savePayout(page: Page) {
   await page.getByRole('radio', { name: 'UPI ID' }).check()
   await page.getByRole('textbox', { name: 'UPI ID' }).fill('kalkistudio@okhdfcbank')

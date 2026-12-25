@@ -3,7 +3,7 @@ import { layoutIssues } from '../../../test/devices/layout'
 import { deviceNamed } from '../../../test/devices/matrix'
 import { report } from '../../../test/devices/report'
 import { test } from '../../../test/devices/test'
-import { expectAccessible, freezeTime, savePayout, settle, signIn } from '../e2e/support'
+import { DEMO, expectAccessible, freezeTime, savePayout, settle, signIn } from '../e2e/support'
 import { signUpPages, signUpSteps, signUpTo } from '../e2e/signUp'
 import { signedIn, signedOut } from './screens'
 
@@ -32,6 +32,18 @@ for (const screen of signedOut) {
     await expectAccessible(page, testInfo)
   })
 }
+
+// safaridriver loses the third letter of an address it types: is it the driver, or would a person lose it too?
+test('sign in: typing as fast as the browser takes it loses no letter', async ({ page }) => {
+  await page.goto('/login')
+  for (const [field, text] of [
+    [page.getByLabel('Work email'), DEMO.email],
+    [page.getByLabel('Password', { exact: true }), DEMO.password],
+  ] as const) {
+    await field.pressSequentially(text)
+    await expect(field).toHaveValue(text)
+  }
+})
 
 // Each page of the application: as it opens, then with every field it can ask for and every mistake shown.
 for (const title of signUpPages) {

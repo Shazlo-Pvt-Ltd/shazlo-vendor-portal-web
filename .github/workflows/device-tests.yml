@@ -225,6 +225,7 @@ jobs:
             apps/*/test-results/
             test-results/
             safaridriver.log
+            ~/Library/Logs/com.apple.WebDriver/
           retention-days: 7
           if-no-files-found: ignore
 
