@@ -359,6 +359,46 @@ describe('V-06 Products', SLOW, () => {
     expect(await screen.findByRole('tab', { name: 'In review 5' })).toBeInTheDocument()
   })
 
+  it('opens a product as it is now after sending it from the list, even when it was open just before', async () => {
+    const db = mockDb()
+    completeStore(db)
+    reworkJacket(db)
+    const { user, router } = await renderApp({ route: `/products/${bySku(db, 'KS-KMJ-007').id}` })
+    expect(await screen.findByRole('button', { name: 'Send for review again' })).toBeInTheDocument()
+    await user.click(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Products'))
+    await user.click(await screen.findByRole('tab', { name: /^Drafts/ }))
+    const table = await waitForRows(4)
+    await menuOf(user, table, 'Kutch Mirror-Work Jacket')
+    await user.click(screen.getByRole('menuitem', { name: 'Send for review' }))
+    await screen.findByText('1 product sent for review')
+
+    await router.navigate(`/products/${bySku(db, 'KS-KMJ-007').id}`)
+    expect(await screen.findByText('This product is in review. You can edit it again once our team has decided.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull()
+  })
+
+  it('takes one thing at a time: while a selection goes, the row menus only open products', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    onTestFinished(() => release())
+    server.use(http.post(`${LIST}/:id/submit`, async () => {
+      await gate
+    }))
+    const seen = trackRequests()
+    const { user } = await renderApp({ route: '/products?status=draft' })
+    const table = await waitForRows(3)
+    await user.click(within(row(table, 'Indigo Dabu Co-ord')).getByRole('checkbox'))
+    await user.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Send for review' }))
+    await waitFor(() => expect(seen.submits()).toHaveLength(1))
+
+    const other = rows(table).map((r) => within(r).getAllByRole('link')[0]!.textContent!).find((title) => title !== 'Indigo Dabu Co-ord')!
+    const { menu } = await menuOf(user, table, other)
+    expect(within(menu).getByRole('menuitem', { name: 'Send for review' })).toHaveAttribute('aria-disabled', 'true')
+    expect(within(menu).getByRole('menuitem', { name: 'Delete' })).toHaveAttribute('aria-disabled', 'true')
+    release()
+    await waitFor(() => expect(within(menu).getByRole('menuitem', { name: 'Delete' })).not.toHaveAttribute('aria-disabled', 'true'))
+  })
+
   it('deletes a draft that was never sent for good, after saying so', async () => {
     const { user, db } = await renderApp({ route: '/products?status=draft' })
     const table = await waitForRows(3)

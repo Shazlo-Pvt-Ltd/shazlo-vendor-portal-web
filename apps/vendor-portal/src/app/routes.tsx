@@ -1,3 +1,4 @@
+import { Box } from '@mui/material'
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, Outlet, useLocation, type RouteObject } from 'react-router'
 import { NotFound } from '../components/NotFound'
@@ -10,7 +11,7 @@ import { PageFallback } from '../shell/PageFallback'
 import { CrumbProvider, type BackLink, type RouteHandle } from './crumbs'
 import { paths } from './paths'
 import { portalRoutes, redirects, type Access, type PortalRoute } from './portalRoutes'
-import { useDocumentTitle } from './title'
+import { useRouteTitle } from './title'
 
 export { portalRoutes, redirects }
 export { TITLE_SUFFIX } from './portalRoutes'
@@ -70,8 +71,8 @@ export const screens: Record<string, Screen> = {
   '/brand': { element: <BrandEditor />, handle: { crumbs: [{ label: 'Brand page' }], back: back.store } },
   '/products': { element: <CatalogGate adding={false}><ProductList /></CatalogGate>, handle: { crumbs: [{ label: 'Products' }] } },
   // Bulk import opens as a dialog over Products; the address stays so links keep working.
-  '/products/import': { element: <CatalogGate adding><ProductList importOpen /></CatalogGate>, handle: { crumbs: [productsCrumb, { label: 'Bulk import' }], back: back.products } },
-  '/products/new': { element: <CatalogGate adding><ProductEditor /></CatalogGate>, handle: { crumbs: [productsCrumb, { label: 'New product' }], back: back.products, fullScreen: true } },
+  '/products/import': { element: <CatalogGate adding title="Bulk import"><ProductList importOpen /></CatalogGate>, handle: { crumbs: [productsCrumb, { label: 'Bulk import' }], back: back.products } },
+  '/products/new': { element: <CatalogGate adding title="New product"><ProductEditor /></CatalogGate>, handle: { crumbs: [productsCrumb, { label: 'New product' }], back: back.products, fullScreen: true } },
   // The editor names its last crumb (the product) once it has loaded.
   // The same wrapper as /products/new, so the editor stays mounted when a new product gets its address.
   '/products/:id': { element: <CatalogGate adding={false}><ProductEditor /></CatalogGate>, handle: { crumbs: [productsCrumb], back: back.products, fullScreen: true } },
@@ -88,11 +89,26 @@ export const screens: Record<string, Screen> = {
   '/payouts': { element: <Payouts />, handle: { back: back.account, fullScreen: true } },
 }
 
-/** A route's screen with its page title; signed-out pages load inside their own Suspense. */
-function Page({ title, children, ownSuspense }: { title: string; children: ReactNode; ownSuspense: boolean }) {
-  useDocumentTitle(title)
-  // The signed-in shell has its own Suspense around the page, so its navigation stays on screen.
-  return ownSuspense ? <Suspense fallback={<PageFallback />}>{children}</Suspense> : <>{children}</>
+/** Outside the shell nothing else gives a loading page its margins. */
+function SignedOutFallback() {
+  return (
+    <Box component="main" sx={{ maxWidth: 640, mx: 'auto', px: 2, py: { xs: 3, sm: 6 } }}>
+      <PageFallback />
+    </Box>
+  )
+}
+
+// Two addresses of one page, which stays as it is when one becomes the other.
+const samePage: Record<string, string> = { '/products/new': '/products/:id', '/products/import': '/products' }
+
+/**
+ * A route's screen with its page title. The Suspense is the page's own (its key): with one shared by
+ * all pages, React keeps the page before on screen until the next one's code has arrived, and on a slow
+ * connection a pressed link looks dead.
+ */
+function Page({ title, path, signedOut, children }: { title: string; path: string; signedOut: boolean; children: ReactNode }) {
+  useRouteTitle(title)
+  return <Suspense key={samePage[path] ?? path} fallback={signedOut ? <SignedOutFallback /> : <PageFallback />}>{children}</Suspense>
 }
 
 function route(portal: PortalRoute): RouteObject {
@@ -102,7 +118,7 @@ function route(portal: PortalRoute): RouteObject {
     path: portal.path,
     handle: screen.handle,
     element: (
-      <Page title={portal.title} ownSuspense={signedOut}>
+      <Page title={portal.title} path={portal.path} signedOut={signedOut}>
         {screen.element}
       </Page>
     ),

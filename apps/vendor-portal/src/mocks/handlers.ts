@@ -32,6 +32,7 @@ import {
   sizeCode,
   type SubmitRequirement,
 } from '../lib/catalog'
+import { EMAIL_PATTERN } from '../lib/account'
 import { checkCommissionBps } from '../lib/commission'
 import type { FieldErrors } from '../lib/storeDetails'
 import {
@@ -94,7 +95,7 @@ const MAX_UPLOAD = 10 * 1024 * 1024
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024
 const MAX_IMPORT_ROWS = 1000
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const EMAIL = EMAIL_PATTERN
 const PHONE = /^\+?[0-9][0-9 ()-]{5,29}[0-9]$/
 const pe = catalogCopy.errors.product
 

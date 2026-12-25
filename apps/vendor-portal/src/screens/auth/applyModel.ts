@@ -1,6 +1,6 @@
 import { ApiError } from '../../api/errors'
 import type { Schemas } from '../../api/model'
-import { checkNewPassword } from '../../lib/account'
+import { checkEmail, checkNewPassword } from '../../lib/account'
 import {
   normaliseBusiness,
   normaliseContact,
@@ -10,8 +10,10 @@ import {
   normaliseReturns,
   type FieldErrors,
 } from '../../lib/storeDetails'
+import { visibleLine } from '../../lib/visibleText'
 import { saveDraft, takeDraft } from '../../session/drafts'
 import {
+  brandBody,
   checkSignupBusiness,
   checkTerms,
   checkTopic,
@@ -105,7 +107,7 @@ export function orderOfStep(step: number): readonly string[] {
 export function checkStep(step: number, d: ApplyDraft): FieldErrors {
   switch (step) {
     case 1: return checkTopic('brand', d.brand, { storeName: true })
-    case 2: return { ...checkTopic('contact', d.contact), ...passwordProblem(d.password, d.contact.email) }
+    case 2: return { ...checkTopic('contact', d.contact), ...loginProblem(d.contact.email), ...passwordProblem(d.password, d.contact.email) }
     case 3: return checkTopic('delivery', d.delivery)
     case 4: return checkTopic('returns', d.returns)
     case 5: return checkTopic('payment', d.payment)
@@ -113,6 +115,12 @@ export function checkStep(step: number, d: ApplyDraft): FieldErrors {
     case 7: return { ...checkSignupBusiness(d.business), ...checkTerms(d.terms) }
   }
   return {}
+}
+
+// This email is also the login, which vendor-api takes in fewer forms than a contact's.
+function loginProblem(email: string): FieldErrors {
+  const problem = email.trim() === '' ? undefined : checkEmail(email)
+  return problem ? { email: problem } : {}
 }
 
 // The password may not be the email (vendor-api's rule), so it is checked against what was typed there.
@@ -142,12 +150,12 @@ export function toApplication(d: ApplyDraft): Schemas['VendorApplication'] {
   const contact = normaliseContact(contactBody(d.contact))
   const business = normaliseBusiness(signupBusinessBody(d.business))
   const bps = proposalOf(d.terms)
-  const link = d.brand.instagram_or_website.trim()
+  const brand = brandBody(d.brand)
   return {
-    brand_name: d.brand.brand_name.trim(),
-    sells: d.brand.sells as Schemas['Sells'],
-    city: d.brand.city.trim(),
-    ...(link ? { instagram_or_website: link } : {}),
+    brand_name: visibleLine(d.brand.brand_name),
+    sells: brand.sells,
+    city: brand.city,
+    ...(brand.instagram_or_website ? { instagram_or_website: brand.instagram_or_website } : {}),
     owner_name: contact.name,
     phone: contact.phone,
     email: contact.email,

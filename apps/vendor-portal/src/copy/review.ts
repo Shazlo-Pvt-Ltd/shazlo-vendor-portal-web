@@ -17,6 +17,8 @@ export const reviewCopy = {
   oldest: (h: number) => `Your oldest waiting item has been in the queue for ${hours(h)}.`,
 
   loading: 'Loading review items',
+  older: 'Show older items',
+  olderLoading: 'Loading older items…',
   error: 'Your review items did not load. Check your connection and try again.',
 
   waiting: {

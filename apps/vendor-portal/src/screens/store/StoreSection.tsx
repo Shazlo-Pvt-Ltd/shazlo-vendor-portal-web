@@ -7,6 +7,7 @@ import { ApiError } from '../../api/errors'
 import type { Schemas } from '../../api/model'
 import { useIfsc, useSaveStoreSection, useStoreDetails } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
+import { useDocumentTitle } from '../../app/title'
 import { paths } from '../../app/paths'
 import { LeaveDialog } from '../../components/LeaveDialog'
 import { storeCopy as copy } from '../../copy/store'
@@ -47,6 +48,7 @@ export function StoreSectionPage({ panel }: { panel?: Panel }) {
   const { section } = useParams()
   const topic = panel ? panel.topic : isTopic(section) ? section : null
   useCrumb(topic ? TOPIC_TITLES[topic] : null)
+  useDocumentTitle(topic ? TOPIC_TITLES[topic] : copy.section.unknownTitle)
   const details = useStoreDetails()
   const owner = useSession().role === 'owner'
 
@@ -238,7 +240,7 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
             {payoutLine(details.payout)}
           </Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>
-            {copy.payout.changeNote}
+            {copy.payout.changeNote[details.payout.method]}
           </Typography>
         </Box>
       )}

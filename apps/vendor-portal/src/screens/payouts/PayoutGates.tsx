@@ -1,5 +1,5 @@
 import { Button } from '@mui/material'
-import { Banner } from '@shazlo/ui'
+import { Banner, PageHeader } from '@shazlo/ui'
 import { useEffect, type ReactNode } from 'react'
 import { Navigate } from 'react-router'
 import { useMe, useStoreDetails } from '../../api/queries'
@@ -15,32 +15,36 @@ import { touch } from '../store/topics/controls'
 
 /**
  * The pages that add products. With `adding` off it only loads the store details, so that
- * Products and Bulk import share one tree and the list keeps its state between them.
+ * Products and Bulk import share one tree and the list keeps its state between them. `title` names
+ * the page while the gate stands in for it.
  */
-export function CatalogGate({ adding, children }: { adding: boolean; children: ReactNode }) {
+export function CatalogGate({ adding, title = '', children }: { adding: boolean; title?: string; children: ReactNode }) {
   const details = useStoreDetails()
   if (!adding || details.data?.payout) return children
   if (details.isPending) return <PageFallback />
   if (!details.data) {
     return (
-      <Banner
-        tone="error"
-        title={copy.page.loadError}
-        action={
-          <Button variant="outlined" onClick={() => void details.refetch()} disabled={details.isFetching} sx={touch}>
-            {copy.page.retry}
-          </Button>
-        }
-      >
-        {details.error.message}
-      </Banner>
+      <>
+        <PageHeader title={title} />
+        <Banner
+          tone="error"
+          title={copy.page.loadError}
+          action={
+            <Button variant="outlined" onClick={() => void details.refetch()} disabled={details.isFetching} sx={touch}>
+              {copy.page.retry}
+            </Button>
+          }
+        >
+          {details.error.message}
+        </Banner>
+      </>
     )
   }
-  return <PayoutNeeded />
+  return <PayoutNeeded title={title} />
 }
 
 /** No payout as far as this tab knows. Another tab may have just saved one, so ask once more first. */
-function PayoutNeeded() {
+function PayoutNeeded({ title }: { title: string }) {
   const owner = useSession().role === 'owner'
   const { data, refetch, isFetchedAfterMount, fetchStatus } = useStoreDetails()
   useEffect(() => void refetch(), [refetch])
@@ -50,9 +54,12 @@ function PayoutNeeded() {
   if (data?.payout || (!isFetchedAfterMount && fetchStatus !== 'paused')) return <PageFallback />
   if (owner) return <Navigate to={paths.payouts} replace />
   return (
-    <Banner tone="info" title={copy.payout.neededTitle}>
-      {copy.payout.neededStaff}
-    </Banner>
+    <>
+      <PageHeader title={title} />
+      <Banner tone="info" title={copy.payout.neededTitle}>
+        {copy.payout.neededStaff}
+      </Banner>
+    </>
   )
 }
 

@@ -112,12 +112,12 @@ export function SetupTasks() {
 
 // Items the review team sent back, each with the reason in their words and a way to fix it.
 export function NeedsChanges() {
-  // Every item, not only the sent-back ones: one already sent again needs nothing more.
-  const reviews = useReviews()
+  const reviews = useReviews('rejected')
   if (reviews.isPending) return <Skeleton variant="rounded" height={120} role="status" aria-label={copy.changes.loading} />
   if (reviews.isError) return <Retry title={copy.changes.error} onRetry={() => void reviews.refetch()} />
-  const all = reviews.data.items
-  const items = all.filter((item) => item.state === 'rejected' && !isSuperseded(item, all))
+  // One already sent again needs nothing more.
+  const { items: sentBack, newest } = reviews.data
+  const items = sentBack.filter((item) => !isSuperseded(item, newest))
   if (items.length === 0) return null
   return (
     <SectionCard

@@ -475,7 +475,7 @@ describe('limits and empty accounts', () => {
     expect(products.result.current.data).toEqual({ items: [], total: 0, next_cursor: null, counts: { all: 0, approved: 0, pending_review: 0, rejected: 0, draft: 0, archived: 0 } })
     const reviews = renderHook(() => useReviews(), { wrapper: w })
     await waitFor(() => expect(reviews.result.current.isSuccess).toBe(true))
-    expect(reviews.result.current.data).toEqual({ items: [], counts: { all: 0, waiting: 0, rejected: 0, approved: 0 } })
+    expect(reviews.result.current.data).toEqual({ items: [], newest: [], older: false, counts: { all: 0, waiting: 0, rejected: 0, approved: 0 } })
     const me = renderHook(() => useMe(), { wrapper: w })
     await waitFor(() => expect(me.result.current.isSuccess).toBe(true))
     expect(me.result.current.data).toMatchObject({ vendor: { status: 'pending', commission: { state: 'not_set' } }, setup: { brand_page: false, first_product: false, live_products: 0 } })

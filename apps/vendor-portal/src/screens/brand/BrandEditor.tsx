@@ -3,7 +3,7 @@ import { Box, Button, Card, Dialog, DialogActions, DialogContent, DialogContentT
 import type { Theme } from '@mui/material/styles'
 import { Banner, PageHeader, radius, SectionCard, shadow } from '@shazlo/ui'
 import { Eye, EyeOff, Send } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { Link as RouterLink } from 'react-router'
 import { ApiError } from '../../api/errors'
@@ -18,7 +18,7 @@ import { useLeaveGuard } from '../../hooks/useUnsavedChanges'
 import { SaveStatus, useAutosave } from '../../lib/autosave'
 import { brandReviewPill } from '../../lib/status'
 import { BrandPreview, PHONE_OUTLINE } from './BrandPreview'
-import { BrandNameField, ImageInput, TextInput, touchTarget } from './fields'
+import { BrandNameField, ImageInput, ImageUploads, TextInput, touchTarget } from './fields'
 import { brandSchema, changedFields, emptyProfile, forSaving, isEditableField, LIMITS, normaliseInstagram, toValues, type BrandValues, type Profile } from './schema'
 
 type Page = Schemas['BrandPage']
@@ -232,7 +232,7 @@ function BrandForm({
   const editable = !waiting || unlocked
 
   const [initial] = useState(() => toValues(page.draft ?? live ?? emptyProfile(brandName)))
-  const { control, handleSubmit, setError, formState } = useForm<BrandValues>({ resolver: zodResolver(brandSchema), defaultValues: initial, mode: 'onChange' })
+  const { control, getValues, handleSubmit, setError, formState } = useForm<BrandValues>({ resolver: zodResolver(brandSchema), defaultValues: initial, mode: 'onChange' })
   const values = useWatch({ control }) as BrandValues
   const valid = brandSchema.safeParse(values).success
   const changed = changedFields(values, live)
@@ -262,8 +262,20 @@ function BrandForm({
     },
   })
 
+  // Logos and covers on their way. Sending waits for them, and so does leaving.
+  const uploads = useRef(new Set<Promise<boolean>>())
+  const [uploading, setUploading] = useState(0)
+  const track = useCallback((upload: Promise<boolean>) => {
+    uploads.current.add(upload)
+    setUploading(uploads.current.size)
+    void upload.finally(() => {
+      uploads.current.delete(upload)
+      setUploading(uploads.current.size)
+    })
+  }, [])
+
   // Nothing saves while a field is wrong or the last save failed: ask before the page goes.
-  const guard = useLeaveGuard(editable && autosave.dirty && (!valid || autosave.state === 'error' || autosave.state === 'invalid'))
+  const guard = useLeaveGuard(editable && (uploading > 0 || (autosave.dirty && (!valid || autosave.state === 'error' || autosave.state === 'invalid'))), editable && autosave.dirty)
 
   // Submitting stays a click: save whatever is still waiting, then send the saved draft.
   const submit = useSubmitBrandPage()
@@ -282,7 +294,8 @@ function BrandForm({
     sending.current = true
     setOutcome(null)
     try {
-      await autosave.flush()
+      // The form's own values: an image that arrived a moment ago may not have been drawn yet.
+      await autosave.flush(getValues())
       if (failedSave.current) return fail(failedSave.current)
       await submit.mutateAsync()
       setUnlocked(false)
@@ -293,8 +306,33 @@ function BrandForm({
       sending.current = false
     }
   }
+  // A logo or cover on its way goes along. If it does not arrive, nothing is sent.
+  const [holding, setHolding] = useState(false)
+  const open = useRef(true)
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  const imagesArrived = async () => {
+    if (uploads.current.size === 0) return true
+    setHolding(true)
+    const arrived: boolean[] = []
+    // Another can be picked while the first is on its way.
+    while (uploads.current.size > 0) arrived.push(...(await Promise.all(uploads.current)))
+    if (!open.current) return false
+    setHolding(false)
+    if (arrived.every(Boolean)) return true
+    setOutcome({ tone: 'error', title: copy.errors.uploadHeld })
+    return false
+  }
   // Checks the fields first; an invalid form focuses its first problem and sends nothing.
-  const onSubmit = () => handleSubmit(sendForReview)()
+  const onSubmit = async () => {
+    if (holding || !(await imagesArrived())) return
+    await handleSubmit(sendForReview)()
+  }
+  const busySending = holding || formState.isSubmitting
 
   // The submit button disappears once the page is in review, and the discard dialog closes, so
   // focus moves to what happened.
@@ -357,8 +395,8 @@ function BrandForm({
           {copy.discard}
         </Button>
       )}
-      <Button variant="contained" startIcon={<Send size={18} strokeWidth={1.75} aria-hidden="true" />} onClick={() => void onSubmit()} disabled={formState.isSubmitting} sx={touchTarget}>
-        {formState.isSubmitting ? copy.submitting : copy.submit}
+      <Button variant="contained" startIcon={<Send size={18} strokeWidth={1.75} aria-hidden="true" />} onClick={() => void onSubmit()} disabled={busySending} sx={touchTarget}>
+        {busySending ? copy.submitting : copy.submit}
       </Button>
     </Box>
   )
@@ -412,8 +450,10 @@ function BrandForm({
         <Stack spacing={3} sx={{ minWidth: 0 }}>
           <SectionCard title={copy.identity.title}>
             <Stack spacing={3}>
-              <ImageInput control={control} name="logo_url" changed={changed.has('logo_url')} disabled={locked} brandName={brandName} />
-              <ImageInput control={control} name="cover_url" changed={changed.has('cover_url')} disabled={locked} brandName={brandName} />
+              <ImageUploads value={track}>
+                <ImageInput control={control} name="logo_url" changed={changed.has('logo_url')} disabled={locked} brandName={brandName} />
+                <ImageInput control={control} name="cover_url" changed={changed.has('cover_url')} disabled={locked} brandName={brandName} />
+              </ImageUploads>
               <Box sx={pair}>
                 <BrandNameField value={initial.brand_name} />
                 <TextInput control={control} name="based_in" label={copy.identity.basedIn} changed={changed.has('based_in')} disabled={locked} htmlInput={PLACE_INPUT} />

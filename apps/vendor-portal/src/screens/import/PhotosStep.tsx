@@ -3,8 +3,10 @@ import { Banner, brand, neutral, radius, status } from '@shazlo/ui'
 import { Images } from 'lucide-react'
 import { useRef, useState, type DragEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useAttachProductPhoto } from '../../api/queries'
+import { UploadError } from '../../api/uploads/upload'
 import { catalogCopy } from '../../copy/catalog'
 import { importCopy } from '../../copy/import'
+import { useWarnOnClose } from '../../hooks/useUnsavedChanges'
 import { ImageReadError, prepareImage } from '../../lib/imageResize'
 import { actionsSx } from './layout'
 import { isPhotoFile, planImportPhotos, type Draft, type Planned } from './photoPlan'
@@ -62,6 +64,8 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
   const [noRoom, setNoRoom] = useState<{ file: File; product: Draft }[]>([])
   const [running, setRunning] = useState(false)
   const [over, setOver] = useState(false)
+  // Why the batch stopped before the end: the hourly limit, with when to go on.
+  const [paused, setPaused] = useState<string | null>(null)
   const latest = useRef<Entry[]>([])
   const input = useRef<HTMLInputElement>(null)
   const folder = useRef<HTMLInputElement>(null)
@@ -92,6 +96,7 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
     if (busy.current) return
     busy.current = true
     setRunning(true)
+    setPaused(null)
     try {
       for (;;) {
         const next = latest.current.find((e) => e.state === 'waiting')
@@ -103,6 +108,12 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
           await attach.mutateAsync({ productId: next.product.id, file, angle: next.angle })
           patch(next.key, { state: 'done' })
         } catch (error) {
+          // No more for now: the rest would be refused one by one, so they stay ready to add.
+          if (error instanceof UploadError && error.limited) {
+            patch(next.key, { state: 'waiting', error: null })
+            setPaused(error.message)
+            break
+          }
           patch(next.key, { state: 'failed', error: error instanceof ImageReadError ? copy.unreadable : error instanceof Error ? error.message : '' })
         }
       }
@@ -125,6 +136,8 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
 
   const waiting = entries.filter((e) => e.state === 'waiting').length
   const done = entries.filter((e) => e.state === 'done').length
+  // The photos are only in this tab until they are sent, and the wizard cannot be opened again for these drafts.
+  useWarnOnClose(waiting > 0 || running)
   const failed = entries.filter((e) => e.state === 'failed').length
   const started = entries.some((e) => e.state !== 'waiting')
   const finished = started && !running && waiting === 0
@@ -292,6 +305,7 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
             </Box>
           )}
 
+          {paused && !running && <Banner tone="warning" title={paused} />}
           {finished && (failed ? <Banner tone="warning" title={copy.someFailed(failed)} /> : <Banner tone="success" title={copy.allDone(done)} />)}
         </Stack>
       </DialogContent>

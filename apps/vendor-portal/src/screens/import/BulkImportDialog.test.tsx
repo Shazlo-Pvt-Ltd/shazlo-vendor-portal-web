@@ -345,6 +345,52 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     expect(await screen.findByRole('link', { name: 'Relaxed Linen Shirt' })).toBeInTheDocument()
   })
 
+  it('warns before the tab closes while photos wait or are on their way', async () => {
+    const warns = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const { user, dialog } = await openWizard()
+    await toUpload(user, dialog)
+    await upload(user, sheet(CLEAN_CSV))
+    await user.click(await within(dialog).findByRole('button', { name: 'Save 2 drafts' }))
+    const input = await within(dialog).findByLabelText('Photo files')
+    expect(warns()).toBe(false)
+    await user.upload(input, [jpeg('Khadi Clean Shirt - front.jpg')])
+    expect(warns()).toBe(true)
+    await user.click(within(dialog).getByRole('button', { name: 'Add 1 photo' }))
+    expect(await within(dialog).findByText(/^1 photo added\./)).toBeInTheDocument()
+    expect(warns()).toBe(false)
+  })
+
+  it('stops at the hourly limit, keeps the rest ready, and says when to go on', async () => {
+    const { user, dialog, db } = await openWizard()
+    await toUpload(user, dialog)
+    await upload(user, sheet(CLEAN_CSV))
+    await user.click(await within(dialog).findByRole('button', { name: 'Save 2 drafts' }))
+    await user.upload(await within(dialog).findByLabelText('Photo files'), [jpeg('Khadi Clean Shirt - front.jpg'), jpeg('Khadi Clean Shirt - back.jpg'), jpeg('Chanderi Clean Kurta - front.jpg')])
+    let asked = 0
+    server.use(
+      http.post('*/v1/vendor/assets/sign', () => {
+        asked += 1
+        // One goes; then the hour is full.
+        if (asked > 1) return HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests' } }, { status: 429, headers: { 'Retry-After': '1500' } })
+      }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Add 3 photos' }))
+    expect(await within(dialog).findByText('You have added many photos in the last hour. Try again in 25 minutes.')).toBeInTheDocument()
+    expect(asked).toBe(2)
+    expect(within(dialog).getByText('1 of 3 photos added')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/did not upload/)).toBeNull()
+
+    server.resetHandlers()
+    await user.click(within(dialog).getByRole('button', { name: 'Add 2 photos' }))
+    expect(await within(dialog).findByText(/^3 photos added\./)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/in the last hour/)).toBeNull()
+    expect(contentOf(db, 'Khadi Clean Shirt').content.images).toHaveLength(2)
+  })
+
   it('lets the seller skip photos and go to the drafts', async () => {
     const { user, dialog, router } = await openWizard()
     await toUpload(user, dialog)

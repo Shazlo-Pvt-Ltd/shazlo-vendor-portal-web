@@ -152,6 +152,27 @@ describe('reads', () => {
     expect(kurta.subject.thumbnail_url).toMatch(/^blob:/)
   })
 
+  it('useReviews finds the decisions behind a big import, and says when there are older ones', async () => {
+    const { wrapper } = await signedIn()
+    const product = bySku('KS-DAB-042')
+    for (let i = 0; i < 130; i++) {
+      db().submissions.push({ id: `0b0f3c1e-0000-4000-8000-${String(i).padStart(12, '0')}`, vendor_id: product.vendor_id, subject: 'product', product_id: product.id, was_live: false, sku: product.sku, title: `Import ${i}`, version: 1, status: 'pending', reason: null, submitted_at: new Date(Date.now() - i * 1000).toISOString(), decided_at: null })
+    }
+    const decided = renderHook(() => useReviews('decided', 20), { wrapper })
+    await waitFor(() => expect(decided.result.current.isSuccess).toBe(true))
+    expect(decided.result.current.data!.items).toHaveLength(20)
+    expect(decided.result.current.data!.items.every((item) => item.state !== 'waiting')).toBe(true)
+    // 21 decisions in all.
+    expect(decided.result.current.data!.older).toBe(true)
+    // Everything newer comes along, to tell a rejection that was answered already.
+    expect(decided.result.current.data!.newest.length).toBeGreaterThanOrEqual(150)
+
+    const rejected = renderHook(() => useReviews('rejected'), { wrapper })
+    await waitFor(() => expect(rejected.result.current.isSuccess).toBe(true))
+    expect(rejected.result.current.data!.items).toHaveLength(2)
+    expect(rejected.result.current.data!.older).toBe(false)
+  })
+
   it('useSummary counts what waits and what was sent back', async () => {
     const { wrapper } = await signedIn()
     const { result } = renderHook(() => useSummary(), { wrapper })

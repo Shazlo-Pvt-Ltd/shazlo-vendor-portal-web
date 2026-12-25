@@ -19,7 +19,7 @@ export interface ReviewContext {
 
 /** A submission as a review item; null for one Build 2 does not show (withdrawn, or a status it does not know). */
 export function reviewItemFromSubmission(s: SubmissionOut, context: ReviewContext): ReviewItem | null {
-  const state = STATE[String(s.status)]
+  const state = reviewStateOf(s)
   if (!state) return null
   const code = textOrNull(s.sku)
   const productId = textOrNull(s.product_id)
@@ -42,11 +42,8 @@ export function reviewItemFromSubmission(s: SubmissionOut, context: ReviewContex
   }
 }
 
-/** The `status` filter vendor-api takes for one of Build 2's review states. */
-export function reviewStateToStatus(state: ReviewItem['state'] | undefined): 'pending' | 'rejected' | 'approved' | 'all' {
-  if (state === 'waiting') return 'pending'
-  return state ?? 'all'
-}
+/** Build 2's review state of a submission; null for one it does not show. */
+export const reviewStateOf = (s: Pick<SubmissionOut, 'status'>): ReviewItem['state'] | null => STATE[String(s.status)] ?? null
 
 const SUBMISSION_STATUSES = ['pending', 'approved', 'rejected', 'withdrawn'] as const satisfies readonly SubmissionStatus[]
 

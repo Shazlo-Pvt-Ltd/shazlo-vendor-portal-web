@@ -19,10 +19,13 @@ export type UploadStage = 'signing' | 'uploading' | 'registering'
  */
 export class UploadError extends Error {
   readonly retryable: boolean
-  constructor(message: string, retryable: boolean) {
+  /** vendor-api takes no more for now (429): the next file would be refused too. */
+  readonly limited: boolean
+  constructor(message: string, retryable: boolean, limited = false) {
     super(message)
     this.name = 'UploadError'
     this.retryable = retryable
+    this.limited = limited
   }
 }
 
@@ -123,10 +126,17 @@ export const defaultDeps: UploadDeps = {
     }),
 }
 
+/** vendor-api counts uploads by the hour and says when it takes the next one (Retry-After). */
+function limitReached(retryAfter: number | undefined): UploadError {
+  if (!retryAfter) return new UploadError('Too many uploads at once. Wait a moment and try again.', true, true)
+  const minutes = Math.ceil(retryAfter / 60)
+  return new UploadError(`You have added many photos in the last hour. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, true, true)
+}
+
 function signFailure(error: unknown): UploadError {
   if (error instanceof ApiError) {
     if (error.status === 422) return new UploadError(error.message, false)
-    if (error.status === 429) return new UploadError('Too many uploads at once. Wait a moment and try again.', true)
+    if (error.status === 429) return limitReached(error.retryAfter)
     if (error.status === 503) return new UploadError('Image uploads are not available right now. Try again later.', true)
   }
   if (error instanceof NetworkError) return new UploadError(error.message, true)
@@ -139,7 +149,7 @@ function registerFailure(error: unknown): UploadError {
     if (error.status === 422) return new UploadError(error.message, false)
     if (error.status === 404) return new UploadError('This upload could not be verified. Choose the image again.', false)
     if (error.status === 409) return new UploadError('The image host has not finished receiving the file. Try again.', true)
-    if (error.status === 429) return new UploadError('Too many requests. Wait a moment and try again.', true)
+    if (error.status === 429) return limitReached(error.retryAfter)
   }
   if (error instanceof NetworkError) return new UploadError(error.message, true)
   return new UploadError('The image was uploaded but could not be saved. Please try again.', true)
