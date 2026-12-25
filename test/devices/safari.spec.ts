@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { DEMO_ADMIN } from '../../apps/shazlo-one/src/mocks/identity'
 import { DEMO as DEMO_SELLER } from '../../apps/vendor-portal/e2e/support'
@@ -29,7 +30,7 @@ test.afterEach(async () => {
   const testInfo = test.info()
   if (!safari || testInfo.status === testInfo.expectedStatus) return
   await safari.enter(null)
-  await testInfo.attach('the page when it failed', { body: await safari.screenshot(), contentType: 'image/png' })
+  await writeFile(testInfo.outputPath('page.png'), await safari.screenshot())
   console.log(`${testInfo.title} failed on: ${JSON.stringify(await safari.run('return { at: location.href, words: document.body.innerText.slice(0, 600) }'))}`)
 })
 
