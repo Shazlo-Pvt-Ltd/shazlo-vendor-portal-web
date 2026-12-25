@@ -143,19 +143,45 @@ done
 # A gitleaks comment on the line does not allow the value: only .gitleaks.toml does.
 check report github-pat app/src/config.js "token = '$gh_token' // $(j gitleaks :allow)"
 
+# Scans every commit of <repo> with the options secret-scan.yml uses.
+# check_commits allow|report <repo> <what the case is>
+check_commits() {
+  local expect=$1 repo=$2 what=$3 status
+  set +e
+  (cd "$repo" && "$gitleaks" git . --config "$config" --log-opts="--diff-merges=remerge --text main" --ignore-gitleaks-allow \
+    --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
+  status=$?
+  set -e
+  case "$expect:$status" in
+    allow:0 | report:3) echo "ok    $expect $what" ;;
+    allow:3 | report:0)
+      echo "FAIL  expected $expect $what" >&2
+      failures=$((failures + 1))
+      ;;
+    *)
+      echo "ERROR gitleaks exited with $status $what" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# new_repo <directory>
+new_repo() {
+  git init --quiet --initial-branch=main "$1"
+  git -C "$1" config user.name test
+  git -C "$1" config user.email test@example.invalid
+  git -C "$1" config commit.gpgsign false
+}
+
 # A temporary repository whose merge commit resolves a conflict in <path> to <line>.
 # check_merge allow|report <path> <line>
 check_merge() {
-  local expect=$1 path=$2 line=$3 repo status
+  local expect=$1 path=$2 line=$3 repo
   cases=$((cases + 1))
   repo="$work/$cases"
-  mkdir -p "$repo"
+  new_repo "$repo"
   (
     cd "$repo"
-    git init --quiet --initial-branch=main
-    git config user.name test
-    git config user.email test@example.invalid
-    git config commit.gpgsign false
     commit() {
       mkdir -p "$(dirname "$path")"
       printf '%s\n' "$1" > "$path"
@@ -171,27 +197,35 @@ check_merge() {
     commit "$line"
     git rev-parse --quiet --verify HEAD^2 > /dev/null
   )
-  set +e
-  (cd "$repo" && "$gitleaks" git . --config "$config" --log-opts="--diff-merges=remerge main" --ignore-gitleaks-allow \
-    --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
-  status=$?
-  set -e
-  case "$expect:$status" in
-    allow:0 | report:3) echo "ok    $expect in a merge commit $path" ;;
-    allow:3 | report:0)
-      echo "FAIL  expected $expect in a merge commit: $path: $line" >&2
-      failures=$((failures + 1))
-      ;;
-    *)
-      echo "ERROR gitleaks exited with $status on $path" >&2
-      exit 2
-      ;;
-  esac
+  check_commits "$expect" "$repo" "in a merge commit $path"
 }
 check_merge report app/src/config.js "token = '$gh_token'"
 check_merge report backend/README.md "MONGODB_URI=${mg}+srv://admin:Real-Value-7731@cluster0.example.mongodb.net/shazlo"
 # gitleaks names a conflicted file b/<path>: the allowlists' (?:b/)? prefix covers it.
 check_merge allow backend/README.md "MONGODB_URI=${mg}+srv://admin:YOUR_PASSWORD@cluster0.example.mongodb.net/shazlo"
+
+# A file git shows no text diff for, added in one commit and deleted in the next.
+# check_binary <what makes it binary> <.gitattributes line> <printf format of the file>
+check_binary() {
+  local repo
+  cases=$((cases + 1))
+  repo="$work/$cases"
+  new_repo "$repo"
+  (
+    cd "$repo"
+    printf '%s\n' "$2" > .gitattributes
+    # shellcheck disable=SC2059 # the format is the case
+    printf "$3" "$gh_token" > config.js
+    git add --all
+    git commit --quiet --message add
+    git rm --quiet config.js
+    git commit --quiet --message delete
+    test -n "$(git log --patch | grep '^Binary files ')"
+  )
+  check_commits report "$repo" "in a deleted file, binary by $1"
+}
+check_binary "attribute" "*.js -diff" "token = '%s'\n"
+check_binary "a NUL byte" "" "\0\ntoken = '%s'\n"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures of $cases allowlist cases failed" >&2

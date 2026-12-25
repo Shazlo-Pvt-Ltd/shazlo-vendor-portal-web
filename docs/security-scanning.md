@@ -65,8 +65,11 @@ What each one covers:
   allowed only in its own file, that another password or secret in those files is still reported,
   and that local-looking hosts (`localhost`, `postgres`, `*.example`, ...) get no free pass. An
   inline gitleaks comment allows nothing (`--ignore-gitleaks-allow`), what a merge commit itself
-  changed is scanned too (`--diff-merges=remerge`), and the files of the checkout are scanned as
-  well as the commits.
+  changed is scanned too (`--diff-merges=remerge`), files git takes for binary are read as text
+  (`--text`), and the files of the checkout are scanned as well as the commits. A merge of more than
+  two parents fails the job, because git cannot show what it changed: merge the branches one at a
+  time. A whole-history scan leaves out two large binaries in the old history (named in the
+  workflow), which take many minutes to read as text; a pull request that touches them is scanned.
 - **zizmor** looks for template injection, excessive permissions, unpinned actions, persisted
   credentials, risky triggers and similar workflow problems; **actionlint** for mistakes.
 
@@ -119,8 +122,8 @@ with the same reason. pip-audit takes `--ignore-vuln <id>` in `pip-audit.yml`, a
 Run it locally the same way CI does (with the released binary, checksum checked):
 
 ```bash
-gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge origin/main..HEAD"   # your branch
-gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge --all"               # everything
+gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge --text origin/main..HEAD"   # your branch
+gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge --text --all --full-history -- . :(exclude)app/public/shopping-bag.glb :(exclude)app/public/app-release.apk"   # everything
 ```
 
 **zizmor or Scorecard alert.** Fix the workflow (zizmor's audit documentation explains each
