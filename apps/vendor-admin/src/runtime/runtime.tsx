@@ -93,12 +93,23 @@ class ModuleSession {
   }
 
   title(path: string, title: string) {
-    this.client?.sendTitle(path, title)
+    this.client?.sendTitle(path, titleForShell(title))
   }
 
   logout() {
     this.client?.sendLogout()
   }
+}
+
+const TITLE_MAX = 200
+
+// The shell drops a title over 200 characters, on two lines or with anything that looks like HTML, and
+// the page's address with it. A brand or a product may be called anything.
+function titleForShell(title: string): string {
+  // eslint-disable-next-line no-control-regex
+  const line = title.replace(/<\/?[a-z!][^>]*>/gi, ' ').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()
+  if (line === '') return 'Vendors'
+  return line.length <= TITLE_MAX ? line : `${line.slice(0, TITLE_MAX - 1).trim()}…`
 }
 
 function isExactOrigin(origin: string): boolean {
@@ -161,8 +172,16 @@ export function ModuleRuntime({ host, apiUrl, children }: { host: Host; apiUrl: 
     })
     session.attach(client)
     client.sendReady()
+    // A laptop that slept wakes with a token long past its end, before the shell has sent the next one:
+    // it is asked for, and the page stays for one more look.
+    let asked = false
     const watch = setInterval(() => {
-      if (session.expired()) setStatus('ended')
+      if (!session.expired()) asked = false
+      else if (asked) setStatus('ended')
+      else {
+        asked = true
+        void session.requestToken('expired')
+      }
     }, 15_000)
     return () => {
       clearInterval(watch)

@@ -170,6 +170,22 @@ describe('A-05 Product review: approving', () => {
     expect(screen.queryByText('Pending review')).toBeNull()
   })
 
+  it('changes the vendor’s page too, when that was open a moment before', async () => {
+    let reads = 0
+    server.use(http.get(`${VENDOR_API_URL}/v1/admin/vendors/:id/products`, () => { reads += 1 }))
+    const { user, router } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}?tab=products` })
+    await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' }, { timeout: 10_000 })
+    expect(reads).toBe(1)
+    await act(() => router.navigate(`/review/product/${rev(PRODUCT_IDS.ajrakh)}`))
+    await screen.findByRole('heading', { level: 1, name: AJRAKH }, { timeout: 10_000 })
+    await tickAll(user)
+    await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
+    await screen.findByText('Approved. Publishing to the app.')
+    await act(() => router.navigate(`/vendors/${VENDOR_IDS.kalki}?tab=products`))
+    await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' })
+    await waitFor(() => expect(reads).toBe(2))
+  })
+
   it('goes to the next item from the outcome', async () => {
     const { user, router } = await open(PRODUCT_IDS.handloom, 'Handloom Cotton Shirt — Rust')
     await tickAll(user)
@@ -558,14 +574,14 @@ describe('A-05 Product review: moving through the queue', () => {
 
   it('says when the review does not exist', async () => {
     const { shell } = renderModule({ route: '/review/product/rev_missing' })
-    expect(await screen.findByRole('heading', { name: 'We could not find this product' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find this product' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to the queue' })).toHaveAttribute('href', '/queue')
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/review/product/rev_missing', title: 'Product not found' }))
   })
 
   it('says the same for a brand page review opened as a product', async () => {
     renderModule({ route: `/review/product/${brandReviewId(VENDOR_IDS.morpankh)}` })
-    expect(await screen.findByRole('heading', { name: 'We could not find this product' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find this product' })).toBeInTheDocument()
   })
 
   it('offers Try again when loading fails', async () => {
@@ -579,6 +595,7 @@ describe('A-05 Product review: moving through the queue', () => {
     )
     const { user } = renderModule({ route: `/review/product/${rev(PRODUCT_IDS.ajrakh)}` })
     expect(await screen.findByText('We could not load this submission')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Product review' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: AJRAKH })).toBeInTheDocument()
   })

@@ -28,6 +28,7 @@ export const keys = {
   allVendors: ['vendors'] as const,
   vendorCounts: ['vendors', 'counts'] as const,
   vendor: (id: string) => ['vendor', id] as const,
+  allVendorPages: ['vendor'] as const,
   outbox: (status?: M.OutboxStatus) => ['outbox', status ?? 'all'] as const,
   outboxEvent: (id: string) => ['outbox', 'event', id] as const,
   allOutbox: ['outbox'] as const,
@@ -161,6 +162,8 @@ function useDecide<Body>(reviewId: string, action: 'approve' | 'reject', version
     onSuccess: () => {
       invalidate()
       void qc.invalidateQueries({ queryKey: keys.review(reviewId) })
+      // The seller's own page lists the product with its state, and the decision in its activity.
+      void qc.invalidateQueries({ queryKey: keys.allVendorPages })
     },
   })
 }

@@ -6,6 +6,13 @@ export const REFRESH_AT_FRACTION = 0.8
 export const REFRESH_MARGIN_MS = 30_000
 /** After a failed refresh the shell retries after 5, 15 and then every 30 seconds, until the token ends. */
 export const REFRESH_BACKOFF_MS: readonly number[] = [5_000, 15_000, 30_000]
+/**
+ * The end of a token noticed this long after it passed means the laptop slept: its refresh was not
+ * missed, it has not had its chance yet.
+ */
+export const SLEPT_MS = 10_000
+/** After a sleep, how long a refresh has to work (the network may still be coming back) before the session ends. */
+export const WAKE_GRACE_MS = 30_000
 /** A module's `token:request` is answered at most this often. */
 export const TOKEN_REQUEST_THROTTLE_MS = 30_000
 

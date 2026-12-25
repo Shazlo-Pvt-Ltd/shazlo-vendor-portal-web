@@ -318,6 +318,21 @@ describe('A-10 Publishing: deep links from the Shazlo One home', { timeout: 40_0
     expect(within(await screen.findByRole('region', { name: 'Event details' })).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
   })
 
+  it('closes the event on a phone without leaving it behind Back, and shows it until it is gone', async () => {
+    setViewport(390)
+    const { user, router } = renderModule({ route: '/publishing' })
+    await waitForCards(ALL)
+    await act(() => router.navigate(`/publishing?event=${eventId(1)}`))
+    const dialog = await screen.findByRole('dialog', { name: 'Event details' })
+    await within(dialog).findByRole('heading', { name: 'Phulkari Dupatta — Mustard' })
+    await user.click(within(dialog).getByRole('button', { name: /^Close/ }))
+    expect(params(router).get('event')).toBeNull()
+    expect(router.state.historyAction).toBe('REPLACE')
+    // Fading out, it still shows the event, not an empty sheet.
+    if (dialog.isConnected) expect(dialog).toHaveTextContent('Phulkari Dupatta — Mustard')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   it('shows every event for a status it does not know, and for an empty one', async () => {
     const { shell } = renderModule({ route: '/publishing?status=Failed' })
     await waitForItems(ALL)

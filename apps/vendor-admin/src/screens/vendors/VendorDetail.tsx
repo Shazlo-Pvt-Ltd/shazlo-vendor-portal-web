@@ -262,6 +262,7 @@ function NotFound() {
   return (
     <Card>
       <EmptyState
+        level={1}
         illustration="box"
         title={copy.notFound.title}
         body={copy.notFound.body}
@@ -290,6 +291,7 @@ export default function VendorDetail() {
     return (
       <>
         <BackLink />
+        <PageHeader title={copy.pageTitle} />
         <Banner
           tone="error"
           title={copy.error.title}

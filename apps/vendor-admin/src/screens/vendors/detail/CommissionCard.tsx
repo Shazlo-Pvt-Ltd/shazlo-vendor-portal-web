@@ -307,6 +307,7 @@ export function CommissionCard({ vendor, primary, onDone, onFailed }: Props) {
           label={copy.sendBackDialog.label}
           confirm={copy.sendBackDialog.confirm}
           pending={copy.sendBackDialog.pending}
+          max={NOTE_MAX}
           onCancel={close}
           onSubmit={sendBack}
         />

@@ -420,6 +420,18 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(screen.getByText('Their brand page is live in the app.')).toBeInTheDocument()
   })
 
+  it('offers another try when it could not check for a waiting brand page', async () => {
+    let down = true
+    server.use(http.get('*/v1/admin/queue', () => (down ? HttpResponse.json({ error: { code: 'bad_request', message: 'Down', request_id: 'r' } }, { status: 400 }) : undefined)))
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.nila}?tab=brand` })
+    await heading('Nila Handloom')
+    expect(await screen.findByText('We could not check for a waiting brand page.')).toBeInTheDocument()
+    down = false
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('link', { name: 'Review the submitted brand page' })).toBeInTheDocument()
+    expect(screen.queryByText('We could not check for a waiting brand page.')).toBeNull()
+  })
+
   it('says when no brand page is waiting', async () => {
     const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}?tab=brand` })
     await heading('Rann Weaves')
@@ -431,7 +443,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
 
   it('shows not found for an unknown vendor', async () => {
     const { shell } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-0000000000ff' })
-    expect(await screen.findByRole('heading', { name: 'We could not find that vendor' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find that vendor' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Vendors' })).toHaveAttribute('href', '/vendors')
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors/5a2e0000-0000-4000-8000-0000000000ff', title: 'Vendor not found' }))
   })
@@ -441,7 +453,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const unreadable = () => HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: 'r', details: [{ loc: ['path', 'vendor_id'], msg: 'Input should be a valid UUID', type: 'uuid_parsing' }] } }, { status: 422 })
     server.use(http.get('*/v1/admin/vendors/:id', unreadable), http.get('*/v1/admin/vendors/:id/store-details', unreadable), http.get('*/v1/admin/vendors/:id/products', unreadable))
     renderModule({ route: '/vendors/kalki-studio' })
-    expect(await screen.findByRole('heading', { name: 'We could not find that vendor' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find that vendor' }, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 

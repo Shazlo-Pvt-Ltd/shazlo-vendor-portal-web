@@ -67,6 +67,17 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     expect(within(card()).getByText('They proposed 10%.')).toBeInTheDocument()
   })
 
+  it('takes a note as long as the brand’s store details can show, and no longer', async () => {
+    const { user, db } = await open(VENDOR_IDS.indigo, 'Indigo Loom')
+    await user.click(within(card()).getByRole('button', { name: 'Send back' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Send back Indigo Loom’s proposed rate' })
+    await user.click(within(dialog).getByRole('textbox', { name: 'Note to the brand' }))
+    await user.paste('a'.repeat(601))
+    await user.click(within(dialog).getByRole('button', { name: 'Send back' }))
+    expect(await within(dialog).findByText('Keep it to 600 characters.')).toBeInTheDocument()
+    expect(vendorOf(db, VENDOR_IDS.indigo).commission.state).toBe('proposed')
+  })
+
   it('shows a rate that was sent back as waiting for the brand', async () => {
     await open(VENDOR_IDS.sutra, 'Sutra Collective')
     const c = card()

@@ -1,14 +1,14 @@
 import { Box, Skeleton, Stack, Typography } from '@mui/material'
 import { brand, neutral, radius, SectionCard } from '@shazlo/ui'
 import { adminsCopy } from '../../copy/admins'
-import { roleIcon, roleName, RolesFailed, type Admin, type Role } from './shared'
+import { roleIcon, roleName, RolesFailed, type Role } from './shared'
 
 const copy = adminsCopy.roles
 // The role's icon tile matches the people avatars in the table above.
 const ICON_TILE = 36
 
 // What each role can do, and how many active people hold it (left out when that did not load).
-export function RolesSection({ roles, onRetry, admins, countsFailed }: { roles: Role[] | undefined; onRetry?: () => void; admins: Admin[] | undefined; countsFailed: boolean }) {
+export function RolesSection({ roles, onRetry, counts, countsFailed }: { roles: Role[] | undefined; onRetry?: () => void; counts: Record<string, number | undefined>; countsFailed: boolean }) {
   return (
     <SectionCard title={copy.title} padded={false}>
       {!roles && onRetry ? (
@@ -23,7 +23,7 @@ export function RolesSection({ roles, onRetry, admins, countsFailed }: { roles: 
       ) : (
         <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, pb: 1 }}>
           {roles.map((role) => {
-            const count = admins?.filter((a) => a.is_active && a.roles.includes(role.name)).length
+            const count = counts[role.name]
             const Icon = roleIcon(role.name)
             return (
               <Stack component="li" key={role.name} direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.5, sm: 3 }} sx={{ px: { xs: 2, sm: 3 }, py: 1.75, borderTop: `1px solid ${neutral.line}`, justifyContent: 'space-between' }}>

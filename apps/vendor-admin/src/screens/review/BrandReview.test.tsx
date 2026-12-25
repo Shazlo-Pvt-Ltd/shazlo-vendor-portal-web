@@ -148,13 +148,13 @@ describe('A-07 Brand page review: a first page', () => {
 
   it('says when the brand page does not exist', async () => {
     const { shell } = renderModule({ route: '/review/brand/rev_missing' })
-    expect(await screen.findByRole('heading', { name: 'We could not find this brand page' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find this brand page' })).toBeInTheDocument()
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/review/brand/rev_missing', title: 'Brand page not found' }))
   })
 
   it('says the same for a product review opened as a brand page', async () => {
     renderModule({ route: `/review/brand/${productReviewId(PRODUCT_IDS.ajrakh)}` })
-    expect(await screen.findByRole('heading', { name: 'We could not find this brand page' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find this brand page' })).toBeInTheDocument()
   })
 })
 

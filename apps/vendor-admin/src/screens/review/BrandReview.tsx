@@ -132,7 +132,7 @@ function Review({ id }: { id: string }) {
   if (review.isPending) return <ReviewSkeleton />
   if (notFound) return <NotFound title={copy.notFound} body={copy.notFoundBody} />
   // Reading it again can fail (after a decision, say): what is on screen stays.
-  if (!data) return <LoadError onRetry={() => void review.refetch()} />
+  if (!data) return <LoadError page={copy.pageTitle} onRetry={() => void review.refetch()} />
 
   const decided = decision.outcome?.decision ?? decidedOf(data.status)
   const kind = queuePill({ kind: 'brand_page', change: data.live ? 'edit' : 'new', resubmission: 0 })

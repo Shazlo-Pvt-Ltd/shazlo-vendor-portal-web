@@ -11,6 +11,20 @@ import { server } from '../../test/server'
 
 const failed = () => HttpResponse.json({ error: { code: 'bad_request', message: 'Down', request_id: 'r' } }, { status: 400 })
 
+describe('the roles, with more admins than one page holds', () => {
+  it('count everyone active, not the first page', async () => {
+    const { user, identityDb } = await renderShell({ route: '/' })
+    const reviewer = identityDb.admins.find((a) => a.roles.includes('vendor_reviewer') && a.is_active)!
+    const already = identityDb.admins.filter((a) => a.is_active && a.roles.includes('vendor_reviewer')).length
+    for (let i = 0; i < 70; i++) identityDb.admins.push({ ...reviewer, id: `00000000-0000-4000-8000-0000000a${String(i).padStart(4, '0')}`, email: `r${i}@shazlo.store`, display_name: `Reviewer ${i}` })
+    await user.click((await screen.findAllByRole('link', { name: /Admins/ }))[0]!)
+    const roles = await screen.findByRole('region', { name: 'Roles' })
+    await waitFor(() => expect(within(roles).getAllByRole('listitem')[1]).toHaveTextContent(`Vendor reviewer`))
+    await waitFor(() => expect(within(roles).getAllByRole('listitem')[1]).toHaveTextContent(`${already + 70} active people`))
+    expect(within(roles).getAllByRole('listitem')[0]).toHaveTextContent('1 active person')
+  })
+})
+
 async function openAdmins() {
   const view = await renderShell({ route: '/admins' })
   await screen.findByRole('cell', { name: /Naman Sinha/ })

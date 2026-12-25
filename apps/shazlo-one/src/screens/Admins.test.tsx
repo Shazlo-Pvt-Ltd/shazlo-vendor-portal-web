@@ -81,7 +81,7 @@ describe('A-11 Admins: page and table', () => {
 
   it('shows reviewers that only super admins manage admins', async () => {
     await renderShell({ route: '/admins', as: 'priya' })
-    expect(await screen.findByRole('heading', { name: 'Only super admins can manage admins' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Only super admins can manage admins' })).toBeInTheDocument()
   })
 })
 

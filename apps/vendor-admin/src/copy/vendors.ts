@@ -87,7 +87,7 @@ export const vendorActionsCopy = {
   cancel: 'Cancel',
   reasonHint: `At least ${REASON_MIN} characters.`,
   reasonShort: `Write at least ${REASON_MIN} characters.`,
-  reasonLong: `Keep it to ${REASON_MAX} characters.`,
+  reasonLong: (max: number) => `Keep it to ${max} characters.`,
   suspend: {
     title: (brand: string) => `Suspend ${brand}?`,
     body: 'Suspending hides all of their products from the app at once and pauses new orders.',
@@ -337,6 +337,7 @@ export const vendorDetailCopy = {
     review: 'Review the submitted brand page',
     nothingWaiting: 'No brand page changes are waiting for review.',
     error: 'We could not check for a waiting brand page.',
+    retry: 'Try again',
   },
   activity: {
     title: 'Activity',

@@ -1,9 +1,10 @@
 import { Box, Button, CircularProgress } from '@mui/material'
 import { EmptyState } from '@shazlo/ui'
 import type { ReactNode } from 'react'
-import { Navigate, useLocation } from 'react-router'
+import { Navigate, useLocation, useSearchParams } from 'react-router'
 import { paths } from '../app/paths'
 import { shellCopy } from '../copy/shell'
+import { safeNext } from './returnTo'
 import { useSession } from './useSession'
 
 function Checking() {
@@ -41,8 +42,10 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 
 export function GuestOnly({ children }: { children: ReactNode }) {
   const { status } = useSession()
+  const [params] = useSearchParams()
   if (status === 'checking') return <Checking />
   if (status === 'unavailable') return <Unavailable />
-  if (status === 'signed_in') return <Navigate to={paths.home} replace />
+  // Also when the sign-in happened in another tab: on to the page the link names.
+  if (status === 'signed_in') return <Navigate to={safeNext(params.get('next'))} replace />
   return <>{children}</>
 }

@@ -14,8 +14,8 @@ import { usePhone } from '../../lib/responsive'
 
 const copy = vendorActionsCopy
 
-const reasonSchema = z.object({ text: z.string().trim().min(REASON_MIN, copy.reasonShort).max(REASON_MAX, copy.reasonLong) })
-type ReasonValues = z.infer<typeof reasonSchema>
+const reasonSchema = (max: number) => z.object({ text: z.string().trim().min(REASON_MIN, copy.reasonShort).max(max, copy.reasonLong(max)) })
+type ReasonValues = { text: string }
 
 // Why a dialog's request failed, above its buttons: what was typed stays, to send again.
 export function DialogFailure({ message }: { message: string | undefined }) {
@@ -36,6 +36,8 @@ type ReasonProps = {
   label: string
   confirm: string
   pending: string
+  // The most characters vendor-api takes for these words.
+  max?: number
   onCancel: () => void
   // Resolves with a message to show on the field when the API rejects the text itself. Throws what
   // may work again (`mayWorkAgain`): the dialog stays, with the text and the reason it failed.
@@ -43,10 +45,10 @@ type ReasonProps = {
 }
 
 // A consequential action that needs words: says what happens next, and the reason is required.
-export function ReasonDialog({ open, title, body, label, confirm, pending, onCancel, onSubmit }: ReasonProps) {
+export function ReasonDialog({ open, title, body, label, confirm, pending, max = REASON_MAX, onCancel, onSubmit }: ReasonProps) {
   const titleId = useId()
   const bodyId = useId()
-  const { register, handleSubmit, reset, setError, formState } = useForm<ReasonValues>({ resolver: zodResolver(reasonSchema), defaultValues: { text: '' } })
+  const { register, handleSubmit, reset, setError, formState } = useForm<ReasonValues>({ resolver: zodResolver(reasonSchema(max)), defaultValues: { text: '' } })
   const busy = formState.isSubmitting
   const phone = usePhone()
   // Cleared by the next submit and by `reset`.
