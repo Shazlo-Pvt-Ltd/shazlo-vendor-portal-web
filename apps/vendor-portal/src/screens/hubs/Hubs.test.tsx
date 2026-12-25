@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF } from '../../mocks/db'
 import { renderApp } from '../../test/render'
 import { setupMockApi } from '../../test/server'
 
-const { db } = setupMockApi()
+const { db, server } = setupMockApi()
 
 // The first render loads the page chunk lazily; give it time on a busy machine.
 const SLOW = { timeout: 8000 }
@@ -48,6 +49,18 @@ describe('Store page (the phone Store tab)', () => {
     const list = await screen.findByRole('navigation', { name: 'Store pages' }, SLOW)
     expect(await within(list).findByText('Not agreed yet')).toBeInTheDocument()
     expect(within(list).queryByText(/%/)).toBeNull()
+  })
+
+  it('says when what is left to do could not be read, and tries again', async () => {
+    server.use(http.get('*/v1/vendor/me', () => HttpResponse.json({ error: { code: 'internal_error', message: 'Down' } }, { status: 500 })))
+    const { user } = await renderApp({ route: '/store', viewport: 'mobile' })
+    const list = await screen.findByRole('navigation', { name: 'Store pages' }, SLOW)
+    expect(await screen.findByText('We could not check what is left to do', undefined, SLOW)).toBeInTheDocument()
+    expect(within(list).queryByText('To do')).toBeNull()
+    server.resetHandlers()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await within(list).findByText('To do')).toBeInTheDocument()
+    expect(screen.queryByText('We could not check what is left to do')).toBeNull()
   })
 
   it('has no yellow button: it is a page of places', async () => {

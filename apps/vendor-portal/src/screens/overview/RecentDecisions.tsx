@@ -100,11 +100,11 @@ function RowsSkeleton({ label, rows = 3 }: { label: string; rows?: number }) {
 // The latest few decisions; the full history is on Review status.
 export function RecentDecisions() {
   const compact = !useMediaQuery((t: Theme) => t.breakpoints.up('md'), { noSsr: true })
-  const reviews = useReviews(undefined, 20)
+  const reviews = useReviews('decided', 20)
   // The list is newest sent first; the newest decisions come first here (main's overview did the same).
-  const all = reviews.data?.items ?? []
-  const decided = all
-    .filter((r) => r.state !== 'waiting' && r.decided_at)
+  const all = reviews.data?.newest ?? []
+  const decided = (reviews.data?.items ?? [])
+    .filter((r) => r.decided_at)
     .sort((a, b) => Date.parse(b.decided_at!) - Date.parse(a.decided_at!))
     .slice(0, SHOWN)
 

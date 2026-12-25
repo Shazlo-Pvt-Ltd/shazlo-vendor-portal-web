@@ -46,10 +46,12 @@ export function useAutosave<T>({
     options.current = { enabled, flushOnUnmount, isInvalid }
   })
 
-  const flush = useCallback(async () => {
+  // `now`: the values to save, for a caller that has newer ones than the last render.
+  const flush = useCallback(async (now?: T) => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
     await inFlight.current
+    if (now !== undefined) latest.current = now
     const snapshot = JSON.stringify(latest.current)
     if (snapshot === last.current) return
     setState('saving')

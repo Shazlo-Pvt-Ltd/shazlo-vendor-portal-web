@@ -5,11 +5,29 @@ import { Link as RouterLink, useParams } from 'react-router'
 import { ApiError } from '../../api/errors'
 import { useProduct } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
+import { useDocumentTitle } from '../../app/title'
 import { paths } from '../../app/paths'
 import { productEditorCopy as copy } from '../../copy/productEditor'
 import { useNavMode } from '../../shell/layout'
 import { Editor } from './editor/Editor'
 import { EditorSkeleton } from './editor/EditorSkeleton'
+
+function NoSuchProduct() {
+  useDocumentTitle(copy.notFound.title)
+  return (
+    <EmptyState
+      level={1}
+      illustration="box"
+      title={copy.notFound.title}
+      body={copy.notFound.body}
+      action={
+        <Button variant="contained" component={RouterLink} to={paths.products}>
+          {copy.notFound.back}
+        </Button>
+      }
+    />
+  )
+}
 
 // V-07 Product editor, for /products/new and /products/:id.
 export default function ProductEditor() {
@@ -43,20 +61,7 @@ export default function ProductEditor() {
   const notFound = query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 422)
   // Reading it again (the window regained focus, say) can fail: the form on screen stays, with what was typed.
   if (query.isError && (!product || notFound)) {
-    if (notFound) {
-      return (
-        <EmptyState
-          illustration="box"
-          title={copy.notFound.title}
-          body={copy.notFound.body}
-          action={
-            <Button variant="contained" component={RouterLink} to={paths.products}>
-              {copy.notFound.back}
-            </Button>
-          }
-        />
-      )
-    }
+    if (notFound) return <NoSuchProduct />
     return (
       <>
         <PageHeader title={copy.productTitle} />

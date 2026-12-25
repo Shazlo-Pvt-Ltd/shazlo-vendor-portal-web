@@ -84,10 +84,11 @@ export function DeleteDialog({ target, pending, onCancel, onConfirm }: { target:
   )
 }
 
-// Only the actions that apply to the product's state are offered; nothing is shown disabled.
+// Only the actions that apply to the product's state are offered. They wait (`busy`) while an earlier
+// one is still running.
 // Sending is for drafts: vendor-api refuses a sent-back product until it has been changed. Nothing
 // in review can be archived until the decision.
-export function RowMenu({ target, onClose, onEdit, onAction }: { target: { anchor: HTMLElement; product: Product } | null; onClose: () => void; onEdit: (product: Product) => void; onAction: (action: BulkAction, product: Product) => void }) {
+export function RowMenu({ target, busy, onClose, onEdit, onAction }: { target: { anchor: HTMLElement; product: Product } | null; busy: boolean; onClose: () => void; onEdit: (product: Product) => void; onAction: (action: BulkAction, product: Product) => void }) {
   const product = target?.product
   const canSubmit = product?.status === 'draft'
   const outcome = product ? deleteOutcome(product) : 'none'
@@ -99,12 +100,12 @@ export function RowMenu({ target, onClose, onEdit, onAction }: { target: { ancho
           {copy.menu.edit}
         </MenuItem>,
         canSubmit && (
-          <MenuItem key="submit" onClick={() => onAction('submit', product)}>
+          <MenuItem key="submit" disabled={busy} onClick={() => onAction('submit', product)}>
             {copy.menu.submit}
           </MenuItem>
         ),
         canDelete && (
-          <MenuItem key="archive" onClick={() => onAction('archive', product)}>
+          <MenuItem key="archive" disabled={busy} onClick={() => onAction('archive', product)}>
             {product.status === 'draft' ? copy.menu.delete : copy.menu.archive}
           </MenuItem>
         ),

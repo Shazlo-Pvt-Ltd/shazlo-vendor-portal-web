@@ -141,10 +141,10 @@ function Actions({ member, busy, onAction }: { member: TeamUser; busy: boolean; 
   )
 }
 
-type ListProps = { members: TeamUser[]; myId: string | undefined; busyId: string | null; onAction: (member: TeamUser, action: TeamAction) => void }
+type ListProps = { members: TeamUser[]; myId: string | undefined; busy: ReadonlySet<string>; onAction: (member: TeamUser, action: TeamAction) => void }
 
 // Desktop: one row per person.
-function TeamTable({ members, myId, busyId, onAction }: ListProps) {
+function TeamTable({ members, myId, busy, onAction }: ListProps) {
   const c = copy.columns
   return (
     <Card sx={{ overflowX: 'auto' }}>
@@ -169,7 +169,7 @@ function TeamTable({ members, myId, busyId, onAction }: ListProps) {
               <TableCell>
                 <LastSignIn at={member.lastLoginAt} />
               </TableCell>
-              <TableCell align="right">{canActOn(member, myId) && <Actions member={member} busy={busyId === member.id} onAction={(action) => onAction(member, action)} />}</TableCell>
+              <TableCell align="right">{canActOn(member, myId) && <Actions member={member} busy={busy.has(member.id)} onAction={(action) => onAction(member, action)} />}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -179,7 +179,7 @@ function TeamTable({ members, myId, busyId, onAction }: ListProps) {
 }
 
 // Phones and tablets: one card per person.
-function TeamCards({ members, myId, busyId, onAction }: ListProps) {
+function TeamCards({ members, myId, busy, onAction }: ListProps) {
   return (
     <Stack component="ul" aria-label={copy.listLabel} spacing={1.5} sx={{ listStyle: 'none', p: 0, m: 0 }}>
       {members.map((member) => (
@@ -193,7 +193,7 @@ function TeamCards({ members, myId, busyId, onAction }: ListProps) {
           </Typography>
           {canActOn(member, myId) && (
             <Box sx={{ mt: 1, ml: -1 }}>
-              <Actions member={member} busy={busyId === member.id} onAction={(action) => onAction(member, action)} />
+              <Actions member={member} busy={busy.has(member.id)} onAction={(action) => onAction(member, action)} />
             </Box>
           )}
         </Card>
@@ -253,13 +253,14 @@ export default function Team() {
   const resend = useResendInvite()
   const setDisabled = useSetUserDisabled()
   const [result, setResult] = useState<Result | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  // Whose request is still on its way: several people can be, one request each.
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const listId = useId()
 
   async function act(member: TeamUser, action: TeamAction) {
     setResult(null)
-    setBusyId(member.id)
+    setBusy((ids) => new Set(ids).add(member.id))
     try {
       if (action === 'resend') {
         await resend.mutateAsync(member.id)
@@ -274,7 +275,7 @@ export default function Team() {
       setResult({ tone: 'error', text: teamFailure(caught, action) })
       if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) void team.refetch()
     } finally {
-      setBusyId(null)
+      setBusy((ids) => new Set([...ids].filter((id) => id !== member.id)))
     }
   }
 
@@ -301,7 +302,7 @@ export default function Team() {
     )
   } else {
     const members = sortTeam(team.data)
-    const props: ListProps = { members, myId: user?.id, busyId, onAction }
+    const props: ListProps = { members, myId: user?.id, busy, onAction }
     body = (
       <>
         {mode === 'desktop' ? <TeamTable {...props} /> : <TeamCards {...props} />}
