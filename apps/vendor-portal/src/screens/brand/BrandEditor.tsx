@@ -265,7 +265,13 @@ function BrandForm({
   // Logos and covers on their way. Sending waits for them, and so does leaving.
   const uploads = useRef(new Set<Promise<boolean>>())
   const [uploading, setUploading] = useState(0)
-  const track = useCallback((upload: Promise<boolean>) => {
+  // The images whose last upload failed, until the seller has been told at Submit.
+  const failedUploads = useRef(new Set<'logo' | 'cover'>())
+  const track = useCallback((kind: 'logo' | 'cover', upload: Promise<boolean>) => {
+    failedUploads.current.delete(kind)
+    void upload.then((arrived) => {
+      if (!arrived) failedUploads.current.add(kind)
+    })
     uploads.current.add(upload)
     setUploading(uploads.current.size)
     void upload.finally(() => {
@@ -316,14 +322,16 @@ function BrandForm({
     }
   }, [])
   const imagesArrived = async () => {
-    if (uploads.current.size === 0) return true
-    setHolding(true)
-    const arrived: boolean[] = []
-    // Another can be picked while the first is on its way.
-    while (uploads.current.size > 0) arrived.push(...(await Promise.all(uploads.current)))
-    if (!open.current) return false
-    setHolding(false)
-    if (arrived.every(Boolean)) return true
+    if (uploads.current.size > 0) {
+      setHolding(true)
+      // Another can be picked while the first is on its way.
+      while (uploads.current.size > 0) await Promise.all(uploads.current)
+      if (!open.current) return false
+      setHolding(false)
+    }
+    if (failedUploads.current.size === 0) return true
+    // Said once: sending again keeps the image the page had.
+    failedUploads.current.clear()
     setOutcome({ tone: 'error', title: copy.errors.uploadHeld })
     return false
   }

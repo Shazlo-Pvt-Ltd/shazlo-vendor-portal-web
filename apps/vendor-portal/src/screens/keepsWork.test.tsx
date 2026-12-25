@@ -122,6 +122,23 @@ describe('the product editor', () => {
     expect(router.state.location.pathname).toBe('/products')
   })
 
+  it.each([
+    ['mrp_paise', 'MRP (optional)', '999999'],
+    ['other_colours', 'Other colour 1', 'Ivory'],
+  ])('shows a refused %s on its field, not as a lost connection', async (name, label, typed) => {
+    const { user } = await renderApp({ route: productRoute('KS-KAL-011') })
+    await screen.findByLabelText('Material')
+    const loc = name === 'mrp_paise' ? ['body', 'variants', 0, name] : ['body', name, 0]
+    server.use(http.put(`*/v1/vendor/products/${record('KS-KAL-011').id}`, () => HttpResponse.json({ error: { code: 'validation_error', message: 'Check the fields', details: [{ loc, msg: 'That value is not accepted.', type: 'value_error' }] } }, { status: 422 })))
+    if (name === 'other_colours') await user.click(screen.getByRole('button', { name: /Add (another )?colour/i }))
+    const field = screen.getByLabelText(label)
+    await user.clear(field)
+    await user.type(field, typed)
+    expect(await screen.findByText('Not saved. Fix the highlighted fields.')).toBeInTheDocument()
+    expect(screen.getByText('That value is not accepted.')).toBeInTheDocument()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('keeps size chart measurements while the chart is closed, and asks before leaving without saving them', async () => {
     const { user, router } = await renderApp({ route: productRoute('KS-AJR-014') })
     const toggle = await screen.findByText('Size chart (optional)', { selector: 'button' })
@@ -405,6 +422,21 @@ describe('the brand page', () => {
     expect(await screen.findByText('A photo did not upload, so we have not sent your page for review. Try it again, or keep the one you had and send.')).toBeInTheDocument()
     expect(sent).toHaveLength(0)
     expect(submitButton()).toBeEnabled()
+  })
+
+  it('says a photo did not upload before sending with the old one', async () => {
+    const sent = sends()
+    const { user } = await renderApp({ route: '/brand' })
+    server.use(http.post('*/v1/vendor/assets/sign', () => HttpResponse.error(), { once: true }))
+    await user.upload(await screen.findByLabelText('Cover image file'), photo('cover.png'))
+    await screen.findByRole('button', { name: 'Try again' })
+    await user.click(submitButton())
+    expect(await screen.findByText(/^A photo did not upload, so we have not sent/)).toBeInTheDocument()
+    expect(sent).toHaveLength(0)
+    // Pressed again, the seller keeps the cover they had.
+    await user.click(submitButton())
+    expect(await screen.findByText(/^Sent for review\./)).toBeInTheDocument()
+    expect(sent).toHaveLength(1)
   })
 
   it('asks before leaving while a photo is on its way', async () => {

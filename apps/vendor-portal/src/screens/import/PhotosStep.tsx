@@ -3,10 +3,11 @@ import { Banner, brand, neutral, radius, status } from '@shazlo/ui'
 import { Images } from 'lucide-react'
 import { useRef, useState, type DragEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useAttachProductPhoto } from '../../api/queries'
+import { LeaveDialog } from '../../components/LeaveDialog'
 import { UploadError } from '../../api/uploads/upload'
 import { catalogCopy } from '../../copy/catalog'
 import { importCopy } from '../../copy/import'
-import { useWarnOnClose } from '../../hooks/useUnsavedChanges'
+import { useLeaveGuard } from '../../hooks/useUnsavedChanges'
 import { ImageReadError, prepareImage } from '../../lib/imageResize'
 import { actionsSx } from './layout'
 import { isPhotoFile, planImportPhotos, type Draft, type Planned } from './photoPlan'
@@ -137,7 +138,7 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
   const waiting = entries.filter((e) => e.state === 'waiting').length
   const done = entries.filter((e) => e.state === 'done').length
   // The photos are only in this tab until they are sent, and the wizard cannot be opened again for these drafts.
-  useWarnOnClose(waiting > 0 || running)
+  const guard = useLeaveGuard(waiting > 0 || running)
   const failed = entries.filter((e) => e.state === 'failed').length
   const started = entries.some((e) => e.state !== 'waiting')
   const finished = started && !running && waiting === 0
@@ -325,6 +326,7 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
           </Button>
         )}
       </DialogActions>
+      <LeaveDialog open={guard.blocked} title={copy.leaveTitle} reasons={[copy.leaveWaiting(waiting)]} onStay={guard.stay} onLeave={guard.leave} />
     </>
   )
 }

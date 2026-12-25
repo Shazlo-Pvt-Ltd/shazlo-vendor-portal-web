@@ -63,12 +63,14 @@ function lockOf(error: unknown): Locked {
 }
 
 /** The values vendor-api refused (a 422), as they were sent, under the names of their fields. */
-type Refused = Partial<Record<SubmitRequirement, { message: string; sent: string }>>
+// The last two are optional, so sending never lists them, but vendor-api can still refuse them.
+const REFUSABLE = [...SUBMIT_REQUIREMENTS, 'mrp_paise', 'other_colours'] as const
+type Refused = Partial<Record<(typeof REFUSABLE)[number], { message: string; sent: string }>>
 
 function refusalOf(error: unknown, input: Schemas['ProductInput']): Refused | null {
   if (!(error instanceof ApiError) || error.status !== 422) return null
   const out: Refused = {}
-  for (const key of SUBMIT_REQUIREMENTS) {
+  for (const key of REFUSABLE) {
     const message = error.fields[key]
     if (message && key in input) out[key] = { message, sent: JSON.stringify(input[key as keyof typeof input]) }
   }
@@ -195,7 +197,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     }
   })
   // What the server refused, until that field says something else.
-  const refusedNow = SUBMIT_REQUIREMENTS.filter((key) => refused[key]?.sent === JSON.stringify((input as Record<string, unknown>)[key]) && refused[key])
+  const refusedNow = REFUSABLE.filter((key) => refused[key]?.sent === JSON.stringify((input as Record<string, unknown>)[key]) && refused[key])
   const isRefused = refusedNow.length > 0
   const title = values.title
   useEffect(() => {
@@ -212,7 +214,9 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     const message = key === 'store_details' ? (missingNow.store_details ?? asked?.fields.store_details) : missingNow[key]
     if (message) shownNow[key] = message
   }
-  for (const key of refusedNow) shownNow[key] = refused[key]!.message
+  for (const key of refusedNow) if (key !== 'mrp_paise' && key !== 'other_colours') shownNow[key] = refused[key]!.message
+  const refusedMrp = refusedNow.includes('mrp_paise') ? refused.mrp_paise?.message : undefined
+  const refusedColours = refusedNow.includes('other_colours') ? refused.other_colours?.message : undefined
   // The same object while nothing changes, so the memoised sections skip re-rendering as the
   // seller types.
   const shownKey = JSON.stringify(shownNow)
@@ -503,9 +507,9 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
         }
       />
     ),
-    about: <AboutSection form={form} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} />,
+    about: <AboutSection refusedColours={refusedColours} form={form} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} />,
     sizes: <SizesSection control={control} sku={current?.sku ?? null} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} chartDraft={chartDraft} onChartDraft={setChartDraft} />,
-    price: <PriceSection form={form} readOnly={readOnly} live={live} commission={commission} problems={shown} idPrefix={idPrefix} plain={plain} />,
+    price: <PriceSection refusedMrp={refusedMrp} form={form} readOnly={readOnly} live={live} commission={commission} problems={shown} idPrefix={idPrefix} plain={plain} />,
   })
 
   const spelled = deleteText(current?.title || copy.untitled, outcomeNow, status)
