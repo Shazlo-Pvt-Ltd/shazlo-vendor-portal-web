@@ -1,5 +1,4 @@
 import base64
-import ipaddress
 import json
 import re
 import secrets
@@ -7,10 +6,19 @@ from functools import lru_cache
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from shazlo_auth.jwks import check_jwks_url
+from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from shazlo_security.rate_limit import RateRule
+from shazlo_security.settings_checks import check_proxy_networks, exact_origins
 from shazlo_security.signing import check_key_id
 
 from vendor_api.db.session import POSTGRES_SCHEMES
@@ -37,6 +45,8 @@ RATE_LIMITED_ENDPOINTS = frozenset(
 )
 # HMAC-SHA256 keys shorter than this are guessable enough to reverse the hashed emails in Redis.
 MIN_HMAC_KEY_LENGTH = 32
+# The shortest password production may allow.
+PROD_PASSWORD_MIN_LENGTH = 12
 # A Cloudinary folder path: lower-case segments, so one environment's files never land in another's.
 FOLDER_PATH = re.compile(r"^[a-z0-9_-]+(/[a-z0-9_-]+)*$")
 # Hosts a production JWT_ISSUER must not name.
@@ -121,7 +131,8 @@ class Settings(BaseSettings):
     argon2_memory_cost_kib: int = 19_456
     argon2_time_cost: int = 2
     argon2_parallelism: int = 1
-    password_min_length: int = 12
+    # Prod refuses less than the default: a dropped digit would allow one-character passwords.
+    password_min_length: int = Field(default=12, ge=1, le=MAX_PASSWORD_LENGTH)
 
     # Admin tokens come from identity-api (ADR 0009), verified through its JWKS. Only the admin
     # app (`/v1/admin/*`) reads these, and it refuses to start without them (ADR 0011); the
@@ -298,10 +309,7 @@ class Settings(BaseSettings):
     @field_validator("cors_allowed_origins")
     @classmethod
     def _check_origins(cls, value: list[str]) -> list[str]:
-        # A wildcard cannot be combined with credentials, so it is never what is meant.
-        if "*" in value:
-            raise ValueError("a wildcard origin is not allowed: credentials are enabled")
-        return value
+        return exact_origins(value)
 
     @field_validator("admin_cors_allowed_origins")
     @classmethod
@@ -348,9 +356,15 @@ class Settings(BaseSettings):
 
     @field_validator("trusted_proxies")
     @classmethod
-    def _check_trusted_proxies(cls, value: list[str]) -> list[str]:
-        for network in value:
-            ipaddress.ip_network(network)  # raises ValueError on a bad CIDR
+    def _check_trusted_proxies(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        check_proxy_networks(value, production=info.data.get("env") == "prod")
+        return value
+
+    @field_validator("password_min_length")
+    @classmethod
+    def _check_password_min_length(cls, value: int, info: ValidationInfo) -> int:
+        if info.data.get("env") == "prod" and value < PROD_PASSWORD_MIN_LENGTH:
+            raise ValueError(f"must be at least {PROD_PASSWORD_MIN_LENGTH} in prod")
         return value
 
     @field_validator("rate_limit_ipv6_prefix")
