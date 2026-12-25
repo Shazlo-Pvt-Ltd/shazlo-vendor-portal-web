@@ -20,6 +20,8 @@ type TabKey = (typeof TABS)[number]
 const isTab = (value: string | null): value is TabKey => TABS.includes(value as TabKey)
 
 const touch = { minHeight: { xs: 44, md: 36 } }
+/** How many items a tab shows at first, and how many more each time. */
+const STEP = 50
 
 type ReviewState = Schemas['ReviewItem']['state']
 
@@ -45,7 +47,8 @@ export default function ReviewStatus() {
   const [params, setParams] = useSearchParams()
   const requested = params.get('tab')
   const tab: TabKey = isTab(requested) ? requested : 'all'
-  const reviews = useReviews()
+  const [shown, setShown] = useState(STEP)
+  const reviews = useReviews(tab === 'all' ? undefined : tab, shown)
   const oldest = useSummary().data?.oldest_waiting_hours ?? null
   const id = useId()
   const lastLoginAt = useSession().user?.last_login_at
@@ -69,14 +72,15 @@ export default function ReviewStatus() {
   const seen = useRef(new Map<string, ReviewState>())
   const [announcement, setAnnouncement] = useState('')
   useEffect(() => {
-    const now = reviews.data?.items
+    const now = reviews.data?.newest
     if (!now) return
     const changes = statusChanges(seen.current, now)
     if (changes.length > 0) setAnnouncement(copy.announce.updated(changes.join(' ')))
     for (const item of now) seen.current.set(item.id, item.state)
   }, [reviews.data])
 
-  const select = (next: TabKey) =>
+  const select = (next: TabKey) => {
+    setShown(STEP)
     setParams(
       (prev) => {
         const p = new URLSearchParams(prev)
@@ -86,15 +90,18 @@ export default function ReviewStatus() {
       },
       { replace: true },
     )
+  }
 
   const counts = reviews.data?.counts
   const nothingYet = counts?.all === 0
   const items = reviews.data?.items ?? []
+  // Another tab's items are still here while this one's are read: never call a tab empty before that.
+  const reading = reviews.isPlaceholderData && !items.some((r) => tab === 'all' || r.state === tab)
   const waiting = items.filter((r) => r.state === 'waiting')
   const decided = items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
 
   let panel
-  if (reviews.isPending) panel = <ListsSkeleton />
+  if (reviews.isPending || reading) panel = <ListsSkeleton />
   else if (reviews.isError)
     panel = (
       <Banner
@@ -111,7 +118,12 @@ export default function ReviewStatus() {
     panel = (
       <Stack spacing={{ xs: 2.5, md: 3 }}>
         {tab !== 'rejected' && tab !== 'approved' && <WaitingCard items={waiting} total={counts?.waiting ?? waiting.length} compact={!desktop} />}
-        {tab !== 'waiting' && <DecidedCard items={decided} all={items} since={since} filter={tab} compact={!desktop} />}
+        {tab !== 'waiting' && <DecidedCard items={decided} all={reviews.data.newest} since={since} filter={tab} compact={!desktop} />}
+        {(reviews.data.older || (reviews.isPlaceholderData && shown > STEP)) && (
+          <Button variant="outlined" onClick={() => setShown((n) => n + STEP)} disabled={reviews.isPlaceholderData} sx={{ ...touch, alignSelf: 'center' }}>
+            {reviews.isPlaceholderData ? copy.olderLoading : copy.older}
+          </Button>
+        )}
       </Stack>
     )
 

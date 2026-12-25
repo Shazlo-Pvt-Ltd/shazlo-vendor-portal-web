@@ -18,7 +18,7 @@ import {
   submitErrors,
   summaryFromApi,
 } from './adapters/products'
-import { reviewItemFromSubmission, reviewStateToStatus, submissionFromApi } from './adapters/reviews'
+import { reviewItemFromSubmission, reviewStateOf, submissionFromApi } from './adapters/reviews'
 import { signupBodyFromApplication, signupErrors } from './adapters/signup'
 import { sizeChartBody, sizeChartFromApi } from './adapters/sizeCharts'
 import { ifscFromApi, storeDetailsFromApi, storeErrors } from './adapters/storeDetails'
@@ -44,7 +44,7 @@ import type {
   ProductPage,
   ProductStatus,
   ProductSummary,
-  ReviewItem,
+  ReviewFilter,
   ReviewPage,
   Schemas,
   SizeChart,
@@ -87,7 +87,7 @@ export const keys = {
   allProducts: ['products'] as const,
   product: (id: string) => ['product', id] as const,
   productRaw: (id: string) => ['product-raw', id] as const,
-  reviews: (state?: 'waiting' | 'rejected' | 'approved', limit?: number) => ['reviews', state ?? 'all', limit ?? 50] as const,
+  reviews: (filter: ReviewFilter | undefined, limit: number) => ['reviews', filter ?? 'all', limit] as const,
   allReviews: ['reviews'] as const,
   submissions: (params: SubmissionParams = {}) => ['submissions', params] as const,
   allSubmissions: ['submissions'] as const,
@@ -373,16 +373,33 @@ export function useProduct(id: string | undefined) {
   })
 }
 
-async function reviewPage(qc: QueryClient, state: ReviewItem['state'] | undefined, limit: number, signal?: AbortSignal): Promise<ReviewPage> {
+// vendor-api lists everything sent for review, newest first, a page at a time. The list is read from
+// the top until it holds `limit` items of the kind asked for: a big import can put hundreds of waiting
+// items in front of the last decision.
+const REVIEW_PAGE = 100
+async function reviewPage(qc: QueryClient, filter: ReviewFilter | undefined, limit: number, signal?: AbortSignal): Promise<ReviewPage> {
   const count = async (status: 'pending' | 'rejected' | 'approved') =>
     (await callObject(client().GET('/v1/vendor/submissions', { params: { query: { status, limit: 1 } }, signal }))).total ?? 0
-  const [page, waiting, rejected, approved] = await Promise.all([
-    callObject(client().GET('/v1/vendor/submissions', { params: { query: { status: reviewStateToStatus(state), limit } }, signal })),
-    count('pending'),
-    count('rejected'),
-    count('approved'),
-  ])
-  const submissions: SubmissionOut[] = Array.isArray(page.items) ? page.items : []
+  const wanted = (s: SubmissionOut) => {
+    const state = reviewStateOf(s)
+    return state !== null && (filter === undefined || state === filter || (filter === 'decided' && state !== 'waiting'))
+  }
+  const list = async () => {
+    const seen = new Map<string, SubmissionOut>()
+    const size = filter === undefined ? Math.min(limit, REVIEW_PAGE) : REVIEW_PAGE
+    for (let offset = 0; ; offset += size) {
+      const page = await callObject(client().GET('/v1/vendor/submissions', { params: { query: { status: 'all', limit: size, offset } }, signal }))
+      const rows: SubmissionOut[] = Array.isArray(page.items) ? page.items : []
+      // One sent between two reads moves the rest down a place, so a row can come twice.
+      for (const row of rows) seen.set(String(row.id), row)
+      const all = [...seen.values()]
+      const found = all.filter(wanted)
+      if (found.length >= limit || rows.length < size) return { all, submissions: found.slice(0, limit) }
+    }
+  }
+  const [{ all, submissions }, waiting, rejected, approved] = await Promise.all([list(), count('pending'), count('rejected'), count('approved')])
+  const counts = { all: waiting + rejected + approved, waiting, rejected, approved }
+  const there = filter === undefined ? counts.all : filter === 'decided' ? rejected + approved : counts[filter]
   const ids = [...new Set(submissions.flatMap((s) => (s.subject === 'product' && s.product_id ? [s.product_id] : [])))]
   const products = new Map<string, { thumbnail: string | null }>()
   await inBatches(ids, DETAIL_BATCH, async (id) => {
@@ -394,18 +411,18 @@ async function reviewPage(qc: QueryClient, state: ReviewItem['state'] | undefine
     products.set(id, { thumbnail: front?.url ?? null })
   })
   const brand = submissions.some((s) => s.subject === 'brand_profile') ? await publishedBrand(signal).catch(() => null) : null
-  const items = submissions.flatMap((s) => {
-    const item = reviewItemFromSubmission(s, { products, brandThumbnail: brand?.banner_url ?? null })
-    return item ? [item] : []
-  })
-  return { items, counts: { all: waiting + rejected + approved, waiting, rejected, approved } }
+  const toItems = (rows: SubmissionOut[]) => rows.flatMap((s) => reviewItemFromSubmission(s, { products, brandThumbnail: brand?.banner_url ?? null }) ?? [])
+  return { items: toItems(submissions), newest: toItems(all), older: submissions.length >= limit && there > limit, counts }
 }
 
-export function useReviews(state?: 'waiting' | 'rejected' | 'approved', limit?: number) {
+/** The newest `limit` review items of one kind (all of them without a filter), with the counts of each state. */
+export function useReviews(filter?: ReviewFilter, limit = 50) {
   const qc = useQueryClient()
   return useQuery<ReviewPage>({
-    queryKey: keys.reviews(state, limit),
-    queryFn: ({ signal }) => reviewPage(qc, state, Math.min(limit ?? 50, 100), signal),
+    queryKey: keys.reviews(filter, limit),
+    queryFn: ({ signal }) => reviewPage(qc, filter, limit, signal),
+    // The counts and the list stay on screen while another tab, or more of this one, is read.
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -799,7 +816,10 @@ export function useBulkProducts() {
           const first = Object.values(mapped.fields)[0] ?? mapped.message
           results.push({ id, ok: false, code: error.code, message: title ? `${title}: ${first}` : first })
         }
+        // Opened again, a product is read afresh: the copy from before would still offer to send it.
         qc.removeQueries({ queryKey: keys.productRaw(id) })
+        qc.removeQueries({ queryKey: keys.product(id), type: 'inactive' })
+        void qc.invalidateQueries({ queryKey: keys.product(id), refetchType: 'none' })
       }
       return { results }
     },

@@ -8,6 +8,8 @@ export const hubsCopy = {
     title: 'Store',
     subtitle: 'What shoppers see, and how you sell on Shazlo.',
     listLabel: 'Store pages',
+    unknown: 'We could not check what is left to do',
+    retry: 'Try again',
     brand: { title: 'Brand page', body: 'Logo, cover photo and your story.' },
     details: { title: 'Store details', body: 'Pickup, delivery, returns, payment and payouts.' },
     commission: {

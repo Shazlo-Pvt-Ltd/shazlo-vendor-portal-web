@@ -16,6 +16,7 @@ import { useLeaveGuard } from '../../../hooks/useUnsavedChanges'
 import { SaveStatus, useAutosave } from '../../../lib/autosave'
 import { missingNamedPhotos, NAMED_PHOTO_ANGLES, productProblems, sizeChartGroupFor, SUBMIT_REQUIREMENTS, TRYON_REQUIRED, tryonCount, type SubmitRequirement } from '../../../lib/catalog'
 import { formatCount, formatINR } from '../../../lib/format'
+import { visibleLine } from '../../../lib/visibleText'
 import { FORM_MAX_WIDTH, useNavMode } from '../../../shell/layout'
 import { StickyFooter } from '../../../shell/StickyFooter'
 import { useFullScreenTask } from '../../../shell/task'
@@ -294,6 +295,21 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     if (!inReview) sending.current = false
   }, [inReview])
 
+  // While a send waits for photos that are still on their way.
+  const [holding, setHolding] = useState(false)
+  const busySending = submit.isPending || holding
+
+  // Autosave keeps the last name when the field is emptied (vendor-api needs one), so an empty field
+  // must stop the send: the reviewer would get a name the seller took away.
+  function nameOk(): boolean {
+    if (visibleLine(getValues('title'))) return true
+    const missing = productProblems(forSubmit(getValues(), images), { storeDetailsComplete })
+    setAsked({ keys: SUBMIT_REQUIREMENTS.filter((key) => key in missing), fields: missing })
+    if (!phone) setTimeout(() => summaryRef.current?.focus(), 0)
+    return false
+  }
+  const answersOk = async () => nameOk() && (await coloursOk()) && (await pricesOk())
+
   // vendor-api's refusals in plain words.
   function refusal(error: unknown): string {
     if (error instanceof ApiError && error.status === 409) {
@@ -310,7 +326,19 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     let delivered = false
     try {
       setActionError(null)
-      if (!(await coloursOk()) || !(await pricesOk())) return
+      if (!(await answersOk())) return
+      // Photos on their way go along. The form stays open meanwhile, so it is checked again.
+      if (uploads.pending.length > 0) {
+        setHolding(true)
+        const failed = await uploads.settled()
+        if (failed === null) return
+        setHolding(false)
+        if (failed > 0) {
+          setActionError(copy.banners.photosFailed(failed))
+          return
+        }
+        if (!(await answersOk())) return
+      }
       lastSaveError.current = null
       await flush()
       const saveError = lastSaveError.current
@@ -348,7 +376,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     notStarted && copy.leave.notStarted,
     chartWaits && copy.leave.sizeChart,
   ].filter((r): r is string => Boolean(r))
-  const guard = useLeaveGuard(leaveReasons.length > 0)
+  const guard = useLeaveGuard(leaveReasons.length > 0, Boolean(current) && !readOnly && locked === null && autosave.dirty)
 
   // ---- delete or archive (main's rules: ../deleteOutcome.ts) -------------------------------------
   const archive = useArchiveProduct(id)
@@ -514,8 +542,8 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     const onCheck = step === CHECK
     const footerMain = onCheck ? (
       showMain && !outcome ? (
-        <Button variant="contained" onClick={() => void onSubmit()} disabled={submit.isPending}>
-          {submit.isPending ? copy.submit.sending : mainLabel}
+        <Button variant="contained" onClick={() => void onSubmit()} disabled={busySending}>
+          {busySending ? copy.submit.sending : mainLabel}
         </Button>
       ) : outcome ? (
         <Button variant="outlined" component={RouterLink} to={paths.products}>
@@ -609,8 +637,8 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
       <>
         {moreButton}
         {showMain && (
-          <Button variant="contained" size="large" onClick={() => void onSubmit()} disabled={submit.isPending} sx={{ minHeight: 44 }}>
-            {submit.isPending ? copy.submit.sending : mainLabel}
+          <Button variant="contained" size="large" onClick={() => void onSubmit()} disabled={busySending} sx={{ minHeight: 44 }}>
+            {busySending ? copy.submit.sending : mainLabel}
           </Button>
         )}
       </>

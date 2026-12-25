@@ -46,7 +46,8 @@ export function Banner({ tone, title, children, action, onClose, label }: { tone
 }
 
 // Says what will appear here and how to add the first one. Schoolbell only for the tip.
-export function EmptyState({ illustration, title, body, tip, action }: { illustration?: IllustrationName; title: string; body?: ReactNode; tip?: string; action?: ReactNode }) {
+// `level={1}` when it is the whole page (nothing found, not allowed): its title is then the page's h1.
+export function EmptyState({ illustration, title, body, tip, action, level = 2 }: { illustration?: IllustrationName; title: string; body?: ReactNode; tip?: string; action?: ReactNode; level?: 1 | 2 }) {
   return (
     <Stack spacing={1.5} sx={{ alignItems: 'center', textAlign: 'center', py: { xs: 5, sm: 7 }, px: 2 }}>
       {tip && (
@@ -55,7 +56,7 @@ export function EmptyState({ illustration, title, body, tip, action }: { illustr
         </Typography>
       )}
       {illustration && <EmptyIllustration name={illustration} />}
-      <Typography variant="h2" component="h2">
+      <Typography variant="h2" component={level === 1 ? 'h1' : 'h2'}>
         {title}
       </Typography>
       {body && (

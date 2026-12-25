@@ -76,6 +76,8 @@ describe('opening a route', () => {
     ['/', 'Home'],
     ['/products', 'Products'],
     ['/store/details', 'Store details'],
+    // One topic: named after its own heading, not the page above it.
+    ['/store/details/returns', 'Returns'],
     ['/team', 'Team'],
     ['/help', 'Help & support'],
   ])('%s sets the page title "%s"', async (path, title) => {

@@ -1000,7 +1000,8 @@ describe('V-07 Product editor', () => {
 
   it('says so when the product does not exist, or the link is not a product at all', { timeout: LONG }, async () => {
     await renderApp({ route: '/products/00000000-0000-4000-8000-00000000ffff' })
-    expect(await screen.findByText('We could not find that product')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find that product' })).toBeInTheDocument()
+    expect(document.title).toBe('We could not find that product · Shazlo Seller')
     expect(screen.getByText('Back to products')).toHaveAttribute('href', '/products')
   })
 

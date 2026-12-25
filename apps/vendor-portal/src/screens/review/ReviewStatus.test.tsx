@@ -46,6 +46,14 @@ function resubmit(d: MockDb, sku: string) {
   d.submissions.push({ id: nextId(d), vendor_id: kalki().id, subject: 'product', product_id: product.id, was_live: Boolean(product.live), sku, title: product.working!.content.title, version: product.working!.version, status: 'pending', reason: null, submitted_at: new Date(Date.now() - 30 * MINUTE).toISOString(), decided_at: null })
 }
 
+/** A big import sent for review: more waiting items than any one read of the list, all newer than the decisions. */
+function sendMany(d: MockDb, n: number) {
+  const product = d.products.find((p) => p.sku === 'KS-DAB-042')!
+  for (let i = 0; i < n; i++) {
+    d.submissions.push({ id: nextId(d), vendor_id: product.vendor_id, subject: 'product', product_id: product.id, was_live: false, sku: product.sku, title: `Import ${i + 1}`, version: 1, status: 'pending', reason: null, submitted_at: new Date(Date.now() - i * 1000).toISOString(), decided_at: null })
+  }
+}
+
 // Load the lazily imported screen once up front, so the first tests do not time out while the
 // chunk is transformed.
 beforeAll(async () => {
@@ -122,6 +130,38 @@ describe('V-09 Review status: lists', () => {
     // vendor-api has no "publishing" state: an approved product is live.
     const coord = rowOf(decided, 'Linen Co-ord Set — Indigo')
     expect(coord).toHaveTextContent('Approved 20 Oct · live in the app')
+  })
+
+  it('lists what was sent back even behind a big import', async () => {
+    sendMany(db(), 120)
+    await renderApp({ route: '/review?tab=rejected' })
+    expect(await screen.findByRole('tab', { name: 'Sent back 2' })).toBeInTheDocument()
+    const decided = await screen.findByRole('region', { name: 'Recently decided' })
+    await waitFor(() => expect(within(decided).getAllByRole('listitem')).toHaveLength(2))
+    expect(within(decided).getByRole('link', { name: 'Fix and resubmit Ajrakh Block-Print Kurta' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show older items' })).toBeNull()
+  })
+
+  it('shows fifty at a time, and older ones on request until there are no more', async () => {
+    sendMany(db(), 60)
+    const { user } = await renderApp({ route: '/review?tab=waiting' })
+    const waiting = await screen.findByRole('region', { name: 'In review' })
+    await waitFor(() => expect(within(waiting).getAllByRole('listitem')).toHaveLength(50))
+    expect(within(waiting).getByText('65 items')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show older items' }))
+    await waitFor(() => expect(within(waiting).getAllByRole('listitem')).toHaveLength(65))
+    expect(screen.queryByRole('button', { name: 'Show older items' })).toBeNull()
+    // The tabs keep their counts all along.
+    expect(screen.getByRole('tab', { name: 'In review 65' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('never says a tab is empty while its items are still being read', async () => {
+    const { user } = await renderApp({ route: '/review' })
+    await screen.findByRole('region', { name: 'Recently decided' })
+    server.use(http.get('*/v1/vendor/submissions', () => new Promise(() => {})))
+    await user.click(await screen.findByRole('tab', { name: 'Sent back 2' }))
+    expect(screen.queryByText('Nothing sent back')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Sent back 2' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('sends a sent-back brand page to the brand editor', async () => {
