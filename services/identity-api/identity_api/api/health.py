@@ -20,6 +20,13 @@ CHECK_TIMEOUT_SECONDS = 2.0
 # could use up Postgres's max_connections. A dependency that goes down shows within this time.
 CACHE_SECONDS = 1.0
 
+# Whether the current login is a superuser, or a member of one (it can become that role).
+SUPERUSER_SQL = """
+SELECT EXISTS (
+    SELECT FROM pg_roles r WHERE r.rolsuper AND pg_has_role(current_user, r.oid, 'MEMBER')
+)
+"""
+
 ReadinessCheck = Callable[[], Awaitable[None]]
 
 router = APIRouter(tags=["health"])
@@ -90,4 +97,21 @@ def default_readiness_checks(settings: Settings) -> dict[str, ReadinessCheck]:
         finally:
             await client.aclose()
 
-    return {"postgres": postgres, "redis": redis}
+    async def database_role() -> None:
+        # A superuser reaches past this service's database, to the server and its files. See
+        # docs/go-live.md for the login this service should have.
+        dsn = libpq_url(settings.database_url)
+        connection = await asyncpg.connect(dsn, timeout=CHECK_TIMEOUT_SECONDS)
+        try:
+            superuser = await connection.fetchval(SUPERUSER_SQL)
+        finally:
+            await connection.close()
+        if superuser:
+            logger.error("the database login is a superuser; use the login in docs/go-live.md")
+            raise PermissionError("the database login is a superuser")
+
+    checks: dict[str, ReadinessCheck] = {"postgres": postgres, "redis": redis}
+    # Production only: the superuser of the local docker compose database is fine in dev.
+    if settings.env == "prod":
+        checks["database_role"] = database_role
+    return checks

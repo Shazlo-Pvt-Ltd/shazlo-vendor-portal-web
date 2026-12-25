@@ -62,15 +62,30 @@ docker run --rm -e DATABASE_URL identity-api alembic upgrade head
 docker run --rm -e DATABASE_URL vendor-api alembic upgrade head
 ```
 
-### Step 4: separate logins for the three vendor processes
+### Step 4: separate logins for the running services
 
-Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different.
+**The three vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different.
 
 ```sh
 docker run --rm -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
 ```
 
-It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. Each process then uses its own login in `DATABASE_URL`. identity-api has no such command.
+It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. Each process then uses its own login in `DATABASE_URL`.
+
+**identity-api.** Create its login `identity_app` with an administrator login of the Postgres server, connected to the identity database (`psql`). `\password` asks for the password and sends only its hash:
+
+```
+CREATE ROLE identity_app LOGIN;
+\password identity_app
+```
+
+Then, as the **owner** of the identity database, give it its rights:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/identity-api/app_login.sql
+```
+
+Run that again after a release that changes the file. Migrations and the first super admin (step 6) keep using the owner login. Never give a service the superuser login that some providers hand out: with `ENV=prod`, `/ready` on identity-api fails while it logs in as a superuser. It does not fail for the owner login, so check this one yourself.
 
 ### Step 5: keys
 
@@ -91,7 +106,7 @@ Give a key to its service as `JWT_KEYS` (JSON) or `JWT_KEYS_DIR` (files; they mu
 docker run --rm -e ENV -e DATABASE_URL -e REDIS_URL -e JWT_ISSUER -e RATE_LIMIT_HMAC_KEY -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-api python -m identity_api.cli seed
 ```
 
-The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
+`DATABASE_URL` is the identity database's owner login here. The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
 
 ### Step 7: start the four processes
 
@@ -109,7 +124,7 @@ Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 | Setting | What it is | Example | Without it |
 |---|---|---|---|
 | `ENV` | `prod` | `prod` | Does not start |
-| `DATABASE_URL` | identity database | `postgresql://<user>:<password>@db.example.com:5432/identity` | Does not start |
+| `DATABASE_URL` | The `identity_app` login | `postgresql://identity_app:<password>@db.example.com:5432/identity` | Does not start; with a superuser login `/ready` fails |
 | `REDIS_URL` | Sessions and rate limits | `rediss://:<password>@redis.example.com:6379/0` | Does not start |
 | `JWT_ISSUER` | Its own public https address | `https://identity.example.com` | Does not start |
 | `JWT_KEYS` or `JWT_KEYS_DIR` | Its signing key(s) | `/run/keys` | Does not start |
