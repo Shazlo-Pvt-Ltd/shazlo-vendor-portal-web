@@ -66,7 +66,7 @@ export default function ChangePassword() {
     try {
       // vendor-api ended every session, this one included, and started a new one: use it, unless the
       // seller signed out meanwhile (this page is then on its way out).
-      if (!(await session.replaceSessionWith(() => change.mutateAsync({ currentPassword: values.current, newPassword: values.next })))) return
+      if (!(await session.replaceSessionWith((signal) => change.mutateAsync({ currentPassword: values.current, newPassword: values.next, signal })))) return
       setValues(EMPTY)
       setDone(true)
     } catch (error) {

@@ -44,6 +44,26 @@ export function fakeChannels() {
   }
 }
 
+/** An in-memory stand-in for Web Locks, which jsdom lacks: exclusive locks, shared by every tab of a test. */
+export function fakeLocks(): Pick<LockManager, 'request'> {
+  const queues = new Map<string, Promise<unknown>>()
+  const request = (name: string, { signal }: { signal: AbortSignal }, held: () => Promise<unknown>) => {
+    const before = queues.get(name) ?? Promise.resolve()
+    // Like the browser's: the signal ends the wait, not a lock already given.
+    const given = new Promise<boolean>((resolve) => {
+      signal.addEventListener('abort', () => resolve(false), { once: true })
+      void before.then(() => resolve(true))
+    })
+    const done = given.then((mine) => {
+      if (!mine) throw new DOMException('The request was aborted.', 'AbortError')
+      return held()
+    })
+    queues.set(name, Promise.all([before, done.catch(() => {})]))
+    return done
+  }
+  return { request: request as unknown as LockManager['request'] }
+}
+
 export function makeStore(overrides: Partial<SessionDeps> = {}) {
   const deps: SessionDeps = {
     refresh: async () => sessionBody(),

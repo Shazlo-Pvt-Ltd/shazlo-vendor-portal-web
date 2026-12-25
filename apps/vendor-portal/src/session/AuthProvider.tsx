@@ -10,8 +10,8 @@ type SessionResponse = components['schemas']['SessionResponse']
 export interface Session extends SessionState {
   /** Runs a login call and takes the session it returns (the login screen calls this). */
   signInWith: (request: () => Promise<SessionResponse>) => Promise<SessionResponse>
-  /** Runs a password change and takes the session it returns; false when the user signed out meanwhile. */
-  replaceSessionWith: (request: () => Promise<SessionResponse>) => Promise<boolean>
+  /** Runs a password change and takes the session it returns; false when the user signed out meanwhile. The signal gives the call up. */
+  replaceSessionWith: (request: (signal: AbortSignal) => Promise<SessionResponse>) => Promise<boolean>
   /** The login answered `403 vendor_not_allowed`. */
   markBlocked: () => void
   /** Ends the session at once, without waiting for the server (the login page says if it could not be told). */

@@ -14,7 +14,7 @@ export function useSession() {
 
   const changePassword = useCallback(
     async (current: string, next: string) => {
-      const taken = await session.replaceSessionWith(() => identity.call((c) => c.POST('/v1/auth/change-password', { body: { current_password: current, new_password: next } })))
+      const taken = await session.replaceSessionWith((signal) => identity.call((c) => c.POST('/v1/auth/change-password', { body: { current_password: current, new_password: next }, signal })))
       // Signed out while it ran: the page that asked must not go on as if there were a session.
       if (!taken) throw new NotSignedInError()
     },
