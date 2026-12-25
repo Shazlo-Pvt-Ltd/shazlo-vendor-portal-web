@@ -27,6 +27,9 @@ service-account*.json
 *.apk
 *.aab
 
+# PDF copies of the docs: they went stale beside the Markdown, which is the only copy kept
+docs/pdf/
+
 # Build output
 dist/
 *.tsbuildinfo

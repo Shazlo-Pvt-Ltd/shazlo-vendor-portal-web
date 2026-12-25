@@ -11,7 +11,7 @@
 The architecture is settled (`docs/architecture.md`): **Core (Django, `shazlo-server`)** owns identity, discovery and commerce; a separate **vendor-admin service (FastAPI)** is built by teammates in parallel. The user dropped the Oct 30 constraint: about **one month (Oct 21 to Nov 20)**, going all in on the refactor, accelerated by AI, with the **app migrated after** the backend is built. This plan turns the architecture into ordered tasks, a data-migration plan from the old backend, an app-migration plan, and a safe way of working.
 
 ## Decisions confirmed
-- Work happens in the worktree `D:\shazloapp\shaz-core` on branch `refactor/shazlo-server`, with short slice branches merged into it by pull request. `main` (production) is never touched until the end.
+- Work happens in a separate worktree on branch `refactor/shazlo-server`, with short slice branches merged into it by pull request. `main` (production) is never touched until the end.
 - **Live users:** run old and new backends side by side; the new app release uses the new backend; migrate data once at a planned cutover; retire the old backend after old app versions fade.
 - **Vendor-admin and portal:** teammates, in parallel. Core builds against the `contracts/` folder and a stub vendor-admin until theirs exists.
 - **Prod data:** real users, no real orders (orders are test rows or none). Plan includes a read-only discovery step to confirm counts.
@@ -23,8 +23,8 @@ The architecture is settled (`docs/architecture.md`): **Core (Django, `shazlo-se
 - **GraphQL schema has one field** (`serverVersion`), no mutations, no auth context, no persisted-query code. Depth and alias limits exist. Introspection is not disabled in production.
 - **Conflicts to remove:** `shazlo/vendors` module and its Ninja routes, the Pinecone integration, pinecone-local in compose, Pinecone env and deps. **Missing:** pgvector dependency, all domain tables, HMAC internal API, outbox/inbox, DB roles, `/internal/*` 404 in Caddy.
 - **No CI at all** (no `.github`), no import-linter, no coverage, mypy not strict or in pre-commit, no `check --deploy`.
-- **Old backend:** ~40 function-view routes under `/v1`, **no tokens** (client sends `user_id`), passwords hashed with Django `make_password` (so **hashes can be carried over** if the new hasher config matches), `DEBUG=True`, CORS open. Data quirks: text prices, `like_status` mixed (`True/False/"1.5"/"2"`), JSON columns (`embedding`, `preference_vector`, `seen_items`, `images`, `Cart.items`), phone possibly in `email`, `Order` has no quantities, `Brand` stores plaintext bank details, `ItemVariant.__str__` references a removed field. No management commands (items load from CSV upload views).
-- **App:** ~20 files and ~28 `fetch` call sites against `${API_BASE_URL}/v1/...`, no shared HTTP client, no token usage, hard-coded `https://api.shazlo.store` in `AuthScreenProfile.jsx` (locally fixed, uncommitted). Auth screens, swipe screens, closets, cart/payment all call the API inline.
+- **Old backend:** function-view routes under `/v1`, passwords hashed with Django `make_password` (so **hashes can be carried over** if the new hasher config matches). Its security state is not described in this public repository. Data quirks: text prices, `like_status` mixed (`True/False/"1.5"/"2"`), JSON columns (`embedding`, `preference_vector`, `seen_items`, `images`, `Cart.items`), phone possibly in `email`, `Order` has no quantities; bank fields in `Brand` are not migrated; `ItemVariant.__str__` references a removed field. No management commands (items load from CSV upload views).
+- **App:** ~20 files and ~28 `fetch` call sites against `${API_BASE_URL}/v1/...`, no shared HTTP client. Auth screens, swipe screens, closets, cart/payment all call the API inline.
 
 ## Working agreement (how to work cleanly)
 1. One slice = one short branch off `refactor/shazlo-server` (for example `core/auth`), one pull request back into it. Merge only when CI is green.
@@ -143,7 +143,7 @@ Metrics and traces wired; k6 or locust load test for feed and checkout; `check -
 - **End to end:** place, confirm, ship, deliver and refund across both services on staging, and a phone run of the migrated app against staging.
 
 ## First actions (next 48 hours)
-1. Write this plan into `docs/core-build-plan.md` (with a PDF) on a docs branch in `shaz-core` (done).
+1. Write this plan into `docs/core-build-plan.md` on a docs branch of the core repository (done).
 2. Start Docker; switch compose to the pgvector image.
 3. Phase 0 tasks 0.2, 0.3, 0.4 as three small PRs into `refactor/shazlo-server`.
 4. Send the contract draft (`contracts/` internal API and event schemas) to the vendor-admin teammates.

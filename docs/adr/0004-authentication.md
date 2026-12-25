@@ -8,7 +8,7 @@
 
 ## Context
 
-Today no route checks who the caller is: the app sends `user_id` and the server believes it, and two sign-up paths accept any id. Users start as **guests** and later upgrade to a real account without losing data. User data (closets, orders, taste) lives in our own database, and the guest-to-account flow is custom logic that no hosted service provides.
+The server must know who the caller is from a verified token, never from an id the client sends. Users start as **guests** and later upgrade to a real account without losing data. User data (closets, orders, taste) lives in our own database, and the guest-to-account flow is custom logic that no hosted service provides.
 
 ## Options
 

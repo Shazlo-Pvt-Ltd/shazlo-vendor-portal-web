@@ -6,7 +6,7 @@ Razorpay and online payments are out of scope for this launch.
 
 ## Do first
 
-1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). Old values are in the public git history and nobody has confirmed they were changed. Do not reuse them for the new services.
+1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). The steps and the status are in #286. Do not reuse old values for the new services.
 
 ## 1. What is ready
 

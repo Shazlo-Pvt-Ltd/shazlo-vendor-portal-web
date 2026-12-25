@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft v0.1 for team review |
 | Date | 2026-10-19 |
-| Scope | The marketing website in `D:\shazlosite\Shazlo` (repository `naby001/Shazlo`) |
+| Scope | The marketing website (repository `naby001/Shazlo`) |
 | Method | Read-only review of the source. Nothing was checked on the live site, in Vercel or in Cloudflare (see section 9) |
 
 **Legend:** `[As-is]` found in the source, `[MVP]` needed by Oct 30, `[Target]` after launch, `[Assumption]` needs a decision.
@@ -16,7 +16,7 @@
 | Item | Finding |
 | --- | --- |
 | Stack | Vite 7 (Vite 8 now), React 19, `react-router-dom` 7 (client-side routes, no server rendering), Material UI, framer-motion, plus three.js and Spline libraries; JavaScript only; Vercel hosting (`vercel.json` has one rewrite of every path to `/`) |
-| Repositories | `Shazlo/` is the website repo. Inside it, `app/` is the site and `backend/` is a small **legacy Node, Express and Mongo service** for waitlist and brand registration (deployed on Render). The outer `D:\shazlosite` folder holds an extra empty git repo and can be ignored |
+| Repositories | `Shazlo/` is the website repo. Inside it, `app/` is the site and `backend/` is a small **legacy Node, Express and Mongo service** for waitlist and brand registration (deployed on Render). |
 | Live page | `Home_v2` (hero, about, how it works, features, team, partner, investors, footer). About 45 other components are legacy |
 | Routes | `/`, `/home_v2`, `/swipe` (web swipe demo), `/alternate_home`, `/waitlist`, `/privacy`, `/terms-of-service`, `/contact`, `/faq`, `/partner`. Hostname-based screens for `seller.*` and `crm.*` also exist |
 | Contact | `connect@shazlo.store`, Instagram, LinkedIn |
@@ -45,10 +45,10 @@ The app already sends users to `https://www.shazlo.store/closet/<id>`, `/product
 | # | Finding | Why it matters | Fix | Effort |
 | --- | --- | --- | --- | --- |
 | W1 | **No pages for shared links.** `/closet/:id` and `/product/:id` match no route (blank page). `assetlinks.json` exists for Android only; there is **no iOS** `apple-app-site-association` file | Sharing and marketing links fail for anyone without the app and for all iPhones | Landing pages that call the public preview endpoints and show store buttons; add the iOS file; keep `/.well-known` outside the single-page rewrite (section 5) | 1 day |
-| W2 | **Secrets and large files committed.** `app/.env`, `app/.env.production` and `backend/.env` are tracked (names include a Mongo connection string and a JWT secret); `backend/node_modules` (3,325 files), a 66 MB APK and a 104 MB 3D file are in the repo | Exposed credentials; slow clones | Rotate every value that was committed; remove the files from tracking; add ignore rules; decide whether to rewrite history | 0.5 day |
+| W2 | **Secrets and large files committed.** Environment files are tracked; `backend/node_modules` (3,325 files), a 66 MB APK and a 104 MB 3D file are in the repo | Exposed credentials; slow clones | Rotate every value that was committed; remove the files from tracking; add ignore rules; decide whether to rewrite history | 0.5 day |
 | W3 | **Vendor funnel is thin.** A Google Form iframe plus a second `/partner` form that posts to the legacy service; no link from the home page to `/partner`; no commission or "no listing fee" message; the second form shows success even when the request fails; no spam protection | Vendors are the supply side of the MVP | One application form that posts to `POST /public/vendor-applications`, clear terms, success and failure states, spam protection, a link from the home page (section 5.3) | 1 day |
 | W4 | **Legal pages are generic and inconsistent.** Mail links point to `shazapp.com` while the visible text says `shazlo.store`; "Last updated" is today's date at render time; no vendor terms, delivery, returns, payments, data sharing, retention, grievance contact or Digital Personal Data Protection Act language | Legal and trust risk when real vendors and customers sign up | Rewrite with counsel; fixed dates and a version; add vendor terms and a return and shipping policy | Counsel plus 0.5 day |
-| W5 | **Unprotected prototype screens.** `seller.*` and `crm.*` routes load a seller dashboard, a CRM panel and an admin portal with hard-coded local addresses and no authentication; the legacy service has open admin routes and open CORS | Anyone reaching those hostnames could use them | Remove these routes and screens from the site; the vendor portal is built in the backend project; shut down the legacy service after migrating its data | 0.5 day |
+| W5 | **Prototype screens.** `seller.*` and `crm.*` routes load unfinished prototype screens with hard-coded local addresses | They are not part of the product | Remove these routes and screens from the site; the vendor portal is built in the backend project; shut down the legacy service after migrating its data | 0.5 day |
 | W6 | **Contact page is a template** (placeholder phone number, a US address, a form that posts nowhere) | Looks unfinished; wrong details | Replace with the real contact details or remove the page | 0.25 day |
 
 ### P1: fix in the launch week `[MVP]` or soon after
@@ -67,7 +67,7 @@ The app already sends users to `https://www.shazlo.store/closet/<id>`, `/product
 
 - Remove the 45 legacy components, the unused Redux persistence, and unused packages (the front end lists server libraries such as `multer` and `cloudinary`).
 - Move to TypeScript, add linting in CI and Vercel preview deploys, and run a dependency audit.
-- Rework the web swipe demo to use the token-based API (it currently calls the live API with no token) and cap how long it can run.
+- Rework the web swipe demo to use the token-based API and cap how long it can run.
 - Replace the legacy Node service entirely (section 5.4).
 
 ## 4. How the site integrates with the system
@@ -181,4 +181,4 @@ The live site, Vercel project settings and domains, Cloudflare configuration, an
 
 ## 10. Evidence
 
-Files reviewed in `D:\shazlosite\Shazlo`: `app/src/App.jsx` (routes and hostname switch), `app/src/Home_v2.jsx` and `app/src/v2_components/*`, `app/src/components/partner.jsx`, `app/public/.well-known/assetlinks.json`, `app/vercel.json`, `app/index.html`, `app/src/services/api.js`, `app/src/api/*`, `backend/server.js`, `backend/models/*`, `backend/routes/*`, and the git history (117 commits, 2025-07-09 to 2026-10-04).
+Files reviewed in the website repository: `app/src/App.jsx` (routes and hostname switch), `app/src/Home_v2.jsx` and `app/src/v2_components/*`, `app/src/components/partner.jsx`, `app/public/.well-known/assetlinks.json`, `app/vercel.json`, `app/index.html`, `app/src/services/api.js`, `app/src/api/*`, `backend/server.js`, `backend/models/*`, `backend/routes/*`, and the git history (117 commits, 2025-07-09 to 2026-10-04).
