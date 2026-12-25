@@ -33,6 +33,9 @@ adb shell settings put global hide_error_dialogs 1
 # Android reads that setting only when its configuration changes, so change it and change it back.
 adb shell cmd uimode night yes
 adb shell cmd uimode night no
+# A box that is there already goes with the launcher. Not during the test: the launcher draws the bar at the
+# bottom of the screen, and the page changes height when that comes back, between a touch and its click.
+adb shell am force-stop com.google.android.apps.nexuslauncher
 (cd apps/vendor-portal && npx playwright test -c playwright.devices.config.ts --workers=1 keyboard) || status=1
 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true
 adb shell dumpsys input_method | grep -E "mInputShown|mShowImeWithHardKeyboard" || true

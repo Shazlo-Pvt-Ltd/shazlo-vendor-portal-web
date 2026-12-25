@@ -52,8 +52,6 @@ async function findThePage(page: Page) {
   })
   const middle = await page.evaluate(() => ({ x: 8 * devicePixelRatio, y: (screen.height / 2) * devicePixelRatio }))
   await expect(async () => {
-    // A slow emulator says "Pixel Launcher isn't responding" over the page. The box goes with the launcher.
-    adb('am', 'force-stop', 'com.google.android.apps.nexuslauncher')
     tap(middle.x, middle.y)
     await expect.poll(() => page.evaluate(() => 'pageCorner' in window), { message: 'the touch reaches the page', timeout: 4000 }).toBe(true)
   }).toPass({ timeout: 25_000 })
