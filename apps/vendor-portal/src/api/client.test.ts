@@ -313,6 +313,24 @@ describe('timeouts and cancellation', () => {
     expect((error as Error).name).toBe('AbortError')
   })
 
+  it('stops reading the body when the caller cancels after the headers', async () => {
+    let sent: AbortSignal | undefined
+    const stalled = (async (request: Request) => {
+      sent = request.signal
+      const body = new ReadableStream({
+        start: (stream) => request.signal.addEventListener('abort', () => stream.error(request.signal.reason)),
+      })
+      return new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    }) as typeof fetch
+    const client = createApiClient({ baseUrl: BASE, fetch: stalled })
+    const controller = new AbortController()
+    const call = caught(client.GET('/v1/vendor/me', { signal: controller.signal }))
+    await vi.waitFor(() => expect(sent).toBeDefined())
+    await new Promise((resolve) => setTimeout(resolve, 20)) // past the headers
+    controller.abort()
+    expect(await call).toMatchObject({ name: 'AbortError' })
+  })
+
   it('does not leave a timer running after the answer', async () => {
     const clear = vi.spyOn(globalThis, 'clearTimeout')
     server.use(http.get(`${BASE}/v1/vendor/me`, () => HttpResponse.json({})))

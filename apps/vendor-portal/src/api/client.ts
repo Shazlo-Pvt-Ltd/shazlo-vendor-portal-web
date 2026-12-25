@@ -72,8 +72,11 @@ export function createApiClient(options: ApiClientOptions) {
       if (!response.ok) {
         throw await errorFromResponse(response)
       }
+      // The caller's abort stays connected: the body is still to be read, and a caller that has
+      // given up (a sign-out during a password change) must not get an answer later.
       return response
     } catch (error) {
+      input.signal.removeEventListener('abort', onCallerAbort)
       if (error instanceof ApiError) {
         throw error
       }
@@ -86,7 +89,6 @@ export function createApiClient(options: ApiClientOptions) {
       throw new NetworkError('network')
     } finally {
       clearTimeout(timer)
-      input.signal.removeEventListener('abort', onCallerAbort)
     }
   }
 
