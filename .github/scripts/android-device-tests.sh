@@ -11,6 +11,8 @@ status=0
 (cd apps/vendor-portal && npx playwright test -c playwright.devices.config.ts --workers=1 screens) || status=1
 # Its own question about notifications would lie over the page and take the presses.
 adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS || true
+# Nor may "Launcher isn't responding", which a slow emulator shows now and then.
+adb shell settings put global hide_error_dialogs 1
 # The emulator has a hardware keyboard, so Android keeps its own hidden unless it is asked for.
 adb shell settings put secure show_ime_with_hard_keyboard 1
 (cd apps/vendor-portal && npx playwright test -c playwright.devices.config.ts --workers=1 keyboard) || status=1

@@ -44,8 +44,9 @@ export function SearchField({ value, onCommit }: { value: string; onCommit: (q: 
       onKeyDown={(event) => {
         if (event.key === 'Enter') onCommit(text.trim())
       }}
-      // On phones as tall as the Filters button beside it.
-      sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0, '& .MuiInputBase-root': { minHeight: { xs: 44, md: 40 } } }}
+      // On phones as tall as the Filters button beside it. On a small laptop it gives way, so that the
+      // filters and the sort stay on its line.
+      sx={{ width: { xs: '100%', md: 'auto' }, flex: { xs: '0 0 auto', md: '1 1 220px' }, maxWidth: { md: 280 }, '& .MuiInputBase-root': { minHeight: { xs: 44, md: 40 } } }}
       slotProps={{
         htmlInput: { enterKeyHint: 'search', spellCheck: false },
         input: {

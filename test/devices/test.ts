@@ -4,14 +4,21 @@
  * device reaches this machine's servers through `adb reverse` (docs/device-testing.md).
  */
 import { execFileSync } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
 import { _android, test as base, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 import { onAndroid } from './matrix'
 
 /** Playwright keeps no pictures of a browser it did not start: what the phone showed when a test failed. */
 async function attachWhatItShowed(page: Page, testInfo: TestInfo) {
-  await testInfo.attach('the page when it failed', { body: await page.screenshot(), contentType: 'image/png' })
+  // Files, not only attachments: those are in the HTML report alone, and CI keeps test-results.
+  const keep = async (name: string, picture: Buffer) => {
+    const path = testInfo.outputPath(`${name}.png`)
+    await writeFile(path, picture)
+    await testInfo.attach(`the ${name} when it failed`, { path, contentType: 'image/png' })
+  }
+  await keep('page', await page.screenshot())
   // The glass itself: Android's own prompts lie over the page, and the page does not know.
-  await testInfo.attach('the phone when it failed', { body: execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 32 * 1024 * 1024 }), contentType: 'image/png' })
+  await keep('phone', execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 32 * 1024 * 1024 }))
   const seen = await page.evaluate(() => {
     const view = window.visualViewport
     return {

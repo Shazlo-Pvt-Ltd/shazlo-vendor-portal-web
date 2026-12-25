@@ -14,6 +14,21 @@ const tap = (x: number, y: number) => execFileSync('adb', ['shell', 'input', 'ta
  * and Playwright's own click looks for things as if the keyboard had not moved the page.
  */
 async function press(page: Page, target: Locator) {
+  // Opening the keyboard glides the page along; a touch aimed meanwhile lands beside the target.
+  const place = () => target.evaluate((el) => `${Math.round(el.getBoundingClientRect().top)} ${Math.round(window.visualViewport!.offsetTop)} ${Math.round(window.visualViewport!.height)}`)
+  let still = 0
+  let last = ''
+  await expect.poll(async () => {
+    const now = await place()
+    still = now === last ? still + 1 : 0
+    last = now
+    return still
+  }, { message: 'the page comes to rest', intervals: [300] }).toBeGreaterThanOrEqual(3)
+  await target.evaluate((el) => {
+    const own = window as Window & { touched?: string }
+    own.touched = 'nothing'
+    window.addEventListener('pointerdown', (e) => (own.touched = el.contains(e.target as Node) ? 'it' : `${(e.target as Element).outerHTML.slice(0, 120)} at ${e.clientX}, ${e.clientY}`), { once: true, capture: true })
+  })
   const at = await target.evaluate((el) => {
     const { left, top, width, height } = el.getBoundingClientRect()
     const view = window.visualViewport!
@@ -21,6 +36,7 @@ async function press(page: Page, target: Locator) {
     return { x: (corner.x + left + width / 2 - view.offsetLeft) * devicePixelRatio, y: (corner.y + top + height / 2 - view.offsetTop) * devicePixelRatio }
   })
   tap(at.x, at.y)
+  await expect.poll(() => page.evaluate(() => (window as Window & { touched?: string }).touched), { message: 'the touch lands on it' }).toBe('it')
 }
 
 /** Where the page's corner is on the glass, under the phone's own bars: from one touch at the page's edge. */

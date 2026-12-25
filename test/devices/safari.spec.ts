@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { DEMO_ADMIN } from '../../apps/shazlo-one/src/mocks/identity'
 import { DEMO as DEMO_SELLER } from '../../apps/vendor-portal/e2e/support'
@@ -25,8 +26,20 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => void (await safari?.close()))
 
+test.afterEach(async () => {
+  const testInfo = test.info()
+  if (!safari || testInfo.status === testInfo.expectedStatus) return
+  await safari.enter(null)
+  await writeFile(testInfo.outputPath('page.png'), await safari.screenshot())
+  console.log(`${testInfo.title} failed on: ${JSON.stringify(await safari.run('return { at: location.href, words: document.body.innerText.slice(0, 600) }'))}`)
+})
+
 const measureHere = () => safari.run<LayoutIssue[]>(`return (${measure.toString()})(arguments[0])`, measureInput({ touch: ios, iosZoom: ios }))
-const heading = () => safari.until('a heading', () => safari.run<string>("return document.querySelector('h1, h2')?.innerText.trim()"))
+const heading = (words = '') =>
+  safari.until(`a heading ${words}`, async () => {
+    const found = await safari.run<string | null>("return document.querySelector('h1, h2')?.innerText.trim()")
+    return found?.startsWith(words) && found
+  })
 const quiet = () => safari.until('the page to settle', () => safari.run<boolean>("return document.fonts.status === 'loaded' && !document.querySelector('[aria-busy=\"true\"]') && document.getAnimations().every((a) => a.playState !== 'running')"))
 
 async function signIn(url: string, who: { email: string; password: string }, arrived: string) {
@@ -78,6 +91,9 @@ for (const path of ['/', '/brand', '/products', '/review', '/store', '/store/det
   })
 }
 
+/** Goes to a page inside the app, as a link does. The dev demo's session does not outlive a reload on the iPhone. */
+const follow = (path: string) => safari.run("history.pushState(null, '', arguments[0]); dispatchEvent(new PopStateEvent('popstate', { state: null }))", path)
+
 test.describe('Shazlo One', () => {
   test('sign in, and every page of the shell and the Vendors module', async () => {
     const testInfo = test.info()
@@ -85,14 +101,12 @@ test.describe('Shazlo One', () => {
     await signIn(`${ONE}/sign-in`, DEMO_ADMIN, '/')
     const issues: LayoutIssue[] = []
     let screen = await safari.screenshot()
-    for (const path of ['/', '/admins', '/vendors/dashboard', '/vendors/queue', '/vendors/vendors', '/vendors/publishing']) {
-      if (path !== '/') await safari.go(ONE + path)
+    const pages = { '/': 'Good', '/admins': 'Admins & roles', '/vendors/dashboard': 'Vendor dashboard', '/vendors/queue': 'Review queue', '/vendors/vendors': 'Vendors', '/vendors/publishing': 'Publishing' }
+    for (const [path, title] of Object.entries(pages)) {
+      if (path !== '/') await follow(path)
       const inModule = path.startsWith('/vendors')
-      if (!inModule) await heading()
-      if (inModule) {
-        await safari.enter(await safari.find('iframe[title="Vendors"]'))
-        await heading()
-      }
+      if (inModule) await safari.enter(await safari.find('iframe[title="Vendors"]'))
+      await heading(title)
       await quiet()
       const found = await measureHere()
       if (inModule) {
