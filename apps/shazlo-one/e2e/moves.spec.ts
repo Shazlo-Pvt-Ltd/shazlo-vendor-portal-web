@@ -9,7 +9,7 @@ import { moduleFrame, sidebar, signInFirstTime } from './support/shell'
 const PAGES = [
   { link: 'Dashboard', path: '/dashboard', heading: 'Vendor dashboard' },
   { link: 'Review queue', path: '/queue', heading: 'Review queue' },
-  { link: 'Vendors', path: '/vendors', heading: 'Vendors' },
+  { link: 'All vendors', path: '/vendors', heading: 'Vendors' },
   { link: 'Publishing', path: '/publishing', heading: 'Publishing to the app' },
 ] as const
 
@@ -47,7 +47,7 @@ test('picking pages faster than the module can follow ends on the last one, and 
 test('Back goes back one page at a time, through pages picked in the shell and in the module', async ({ page }) => {
   await pages(page).getByRole('link', { name: 'Review queue', exact: true }).click()
   await expectOn(page, PAGES[1])
-  await pages(page).getByRole('link', { name: 'Vendors', exact: true }).click()
+  await pages(page).getByRole('link', { name: 'All vendors', exact: true }).click()
   await expectOn(page, PAGES[2])
   await page.goBack()
   await expectOn(page, PAGES[1])
