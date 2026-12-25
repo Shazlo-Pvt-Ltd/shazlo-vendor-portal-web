@@ -131,6 +131,15 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     expect(proposal).toHaveAttribute('data-status', 'pending')
     expect(within(row(t, 'Sutra Collective')).getByText('15%')).toBeInTheDocument()
     expect(within(tabs).getByRole('tab', { name: 'Approved 10' })).toBeInTheDocument()
+    expect(within(t).queryByText('Email not verified')).toBeNull()
+  })
+
+  it('marks an application whose owner has not proved the email, and only an application', async () => {
+    const { db } = renderModule({ route: '/vendors' })
+    for (const id of [VENDOR_IDS.rann, VENDOR_IDS.kalki]) db.vendors.find((v) => v.id === id)!.email_verified = false
+    const t = await waitForBrands(ALL)
+    expect(within(row(t, 'Rann Weaves')).getByText('Email not verified')).toBeInTheDocument()
+    expect(within(t).getAllByText('Email not verified')).toHaveLength(1)
   })
 
   it('filters by status tab through the URL', async () => {

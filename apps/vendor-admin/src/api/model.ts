@@ -324,6 +324,8 @@ export type VendorSummary = {
     /** @description The contact person from sign-up */
     owner_name: string;
     email: string;
+    /** @description Whether the owner proved the login email; null for a brand without an owner */
+    owner_email_verified: boolean | null;
     /** @description Mobile number */
     phone: string;
     /** @description City or area the brand ships from */

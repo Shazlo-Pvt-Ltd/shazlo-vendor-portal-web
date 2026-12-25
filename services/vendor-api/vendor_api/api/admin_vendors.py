@@ -165,6 +165,9 @@ class VendorOut(BaseModel):
     live_products: int
     # When a still-pending applicant was last asked for more information; null if never.
     info_requested_at: datetime | None
+    # Whether the owner proved the login email; null when the vendor has no owner. An applicant
+    # who signed up and has not cannot be approved yet.
+    owner_email_verified: bool | None
 
 
 class VendorCountsOut(BaseModel):
@@ -266,6 +269,7 @@ def vendor_out(vendor: Vendor, commission: CommissionView, extras: VendorExtras)
         sells=cast(Literal["women", "men", "both"] | None, extras.sells),
         live_products=extras.live_products,
         info_requested_at=extras.info_requested_at,
+        owner_email_verified=extras.owner_email_verified,
         id=vendor.id,
         name=vendor.name,
         slug=vendor.slug,
@@ -474,8 +478,9 @@ async def approve_vendor(
 ) -> VendorDetailOut:
     """Approves a pending, rejected or suspended vendor, and tells it by email. With
     `commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`
-    for one that is already approved, or not in `expected_status`; `422` for an `owner_email`
-    other than the one the vendor signed up with."""
+    for one that is already approved, or not in `expected_status`; `409 owner_email_unverified` for
+    an applicant (a rejected one too) who signed up and has not verified the login email; `422` for
+    an `owner_email` other than the one the vendor signed up with."""
     return await _change(
         VendorAction.APPROVE,
         vendor_id,

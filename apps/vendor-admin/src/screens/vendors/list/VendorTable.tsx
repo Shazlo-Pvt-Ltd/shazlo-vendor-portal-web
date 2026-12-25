@@ -31,6 +31,8 @@ const layout: Record<string, { align?: 'right'; width?: number | string }> = {
 }
 
 export const isApplication = (v: Pick<Vendor, 'status'>) => v.status === 'applied' || v.status === 'under_review'
+// An application whose owner has not proved the email: the address may be somebody else's.
+export const emailUnproven = (v: Pick<Vendor, 'status' | 'owner_email_verified'>) => isApplication(v) && v.owner_email_verified === false
 
 export function initials(name: string) {
   return name
@@ -127,7 +129,16 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
         header: copy.status,
         cell: ({ row }) => {
           const pill = vendorPillOf(row.original.status)
-          return <StatusPill status={pill.status} label={pill.label} />
+          return (
+            <>
+              <StatusPill status={pill.status} label={pill.label} />
+              {emailUnproven(row.original) && (
+                <Typography variant="caption" component="div" color="textSecondary" sx={{ whiteSpace: 'nowrap' }}>
+                  {copy.emailUnverified}
+                </Typography>
+              )}
+            </>
+          )
         },
       },
       {

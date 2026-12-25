@@ -37,6 +37,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const app = screen.getByRole('region', { name: 'Application' })
     expect(within(app).getByText('Aarti Chauhan')).toBeInTheDocument()
     expect(within(app).getByText('aarti@rannweaves.in')).toBeInTheDocument()
+    expect(within(app).getByText('Verified')).toBeInTheDocument()
     expect(within(app).getByText('Women and men')).toBeInTheDocument()
 
     const checks = screen.getByRole('region', { name: 'Automatic checks' })
@@ -289,6 +290,22 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('This vendor’s status changed. Reload and try again.')).toBeInTheDocument()
+  })
+
+  it('says when the owner has not proved the email, and why the approval was refused', async () => {
+    const { db, user } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+    db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.email_verified = false
+    await heading('Rann Weaves')
+    const app = screen.getByRole('region', { name: 'Application' })
+    expect(within(app).getByText('Not verified yet')).toBeInTheDocument()
+    expect(within(app).queryByText('Verified')).toBeNull()
+
+    await user.type(screen.getByRole('textbox', { name: 'Commission' }), '12')
+    await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('The owner has not verified their email yet. You can approve them once they have.')).toBeInTheDocument()
+    expect(within(header()).getByText('Applied')).toBeInTheDocument()
   })
 
   it('asks the applicant for more information', async () => {
