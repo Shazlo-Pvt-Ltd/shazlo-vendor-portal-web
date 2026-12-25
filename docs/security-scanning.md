@@ -24,7 +24,7 @@ repository and open the pull request from there.
 | `dependency-review.yml` | GitHub dependency review | every PR | the PR adds a dependency with a high or critical vulnerability (any scope), or a runtime dependency under GPL or AGPL | job log and run summary |
 | `osv-scanner.yml` | OSV-Scanner | every PR, push to `main`, Mondays 04:00 UTC | the scan cannot run (findings are reported, not failed) | Security > Code scanning (tool `osv-scanner`), run summary |
 | `pip-audit.yml` (`pip-audit (<project>)`) | pip-audit | every PR, push to `main`, Mondays 04:15 UTC | a PR that changes a Python `pyproject.toml` or `requirements*.txt` leaves a known vulnerability; otherwise it reports only | job log and run summary |
-| `secret-scan.yml` (`gitleaks`) | gitleaks | every PR (its commits), push to `main` (the pushed commits), Mondays 04:30 UTC (all history, all branches) | the allowlist test fails, or a secret is found that `.gitleaks.toml` does not allow | job log (values redacted) |
+| `secret-scan.yml` (`gitleaks`) | gitleaks | every PR (its commits), push to `main` (the pushed commits), Mondays 04:30 UTC (all history, all branches); each time also every file as it is | the allowlist test fails, or a secret is found that `.gitleaks.toml` does not allow | job log (values redacted) |
 | `workflow-lint.yml` (`zizmor`) | zizmor | PRs and `main` pushes that change `.github/workflows/`, `.github/scripts/` or `dependabot.yml`, Mondays 05:00 UTC | never (reporting) | Security > Code scanning (tool `zizmor`) |
 | `workflow-lint.yml` (`actionlint`) | actionlint and shellcheck | same as zizmor | any error in a workflow or in a script in `.github/scripts/` | job log |
 | `scorecard.yml` | OpenSSF Scorecard | Mondays 04:45 UTC on `main`, manual | never (reporting); results are not published to the Scorecard API | Security > Code scanning (tool `Scorecard`) |
@@ -56,7 +56,10 @@ What each one covers:
   (`mongodb://`, `postgresql://`, `redis://`, ...). Before scanning, the job runs
   `.github/scripts/check-gitleaks-allowlist.sh`, which checks that each allowlisted test value is
   allowed only in its own file, that another password or secret in those files is still reported,
-  and that local-looking hosts (`localhost`, `postgres`, `*.example`, ...) get no free pass.
+  and that local-looking hosts (`localhost`, `postgres`, `*.example`, ...) get no free pass. An
+  inline gitleaks comment allows nothing (`--ignore-gitleaks-allow`), what a merge commit itself
+  changed is scanned too (`--diff-merges=remerge`), and the files of the checkout are scanned as
+  well as the commits.
 - **zizmor** looks for template injection, excessive permissions, unpinned actions, persisted
   credentials, risky triggers and similar workflow problems; **actionlint** for mistakes.
 
@@ -109,8 +112,8 @@ with the same reason. pip-audit takes `--ignore-vuln <id>` in `pip-audit.yml`, a
 Run it locally the same way CI does (with the released binary, checksum checked):
 
 ```bash
-gitleaks git . --config .gitleaks.toml --redact --log-opts="origin/main..HEAD"   # your branch
-gitleaks git . --config .gitleaks.toml --redact --log-opts="--all"               # everything
+gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge origin/main..HEAD"   # your branch
+gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge --all"               # everything
 ```
 
 **zizmor or Scorecard alert.** Fix the workflow (zizmor's audit documentation explains each

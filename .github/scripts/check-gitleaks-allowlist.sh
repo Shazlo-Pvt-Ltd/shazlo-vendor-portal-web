@@ -2,7 +2,8 @@
 # Regression test for the allowlists in .gitleaks.toml: each committed test or demo value stays
 # allowed only in its own file, a password for any other value, host or file is still reported,
 # and no allowlisted file hides a different secret. Every case is written to an empty directory and
-# scanned with `gitleaks dir`.
+# scanned with `gitleaks dir`. The last cases are merge commits in a temporary repository, scanned
+# with the options secret-scan.yml uses.
 #
 # Usage, from the repository root: .github/scripts/check-gitleaks-allowlist.sh [gitleaks binary]
 # CI runs it in secret-scan.yml before the scan.
@@ -44,7 +45,7 @@ check() {
   mkdir -p "$dir/$(dirname "$path")"
   printf '%s\n' "$line" > "$dir/$path"
   set +e
-  (cd "$dir" && "$gitleaks" dir . --config "$config" "${rules[@]}" --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
+  (cd "$dir" && "$gitleaks" dir . --config "$config" "${rules[@]}" --ignore-gitleaks-allow --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
   status=$?
   set -e
   case "$expect:$status" in
@@ -137,6 +138,60 @@ for path in \
   .github/workflows/services-ci.yml; do
   check report github-pat "$path" "token = '$gh_token'"
 done
+
+# --- Comments and merges --------------------------------------------------------------------------
+# A gitleaks comment on the line does not allow the value: only .gitleaks.toml does.
+check report github-pat app/src/config.js "token = '$gh_token' // $(j gitleaks :allow)"
+
+# A temporary repository whose merge commit resolves a conflict in <path> to <line>.
+# check_merge allow|report <path> <line>
+check_merge() {
+  local expect=$1 path=$2 line=$3 repo status
+  cases=$((cases + 1))
+  repo="$work/$cases"
+  mkdir -p "$repo"
+  (
+    cd "$repo"
+    git init --quiet --initial-branch=main
+    git config user.name test
+    git config user.email test@example.invalid
+    git config commit.gpgsign false
+    commit() {
+      mkdir -p "$(dirname "$path")"
+      printf '%s\n' "$1" > "$path"
+      git add --all
+      git commit --quiet --message "$1"
+    }
+    commit base
+    git switch --quiet --create other
+    commit theirs
+    git switch --quiet main
+    commit ours
+    git merge other > /dev/null 2>&1 || true # the conflict is the point
+    commit "$line"
+    git rev-parse --quiet --verify HEAD^2 > /dev/null
+  )
+  set +e
+  (cd "$repo" && "$gitleaks" git . --config "$config" --log-opts="--diff-merges=remerge main" --ignore-gitleaks-allow \
+    --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
+  status=$?
+  set -e
+  case "$expect:$status" in
+    allow:0 | report:3) echo "ok    $expect in a merge commit $path" ;;
+    allow:3 | report:0)
+      echo "FAIL  expected $expect in a merge commit: $path: $line" >&2
+      failures=$((failures + 1))
+      ;;
+    *)
+      echo "ERROR gitleaks exited with $status on $path" >&2
+      exit 2
+      ;;
+  esac
+}
+check_merge report app/src/config.js "token = '$gh_token'"
+check_merge report backend/README.md "MONGODB_URI=${mg}+srv://admin:Real-Value-7731@cluster0.example.mongodb.net/shazlo"
+# gitleaks names a conflicted file b/<path>: the allowlists' (?:b/)? prefix covers it.
+check_merge allow backend/README.md "MONGODB_URI=${mg}+srv://admin:YOUR_PASSWORD@cluster0.example.mongodb.net/shazlo"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures of $cases allowlist cases failed" >&2
