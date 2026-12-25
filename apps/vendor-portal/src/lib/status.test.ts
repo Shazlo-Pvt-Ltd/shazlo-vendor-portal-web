@@ -20,6 +20,12 @@ describe('reviewPill', () => {
   ])('%o is %s', (item, pill) => {
     expect(reviewPill(item)).toBe(pill)
   })
+
+  it('never says live while the account waits for approval', () => {
+    expect(reviewPill({ state: 'approved', kind: 'new' }, true)).toBe('publishing')
+    expect(reviewPill({ state: 'waiting', kind: 'new' }, true)).toBe('pending')
+    expect(reviewPill({ state: 'rejected', kind: 'new' }, true)).toBe('sentBack')
+  })
 })
 
 // The brand page shows one state on Overview and in its editor.

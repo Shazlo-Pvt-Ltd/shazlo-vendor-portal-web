@@ -10,6 +10,7 @@ import { ProductThumb } from '../../components/ProductThumb'
 import { overviewCopy } from '../../copy/overview'
 import { formatRelative } from '../../lib/format'
 import { reviewPill } from '../../lib/status'
+import { useSession } from '../../session/AuthProvider'
 import { subjectHref } from '../review/items'
 import { decisionLabel } from '../review/rules'
 
@@ -18,11 +19,11 @@ const SHOWN = 5
 const rowPadding = { px: { xs: 2, sm: 3 } }
 
 // On phones the pill and time sit under the title, so the text keeps the row's width.
-function DecisionRow({ item, label, compact }: { item: Schemas['ReviewItem']; label?: string; compact: boolean }) {
+function DecisionRow({ item, label, compact, held }: { item: Schemas['ReviewItem']; label?: string; compact: boolean; held: boolean }) {
   const isProduct = item.subject.type === 'product'
   const status = (
     <Stack direction={compact ? 'row' : 'column'} spacing={compact ? 1 : 0.75} sx={{ alignItems: compact ? 'center' : 'flex-end', flexShrink: 0 }}>
-      <StatusPill status={reviewPill(item)} label={label} />
+      <StatusPill status={reviewPill(item, held)} label={label} />
       {item.decided_at && (
         <Typography variant="caption" color="textSecondary" component="time" dateTime={item.decided_at} sx={{ whiteSpace: 'nowrap' }}>
           {formatRelative(item.decided_at)}
@@ -101,6 +102,7 @@ function RowsSkeleton({ label, rows = 3 }: { label: string; rows?: number }) {
 export function RecentDecisions() {
   const compact = !useMediaQuery((t: Theme) => t.breakpoints.up('md'), { noSsr: true })
   const reviews = useReviews('decided', 20)
+  const held = useSession().vendor?.status === 'pending'
   // The list is newest sent first; the newest decisions come first here (main's overview did the same).
   const all = reviews.data?.newest ?? []
   const decided = (reviews.data?.items ?? [])
@@ -134,7 +136,7 @@ export function RecentDecisions() {
     body = (
       <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, pb: 1 }}>
         {decided.map((item) => (
-          <DecisionRow key={item.id} item={item} label={decisionLabel(item, all)} compact={compact} />
+          <DecisionRow key={item.id} item={item} label={decisionLabel(item, all, held)} compact={compact} held={held} />
         ))}
       </Box>
     )

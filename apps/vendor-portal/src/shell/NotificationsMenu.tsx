@@ -8,6 +8,7 @@ import { useReviews } from '../api/queries'
 import { paths } from '../app/paths'
 import { shellCopy as copy } from '../copy/shell'
 import { formatRelative } from '../lib/format'
+import { reviewPill } from '../lib/status'
 import { decisionLabel, isSuperseded } from '../screens/review/rules'
 import { useSession } from '../session/AuthProvider'
 import { markNotificationsSeen, notificationsSeenAt } from './memory'
@@ -25,7 +26,9 @@ function hrefFor(item: ReviewItem) {
 // are listed but never light the bell (calm rules, spec §8). "Seen" lasts for the session (./memory.ts).
 export function NotificationsMenu() {
   const navigate = useNavigate()
-  const vendorId = useSession().vendor?.id
+  const { vendor } = useSession()
+  const vendorId = vendor?.id
+  const held = vendor?.status === 'pending'
   const reviews = useReviews('decided', 20)
   const all = reviews.data?.newest ?? []
   const nothing = reviews.data ? copy.noNotifications : reviews.isError && !reviews.isFetching ? copy.notificationsFailed : copy.notificationsLoading
@@ -83,12 +86,12 @@ export function NotificationsMenu() {
         {decided.map((item) => (
           <MenuItem key={item.id} onClick={() => go(hrefFor(item))} sx={{ alignItems: 'flex-start', gap: 1.5, py: 1.25, whiteSpace: 'normal' }}>
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="body2">{item.state === 'rejected' ? copy.sentBack(item.subject.title) : copy.approved(item.subject.title)}</Typography>
+              <Typography variant="body2">{item.state === 'rejected' ? copy.sentBack(item.subject.title) : held ? copy.approvedHeld(item.subject.title) : copy.approved(item.subject.title)}</Typography>
               <Typography variant="caption" color="textSecondary">
                 {formatRelative(item.decided_at!)}
               </Typography>
             </Box>
-            <StatusPill status={item.state === 'rejected' ? 'sentBack' : 'live'} label={decisionLabel(item, all)} />
+            <StatusPill status={reviewPill(item, held)} label={decisionLabel(item, all, held)} />
           </MenuItem>
         ))}
         <Divider />

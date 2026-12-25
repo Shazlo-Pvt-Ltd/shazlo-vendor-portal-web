@@ -36,6 +36,8 @@ export const shellCopy = {
   seeAllDecisions: 'See all review decisions',
   sentBack: (title: string) => `${title} was sent back`,
   approved: (title: string) => `${title} is live`,
+  // While the seller's own application is in review, nothing of theirs is in the app.
+  approvedHeld: (title: string) => `${title} is approved. It goes live once your account is approved`,
   setupTitle: (done: number, total: number) => `${done} of ${total} set up`,
   setupNext: 'Next:',
   // Shown in the setup banner (wide screens) and as the "What to do next" card title on phones.
