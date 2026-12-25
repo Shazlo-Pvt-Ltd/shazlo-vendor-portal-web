@@ -20,7 +20,8 @@ describe('.github/CODEOWNERS', () => {
     ...packages,
     '/apps/', '/app/', '/backend/', '/services/', '/docker/', '/docker-compose.yml',
     '/.github/', '/test/contracts/', '/docs/adr/',
-    '/package.json', '/package-lock.json', '/.gitleaks.toml', '/.gitleaksignore', '/.gitignore',
+    '/package.json', '/package-lock.json', '/.npmrc', '/tsconfig.base.json',
+    '/.gitleaks.toml', '/.gitleaksignore', '/.gitignore',
   ])('names an owner for %s', (path) => {
     const [, ...owners] = owned.findLast(([pattern]) => pattern === path) ?? []
     expect(owners.length).toBeGreaterThan(0)

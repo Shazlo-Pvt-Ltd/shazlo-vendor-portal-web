@@ -29,8 +29,11 @@
 /.gitattributes           @notnamansinha
 
 # What npm installs and runs, in CI and in the front ends' builds, and what the checks run with.
+# There is no root .npmrc today: a new one could change what every npm command runs.
 /package.json             @notnamansinha
 /package-lock.json        @notnamansinha
+/.npmrc                   @notnamansinha
+/tsconfig.base.json       @notnamansinha
 /eslint.config.js         @notnamansinha
 /vitest.config.ts         @notnamansinha
 
