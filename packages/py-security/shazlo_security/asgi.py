@@ -42,6 +42,13 @@ def _declared_length(scope: Scope) -> int | None:
     return None
 
 
+def _announces_body(scope: Scope) -> bool:
+    names = {name.lower() for name, _ in scope["headers"]}
+    return b"transfer-encoding" in names or (
+        b"content-length" in names and _declared_length(scope) != 0
+    )
+
+
 class BodyLimitMiddleware:
     """Refuses a request body that is too large (413 `content_too_large`) or too slow to arrive
     (408 `request_timeout`) before the app reads it, and so before it is parsed and before any
@@ -245,6 +252,10 @@ class SecurityHeadersMiddleware:
     """Adds `security_headers` to every answer, except those the route set itself. Outside
     production the docs pages carry no Content-Security-Policy, which would stop their scripts.
 
+    CORS answers a preflight itself, outside `BodyLimitMiddleware`, and a real preflight has no
+    body: one that announces a body gets its answer and the connection closes, so the server does
+    not go on reading.
+
     The answer to an unhandled error is sent outside every middleware: its handler adds the headers.
     """
 
@@ -261,6 +272,7 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
         docs = not self.production and scope["path"] in DOCS_PATHS
+        close = scope["method"] == "OPTIONS" and _announces_body(scope)
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -269,6 +281,8 @@ class SecurityHeadersMiddleware:
                 if docs:
                     present.add(b"content-security-policy")
                 headers += [header for header in self.headers if header[0] not in present]
+                if close and b"connection" not in present:
+                    headers.append(CLOSE)
                 message = {**message, "headers": headers}
             await send(message)
 

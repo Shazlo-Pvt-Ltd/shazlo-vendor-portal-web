@@ -113,6 +113,33 @@ async def test_the_server_hangs_up_on_a_refused_body_that_keeps_coming(app: Fast
         await serving
 
 
+@pytest.mark.parametrize("framing", [b"Content-Length: 999999", b"Transfer-Encoding: chunked"])
+async def test_the_server_hangs_up_on_a_preflight_that_announces_a_body(
+    app: FastAPI, framing: bytes
+) -> None:
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_config=None)
+    )
+    serving = asyncio.create_task(server.serve())
+    try:
+        async with asyncio.timeout(10):
+            while not server.started:
+                await asyncio.sleep(0.01)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(
+                b"OPTIONS /v1/auth/login HTTP/1.1\r\nHost: x\r\nOrigin: %b\r\n"
+                b"Access-Control-Request-Method: POST\r\n%b\r\n\r\n" % (ORIGIN.encode(), framing)
+            )
+            answer = await reader.read()  # until the server closes, with nothing more sent
+            assert answer.startswith(b"HTTP/1.1 200")
+            assert b"connection: close" in answer.lower()
+            writer.close()
+    finally:
+        server.should_exit = True
+        await serving
+
+
 def test_a_body_of_unknown_fields_gets_a_bounded_reply(settings: Settings) -> None:
     app = create_app(settings, readiness_checks={})
 
