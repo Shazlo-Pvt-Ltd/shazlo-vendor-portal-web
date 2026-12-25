@@ -78,7 +78,11 @@ export function ModuleNav({ module, phone }: { module: ResolvedModule; phone: bo
                 }}
               >
                 <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-                {l.label}
+                {/* As wide as its bold self, so the row does not move when a page is opened. Not below
+                    600 px, where the three would no longer fit. */}
+                <Box component="span" data-label={l.label} sx={{ display: 'inline-grid', '&::after': { content: { xs: 'none', sm: 'attr(data-label)' }, ...emphasis.semibold, height: 0, overflow: 'hidden', visibility: 'hidden' } }}>
+                  {l.label}
+                </Box>
                 {/* The current page's indicator: a brown bar under it, as under the module's own tabs. */}
                 {active && <Box component="span" data-indicator aria-hidden="true" sx={{ position: 'absolute', left: 8, right: 8, bottom: 0, height: 3, borderRadius: '3px 3px 0 0', bgcolor: brand.brown }} />}
               </Link>
