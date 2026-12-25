@@ -93,12 +93,23 @@ class ModuleSession {
   }
 
   title(path: string, title: string) {
-    this.client?.sendTitle(path, title)
+    this.client?.sendTitle(path, titleForShell(title))
   }
 
   logout() {
     this.client?.sendLogout()
   }
+}
+
+const TITLE_MAX = 200
+
+// The shell drops a title over 200 characters, on two lines or with anything that looks like HTML, and
+// the page's address with it. A brand or a product may be called anything.
+function titleForShell(title: string): string {
+  // eslint-disable-next-line no-control-regex
+  const line = title.replace(/<\/?[a-z!][^>]*>/gi, ' ').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()
+  if (line === '') return 'Vendors'
+  return line.length <= TITLE_MAX ? line : `${line.slice(0, TITLE_MAX - 1).trim()}…`
 }
 
 function isExactOrigin(origin: string): boolean {
@@ -161,9 +172,24 @@ export function ModuleRuntime({ host, apiUrl, children }: { host: Host; apiUrl: 
     })
     session.attach(client)
     client.sendReady()
+    // A token that has ended is asked for once more, and the page stays for one more look. A laptop that
+    // slept wakes with one long past its end: there the shell gives the network half a minute (ADR 0001),
+    // so the page stays a little longer than that.
+    const every = 15_000
+    let looked = Date.now()
+    let overdue = 0
+    let looks = 1
     const watch = setInterval(() => {
-      if (session.expired()) setStatus('ended')
-    }, 15_000)
+      const now = Date.now()
+      const slept = now - looked > 4 * every
+      looked = now
+      if (slept) looks = 3
+      if (!session.expired()) {
+        overdue = 0
+        looks = 1
+      } else if (++overdue === 1) void session.requestToken('expired')
+      else if (overdue > looks) setStatus('ended')
+    }, every)
     return () => {
       clearInterval(watch)
       client.dispose()

@@ -3,7 +3,7 @@ import { Banner, EmptyState, PageHeader, useSnackbar } from '@shazlo/ui'
 import { UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { ADMINS_PAGE_SIZE, useAdmins, useRoles, useUpdateAdmin, type AdminFilters as Query } from '../api/queries'
+import { ADMINS_PAGE_SIZE, useAdmins, useRoleCounts, useRoles, useUpdateAdmin, type AdminFilters as Query } from '../api/queries'
 import { adminsCopy as copy } from '../copy/admins'
 import { useSession } from '../session/useSession'
 import { AdminTable, type RowAction } from './admins/AdminTable'
@@ -71,8 +71,8 @@ export default function Admins() {
   const notify = useSnackbar()
   const { filters, page, update, goTo, clear } = useFilters()
   const admins = useAdmins(toQuery(filters), page)
-  const everyone = useAdmins({})
   const roles = useRoles()
+  const people = useRoleCounts(roles.data?.map((role) => role.name) ?? [])
   const reactivate = useUpdateAdmin()
   const [inviting, setInviting] = useState(false)
   const [dialog, setDialog] = useState<{ kind: DialogKind; admin: Admin; open: boolean } | null>(null)
@@ -180,7 +180,7 @@ export default function Admins() {
           </Stack>
         )}
         <Box>
-          <RolesSection roles={roles.data} onRetry={roles.isError && !roles.isFetching ? () => void roles.refetch() : undefined} admins={everyone.data?.items} countsFailed={everyone.isError} />
+          <RolesSection roles={roles.data} onRetry={roles.isError && !roles.isFetching ? () => void roles.refetch() : undefined} counts={people.counts} countsFailed={people.failed} />
         </Box>
       </Stack>
       <InviteDialog open={inviting} onClose={() => setInviting(false)} />

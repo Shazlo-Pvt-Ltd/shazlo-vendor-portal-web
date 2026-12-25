@@ -66,9 +66,10 @@ describe('module runtime (ADR 0001, module side)', () => {
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/first', title: 'First' }))
     shell.navigate('/second')
     expect(router.state.location.pathname).toBe('/second')
-    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument()
+    // A press is answered at once: the page before gives way to a loading one.
+    expect(await screen.findByRole('status', { name: 'Loading' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'First' })).toBeNull()
     act(() => named('First, by its real name'))
-    await screen.findByRole('heading', { name: 'First, by its real name' })
     expect(shell.titles()).not.toContainEqual({ path: '/first', title: 'First, by its real name' })
     await act(async () => drawn())
     await waitFor(() => expect(shell.titles().at(-1)).toEqual({ path: '/second', title: 'Second' }))
@@ -105,6 +106,74 @@ describe('module runtime (ADR 0001, module side)', () => {
     shell.deliver(shellMessage('error', { code: 'version_unsupported', message: 'No' }))
     expect(await screen.findByRole('heading', { name: 'Your session ended' })).toBeInTheDocument()
     expectNavyLogo()
+  })
+
+  it('asks for a new token before it gives up on one that ran out while the laptop slept', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const shell = fakeShell()
+      renderModule({ shell })
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Review queue' })
+      vi.setSystemTime(Date.now() + 8 * 3_600_000)
+      await act(() => vi.advanceTimersByTimeAsync(31_000))
+      expect(shell.sent.filter((m) => m.type === 'token:request').map((m) => m.payload)).toEqual([{ reason: 'expired' }])
+      // The same page, not one drawn again: what was typed on it is still there.
+      expect(heading).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // The shell gives the network half a minute after a sleep (ADR 0001): the page is not taken down before that.
+  it('keeps the page after a sleep while the shell is still getting the next token, but not for ever', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const shell = fakeShell({ autoAuth: false })
+      renderModule({ shell })
+      await waitFor(() => expect(shell.sent).toHaveLength(1))
+      shell.deliver(shell.auth(shell.sent[0]!.id))
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Review queue' })
+      vi.setSystemTime(Date.now() + 8 * 3_600_000)
+      await act(() => vi.advanceTimersByTimeAsync(40_000))
+      expect(heading).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Your session ended' })).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(30_000))
+      expect(await screen.findByRole('heading', { name: 'Your session ended' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says the session ended when the shell does not answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const shell = fakeShell({ autoAuth: false })
+      renderModule({ shell })
+      await waitFor(() => expect(shell.sent).toHaveLength(1))
+      shell.deliver(shell.auth(shell.sent[0]!.id))
+      await screen.findByRole('heading', { level: 1, name: 'Review queue' })
+      await act(() => vi.advanceTimersByTimeAsync(300_000 + 30_000 + 45_000))
+      expect(await screen.findByRole('heading', { name: 'Your session ended' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // The shell takes a title of 1 to 200 characters with nothing that looks like HTML, and drops one that
+  // is not: the page would have no name there, and its address would stay the page before.
+  it.each([
+    ['one with tags', 'Kurta <new> <b>2026</b>', 'Kurta 2026'],
+    ['a long one', 'Kurta '.repeat(60), `${'Kurta '.repeat(60).slice(0, 199).trim()}…`],
+    ['one with a line break', 'Kurta\nIndigo', 'Kurta Indigo'],
+    ['one that is nothing but a tag', '<kurta>', 'Vendors'],
+  ])('sends the shell a title it can take for %s', async (_what, name, title) => {
+    const Named = () => {
+      useModuleTitle(name)
+      return <h1>Named</h1>
+    }
+    const router = createMemoryRouter([{ element: routes[0]!.element, children: [{ path: '/named', element: <Named /> }] }], { initialEntries: ['/named'] })
+    const { shell } = renderModule({ router })
+    await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/named', title }))
   })
 
   it('outside Shazlo One, points people to it instead of loading', () => {

@@ -94,7 +94,7 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Vendors' }, { timeout: 10_000 })).toBeInTheDocument()
     const t = await waitForBrands(ALL)
     expect(await screen.findByText('15 brands · 3 applications waiting')).toBeInTheDocument()
-    await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors', title: 'Vendors' }))
+    await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors', title: 'All vendors' }))
 
     for (const name of ['Brand', 'Owner', 'Sells', 'Live products', 'Status', 'Since', 'Commission']) {
       expect(isSemibold(within(t).getByRole('columnheader', { name }))).toBe(true)

@@ -2,7 +2,7 @@ import { Box, Button, CircularProgress, CssBaseline, Stack, ThemeProvider, Typog
 import { EmptyIllustration, Logo, theme } from '@shazlo/ui'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createContext, Suspense, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { Outlet, RouterProvider, useLocation, useNavigationType, type createBrowserRouter } from 'react-router'
+import { Outlet, RouterProvider, useLocation, useMatches, useNavigationType, type createBrowserRouter } from 'react-router'
 import { ModuleRuntime, shellOrigin, useRuntime, type Host } from '../runtime/runtime'
 import { RouterContext } from './address'
 import { PageFallback } from './PageFallback'
@@ -43,6 +43,7 @@ function useScrollToTopOnNewPage() {
 // Until the shell sends `auth`, nothing renders that could call the API.
 function Gate() {
   useScrollToTopOnNewPage()
+  const matches = useMatches()
   const { status, queryClient } = useRuntime()
   if (status === 'standalone') {
     const shell = shellOrigin()
@@ -63,7 +64,9 @@ function Gate() {
           Page titles wrap between words, never inside one (the shared header allows any break). */}
       <Box component="main" sx={{ px: { xs: 2, sm: 3, md: 5 }, pt: { xs: 3, md: 4 }, pb: 8, '& h1': { overflowWrap: 'break-word', hyphens: 'none', minWidth: 0, maxWidth: '100%' } }}>
         <Box sx={{ maxWidth: 1200, mx: 'auto' }}>
-          <Suspense fallback={<PageFallback />}>
+          {/* Each page's own: with one for all, the page before stays on screen until the next one's
+              code has arrived, and a pressed link looks dead. */}
+          <Suspense key={matches.at(-1)!.id} fallback={<PageFallback />}>
             <Outlet />
           </Suspense>
         </Box>

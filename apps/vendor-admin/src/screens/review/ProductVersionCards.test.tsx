@@ -152,7 +152,7 @@ describe('Comparison, when the server keeps stock and try-on photos', () => {
 describe('Sizes and stock, when the server keeps stock', () => {
   it('sets the table apart: a muted header row, semibold sizes, mono codes, right-aligned stock and a bold total', () => {
     show(<SizesCard version={version()} />)
-    const table = within(screen.getByRole('region', { name: 'Sizes and stock' })).getByRole('table')
+    const table = within(screen.getByRole('region', { name: 'Sizes and stock' })).getByRole('table', { name: 'Sizes and stock' })
     expectHeaderRow(table)
     expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Size', 'Code', 'Stock'])
     expect(getComputedStyle(within(table).getByRole('columnheader', { name: 'Stock' })).textAlign).toBe('right')
@@ -209,7 +209,7 @@ describe('Size chart, when the server has one for the vendor', () => {
 
   it('sets the size chart apart: a muted header row, size labels in semibold, a rule between columns', () => {
     show(<SizeChartCard chart={KURTAS} />)
-    const table = within(screen.getByRole('region', { name: 'Size chart' })).getByRole('table')
+    const table = within(screen.getByRole('region', { name: 'Size chart' })).getByRole('table', { name: 'Size chart' })
     expectHeaderRow(table)
     const chest = within(table).getByRole('columnheader', { name: 'Chest (cm)' })
     expect(isSecondary(within(chest).getByText('(cm)'))).toBe(true)

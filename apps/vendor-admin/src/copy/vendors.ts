@@ -39,6 +39,8 @@ export const commissionCopy = {
 
 export const vendorsCopy = {
   title: 'Vendors',
+  // The module is Vendors too: its name for this page is the one in the top bar.
+  crumb: 'All vendors',
   subtitle: (brands: number, waiting: number) => `${plural(brands, 'brand', 'brands')} · ${plural(waiting, 'application', 'applications')} waiting`,
   exportCsv: 'Export CSV',
   exported: (n: number) => `Exported ${plural(n, 'vendor', 'vendors')}`,
@@ -87,7 +89,7 @@ export const vendorActionsCopy = {
   cancel: 'Cancel',
   reasonHint: `At least ${REASON_MIN} characters.`,
   reasonShort: `Write at least ${REASON_MIN} characters.`,
-  reasonLong: `Keep it to ${REASON_MAX} characters.`,
+  reasonLong: (max: number) => `Keep it to ${max} characters.`,
   suspend: {
     title: (brand: string) => `Suspend ${brand}?`,
     body: 'Suspending hides all of their products from the app at once and pauses new orders.',
@@ -337,6 +339,7 @@ export const vendorDetailCopy = {
     review: 'Review the submitted brand page',
     nothingWaiting: 'No brand page changes are waiting for review.',
     error: 'We could not check for a waiting brand page.',
+    retry: 'Try again',
   },
   activity: {
     title: 'Activity',

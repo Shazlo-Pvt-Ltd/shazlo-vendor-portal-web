@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppContext } from './context'
 import type { components } from './identity'
 
@@ -6,6 +6,7 @@ type S = components['schemas']
 
 export const keys = {
   admins: (q: AdminFilters & { page?: number }) => ['admins', q] as const,
+  roleCount: (role: string) => ['admins', 'count', role] as const,
   allAdmins: ['admins'] as const,
   roles: ['roles'] as const,
 }
@@ -21,6 +22,18 @@ export function useAdmins(filters: AdminFilters, page = 1) {
   return useQuery({
     queryKey: keys.admins({ ...filters, page }),
     queryFn: () => identity.call((c) => c.GET('/v1/admins', { params: { query: { ...filters, limit: ADMINS_PAGE_SIZE, offset: (page - 1) * ADMINS_PAGE_SIZE } } })),
+  })
+}
+
+/** How many active admins hold each role: identity-api's own totals, as the list comes a page at a time. */
+export function useRoleCounts(roles: string[]): { counts: Record<string, number | undefined>; failed: boolean } {
+  const { identity } = useAppContext()
+  return useQueries({
+    queries: roles.map((role) => ({
+      queryKey: keys.roleCount(role),
+      queryFn: async () => (await identity.call((c) => c.GET('/v1/admins', { params: { query: { role, is_active: true, limit: 1 } } }))).total,
+    })),
+    combine: (results) => ({ counts: Object.fromEntries(roles.map((role, i) => [role, results[i]?.data])), failed: results.some((r) => r.isError) }),
   })
 }
 

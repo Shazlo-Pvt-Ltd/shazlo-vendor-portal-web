@@ -14,7 +14,7 @@ import { AudienceNotAllowedError, NotSignedInError, UnknownAudienceError, type M
 import { useSession } from '../session/useSession'
 import { pageFrame } from './metrics'
 import { MODULE_TEXT, moduleText } from './moduleText'
-import { backoffDelay, refreshDelay, TOKEN_REQUEST_THROTTLE_MS } from './refreshSchedule'
+import { backoffDelay, refreshDelay, SLEPT_MS, TOKEN_REQUEST_THROTTLE_MS, WAKE_GRACE_MS } from './refreshSchedule'
 
 const copy = shellCopy.module
 /** How long a module has to say `ready` after its frame starts loading (ADR 0001 §7). */
@@ -144,7 +144,14 @@ function HostedFrame({ module, src, target, firstTarget, covered, targetNow, onS
       // ...and if it could not be replaced by the time it ends, the session is over.
       clearTimeout(expiryTimer)
       expiryTimer = setTimeout(() => {
-        if (!disposed) session.expire()
+        if (disposed) return
+        if (Date.now() - token.expiresAt < SLEPT_MS) return session.expire()
+        // A laptop that slept wakes with both timers overdue: the refresh gets its chance first.
+        failures = 0
+        void refresh()
+        expiryTimer = setTimeout(() => {
+          if (!disposed) session.expire()
+        }, WAKE_GRACE_MS)
       }, Math.max(0, token.expiresAt - Date.now()))
       return true
     }
@@ -391,7 +398,7 @@ export function ModuleHost({ module }: { module: ResolvedModule }) {
   }
   // The admin lost the role: the same page as opening a module the roles do not allow.
   if (state.kind === 'forbidden') {
-    return <EmptyState illustration="sheet" title={copy.forbiddenTitle(module.title)} body={copy.forbiddenBody} action={<Button variant="outlined" component={RouterLink} to={paths.home}>{copy.backHome}</Button>} />
+    return <EmptyState level={1} illustration="sheet" title={copy.forbiddenTitle(module.title)} body={copy.forbiddenBody} action={<Button variant="outlined" component={RouterLink} to={paths.home}>{copy.backHome}</Button>} />
   }
 
   const framed = state.kind === 'loading' || state.kind === 'ready' || state.kind === 'failed'

@@ -1,8 +1,8 @@
 import { Avatar, Box, Breadcrumbs, Divider, Drawer, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
 import { brand, emphasis, fontFamily, Logo, radius, roomToPress } from '@shazlo/ui'
 import { House, KeyRound, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
-import { Suspense, useEffect, useId, useRef, useState, type RefObject } from 'react'
-import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate } from 'react-router'
+import { Suspense, useEffect, useLayoutEffect, useId, useRef, useState, type RefObject } from 'react'
+import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate, useNavigationType } from 'react-router'
 import type { RegistryEntry } from '@shazlo/shell-protocol'
 import { useModuleBadge, useModuleManifest } from '../api/modules'
 import { usePageCrumb, type RouteHandle } from '../app/crumbs'
@@ -145,7 +145,7 @@ function Navigation({ touch, onNavigate }: { touch: boolean; onNavigate?: () => 
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 2, py: 1.75 }}>
         <Avatar sx={{ width: 32, height: 32, bgcolor: brand.amber, color: brand.wine, fontSize: 12 }} aria-hidden="true">{initials}</Avatar>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="body1" noWrap sx={{ color: brand.offWhite }}>{admin?.display_name}</Typography>
+          <Typography variant="body1" noWrap title={admin?.display_name} sx={{ color: brand.offWhite }}>{admin?.display_name}</Typography>
           <Typography variant="caption" noWrap component="p" sx={{ color: NAVY_TEXT }}>{role}</Typography>
         </Box>
         <Box
@@ -278,6 +278,19 @@ export function pageOf(pathname: string): string {
   return moduleFor(pathname)?.basePath ?? pathname
 }
 
+// A page opened from a link starts at its top (the browser keeps the old position otherwise), before it
+// is painted, so it is never seen part-way down. The browser's own Back is left alone.
+function useScrollToTopOnNewPage(pathname: string) {
+  const type = useNavigationType()
+  const page = pageOf(pathname)
+  const lastPage = useRef(page)
+  useLayoutEffect(() => {
+    if (lastPage.current === page) return
+    lastPage.current = page
+    if (type !== 'POP') window.scrollTo(0, 0)
+  }, [page, type])
+}
+
 // After a move to another page (another module counts, a path inside one module does not) the page
 // heading takes focus, so a screen reader says where the admin went. Not on the first page, which
 // would hide the skip link behind a focused heading.
@@ -287,18 +300,32 @@ function useFocusOnNewPage(pathname: string, main: RefObject<HTMLElement | null>
     const page = pageOf(pathname)
     if (lastPage.current === page) return
     lastPage.current = page
-    const heading = main.current?.querySelector<HTMLElement>('h1')
-    if (heading) {
+    const content = main.current
+    if (!content) return
+    const focusHeading = () => {
+      const heading = content.querySelector<HTMLElement>('h1')
+      if (!heading) return false
       if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1')
       heading.focus({ preventScroll: true })
-    } else main.current?.focus({ preventScroll: true })
+      return true
+    }
+    if (focusHeading()) return
+    // The page's code is still on its way: its heading takes over once it is there, unless the person moved on.
+    content.focus({ preventScroll: true })
+    const watch = new MutationObserver(() => {
+      if (document.activeElement !== content || focusHeading()) watch.disconnect()
+    })
+    watch.observe(content, { childList: true, subtree: true })
+    return () => watch.disconnect()
   }, [pathname, main])
 }
 
 // Signed-in layout. Module pages fill the content area edge to edge; shell pages get the usual gutter.
 export function ShellLayout() {
   const { pathname } = useLocation()
+  const matches = useMatches()
   const main = useRef<HTMLElement>(null)
+  useScrollToTopOnNewPage(pathname)
   useFocusOnNewPage(pathname, main)
   const { can } = useSession()
   const theme = useTheme()
@@ -320,7 +347,9 @@ export function ShellLayout() {
         {phone ? <PhoneBar module={navModule} /> : <TopBar module={navModule} />}
         <Box component="main" ref={main} id="content" tabIndex={-1} sx={{ flex: 1, minWidth: 0, outline: 'none', ...(inModule ? {} : { ...pageFrame, pb: 8 }) }}>
           <Box sx={inModule ? { height: '100%' } : { maxWidth: PAGE_WIDTH, mx: 'auto' }}>
-            <Suspense fallback={<PageFallback />}>
+            {/* Each page's own (a module is one page): with one for all, the page before stays on screen
+                until the next one's code has arrived, and a pressed link looks dead. */}
+            <Suspense key={matches.at(-1)!.id} fallback={<PageFallback />}>
               <Outlet />
             </Suspense>
           </Box>

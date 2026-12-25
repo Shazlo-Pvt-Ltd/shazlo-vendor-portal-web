@@ -85,6 +85,10 @@ export default function Publishing() {
   const statusParam = search.get('status')
   const status = isOutboxStatus(statusParam) ? statusParam : undefined
   const selectedId = search.get('event')
+  // On a phone the event stays in its sheet while that fades out after closing.
+  const [sheetId, setSheetId] = useState(selectedId)
+  if (selectedId !== null && selectedId !== sheetId) setSheetId(selectedId)
+  const shownId = selectedId ?? (compact ? sheetId : null)
 
   const query = useOutbox(status)
   const { data } = query
@@ -108,8 +112,8 @@ export default function Publishing() {
 
   // The chosen event is read on its own, so it stays in the panel when it leaves the tab (a retried
   // failure is waiting again). Until it arrives the card shows what the list knows.
-  const detail = useOutboxEvent(selectedId)
-  const selected: OutboxEvent | undefined = selectedId && !detail.missing ? (detail.data ?? data?.items.find((e) => e.id === selectedId)) : undefined
+  const detail = useOutboxEvent(shownId)
+  const selected: OutboxEvent | undefined = shownId && !detail.missing ? (detail.data ?? data?.items.find((e) => e.id === shownId)) : undefined
 
   function setParam(key: 'status' | 'event', value: string | undefined, replace = false) {
     setSearch(
@@ -124,7 +128,8 @@ export default function Publishing() {
   }
 
   const select = (event: OutboxEvent) => setParam('event', event.id, selectedId !== null)
-  const closeDetails = () => setParam('event', undefined)
+  // Back goes where the admin came from, not to the event they just closed.
+  const closeDetails = () => setParam('event', undefined, true)
 
   async function retry(event: OutboxEvent) {
     setRetryError(null)
@@ -192,12 +197,12 @@ export default function Publishing() {
     table = compact ? <EventCards items={data?.items} fetching={query.isFetching} selectedId={selectedId} onSelect={select} /> : <EventsTable items={data?.items} fetching={query.isFetching} selectedId={selectedId} onSelect={select} />
   }
 
-  const details = selectedId ? (
+  const details = shownId ? (
     <EventDetails
       event={selected}
       detail={detail}
-      retrying={retryOne.isPending && retryOne.variables === selectedId}
-      retryError={retryError?.id === selectedId ? retryError.text : null}
+      retrying={retryOne.isPending && retryOne.variables === shownId}
+      retryError={retryError?.id === shownId ? retryError.text : null}
       onRetry={() => selected && void once(selected.id, () => retry(selected))}
       onCopy={() => void copyPayload()}
       onClose={closeDetails}
@@ -241,7 +246,7 @@ export default function Publishing() {
       </Stack>
       {/* Under 900 px the details open over the list: the whole screen on a phone. */}
       {compact && (
-        <Dialog open={details !== null} onClose={closeDetails} fullScreen={phone} fullWidth maxWidth="sm" slotProps={{ paper: { 'aria-label': copy.details.label } }}>
+        <Dialog open={selectedId !== null} onClose={closeDetails} fullScreen={phone} fullWidth maxWidth="sm" slotProps={{ paper: { 'aria-label': copy.details.label }, transition: { onExited: () => setSheetId(null) } }}>
           <Box sx={{ '& > .MuiCard-root': { border: 0, borderRadius: 0 } }}>{details}</Box>
         </Dialog>
       )}

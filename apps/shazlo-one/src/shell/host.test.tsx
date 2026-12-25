@@ -374,6 +374,73 @@ describe('a module that stopped on a fatal error', () => {
   })
 })
 
+describe('a laptop that slept past the end of the module’s token', () => {
+  // On waking, the refresh and the end of the token are both overdue: the clock has jumped and the
+  // timers fire together. The refresh has not had its chance yet.
+  async function wake() {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { context, router } = await renderShell({ route: '/catalogue/queue' })
+    await screen.findByTitle('Catalogue')
+    const post = vi.spyOn(frame().contentWindow!, 'postMessage')
+    ready()
+    await waitFor(() => expect(authsTo(post)).toHaveLength(1))
+    vi.setSystemTime(Date.now() + 8 * 3_600_000)
+    return { context, router, post }
+  }
+
+  it('stays signed in when the token can be replaced after all', async () => {
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => { answer = resolve })
+    const { context, router, post } = await wake()
+    server.use(http.post('*/v1/auth/token', async () => { await gate }))
+    act(() => vi.advanceTimersByTime(301_000))
+    expect(context.session.get().status).toBe('signed_in')
+    answer()
+    await waitFor(() => expect(authsTo(post).length).toBeGreaterThan(1))
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(context.session.get().status).toBe('signed_in')
+    expect(router.state.location.pathname).toBe('/catalogue/queue')
+    expect(frames()).toBe(1)
+  })
+
+  it('gives the network half a minute to come back', async () => {
+    let online = false
+    const { context, post } = await wake()
+    server.use(http.post('*/v1/auth/token', () => (online ? undefined : HttpResponse.error())))
+    await act(() => vi.advanceTimersByTimeAsync(301_000))
+    expect(context.session.get().status).toBe('signed_in')
+    online = true
+    await act(() => vi.advanceTimersByTimeAsync(20_000))
+    await waitFor(() => expect(authsTo(post).length).toBeGreaterThan(1))
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(context.session.get().status).toBe('signed_in')
+  })
+
+  it('ends the session when it still cannot be replaced', async () => {
+    const { context, router } = await wake()
+    server.use(http.post('*/v1/auth/token', () => HttpResponse.error()))
+    await act(() => vi.advanceTimersByTimeAsync(340_000))
+    await waitFor(() => expect(context.session.get()).toMatchObject({ status: 'signed_out', reason: 'expired' }))
+    expect(router.state.location.pathname).toBe('/sign-in')
+  })
+})
+
+describe('a token that could not be replaced while the laptop was awake', () => {
+  it('ends the session when it runs out, with no more time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { context } = await renderShell({ route: '/catalogue/queue' })
+    await screen.findByTitle('Catalogue')
+    const post = vi.spyOn(frame().contentWindow!, 'postMessage')
+    ready()
+    await waitFor(() => expect(authsTo(post)).toHaveLength(1))
+    server.use(http.post('*/v1/auth/token', () => HttpResponse.error()))
+    await act(() => vi.advanceTimersByTimeAsync(290_000))
+    expect(context.session.get().status).toBe('signed_in')
+    await act(() => vi.advanceTimersByTimeAsync(12_000))
+    expect(context.session.get()).toMatchObject({ status: 'signed_out', reason: 'expired' })
+  })
+})
+
 describe('a module’s logout', () => {
   it('removes the frame at once and signs out once, however often it is sent', async () => {
     const logouts = count('/v1/auth/logout')

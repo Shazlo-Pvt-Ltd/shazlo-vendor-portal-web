@@ -29,13 +29,13 @@ export const modulePaths = {
 
 function NotFound() {
   useModuleTitle('Not found')
-  return <EmptyState illustration="box" title="We could not find that page" body="The link may be old. Use the links under Vendors in the menu." action={<Button variant="contained" component={RouterLink} to={modulePaths.dashboard}>Open the vendor dashboard</Button>} />
+  return <EmptyState level={1} illustration="box" title="We could not find that page" body="The link may be old. Use the links under Vendors in the menu." action={<Button variant="contained" component={RouterLink} to={modulePaths.dashboard}>Open the vendor dashboard</Button>} />
 }
 
 function RouteError() {
   const error = useRouteError()
   if (import.meta.env.DEV) console.error(error)
-  return <EmptyState illustration="sheet" title="This page did not load" body="Something went wrong on our side. Reload the page; nothing you decided is lost." action={<Button variant="contained" onClick={() => window.location.reload()}>Reload page</Button>} />
+  return <EmptyState level={1} illustration="sheet" title="This page did not load" body="Something went wrong on our side. Reload the page; nothing you decided is lost." action={<Button variant="contained" onClick={() => window.location.reload()}>Reload page</Button>} />
 }
 
 export const routes: RouteObject[] = [

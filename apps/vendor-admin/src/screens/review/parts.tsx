@@ -1,5 +1,5 @@
 import { Box, Button, Card, IconButton, Link, Skeleton, Stack, Tooltip, Typography } from '@mui/material'
-import { Banner, brand, EmptyState, neutral, radius, SectionCard } from '@shazlo/ui'
+import { Banner, brand, EmptyState, neutral, PageHeader, radius, SectionCard } from '@shazlo/ui'
 import { ArrowLeft, ChevronLeft, ChevronRight, History as HistoryIcon, Info } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'
@@ -154,6 +154,10 @@ export function DecisionResult({ decision, ...props }: Omit<OutcomeProps, 'decis
   useEffect(() => {
     if (refusals > 0 && !worked) ref.current?.scrollIntoView?.({ block: 'center' })
   }, [refusals, worked, decided])
+  // The buttons go away with the decision, so the keyboard goes on from what comes next.
+  useEffect(() => {
+    if (worked) ref.current?.querySelector('a')?.focus({ preventScroll: true })
+  }, [worked])
   if (!decided && !conflict && !failure) return null
   return (
     <Stack ref={ref} spacing={3}>
@@ -204,23 +208,27 @@ function DecidedBanner({ tone, title, body, next }: { tone: 'success' | 'info'; 
   )
 }
 
-export function LoadError({ onRetry }: { onRetry: () => void }) {
+export function LoadError({ page, onRetry }: { page: string; onRetry: () => void }) {
   return (
-    <Banner
-      tone="error"
-      title={copy.loadError}
-      action={
-        <Button variant="outlined" onClick={onRetry}>
-          {copy.retry}
-        </Button>
-      }
-    />
+    <>
+      <PageHeader title={page} />
+      <Banner
+        tone="error"
+        title={copy.loadError}
+        action={
+          <Button variant="outlined" onClick={onRetry}>
+            {copy.retry}
+          </Button>
+        }
+      />
+    </>
   )
 }
 
 export function NotFound({ title, body }: { title: string; body: string }) {
   return (
     <EmptyState
+      level={1}
       illustration="box"
       title={title}
       body={body}

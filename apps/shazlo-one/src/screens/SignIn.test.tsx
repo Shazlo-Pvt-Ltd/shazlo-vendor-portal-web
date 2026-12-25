@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { DEMO_ADMIN, INVITED_ADMIN } from '../mocks/identity'
@@ -98,6 +98,15 @@ describe('A-01 sign in: against identity-api', () => {
 
   it('goes on to the page the sign-in link names, inside the shell', async () => {
     const { router } = await submit(DEMO_ADMIN.email, DEMO_ADMIN.password, `/sign-in?next=${encodeURIComponent('/admins?status=all')}`)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admins'))
+    expect(router.state.location.search).toBe('?status=all')
+  })
+
+  it('goes on to that page too when the admin signs in in another tab', async () => {
+    const { context, router } = await renderShell({ route: `/sign-in?next=${encodeURIComponent('/admins?status=all')}`, as: null })
+    await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })
+    const answer = await context.identity.call((c) => c.POST('/v1/auth/login', { body: DEMO_ADMIN }))
+    act(() => context.session.signIn(answer))
     await waitFor(() => expect(router.state.location.pathname).toBe('/admins'))
     expect(router.state.location.search).toBe('?status=all')
   })

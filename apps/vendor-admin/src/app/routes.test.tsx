@@ -44,7 +44,7 @@ describe('module routes', { timeout: 30_000 }, () => {
 
   it('points an unknown page at the dashboard', async () => {
     renderModule({ route: '/no-such-page' })
-    expect(await screen.findByRole('heading', { name: 'We could not find that page' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'We could not find that page' }, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open the vendor dashboard' })).toHaveAttribute('href', '/dashboard')
   })
 })

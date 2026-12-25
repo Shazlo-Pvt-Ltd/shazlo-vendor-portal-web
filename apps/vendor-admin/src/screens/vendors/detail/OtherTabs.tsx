@@ -1,4 +1,4 @@
-import { Box, Link, Skeleton, Stack, Typography } from '@mui/material'
+import { Box, Button, Link, Skeleton, Stack, Typography } from '@mui/material'
 import { brand, emphasis, neutral, SectionCard } from '@shazlo/ui'
 import { History, Store } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -19,7 +19,15 @@ export function BrandTab({ vendor }: { vendor: Vendor }) {
   const waiting = queue.data?.items.find((item) => item.kind === 'brand_page' && item.subject_id === vendor.id)
   let draft: ReactNode
   if (queue.isPending) draft = <Skeleton variant="text" width={320} />
-  else if (queue.isError) draft = <Typography variant="body1" color="textSecondary">{copy.brand.error}</Typography>
+  else if (queue.isError)
+    draft = (
+      <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+        <Typography variant="body1" color="textSecondary">{copy.brand.error}</Typography>
+        <Button variant="outlined" onClick={() => void queue.refetch()} disabled={queue.isFetching}>
+          {copy.brand.retry}
+        </Button>
+      </Stack>
+    )
   else if (waiting)
     draft = (
       <Stack spacing={1}>

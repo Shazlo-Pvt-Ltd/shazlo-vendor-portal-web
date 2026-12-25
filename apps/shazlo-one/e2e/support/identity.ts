@@ -60,12 +60,14 @@ export async function createAdmin(request: APIRequestContext, label: string, rol
   return { id: body.id, email, name, roles }
 }
 
-/** Deactivates an admin as a super admin does: identity-api revokes their sessions at once. */
-export async function deactivateAdmin(request: APIRequestContext, admin: TestAdmin): Promise<void> {
+async function changeAdmin(request: APIRequestContext, admin: TestAdmin, data: { is_active: boolean } | { roles: string[] }): Promise<void> {
   const token = await seedAdminToken(request)
-  const answer = await request.patch(`${E2E.identityUrl}/v1/admins/${admin.id}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { is_active: false },
-  })
-  expect(answer.ok(), `deactivating ${admin.email} answered ${answer.status()}: ${await answer.text()}`).toBeTruthy()
+  const answer = await request.patch(`${E2E.identityUrl}/v1/admins/${admin.id}`, { headers: { Authorization: `Bearer ${token}` }, data })
+  expect(answer.ok(), `changing ${admin.email} to ${JSON.stringify(data)} answered ${answer.status()}: ${await answer.text()}`).toBeTruthy()
 }
+
+/** Deactivates an admin as a super admin does: identity-api revokes their sessions at once. */
+export const deactivateAdmin = (request: APIRequestContext, admin: TestAdmin) => changeAdmin(request, admin, { is_active: false })
+
+/** Changes an admin's roles as a super admin does: their session goes on, with the new roles. */
+export const changeRoles = (request: APIRequestContext, admin: TestAdmin, roles: string[]) => changeAdmin(request, admin, { roles })
