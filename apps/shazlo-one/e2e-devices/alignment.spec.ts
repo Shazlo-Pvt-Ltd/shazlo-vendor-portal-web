@@ -127,6 +127,15 @@ test.describe('phones', () => {
     const frame = await at(page, 412, 800, '/vendors')
     const row = frame.getByRole('tablist')
     const scroller = row.locator('xpath=..')
+    // The counts arrive after the names, and a row whose tabs change width goes back to its chosen tab.
+    await expect(row.getByRole('tab').last()).toHaveText(/\d$/)
+    await scroller.evaluate(async (el) => {
+      for (let still = 0, width = 0; still < 20; ) {
+        await new Promise(requestAnimationFrame)
+        still = el.scrollWidth === width ? still + 1 : 0
+        width = el.scrollWidth
+      }
+    })
     const end = await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)
     expect(end).toBeGreaterThan(0)
     for (const to of [30, Math.round(end / 2), end]) {

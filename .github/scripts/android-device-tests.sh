@@ -12,6 +12,7 @@ status=0
 # The emulator has a hardware keyboard, so Android keeps its own hidden unless it is asked for.
 adb shell settings put secure show_ime_with_hard_keyboard 1
 (cd apps/vendor-portal && npx playwright test -c playwright.devices.config.ts --workers=1 keyboard) || status=1
+adb shell dumpsys input_method | grep -E "mInputShown|mShowImeWithHardKeyboard|mCurMethodId|mCurId" || true
 adb shell settings put secure show_ime_with_hard_keyboard 0
 (cd apps/shazlo-one && npx playwright test -c playwright.devices.config.ts --workers=1 screens) || status=1
 exit "$status"

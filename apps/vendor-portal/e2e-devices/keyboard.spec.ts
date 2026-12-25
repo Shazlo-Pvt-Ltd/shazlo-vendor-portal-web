@@ -1,4 +1,5 @@
-import { expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { onAndroid } from '../../../test/devices/matrix'
 import { test } from '../../../test/devices/test'
 import { DEMO, signIn } from '../e2e/support'
@@ -6,13 +7,44 @@ import { DEMO, signIn } from '../e2e/support'
 // Only a real phone has an on-screen keyboard: the emulated ones never open one.
 test.skip(!onAndroid, 'needs a real on-screen keyboard')
 
+const tap = (x: number, y: number) => execFileSync('adb', ['shell', 'input', 'tap', String(Math.round(x)), String(Math.round(y))])
+
+/**
+ * A finger on the phone's glass, where the page draws this. Chrome opens the keyboard for nothing less,
+ * and Playwright's own click looks for things as if the keyboard had not moved the page.
+ */
+async function press(page: Page, target: Locator) {
+  const at = await target.evaluate((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect()
+    const view = window.visualViewport!
+    const corner = (window as Window & { pageCorner?: { x: number; y: number } }).pageCorner!
+    return { x: (corner.x + left + width / 2 - view.offsetLeft) * devicePixelRatio, y: (corner.y + top + height / 2 - view.offsetTop) * devicePixelRatio }
+  })
+  tap(at.x, at.y)
+}
+
+/** Where the page's corner is on the glass, under the phone's own bars: from one touch at the page's edge. */
+async function findThePage(page: Page) {
+  await page.evaluate(() => {
+    const own = window as Window & { pageCorner?: { x: number; y: number } }
+    window.addEventListener('pointerdown', (e) => (own.pageCorner = { x: e.screenX - e.clientX, y: e.screenY - e.clientY }), { once: true, capture: true })
+  })
+  const middle = await page.evaluate(() => ({ x: 3 * devicePixelRatio, y: (screen.height / 2) * devicePixelRatio }))
+  tap(middle.x, middle.y)
+  await expect.poll(() => page.evaluate(() => 'pageCorner' in window), { message: 'the touch reaches the page' }).toBe(true)
+}
+
 test('Save stays above the on-screen keyboard, and works from there', async ({ page }) => {
   await signIn(page, '/payouts')
   await page.getByRole('radio', { name: 'UPI ID' }).check()
   await page.getByRole('textbox', { name: 'UPI ID' }).fill('kalkistudio@okhdfcbank')
+  await findThePage(page)
   const password = page.getByLabel('Your Shazlo password')
-  await password.click()
+  await password.scrollIntoViewIfNeeded()
+  await press(page, password)
+  await expect(password).toBeFocused()
   await password.fill(DEMO.password)
+  // The 48 px bar over the keyboard opens without it too.
   const keyboard = () => page.evaluate(() => Math.round(window.innerHeight - window.visualViewport!.height))
   await expect.poll(keyboard, { message: 'the keyboard opens' }).toBeGreaterThan(120)
 
@@ -26,12 +58,6 @@ test('Save stays above the on-screen keyboard, and works from there', async ({ p
     })
   await expect.poll(hidden, { message: 'pixels of Save out of sight' }).toBe(0)
 
-  // Pressed where it is drawn: Playwright's own click looks for it in the page as if nothing had moved.
-  const at = await save.evaluate((button) => {
-    const { left, top, width, height } = button.getBoundingClientRect()
-    const view = window.visualViewport!
-    return { x: left + width / 2 - view.offsetLeft, y: top + height / 2 - view.offsetTop }
-  })
-  await page.mouse.click(at.x, at.y)
+  await press(page, save)
   await expect(page.getByText('Payouts saved')).toBeVisible()
 })
