@@ -66,9 +66,10 @@ describe('module runtime (ADR 0001, module side)', () => {
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/first', title: 'First' }))
     shell.navigate('/second')
     expect(router.state.location.pathname).toBe('/second')
-    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument()
+    // A press is answered at once: the page before gives way to a loading one.
+    expect(await screen.findByRole('status', { name: 'Loading' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'First' })).toBeNull()
     act(() => named('First, by its real name'))
-    await screen.findByRole('heading', { name: 'First, by its real name' })
     expect(shell.titles()).not.toContainEqual({ path: '/first', title: 'First, by its real name' })
     await act(async () => drawn())
     await waitFor(() => expect(shell.titles().at(-1)).toEqual({ path: '/second', title: 'Second' }))

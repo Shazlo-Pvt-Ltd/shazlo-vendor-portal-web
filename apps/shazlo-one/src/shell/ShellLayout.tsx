@@ -284,17 +284,30 @@ function useFocusOnNewPage(pathname: string, main: RefObject<HTMLElement | null>
     const page = pageOf(pathname)
     if (lastPage.current === page) return
     lastPage.current = page
-    const heading = main.current?.querySelector<HTMLElement>('h1')
-    if (heading) {
+    const content = main.current
+    if (!content) return
+    const focusHeading = () => {
+      const heading = content.querySelector<HTMLElement>('h1')
+      if (!heading) return false
       if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1')
       heading.focus({ preventScroll: true })
-    } else main.current?.focus({ preventScroll: true })
+      return true
+    }
+    if (focusHeading()) return
+    // The page's code is still on its way: its heading takes over once it is there, unless the person moved on.
+    content.focus({ preventScroll: true })
+    const watch = new MutationObserver(() => {
+      if (document.activeElement !== content || focusHeading()) watch.disconnect()
+    })
+    watch.observe(content, { childList: true, subtree: true })
+    return () => watch.disconnect()
   }, [pathname, main])
 }
 
 // Signed-in layout. Module pages fill the content area edge to edge; shell pages get the usual gutter.
 export function ShellLayout() {
   const { pathname } = useLocation()
+  const matches = useMatches()
   const main = useRef<HTMLElement>(null)
   useFocusOnNewPage(pathname, main)
   const { can } = useSession()
@@ -317,7 +330,9 @@ export function ShellLayout() {
         {phone ? <PhoneBar module={navModule} /> : <TopBar module={navModule} />}
         <Box component="main" ref={main} id="content" tabIndex={-1} sx={{ flex: 1, minWidth: 0, outline: 'none', ...(inModule ? {} : { px: { xs: 2, sm: 3, md: 5 }, pt: { xs: 3, md: 4 }, pb: 8 }) }}>
           <Box sx={inModule ? { height: '100%' } : { maxWidth: 1200, mx: 'auto' }}>
-            <Suspense fallback={<PageFallback />}>
+            {/* Each page's own (a module is one page): with one for all, the page before stays on screen
+                until the next one's code has arrived, and a pressed link looks dead. */}
+            <Suspense key={matches.at(-1)!.id} fallback={<PageFallback />}>
               <Outlet />
             </Suspense>
           </Box>
