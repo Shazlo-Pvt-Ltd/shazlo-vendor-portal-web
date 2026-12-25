@@ -24,7 +24,7 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 
 - `PasswordConfig(time_cost, memory_cost_kib, parallelism)`: Argon2id cost. Defaults are the OWASP baseline; raising them rehashes on the next successful login.
 - `PasswordService(config)`: `hash`, and `verify_login(stored_hash | None, password)` which returns `PasswordCheck(ok, new_hash)`. An unknown account still pays for a full verification. The CPU-heavy calls run in a thread.
-- `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128.
+- `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128. Besides the length it refuses the email address, a common password (`common_passwords.txt`, about 5,300 entries of 12 characters or more, matched in any letter case and read once at import) and one that is only the email's local part or Shazlo's name with digits or symbols; a longer phrase that contains such a word is fine. Call it when a password is set, never at login. The list is package data: a new data file must be named in `pyproject.toml`, or the wheel in the service images lacks it. Its source and license are at the top of the file.
 
 ## Rate limiting (`shazlo_security.rate_limit`)
 
@@ -52,7 +52,7 @@ Redis key layout, each key starting with the prefix (for example `identity:`):
 | `<prefix>rt:<hash>` | the family a token belongs to; lives as long as the token |
 | `<prefix>rtu:<hash>` | when the token was used (Unix seconds), written once by the rotation |
 
-Cookie names are the service's business, and must differ per service: identity-api uses `identity_refresh`, vendor-api `vendor_refresh`.
+Cookie names are the service's business, and must differ per service: identity-api uses `__Host-identity_refresh`, vendor-api `__Host-vendor_refresh` (without the prefix when `COOKIE_SECURE=false`; [ADR 0009](../../docs/adr/0009-auth-model.md)).
 
 ## Keys and tokens (`shazlo_security.keys`, `shazlo_security.tokens`)
 
