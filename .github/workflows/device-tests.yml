@@ -203,6 +203,16 @@ jobs:
         run: npx playwright test -c test/devices/playwright.safari.config.ts --output test-results/safari-mac
         env:
           SAFARI_NAME: safari-mac
+      - name: Start Appium, which drives Safari in the Simulator
+        if: always()
+        timeout-minutes: 10
+        run: |
+          npm install --prefix "$RUNNER_TEMP/appium" --no-audit --no-fund appium@4.1.0
+          "$RUNNER_TEMP/appium/node_modules/.bin/appium" driver install --source=npm appium-xcuitest-driver@13.13.1
+          nohup "$RUNNER_TEMP/appium/node_modules/.bin/appium" --port 4724 --log "$PWD/appium.log" > /dev/null 2>&1 &
+          for _ in $(seq 60); do curl -sf http://localhost:4724/status && break; sleep 1; done
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
       - name: An iPhone
         if: always()
         run: bash .github/scripts/ios-safari-tests.sh iphone "iPhone 17" "iPhone 16"
@@ -218,7 +228,7 @@ jobs:
             apps/*/test-results/
             test-results/
             safaridriver.log
-            ~/Library/Logs/com.apple.WebDriver/
+            appium.log
           retention-days: 7
           if-no-files-found: ignore
 

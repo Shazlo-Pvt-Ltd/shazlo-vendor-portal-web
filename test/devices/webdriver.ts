@@ -1,7 +1,9 @@
 /**
- * A small W3C WebDriver client for real Safari: `safaridriver` ships with macOS, drives the Mac's
- * own Safari and the one in the iOS Simulator, and Playwright cannot (its WebKit is not Safari).
+ * A small W3C WebDriver client for real Safari, which Playwright cannot drive (its WebKit is not
+ * Safari): the Mac's own through `safaridriver`, and the iOS Simulator's through Appium.
  */
+import { request } from 'node:http'
+
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 
 export type Element = Record<typeof ELEMENT, string>
@@ -68,9 +70,23 @@ export class Safari {
   }
 }
 
-async function call<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
-  const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
-  const { value } = (await response.json()) as { value: T & { error?: string; message?: string } }
-  if (!response.ok) throw new Error(`${method} ${url.replace(/.*\/session\/[^/]+/, '')}: ${value?.error} ${value?.message}`)
-  return value
+/** Not `fetch`, which gives up after five minutes: an iPhone's first session can take longer. */
+function call<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const sent = request(url, { method, headers: { 'Content-Type': 'application/json' } }, (response) => {
+      let text = ''
+      response.setEncoding('utf8').on('data', (part: string) => (text += part)).on('error', reject)
+      response.on('end', () => {
+        try {
+          const { value } = JSON.parse(text) as { value: T & { error?: string; message?: string } }
+          if (response.statusCode === 200) resolve(value)
+          else reject(new Error(`${method} ${url.replace(/.*\/session\/[^/]+/, '')}: ${value?.error} ${value?.message}`))
+        } catch (error) {
+          reject(error as Error)
+        }
+      })
+    })
+    sent.on('error', reject)
+    sent.end(body === undefined ? undefined : JSON.stringify(body))
+  })
 }
