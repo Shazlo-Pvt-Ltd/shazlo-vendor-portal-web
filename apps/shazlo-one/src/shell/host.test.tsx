@@ -391,6 +391,66 @@ describe('a module’s logout', () => {
   })
 })
 
+describe('the shell and the module move together', () => {
+  const navigates = (post: { mock: { calls: unknown[][] } }) => post.mock.calls.map(([data]) => data as { type: string; payload: { path: string } }).filter((m) => m.type === 'navigate').map((m) => m.payload.path)
+
+  async function open() {
+    const shell = await renderShell({ route: '/catalogue/queue' })
+    await screen.findByTitle('Catalogue')
+    const post = vi.spyOn(frame().contentWindow!, 'postMessage')
+    ready()
+    await waitFor(() => expect(authsTo(post)).toHaveLength(1))
+    fromModule(moduleMessage('title', { path: '/queue', title: 'Queue' }))
+    return { ...shell, post }
+  }
+
+  it('never sends the module back to a page it has just passed through', async () => {
+    const { router, post } = await open()
+    // One by one, each drawn before the next: a page that sends the admin on, as a redirect does.
+    for (const path of ['/review/product/p1', '/review/product/p2', '/sellers']) {
+      fromModule(moduleMessage('title', { path, title: 'Page' }))
+      fromModule(moduleMessage('title', { path: `${path}?tab=2`, title: 'Page' }))
+    }
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe('/catalogue/sellers?tab=2'))
+    expect(navigates(post)).toEqual([])
+  })
+
+  it('keeps the page the admin has just picked, whatever the module says before it hears of it', async () => {
+    const { router, post } = await open()
+    act(() => {
+      void router.navigate('/catalogue/sellers')
+      fromModule(moduleMessage('title', { path: '/review/product/p1', title: 'Product' }))
+    })
+    await waitFor(() => expect(navigates(post)).toEqual(['/sellers']))
+    expect(router.state.location.pathname).toBe('/catalogue/sellers')
+    fromModule(moduleMessage('title', { path: '/sellers', title: 'Sellers' }))
+    expect(router.state.location.pathname).toBe('/catalogue/sellers')
+    expect(navigates(post)).toEqual(['/sellers'])
+  })
+
+  it('does not call the admin back when they leave for a page of the shell', async () => {
+    const { router } = await open()
+    act(() => {
+      void router.navigate('/admins')
+      fromModule(moduleMessage('title', { path: '/review/product/p1', title: 'Product' }))
+    })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Admins & roles' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/admins')
+  })
+
+  it('sends it the page the admin picked, once, and the page Back leads to', async () => {
+    const { router, post } = await open()
+    fromModule(moduleMessage('title', { path: '/review/product/p1', title: 'Product' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/catalogue/review/product/p1'))
+    await act(() => router.navigate('/catalogue/sellers'))
+    expect(navigates(post)).toEqual(['/sellers'])
+    fromModule(moduleMessage('title', { path: '/sellers', title: 'Sellers' }))
+    // The entry behind this one was written while following the module; Back to it is the admin's move.
+    await act(() => router.navigate(-1))
+    await waitFor(() => expect(navigates(post)).toEqual(['/sellers', '/review/product/p1']))
+  })
+})
+
 describe('focus', () => {
   it('moves to the page heading when the admin moves to another page, not on the first one', async () => {
     const { router } = await renderShell({ route: '/' })

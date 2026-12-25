@@ -2,9 +2,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { lazy, useState } from 'react'
+import { createMemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
+import { routes } from '../app/routes'
 import { fakeShell, renderModule, SHELL_ORIGIN, shellMessage, VENDOR_API_URL } from '../test/render'
 import { server } from '../test/server'
+import { useModuleTitle } from './runtime'
 
 // The panels on the module's light page carry the new wordmark in navy, tagged "One".
 function expectNavyLogo() {
@@ -35,6 +39,39 @@ describe('module runtime (ADR 0001, module side)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/vendors'))
     // The shell has its own history entry for this page. One more in the frame would be a Back that does nothing.
     expect(router.state.historyAction).toBe('REPLACE')
+  })
+
+  it('names only the page it is on, not one still drawn while the next gets ready', async () => {
+    // A page whose own name arrives late, and one that takes a moment to draw.
+    let named = (_name: string) => {}
+    let drawn = () => {}
+    const loading = new Promise<void>((resolve) => (drawn = resolve))
+    const First = () => {
+      const [name, setName] = useState('First')
+      named = setName
+      useModuleTitle(name)
+      return <h1>{name}</h1>
+    }
+    const Second = lazy(async () => {
+      await loading
+      return {
+        default: function Drawn() {
+          useModuleTitle('Second')
+          return <h1>Second</h1>
+        },
+      }
+    })
+    const router = createMemoryRouter([{ element: routes[0]!.element, children: [{ path: '/first', element: <First /> }, { path: '/second', element: <Second /> }] }], { initialEntries: ['/first'] })
+    const { shell } = renderModule({ router })
+    await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/first', title: 'First' }))
+    shell.navigate('/second')
+    expect(router.state.location.pathname).toBe('/second')
+    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument()
+    act(() => named('First, by its real name'))
+    await screen.findByRole('heading', { name: 'First, by its real name' })
+    expect(shell.titles()).not.toContainEqual({ path: '/first', title: 'First, by its real name' })
+    await act(async () => drawn())
+    await waitFor(() => expect(shell.titles().at(-1)).toEqual({ path: '/second', title: 'Second' }))
   })
 
   it('asks the shell for a new token on 401, then retries with it', async () => {

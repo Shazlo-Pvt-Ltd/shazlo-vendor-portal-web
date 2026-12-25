@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useLocation, useNavigate } from 'react-router'
 import { ApiError, createApi, type Api } from '../api/http'
 import type { ApiPaths } from '../api/client'
+import { useAddress } from '../app/address'
 
 declare const __SHELL_ORIGIN__: string | undefined
 export const MODULE_ID = 'vendor-admin'
@@ -179,12 +180,16 @@ export function ModuleRuntime({ host, apiUrl, children }: { host: Host; apiUrl: 
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 
-// Each screen names itself; the shell shows it in its breadcrumb, tab title and URL.
+// Each screen names itself; the shell shows it in its breadcrumb, tab title and URL. Only the page the
+// module is on does: one still drawn while the next gets ready, or passed through on the way to it,
+// would take the shell back there.
 export function useModuleTitle(title: string | null | undefined) {
   const { setTitle, status } = useRuntime()
+  const address = useAddress()
   const location = useLocation()
   const path = location.pathname + location.search
   useEffect(() => {
-    if (title && status === 'ready') setTitle(path, title)
-  }, [title, path, status, setTitle])
+    const at = address()
+    if (title && status === 'ready' && path === at.pathname + at.search) setTitle(path, title)
+  }, [title, path, status, setTitle, address])
 }

@@ -4,6 +4,7 @@ import { createShellChannel, isModulePath, type ReadyInfo, type ShellChannel, ty
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router'
 import { useAppContext } from '../api/context'
+import { useAddress } from '../app/address'
 import { paths } from '../app/paths'
 import { moduleTarget, type ResolvedModule } from '../app/registry'
 import { useCrumb } from '../app/crumbs'
@@ -69,6 +70,8 @@ interface FrameProps {
   target: string
   firstTarget: string
   covered: boolean
+  /** The module page the shell is at now, null once it left the module. `target` follows when it is drawn. */
+  targetNow: () => string | null
   onStatus: (state: State) => void
   onTitle: (title: string) => void
   onLogout: () => void
@@ -78,7 +81,7 @@ interface FrameProps {
  * One load of the module's frame, created afresh for every attempt (and for another admin), so a retry
  * is a new frame, a new channel and new tokens, never state left over from a failed one.
  */
-function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTitle, onLogout }: FrameProps) {
+function HostedFrame({ module, src, target, firstTarget, covered, targetNow, onStatus, onTitle, onLogout }: FrameProps) {
   const { session } = useAppContext()
   const { admin } = useSession()
   const notify = useSnackbar()
@@ -91,9 +94,9 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
   const onRolesChanged = useRef<(roles: string) => void>(undefined)
 
   // The latest props and session, without restarting the handshake when they change.
-  const latest = useRef({ admin, target, firstTarget, onStatus, onTitle, onLogout, notify, navigate })
+  const latest = useRef({ admin, targetNow, firstTarget, onStatus, onTitle, onLogout, notify, navigate })
   useLayoutEffect(() => {
-    latest.current = { admin, target, firstTarget, onStatus, onTitle, onLogout, notify, navigate }
+    latest.current = { admin, targetNow, firstTarget, onStatus, onTitle, onLogout, notify, navigate }
   })
 
   useLayoutEffect(() => {
@@ -199,7 +202,10 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
     }
 
     function onModuleTitle({ path, title }: TitlePayload): void {
-      const { target: wanted, firstTarget: first } = latest.current
+      const { firstTarget: first } = latest.current
+      const wanted = latest.current.targetNow()
+      // The admin is leaving the module: nothing it says takes them back.
+      if (wanted === null) return
       // The first title of a load names the page the module opened on. If the admin picked another
       // page while it loaded (top bar, sidebar, Back), the module is taken there, rather than the shell
       // URL being moved back to the page the module started on.
@@ -208,6 +214,9 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
         channel.sendNavigate(wanted)
         return
       }
+      // The admin has just picked another page and the module has not heard yet (the effect below tells
+      // it): what it says of the page before does not count.
+      if (modulePath.current !== null && wanted !== modulePath.current) return
       modulePath.current = path
       const name = moduleText(title, MODULE_TEXT.title)
       latest.current.onTitle(name)
@@ -283,10 +292,11 @@ function HostedFrame({ module, src, target, firstTarget, covered, onStatus, onTi
   // A page picked in the shell (sidebar, top bar, Back) moves the module without reloading it. One
   // picked before the module's first title is sent from the title handler.
   useEffect(() => {
-    if (!ready.current || modulePath.current === null || target === modulePath.current) return
+    // A page the shell has moved on from by the time it is drawn is not sent.
+    if (!ready.current || modulePath.current === null || target === modulePath.current || target !== targetNow()) return
     modulePath.current = target
     channelRef.current?.sendNavigate(target)
-  }, [target])
+  }, [target, targetNow])
 
   return (
     <Box
@@ -320,6 +330,12 @@ export function ModuleHost({ module }: { module: ResolvedModule }) {
 
   // The module page this URL shows; the bare base path opens the module on its home page.
   const target = (moduleTarget(module, location.pathname) ?? module.home.path) + location.search
+  const address = useAddress()
+  const targetNow = useCallback(() => {
+    const at = address()
+    const path = moduleTarget(module, at.pathname)
+    return path === null ? null : path + at.search
+  }, [address, module])
   // The frame loads its first URL once per load; later URL changes are sent as `navigate`.
   const [load, setLoad] = useState({ attempt, firstTarget: target })
   if (load.attempt !== attempt) setLoad({ attempt, firstTarget: target })
@@ -402,6 +418,7 @@ export function ModuleHost({ module }: { module: ResolvedModule }) {
           target={target}
           firstTarget={load.firstTarget}
           covered={state.kind === 'failed'}
+          targetNow={targetNow}
           onStatus={onStatus}
           onTitle={setTitle}
           onLogout={onLogout}
