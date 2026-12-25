@@ -63,10 +63,9 @@ export function fakeShell({ as = 'priya', autoAuth = true, framed = true }: { as
   }
 }
 
-export function renderModule({ route = '/queue', as = 'priya', now, shell }: { route?: string; as?: 'naman' | 'priya'; now?: Date; shell?: ReturnType<typeof fakeShell> } = {}) {
+export function renderModule({ route = '/queue', as = 'priya', now, shell, router = createMemoryRouter(routes, { initialEntries: [route] }) }: { route?: string; as?: 'naman' | 'priya'; now?: Date; shell?: ReturnType<typeof fakeShell>; router?: ReturnType<typeof createMemoryRouter> } = {}) {
   const db = resetMockDb(now)
   const theShell = shell ?? fakeShell({ as })
-  const router = createMemoryRouter(routes, { initialEntries: [route] })
   const user = userEvent.setup()
   const view = render(<App host={theShell.host} apiUrl={VENDOR_API_URL} router={router} />)
   return { ...view, user, router, db, shell: theShell }

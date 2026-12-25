@@ -8,11 +8,15 @@ import { rateField, rateText, toBps, waitingProposal } from '../../../lib/commis
 const e = vendorDetailCopy.approval.errors
 export const AGREEMENT_REF = 'signed_offline'
 
+// vendor-api's own pattern (api/auth.py): zod's refuses addresses it takes, and then an application
+// that arrived with one could never be approved.
+const EMAIL = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/
+
 // Commission is typed as a percentage (the API takes basis points), so "12.5" stays exact.
 // There is no default rate: the field starts from the brand's proposal, or empty.
 export const approvalSchema = z.object({
   commission: rateField,
-  owner_email: z.string().trim().min(1, e.emailRequired).email(e.emailFormat),
+  owner_email: z.string().trim().min(1, e.emailRequired).regex(EMAIL, e.emailFormat),
   agreement: z.boolean().refine((v) => v, e.agreement),
 })
 

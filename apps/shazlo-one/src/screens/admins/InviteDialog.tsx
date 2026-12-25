@@ -10,6 +10,7 @@ import { temporaryPassword, useCreateAdmin, useRoles } from '../../api/queries'
 import { adminsCopy } from '../../copy/admins'
 import { fieldProps } from '../../lib/forms'
 import { registerSensitiveReset } from '../../security/sensitiveState'
+import { useHold } from './ManageDialogs'
 import { refusalOf } from './refusals'
 import { CopyButton, CopyRow, RoleChecklist, type Admin } from './shared'
 
@@ -26,7 +27,7 @@ const schema = z.object({
 type Values = z.infer<typeof schema>
 const FIELDS = ['display_name', 'email', 'roles'] as const
 
-function InviteForm({ onCreated, onClose }: { onCreated: (admin: Admin, password: string) => void; onClose: () => void }) {
+function InviteForm({ onCreated, onClose, hold }: { onCreated: (admin: Admin, password: string) => void; onClose: () => void; hold: (busy: boolean) => void }) {
   const roles = useRoles()
   const create = useCreateAdmin()
   const [failure, setFailure] = useState<string | null>(null)
@@ -35,6 +36,7 @@ function InviteForm({ onCreated, onClose }: { onCreated: (admin: Admin, password
     defaultValues: { display_name: '', email: '', roles: [], password: temporaryPassword() },
   })
   const password = useWatch({ control, name: 'password' })
+  useHold(hold, create.isPending)
 
   const onSubmit = handleSubmit(async (values) => {
     setFailure(null)
@@ -66,7 +68,7 @@ function InviteForm({ onCreated, onClose }: { onCreated: (admin: Admin, password
           <Controller
             control={control}
             name="roles"
-            render={({ field, fieldState }) => <RoleChecklist roles={roles.data} value={field.value} onChange={field.onChange} error={fieldState.error?.message} firstRef={field.ref} />}
+            render={({ field, fieldState }) => <RoleChecklist roles={roles.data} onRetry={roles.isError && !roles.isFetching ? () => void roles.refetch() : undefined} value={field.value} onChange={field.onChange} error={fieldState.error?.message} firstRef={field.ref} />}
           />
           <Box>
             <TextField
@@ -86,7 +88,7 @@ function InviteForm({ onCreated, onClose }: { onCreated: (admin: Admin, password
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
-        <Button variant="text" onClick={onClose} sx={touch}>
+        <Button variant="text" onClick={onClose} disabled={formState.isSubmitting} sx={touch}>
           {adminsCopy.cancel}
         </Button>
         <Button type="submit" variant="contained" disabled={formState.isSubmitting} sx={touch}>
@@ -124,9 +126,10 @@ export function InviteDialog({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => registerSensitiveReset(() => setSent(null)), [])
   const theme = useTheme()
   const phone = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true })
+  const [busy, hold] = useState(false)
   return (
-    <Dialog open={open} onClose={onClose} fullWidth fullScreen={phone} maxWidth="sm" slotProps={{ transition: { onExited: () => setSent(null) } }}>
-      {sent ? <Sent admin={sent.admin} password={sent.password} onClose={onClose} /> : <InviteForm onCreated={(admin, password) => setSent({ admin, password })} onClose={onClose} />}
+    <Dialog open={open} onClose={busy ? undefined : onClose} fullWidth fullScreen={phone} maxWidth="sm" slotProps={{ transition: { onExited: () => setSent(null) } }}>
+      {sent ? <Sent admin={sent.admin} password={sent.password} onClose={onClose} /> : <InviteForm onCreated={(admin, password) => setSent({ admin, password })} onClose={onClose} hold={hold} />}
     </Dialog>
   )
 }

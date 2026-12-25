@@ -81,8 +81,10 @@ export default function Admins() {
   // Keep the last list on screen while a new filter loads, instead of flashing skeletons.
   const [shown, setShown] = useState(admins.data)
   if (admins.data && admins.data !== shown) setShown(admins.data)
-  const items = (admins.data ?? shown)?.items
-  const total = (admins.data ?? shown)?.total ?? 0
+  // Under a filter that failed, the last list would answer the wrong question.
+  const list = admins.data ?? (admins.isError ? undefined : shown)
+  const items = list?.items
+  const total = list?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / ADMINS_PAGE_SIZE))
   // A page past the end (an old link, or the last page emptied behind us): go to the last one with admins.
   const pastTheEnd = admins.isSuccess && admins.data.items.length === 0 && admins.data.total > 0 && page > pages
@@ -178,7 +180,7 @@ export default function Admins() {
           </Stack>
         )}
         <Box>
-          <RolesSection roles={roles.data} admins={everyone.data?.items} />
+          <RolesSection roles={roles.data} onRetry={roles.isError && !roles.isFetching ? () => void roles.refetch() : undefined} admins={everyone.data?.items} countsFailed={everyone.isError} />
         </Box>
       </Stack>
       <InviteDialog open={inviting} onClose={() => setInviting(false)} />

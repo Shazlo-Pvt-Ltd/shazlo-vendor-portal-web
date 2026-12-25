@@ -279,6 +279,8 @@ function NotFound() {
 export default function VendorDetail() {
   const { id = '' } = useParams()
   const query = useVendor(id)
+  // The shell sends the module nowhere until its page has a name, so loading and a failure have one too.
+  useModuleTitle(query.data ? null : copy.pageTitle)
 
   if (query.data) return <VendorView key={query.data.id} vendor={query.data} />
   // An id that is no UUID (a mistyped link) is a 422 on the path, not a 404.

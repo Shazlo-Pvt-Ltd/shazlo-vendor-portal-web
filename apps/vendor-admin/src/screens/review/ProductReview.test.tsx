@@ -303,6 +303,25 @@ describe('A-05 Product review: approving', () => {
     expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
     expect(approvals).toBe(1)
   })
+
+  it('keeps the page and the decision when reading it again fails', async () => {
+    const { user } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    let reads = 0
+    server.use(
+      http.get(`${VENDOR_API_URL}/v1/admin/reviews/:id`, () => {
+        reads += 1
+        return HttpResponse.json({ error: { code: 'bad_request', message: 'Down', request_id: 'r' } }, { status: 400 })
+      }),
+    )
+    await tickAll(user)
+    await user.click(screen.getByRole('button', { name: 'Approve and publish' }))
+    expect(await screen.findByText('Approved. Publishing to the app.')).toBeInTheDocument()
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    expect(screen.queryByText('We could not load this submission')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: AJRAKH })).toBeInTheDocument()
+    expect(screen.getByText('Approved. Publishing to the app.')).toBeInTheDocument()
+  })
 })
 
 describe('A-06 Send back', () => {
