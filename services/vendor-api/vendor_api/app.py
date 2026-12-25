@@ -140,7 +140,7 @@ def create_seller_app(
             "/v1/vendor/products/*": PRODUCT_MAX_BYTES,
         },
     )
-    # Credentials on: the refresh token is the HttpOnly `vendor_refresh` cookie.
+    # Credentials on: the refresh token is the HttpOnly refresh cookie (api/auth.py).
     add_middleware(
         app,
         origins=settings.cors_allowed_origins,

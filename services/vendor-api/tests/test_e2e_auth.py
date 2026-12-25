@@ -113,7 +113,7 @@ def stack_settings(settings: Settings, override: Any) -> Settings:
 async def refresh(api: Api, token: str) -> httpx.Response:
     api.http.cookies.clear()
     return await api.http.post(
-        "/v1/auth/refresh", headers={"Cookie": f"vendor_refresh={token}", "Origin": ORIGIN}
+        "/v1/auth/refresh", headers={"Cookie": f"__Host-vendor_refresh={token}", "Origin": ORIGIN}
     )
 
 
@@ -165,7 +165,7 @@ async def test_the_whole_vendor_and_admin_flow(
         api.http.cookies.clear()
         out = await http.post(
             "/v1/auth/logout",
-            headers={"Cookie": f"vendor_refresh={third_cookie}", "Origin": ORIGIN},
+            headers={"Cookie": f"__Host-vendor_refresh={third_cookie}", "Origin": ORIGIN},
         )
         assert out.status_code == 204
         assert (await refresh(api, third_cookie)).status_code == 401

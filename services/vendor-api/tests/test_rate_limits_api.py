@@ -420,7 +420,7 @@ async def refresh(api: Api, token: str, ip: str = IP_A) -> httpx.Response:
     api.http.cookies.clear()
     return await api.http.post(
         "/v1/auth/refresh",
-        headers={"Cookie": f"vendor_refresh={token}", "X-Forwarded-For": ip},
+        headers={"Cookie": f"__Host-vendor_refresh={token}", "X-Forwarded-For": ip},
     )
 
 

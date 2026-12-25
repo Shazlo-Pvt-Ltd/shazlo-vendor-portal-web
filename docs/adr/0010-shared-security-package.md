@@ -59,12 +59,12 @@ It works with plain IDs, not with `Admin` or `VendorUser`.
 ### 3. Names that must differ per service
 
 - **Redis prefix is required, with no default.** identity-api uses `identity:` and vendor-api uses `vendor:`. Refresh keys become `identity:rf:<family>` and so on, and the limiter's are `identity:rl:...` and `vendor:rl:...`.
-- **Cookie names differ:** `identity_refresh` and `vendor_refresh`, both on path `/v1/auth`.
-- **Refresh cookies are host-only.** Neither service sets a `Domain` attribute, so the browser sends each cookie back only to the host that set it. With `Domain=shazlo.store`, an admin's `identity_refresh` cookie would also go to vendor-api (same path), even with distinct names. The `COOKIE_DOMAIN` setting is removed from both services.
+- **Cookie names differ:** `__Host-identity_refresh` and `__Host-vendor_refresh` on path `/` (without `COOKIE_SECURE`, local http only: `identity_refresh` and `vendor_refresh` on path `/v1/auth`). See [ADR 0009](0009-auth-model.md) for the prefix. Give each service a host of its own: on a shared one the names still keep the sessions apart, but each service would receive the other's cookie.
+- **Refresh cookies are host-only.** Neither service sets a `Domain` attribute, so the browser sends each cookie back only to the host that set it. With `Domain=shazlo.store`, an admin's refresh cookie would also go to vendor-api, even with distinct names. The `__Host-` prefix makes browsers enforce this. The `COOKIE_DOMAIN` setting is removed from both services.
 - **Each service has its own `RATE_LIMIT_HMAC_KEY`**, so even a prefix mistake could not mix counters.
 - **Logs.** The package logs under its own module names (`shazlo_security.rate_limit`, `shazlo_security.refresh_tokens`), so a line from the package has the same `logger` value in both services. Each service's JSON formatter (`core/logging.py`) writes `ts`, `level`, `logger`, `message`, `request_id` and the `extra` fields; none of them names the service. Today a line is told apart only by the process that wrote it: each service writes to its own stdout, so the container or host log stream says which service it is. Adding a `service` field to both formatters is a known follow-up.
 
-This renamed identity-api's existing keys and cookie. That was safe because nothing had been deployed, so no session existed. It would sign everyone out later, so it had to happen before the first deployment (Phase 8).
+This renamed identity-api's existing keys and cookie. That was safe because nothing had been deployed, so no session existed. It would sign everyone out later, so it had to happen before the first deployment (Phase 8). The same goes for the `__Host-` names, which came later: a session under a plain name is not carried over.
 
 ### 4. How this sits next to `py-auth`
 
@@ -75,8 +75,8 @@ This renamed identity-api's existing keys and cookie. That was safe because noth
 **How vendor tokens are verified.** `py-auth`'s `get_current_admin` is for admin tokens only, so vendor-api does not use it for vendors. Instead:
 
 - `py-auth`'s `TokenVerifier` takes `required_extra_claims` and returns any other claims in `AccessClaims.extra`. It still requires `sub` (a UUID), `roles` (a list) and `kid`, pins RS256 and checks `iss`, `aud` and `exp`.
-- vendor-api's `VendorTokens` (`services/tokens.py`) builds a `TokenVerifier` over its own public keys (`StaticKeySource(keyring.public_keys)`, so there is no JWKS fetch for its own tokens), with its own issuer, `aud=vendor-api` and `required_extra_claims=["vendor_id"]`. It then requires `vendor_id` to be a UUID and `roles` to be exactly one of `owner` or `staff`.
-- vendor-api's own dependency `current_vendor_user` (`api/deps.py`) takes those claims and re-reads the user and the vendor from the database on every request. A disabled user, a suspended or rejected vendor, or a `vendor_id` that is not the user's vendor is refused at once, not when the token expires.
+- vendor-api's `VendorTokens` (`services/tokens.py`) builds a `TokenVerifier` over its own public keys (`StaticKeySource(keyring.public_keys)`, so there is no JWKS fetch for its own tokens), with its own issuer, `aud=vendor-api` and `required_extra_claims=["vendor_id"]`. It then requires `vendor_id` to be a UUID, `roles` to be exactly one of `owner` or `staff`, and `session_version`, if present, to be an integer (absent counts as 0).
+- vendor-api's own dependency `current_vendor_user` (`api/deps.py`) takes those claims and re-reads the user and the vendor from the database on every request. A disabled user, a suspended or rejected vendor, a `vendor_id` that is not the user's vendor, or a `session_version` that is not the user's current one is refused at once, not when the token expires.
 - `/v1/admin/*` uses `py-auth`'s `require_role("vendor_reviewer")` with a `TokenVerifier` fed by a `JwksClient` on identity-api's JWKS (`IDENTITY_JWKS_URL`, `IDENTITY_ISSUER`). A vendor token fails there, and an admin token fails on the vendor routes, because the issuers and keys differ ([0009-auth-model.md](0009-auth-model.md)).
 
 ### 5. Packaging, CI and Docker

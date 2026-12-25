@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Receive, Scope, Send
 
 from vendor_api.admin_app import create_admin_app
-from vendor_api.api.auth import COOKIE_NAME
+from vendor_api.api.auth import HOST_COOKIE_NAME
 from vendor_api.api.deps import CurrentVendorUser, require_vendor_role
 from vendor_api.app import create_seller_app
 from vendor_api.core.settings import Settings
@@ -69,12 +69,12 @@ class Api:
         self, token: str | None, headers: dict[str, str] | None = None
     ) -> httpx.Response:
         self.http.cookies.clear()
-        sent = {"Cookie": f"{COOKIE_NAME}={token}"} if token else {}
+        sent = {"Cookie": f"{HOST_COOKIE_NAME}={token}"} if token else {}
         return await self.http.post("/v1/auth/refresh", headers={**sent, **(headers or {})})
 
     async def logout(self, token: str | None) -> httpx.Response:
         self.http.cookies.clear()
-        sent = {"Cookie": f"{COOKIE_NAME}={token}"} if token else {}
+        sent = {"Cookie": f"{HOST_COOKIE_NAME}={token}"} if token else {}
         return await self.http.post("/v1/auth/logout", headers=sent)
 
     async def me(self, access_token: str | None) -> httpx.Response:
@@ -96,7 +96,7 @@ def cookie_of(response: httpx.Response) -> SimpleCookie | None:
     for header in response.headers.get_list("set-cookie"):
         cookie: SimpleCookie = SimpleCookie()
         cookie.load(header)
-        if COOKIE_NAME in cookie:
+        if HOST_COOKIE_NAME in cookie:
             return cookie
     return None
 
@@ -104,12 +104,12 @@ def cookie_of(response: httpx.Response) -> SimpleCookie | None:
 def token_of(response: httpx.Response) -> str:
     cookie = cookie_of(response)
     assert cookie is not None, "no refresh cookie was set"
-    return cookie[COOKIE_NAME].value
+    return cookie[HOST_COOKIE_NAME].value
 
 
 def is_cleared(response: httpx.Response) -> bool:
     cookie = cookie_of(response)
-    return cookie is not None and cookie[COOKIE_NAME]["max-age"] == "0"
+    return cookie is not None and cookie[HOST_COOKIE_NAME]["max-age"] == "0"
 
 
 def without_request_id(response: httpx.Response) -> Any:
