@@ -8,6 +8,8 @@ type TokenProvider = () => string | null | undefined
 
 interface SessionHooks {
   getAccessToken?: TokenProvider
+  /** Whose session it is: the same after a renewal, another for another user, vendor or role. */
+  getOwner?: () => string | null
   onUnauthorized?: () => Promise<boolean>
   onApiError?: (error: ApiError) => void
 }
@@ -25,6 +27,11 @@ export function setAccessTokenProvider(next: TokenProvider | undefined): void {
 
 export function currentAccessToken(): string | null | undefined {
   return hooks.getAccessToken?.()
+}
+
+/** Whose session holds the current token; null when signed out. A renewal does not change it. */
+export function currentSessionOwner(): string | null {
+  return currentAccessToken() ? (hooks.getOwner?.() ?? '') : null
 }
 
 /**

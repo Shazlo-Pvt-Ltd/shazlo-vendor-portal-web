@@ -124,6 +124,13 @@ export class SessionStore {
 
   getAccessToken = (): string | null => this.token
 
+  /** The user, vendor and role the current token is for; null when signed out. */
+  getOwner = (): string | null => {
+    if (this.token === null || this.lastIdentity === null) return null
+    const { userId, vendorId, role } = this.lastIdentity
+    return `${userId}:${vendorId}:${role}`
+  }
+
   // --- starting and ending ---------------------------------------------------------------------
 
   /** Restores the session after a page load. Calling it again returns the same attempt. */

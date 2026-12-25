@@ -10,6 +10,7 @@ import { validApplication } from '../test/fixtures'
 import { setupMockApi } from '../test/server'
 import { signInDemoUser } from '../test/session'
 import { ApiError } from './errors'
+import { getApiClient } from './instance'
 import { setAccessTokenProvider } from './session'
 import {
   useAddProductImage,
@@ -495,14 +496,14 @@ describe('decisions that name their product', () => {
 })
 
 describe('too many product saves', () => {
-  /** vendor-api refuses the next `times` calls to `path`, one second each; counts every call. */
-  function busy(method: 'post' | 'put', path: string, times: number) {
+  /** vendor-api refuses the next `times` calls to `path`, one second each unless told otherwise; counts every call. */
+  function busy(method: 'post' | 'put', path: string, times: number, seconds = 1) {
     const seen: number[] = []
     server.use(
       http[method](`*/v1/vendor/products${path}`, () => {
         seen.push(Date.now())
         if (seen.length > times) return undefined
-        return HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests. Try again later.' } }, { status: 429, headers: { 'Retry-After': '1' } })
+        return HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests. Try again later.' } }, { status: 429, headers: { 'Retry-After': String(seconds) } })
       }),
     )
     return seen
@@ -548,6 +549,114 @@ describe('too many product saves', () => {
       expect(await held).toMatchObject({ status: 429 })
     })
     expect(seen).toHaveLength(1)
+  })
+
+  /** Another tab signs in as `credentials`, and this one missed it: its next renewal brings that session. */
+  async function renewAs(credentials: typeof DEMO_LOGIN) {
+    await getApiClient().POST('/v1/auth/login', { body: credentials })
+    await act(async () => {
+      await store!.renew()
+    })
+  }
+
+  it('a held save is dropped once the session is someone else\'s, and goes on after a renewal of the same one', async () => {
+    const { wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const seen = busy('put', `/${kurta.id}`, 1)
+    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    const save = (material: string) => update.result.current.mutateAsync({ material }).catch((e: unknown) => e)
+    let held: Promise<unknown>
+    act(() => {
+      held = save('Cotton mul')
+    })
+    await waitFor(() => expect(seen).toHaveLength(1))
+    await renewAs(DEMO_LOGIN)
+    await act(async () => {
+      expect(await held).toMatchObject({ material: 'Cotton mul' })
+    })
+
+    const again = busy('put', `/${kurta.id}`, 1)
+    act(() => {
+      held = save('Khadi')
+    })
+    await waitFor(() => expect(again).toHaveLength(1))
+    await renewAs(DEMO_STAFF)
+    await act(async () => {
+      expect(await held).toMatchObject({ status: 429 })
+    })
+    expect(again).toHaveLength(1)
+    expect(kurta.working?.content.fabric).toBe('Cotton mul')
+  })
+
+  it('several products stop at the one that was held when the session became someone else\'s', async () => {
+    const { wrapper } = await signedIn()
+    const [first, second, third] = ['KS-BDN-022', 'KS-DAB-042', 'KS-AJR-014'].map((sku) => bySku(sku).id)
+    const deleted: string[] = []
+    server.use(
+      http.delete('*/v1/vendor/products/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return params.id === first
+          ? new HttpResponse(null, { status: 204 })
+          : HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests. Try again later.' } }, { status: 429, headers: { 'Retry-After': '1' } })
+      }),
+    )
+    const bulk = renderHook(() => useBulkProducts(), { wrapper })
+    let held: ReturnType<typeof bulk.result.current.mutateAsync>
+    act(() => {
+      held = bulk.result.current.mutateAsync({ action: 'archive', ids: [first!, second!, third!] })
+    })
+    await waitFor(() => expect(deleted).toHaveLength(2))
+    await renewAs(DEMO_STAFF)
+    await act(async () => {
+      expect((await held).results.map((r) => [r.id, r.ok])).toEqual([[first, true], [second, false], [third, false]])
+    })
+    expect(deleted).not.toContain(third)
+  })
+
+  it('a photo cancelled while its save is held is not added', async () => {
+    const { wrapper } = await signedIn()
+    const { id, working } = bySku('KS-AJR-014')
+    const before = working!.content.images.length
+    const seen = busy('put', `/${id}`, 1)
+    const add = renderHook(() => useAddProductImage(id), { wrapper })
+    const cancel = new AbortController()
+    let held: Promise<unknown>
+    act(() => {
+      held = add.result.current.mutateAsync({ file: new File(['jpeg-bytes'], 'worn.jpg', { type: 'image/jpeg' }), angle: 'extra', signal: cancel.signal }).catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(seen).toHaveLength(1))
+    cancel.abort()
+    await act(async () => {
+      expect(await held).toMatchObject({ name: 'AbortError' })
+    })
+    expect(seen).toHaveLength(1)
+    expect(bySku('KS-AJR-014').working!.content.images).toHaveLength(before)
+  })
+
+  it('the browser warns before the tab closes until the last held save is through', async () => {
+    const { wrapper } = await signedIn()
+    const warns = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    const [quick, slow] = [bySku('KS-DAB-042').id, bySku('KS-AJR-014').id]
+    const firstSaves = busy('put', `/${quick}`, 1)
+    const secondSaves = busy('put', `/${slow}`, 1, 3)
+    const one = renderHook(() => useUpdateProduct(quick), { wrapper })
+    const two = renderHook(() => useUpdateProduct(slow), { wrapper })
+    expect(warns()).toBe(false)
+    let saves: Promise<unknown>[] = []
+    act(() => {
+      saves = [one.result.current.mutateAsync({ material: 'Cotton mul' }), two.result.current.mutateAsync({ material: 'Khadi' })]
+    })
+    await waitFor(() => expect([firstSaves.length, secondSaves.length]).toEqual([1, 1]))
+    await waitFor(() => expect(warns()).toBe(true))
+    await act(async () => {
+      await saves[0]
+    })
+    expect(warns()).toBe(true)
+    await act(async () => {
+      await saves[1]
+    })
+    expect(secondSaves).toHaveLength(2)
+    expect(warns()).toBe(false)
   })
 })
 

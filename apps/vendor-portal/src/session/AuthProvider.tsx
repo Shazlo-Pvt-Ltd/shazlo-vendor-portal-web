@@ -36,6 +36,7 @@ export function AuthProvider({ children, store: provided }: Props) {
   useEffect(() => {
     registerSessionHooks({
       getAccessToken: store.getAccessToken,
+      getOwner: store.getOwner,
       onUnauthorized: store.renew,
       onApiError: (error) => {
         // Suspended or rejected while working: the same page as at sign-in, not an error on every call.

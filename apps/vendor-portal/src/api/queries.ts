@@ -656,15 +656,15 @@ function serially<T>(key: string, task: () => Promise<T>): Promise<T> {
  * applied to it, with the `version` just read: if another tab saved in between, vendor-api
  * answers 409 `version_conflict` and nothing is saved. Then the product is read once more and this
  * change applied again, so the other tab's other changes survive. A second conflict is the
- * editor's to show.
+ * editor's to show. `signal` cancels it until it is sent.
  */
-async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>): Promise<Product> {
+async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>, signal?: AbortSignal): Promise<Product> {
   return serially(id, async () => {
     for (let attempt = 1; ; attempt += 1) {
       const raw = await fetchProductRaw(id)
       try {
         const body = { ...change(raw), ...(Number.isInteger(raw.version) && raw.version > 0 ? { version: raw.version } : {}) }
-        const saved = await untilAllowed(() => callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body })))
+        const saved = await untilAllowed(() => callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body })), signal)
         return remember(qc, saved)
       } catch (error) {
         if (attempt === 1 && error instanceof ApiError && error.code === 'version_conflict') continue
@@ -767,7 +767,7 @@ async function attachPhoto(qc: QueryClient, productId: string, { file, angle, si
   const { key } = await upload(file, 'product', { signal, onProgress })
   // Cancelled after the image host had it: it is registered, but not put on the product.
   if (signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
-  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw), { assetId: key, angle }))
+  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw), { assetId: key, angle }), signal)
 }
 
 /** Uploads a photo into a slot. `signal` cancels it (an AbortError); `onProgress` reports 0 to 1 while the file is sent. */
@@ -816,9 +816,10 @@ export function useBulkProducts() {
           )
           results.push({ id, ok: true })
         } catch (error) {
-          if (!(error instanceof ApiError)) {
+          // A 429 that comes this far: the session ended while the call was held (untilAllowed).
+          if (!(error instanceof ApiError) || error.status === 429) {
             if (results.length === 0) throw error
-            // The connection went after some had gone: say which, and do not try the rest one by one.
+            // The connection or the session went after some had gone: say which, and do not try the rest one by one.
             const message = error instanceof Error ? error.message : undefined
             results.push(...ids.slice(results.length).map((left) => ({ id: left, ok: false as const, message })))
             break
