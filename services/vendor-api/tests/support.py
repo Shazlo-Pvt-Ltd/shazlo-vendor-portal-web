@@ -34,7 +34,7 @@ from vendor_api.api.deps import CurrentVendorUser, require_vendor_role
 from vendor_api.app import create_seller_app
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import Vendor, VendorStatus, VendorUser, VendorUserRole
-from vendor_api.db.session import get_session
+from vendor_api.db.session import SessionFactory, get_session, get_session_factory
 from vendor_api.services.email import EmailSender, EmailService, EmailTemplate
 
 PASSWORD = "correct horse battery"  # noqa: S105
@@ -150,6 +150,11 @@ def sessions_as(session: AsyncSession, role: str) -> Callable[[], AsyncIterator[
     return dependency
 
 
+def tasks_as(session: AsyncSession, role: str) -> Callable[[], SessionFactory]:
+    """A FastAPI `get_session_factory` override: background tasks use the test's session too."""
+    return lambda: lambda: as_role(session, role)
+
+
 class BothApps:
     """One ASGI app for the tests: `/v1/admin*` to the admin app, the rest to the seller app, as
     the two hostnames would route them in a deployment."""
@@ -180,6 +185,7 @@ async def make_api(
 
     # The test's session (rolled back after the test, so tests share no rows), as each app's role.
     app.dependency_overrides[get_session] = sessions_as(session, SELLER_ROLE)
+    app.dependency_overrides[get_session_factory] = tasks_as(session, SELLER_ROLE)
     if admin_app is not None:
         admin_app.dependency_overrides[get_session] = sessions_as(session, ADMIN_ROLE)
 

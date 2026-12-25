@@ -643,7 +643,7 @@ describe('signed out', () => {
     const token = db().emails.find((e) => e.kind === 'verify')!.token!
     const verify = renderHook(() => useVerifyEmail(), { wrapper })
     await act(async () => {
-      await verify.result.current.mutateAsync(token)
+      await verify.result.current.mutateAsync({ token, password: 'indigo-and-madder-26' })
     })
     expect(db().users.find((u) => u.email === 'asha@neelthreads.in')?.verified).toBe(true)
   })

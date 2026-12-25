@@ -17,12 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
+    TokenPurpose,
     Vendor,
     VendorStatus,
     VendorUser,
     VendorUserRole,
     VendorUserStatus,
 )
+from vendor_api.services import auth_tokens
 from vendor_api.services.tokens import VendorTokens
 
 INVALID_CREDENTIALS = ApiError.kind(401, "invalid_credentials", "Invalid email or password")
@@ -230,7 +232,8 @@ class AuthService:
         current_password: str,
         new_password: str,
     ) -> AuthSession:
-        """Sets a new password, ends every refresh family and starts one new session.
+        """Sets a new password, ends every refresh family and every unused reset link, and starts
+        one new session.
 
         The access tokens already issued stay valid until they expire (at most 15 minutes).
         """
@@ -255,6 +258,10 @@ class AuthService:
         user.password_hash = await self._passwords.hash(new_password)
         user.session_version += 1
         try:
+            # A reset link asked for earlier, perhaps by someone else, must not undo this change.
+            await auth_tokens.end_unused(
+                db, user.id, [TokenPurpose.RESET_PASSWORD], datetime.now(UTC)
+            )
             # Before the commit too: if Redis is down this fails and the change is rolled back,
             # instead of saving the new password with every old session still alive.
             await self._refresh_tokens.revoke_all(user.id)

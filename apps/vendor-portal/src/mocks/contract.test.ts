@@ -148,8 +148,9 @@ describe('the mock API against the contract', () => {
     expect((await send('post', '/v1/auth/signup', { body: { ...signup, city: '' } })).status).toBe(422)
     ok((await send('post', '/v1/auth/signup', { body: signup })).status)
     const verify = db.emails.find((e) => e.kind === 'verify')!.token!
-    ok((await send('post', '/v1/auth/verify-email', { body: { token: verify } })).status)
-    expect((await send('post', '/v1/auth/verify-email', { body: { token: verify } })).status).toBe(400)
+    expect((await send('post', '/v1/auth/verify-email', { body: { token: verify, password: 'not-the-password' } })).status).toBe(400)
+    ok((await send('post', '/v1/auth/verify-email', { body: { token: verify, password: signup.password } })).status)
+    expect((await send('post', '/v1/auth/verify-email', { body: { token: verify, password: signup.password } })).status).toBe(400)
     ok((await send('post', '/v1/auth/resend-verification', { body: { email: 'asha@neelthreads.in' } })).status)
     ok((await send('post', '/v1/auth/forgot-password', { body: { email: DEMO_STAFF.email } })).status)
     const reset = db.emails.find((e) => e.kind === 'reset')!.token!

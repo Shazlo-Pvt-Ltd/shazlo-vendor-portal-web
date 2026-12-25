@@ -203,6 +203,16 @@ class TeamService:
             raise
         return TeamMember.of_user(user)
 
+    async def invited_address(
+        self, db: AsyncSession, vendor_id: uuid.UUID, user_id: uuid.UUID
+    ) -> str:
+        """The address of a pending invite or a user of this vendor (what a resend is limited
+        by). Another vendor's id is the same 404 as an unknown one."""
+        invite = await self._invite_of_vendor(db, vendor_id, user_id)
+        if invite is not None:
+            return invite.email
+        return (await self._user_of_vendor(db, vendor_id, user_id)).email
+
     async def resend_invite(
         self, db: AsyncSession, vendor: Vendor, user_id: uuid.UUID
     ) -> OutgoingEmail | None:
@@ -213,7 +223,7 @@ class TeamService:
             if invite.disabled_at is not None:
                 raise NOT_INVITED
             return await self._renew_invite(db, vendor, invite)
-        user = await self._user_of_vendor(db, vendor.id, user_id)
+        user = await self._user_of_vendor(db, vendor.id, user_id, lock=True)
         if user.status != VendorUserStatus.INVITED:
             raise NOT_INVITED
         return await self._reinvite(db, vendor, user)
@@ -236,6 +246,7 @@ class TeamService:
         owner = await db.scalar(
             select(VendorUser)
             .where(VendorUser.vendor_id == vendor.id, VendorUser.role == VendorUserRole.OWNER)
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
         if owner is not None and owner.status != VendorUserStatus.INVITED:

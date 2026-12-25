@@ -19,6 +19,7 @@ from support import (
     Api,
     make_account,
     make_api,
+    record_emails,
     redis_keys,
     token_of,
 )
@@ -54,6 +55,7 @@ LIMITED = [
     "resend_verification_ip",
     "resend_verification_email",
     "verify_email_ip",
+    "verify_email_user",
     "refresh_ip",
     "refresh_session",
     "change_password_user",
@@ -274,7 +276,7 @@ async def test_the_window_resets(
     async with serve(
         base_settings, override, session, redis, rate_limit_verify_email_ip="1/1"
     ) as api:
-        token = {"token": "never-issued"}
+        token = {"token": "never-issued", "password": PASSWORD}
         assert (await post(api, "/v1/auth/verify-email", token)).status_code == 400
         assert (await post(api, "/v1/auth/verify-email", token)).status_code == 429
         await asyncio.sleep(1.2)
@@ -406,11 +408,37 @@ async def test_verify_email_is_limited_per_ip(
     async with serve(
         base_settings, override, session, redis, rate_limit_verify_email_ip="2/60"
     ) as api:
-        body = {"token": "guess"}
+        body = {"token": "guess", "password": PASSWORD}
         statuses = [(await post(api, "/v1/auth/verify-email", body)).status_code for _ in range(3)]
         other = await post(api, "/v1/auth/verify-email", body, ip=IP_B)
     assert statuses == [400, 400, 429]
     assert other.status_code == 400
+
+
+async def test_password_tries_on_a_verification_link_are_limited_per_user_not_per_link(
+    base_settings: Settings, override: Any, session: AsyncSession, redis: FakeAsyncRedis
+) -> None:
+    async with serve(
+        base_settings, override, session, redis, rate_limit_verify_email_user="2/60"
+    ) as api:
+        sender = record_emails(api)
+        await post(api, "/v1/auth/signup", SIGNUP)
+        await post(api, "/v1/auth/signup", {**SIGNUP, "email": "other@brand.test"})
+        mine, other = sender.tokens()
+        wrong = "not the sign-up password"
+
+        async def verify(token: str, password: str, ip: str) -> int:
+            body = {"token": token, "password": password}
+            return (await post(api, "/v1/auth/verify-email", body, ip=ip)).status_code
+
+        assert await verify(mine, wrong, IP_A) == 400
+        assert await verify(mine, wrong, IP_B) == 400
+        # Another address, and even a new link, do not start a new count.
+        assert await verify(mine, wrong, IP_C) == 429
+        await post(api, "/v1/auth/resend-verification", {"email": SIGNUP["email"]})
+        assert await verify(sender.tokens()[-1], SIGNUP["password"], IP_C) == 429
+        # Nobody else is held up.
+        assert await verify(other, SIGNUP["password"], IP_A) == 204
 
 
 # --- Refresh -----------------------------------------------------------------------------
@@ -631,8 +659,9 @@ async def dead_redis() -> AsyncIterator[FakeAsyncRedis]:
         ("/v1/auth/login", {"email": EMAIL, "password": PASSWORD}),
         ("/v1/auth/signup", SIGNUP),
         ("/v1/auth/resend-verification", {"email": EMAIL}),
+        ("/v1/auth/verify-email", {"token": "never-issued", "password": PASSWORD}),
     ],
-    ids=["login", "signup", "resend_verification"],
+    ids=["login", "signup", "resend_verification", "verify_email"],
 )
 async def test_endpoints_that_check_passwords_or_send_email_fail_closed(
     base_settings: Settings,
@@ -685,7 +714,7 @@ async def test_a_payout_change_fails_closed(
     assert response.json()["error"]["code"] == "rate_limiter_unavailable"
 
 
-async def test_verify_email_fails_open(
+async def test_set_password_fails_open(
     base_settings: Settings,
     override: Any,
     session: AsyncSession,
@@ -696,7 +725,9 @@ async def test_verify_email_fails_open(
     async with serve(base_settings, override, session, dead_redis) as api:
         listen(caplog)
         with caplog.at_level(logging.WARNING):
-            response = await post(api, "/v1/auth/verify-email", {"token": "never-issued"})
+            response = await post(
+                api, "/v1/auth/set-password", {"token": "never-issued", "password": PASSWORD}
+            )
     assert response.status_code == 400  # the normal answer, not 503
     assert any("rate limiter unavailable, allowing" in r.getMessage() for r in caplog.records)
 
@@ -716,7 +747,7 @@ async def test_redis_holds_no_email_and_no_ip_in_plain_text(
         await login(api, PASSWORD, IP_B)
         await post(api, "/v1/auth/signup", SIGNUP, ip=IP_C)
         await post(api, "/v1/auth/resend-verification", {"email": EMAIL}, ip=IP_A)
-        await post(api, "/v1/auth/verify-email", {"token": "guess"}, ip=IP_B)
+        await post(api, "/v1/auth/verify-email", {"token": "guess", "password": PASSWORD}, ip=IP_B)
         keys = [key for key in await redis_keys(redis) if ":rl:" in key]
     assert keys
     text = "\n".join(keys).lower()

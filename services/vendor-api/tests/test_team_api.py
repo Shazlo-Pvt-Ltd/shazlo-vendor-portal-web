@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -11,8 +12,9 @@ import pytest
 from conftest import Tenants
 from fakeredis import FakeAsyncRedis
 from shazlo_security.passwords import PasswordService
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 from support import (
     EMAIL,
     PASSWORD,
@@ -37,6 +39,7 @@ from vendor_api.db.models import (
     Vendor,
     VendorUser,
 )
+from vendor_api.db.session import async_url
 from vendor_api.services import auth_tokens
 from vendor_api.services.email import EmailTemplate
 
@@ -891,6 +894,88 @@ async def test_a_newer_reset_ends_the_older_one_and_a_used_one_ends_the_rest(
     assert (await set_password(api, second, "yet another password!")).status_code == 400
 
 
+async def test_changing_the_password_ends_a_reset_link_asked_for_before(
+    api: Api, account: Account, sender: RecordingSender
+) -> None:
+    access = await access_token(api)
+    await forgot(api, EMAIL)
+    link = sender.tokens()[-1]
+
+    changed = await api.change_password(access, PASSWORD, NEW_PASSWORD)
+    assert changed.status_code == 200
+    refused = await set_password(api, link, "chosen by someone else")
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "invalid_token"
+    assert (await api.login(EMAIL, NEW_PASSWORD)).status_code == 200
+
+    # A change that is refused leaves the link alone.
+    await forgot(api, EMAIL)
+    link = sender.tokens()[-1]
+    access = str(changed.json()["access_token"])
+    assert (await api.change_password(access, "wrong", STAFF_PASSWORD)).status_code == 400
+    assert (await set_password(api, link, STAFF_PASSWORD)).status_code == 204
+
+
+@pytest.mark.parametrize("flow", ["forgot_password", "set_password", "resend_verification"])
+async def test_a_flow_that_changes_tokens_locks_the_user_first(
+    api: Api, hasher: PasswordService, migrated_db: str, flow: str
+) -> None:
+    """Changing a password locks the user, then ends their tokens. A flow that locked a token
+    before the user would deadlock with it, so each must wait for the user first."""
+    email = f"{uuid.uuid4().hex}@lock.test"
+    engine = create_async_engine(async_url(migrated_db), poolclass=NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    purpose = (
+        TokenPurpose.VERIFY_EMAIL if flow == "resend_verification" else TokenPurpose.RESET_PASSWORD
+    )
+    try:
+        async with sessions() as db:
+            user = (await make_account(db, hasher, email=email, verified=False)).user
+            token = auth_tokens.issue_token(
+                db, user.id, purpose, datetime.now(UTC), timedelta(hours=1)
+            )
+            await db.commit()
+
+        async def ends_no_session(user_id: uuid.UUID) -> None:
+            return None
+
+        async def run() -> None:
+            async with sessions() as db:
+                if flow == "forgot_password":
+                    await api.app.state.credentials.forgot_password(db, email)
+                elif flow == "resend_verification":
+                    await api.app.state.signup.resend_verification(db, email)
+                else:
+                    await api.app.state.credentials.set_password(
+                        db, token, NEW_PASSWORD, before_commit=ends_no_session
+                    )
+
+        async with sessions() as db:
+            await auth_tokens.lock_user(db, user.id)
+            other = asyncio.create_task(run())
+            await asyncio.sleep(0.5)
+            assert not other.done()
+            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            await auth_tokens.end_unused(db, user.id, [purpose], datetime.now(UTC))
+            await db.commit()
+        if flow == "set_password":  # its link was ended meanwhile
+            with pytest.raises(ApiError):
+                await other
+        else:
+            await other
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(text("SET LOCAL session_replication_role = replica"))
+            mine = "(SELECT id FROM vendor_users WHERE email = :e)"
+            for statement in (
+                f"DELETE FROM auth_tokens WHERE vendor_user_id IN {mine}",  # noqa: S608
+                "DELETE FROM vendor_users WHERE email = :e",
+                "DELETE FROM vendors WHERE email = :e",
+            ):
+                await connection.execute(text(statement), {"e": email})
+        await engine.dispose()
+
+
 async def test_a_reset_verifies_the_email_of_an_active_user_who_never_did(
     api: Api, session: AsyncSession, hasher: PasswordService, redis: FakeAsyncRedis
 ) -> None:
@@ -954,6 +1039,74 @@ async def test_invites_are_limited_per_vendor(
         ]
         assert statuses == [202, 202, 429]
         assert len(sender.sent) == 2
+
+
+async def test_one_address_gets_only_a_few_invites_from_a_vendor(
+    api: Api, account: Account, sender: RecordingSender, session: AsyncSession
+) -> None:
+    """Resends count too, under any spelling; other addresses, and the vendor's own limit, are not
+    used up by the refused ones."""
+    access = await access_token(api)
+    assert (await invite(api, access, "staff@atelier.test")).status_code == 202
+    pending = await invite_row(session, "staff@atelier.test")
+
+    async def resend() -> int:
+        path = f"/v1/vendor/users/{pending.id}/resend-invite"
+        return (await api.http.post(path, headers=bearer(access))).status_code
+
+    assert await resend() == 204
+    assert (await invite(api, access, " STAFF@Atelier.test ")).status_code == 202
+    last_link = sender.tokens()[-1]
+    for _ in range(20):
+        assert (await invite(api, access, "staff@atelier.test")).status_code == 429
+    assert await resend() == 429
+    assert len(sender.sent) == 3
+    assert (await invite(api, access, "someone.else@atelier.test")).status_code == 202
+    # A refused invite did not end the link that was delivered.
+    assert (await set_password(api, last_link)).status_code == 204
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        ["victim+1@mail.test", "victim+2@mail.test", "victim@mail.test", "victim+4@mail.test"],
+        [
+            "a.victim@gmail.com",
+            "avictim@gmail.com",
+            "a.vic.tim+x@gmail.com",
+            "avictim@googlemail.com",
+        ],
+    ],
+)
+async def test_spellings_of_one_inbox_share_its_invite_limit(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    spellings: list[str],
+) -> None:
+    access = await access_token(api)
+    statuses = [(await invite(api, access, email)).status_code for email in spellings]
+    assert statuses == [202, 202, 202, 429]
+    # The email still goes to the address as typed.
+    assert [to for to, _, _ in sender.sent] == spellings[:3]
+    pending = await invite_row(session, spellings[0])
+    resend = f"/v1/vendor/users/{pending.id}/resend-invite"
+    assert (await api.http.post(resend, headers=bearer(access))).status_code == 429
+    # Someone else at the same provider is not affected, nor are dots where they matter.
+    domain = spellings[0].partition("@")[2]
+    assert (await invite(api, access, f"other@{domain}")).status_code == 202
+    assert (await invite(api, access, "vic.tim@mail.test")).status_code == 202
+
+
+async def test_a_registered_address_reaches_the_invite_limit_like_any_other(
+    api: Api, account: Account, sender: RecordingSender, session: AsyncSession, hasher: Any
+) -> None:
+    await make_account(session, hasher, email="owner@elsewhere.test")
+    access = await access_token(api)
+    for email in ("owner@elsewhere.test", "nobody@nowhere.test"):
+        statuses = [(await invite(api, access, email)).status_code for _ in range(4)]
+        assert statuses == [202, 202, 202, 429]
 
 
 async def test_forgot_password_is_limited_per_address_whether_or_not_it_exists(

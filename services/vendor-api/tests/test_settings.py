@@ -239,13 +239,14 @@ def test_rate_limit_defaults() -> None:
     assert set(s.rate_limit_fail_closed) == {
         "login",
         "signup",
+        "verify_email",  # it checks the sign-up password
         "resend_verification",
         "forgot_password",
         "change_password",
         "staff_invite",
     }
     assert "refresh" not in s.rate_limit_fail_closed
-    assert "verify_email" not in s.rate_limit_fail_closed
+    assert "set_password" not in s.rate_limit_fail_closed
 
 
 def test_rate_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

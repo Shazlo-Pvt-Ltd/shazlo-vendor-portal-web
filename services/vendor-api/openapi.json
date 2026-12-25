@@ -3710,6 +3710,12 @@
       "VerifyEmailRequest": {
         "additionalProperties": false,
         "properties": {
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
           "token": {
             "maxLength": 200,
             "minLength": 1,
@@ -3718,7 +3724,8 @@
           }
         },
         "required": [
-          "token"
+          "token",
+          "password"
         ],
         "title": "VerifyEmailRequest",
         "type": "object"
@@ -4067,7 +4074,7 @@
     },
     "/v1/auth/set-password": {
       "post": {
-        "description": "Accepts an invite or a reset link with a new password.\n\nIt activates an invited user, marks the email verified (the link proved it), spends the\ntoken and ends every session of the user. A token that is unknown, used or expired is one\ngeneric `400 invalid_token`. It does not sign the user in: they log in with the new password.",
+        "description": "Accepts an invite or a reset link with a new password.\n\nIt activates an invited user, marks the email verified (the link proved it), spends the\ntoken and ends every session of the user. A reset by an owner whose email was never verified\nalso clears the store details given at sign-up, payout included: they are `missing` again. A\ntoken that is unknown, used or expired is one\ngeneric `400 invalid_token`. It does not sign the user in: they log in with the new password.",
         "operationId": "set_password_v1_auth_set_password_post",
         "requestBody": {
           "content": {
@@ -4144,7 +4151,7 @@
     },
     "/v1/auth/verify-email": {
       "post": {
-        "description": "Spends a verification token. An unknown, used or expired one is one generic 400.",
+        "description": "Verifies the email with the emailed token and the password chosen at sign-up, so opening a\nlink cannot activate an account someone else made with the address.\n\nA wrong password, and a token that is unknown, used or expired, are one generic\n`400 invalid_token`; a wrong password does not spend the token. Someone who forgot the password\nuses forgot-password, which also verifies the email.",
         "operationId": "verify_email_v1_auth_verify_email_post",
         "requestBody": {
           "content": {

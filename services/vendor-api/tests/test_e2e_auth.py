@@ -136,10 +136,14 @@ async def test_the_whole_vendor_and_admin_flow(
         ((to, template, context),) = sender.sent
         assert (to, template) == (EMAIL, EmailTemplate.VERIFY_EMAIL)
         assert (await api.login(EMAIL, PASSWORD)).status_code == 401  # not verified yet
-        verify = await http.post("/v1/auth/verify-email", json={"token": context["token"]})
+        verify = await http.post(
+            "/v1/auth/verify-email", json={"token": context["token"], "password": PASSWORD}
+        )
         assert verify.status_code == 204
         assert (
-            await http.post("/v1/auth/verify-email", json={"token": context["token"]})
+            await http.post(
+                "/v1/auth/verify-email", json={"token": context["token"], "password": PASSWORD}
+            )
         ).status_code == 400  # a token works once
 
         # --- Sign in, the current user, refresh, reuse detection, logout -----------------

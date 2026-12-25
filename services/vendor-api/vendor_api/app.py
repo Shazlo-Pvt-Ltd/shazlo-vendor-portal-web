@@ -101,7 +101,6 @@ def create_seller_app(
         RedisRateLimiter(app.state.redis, RATE_LIMIT_KEY_PREFIX), rate_limit_config(settings)
     )
     app.state.trusted_proxies = parse_networks(settings.trusted_proxies)
-    app.state.credentials = CredentialService(settings, app.state.passwords)
     app.state.team = TeamService(settings)
     app.state.brand_profiles = BrandProfileService()
     app.state.products = ProductService(events=app.state.outbox_writer)
@@ -132,6 +131,9 @@ def create_seller_app(
     assert payout_keys is not None and payout_kid is not None  # noqa: S101 (checked above)
     app.state.payout_cipher = PayoutCipher(parse_keys(payout_keys.get_secret_value()), payout_kid)
     app.state.store_details = StoreDetailsService(app.state.payout_cipher)
+    app.state.credentials = CredentialService(
+        settings, app.state.passwords, app.state.store_details
+    )
     app.state.signup = SignupService(settings, app.state.passwords, app.state.store_details)
     app.state.size_charts = SizeChartService()
 
