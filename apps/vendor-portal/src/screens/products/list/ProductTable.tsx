@@ -24,14 +24,16 @@ const features = tableFeatures({ rowSelectionFeature })
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 const stop = (event: MouseEvent) => event.stopPropagation()
 
-// Column layout; widths keep the comfortable 56 px rows from wrapping on a 1200 px page.
-const layout: Record<string, { align?: 'right'; width?: number | string }> = {
+// Column layout; widths keep the comfortable 56 px rows from wrapping on a 1200 px page. The name takes
+// what is left. Beside the sidebar of a small laptop that is not enough to read it, so there the type
+// and then the date go (both are on the product's own page), by the width of the table, not the window.
+const layout: Record<string, { align?: 'right'; width?: number | string; sx?: object }> = {
   select: { width: 52 },
-  category: { width: 120 },
+  category: { width: 120, sx: { '@container (max-width: 999.95px)': { display: 'none' } } },
   price: { align: 'right', width: 116 },
   stock: { align: 'right', width: 76 },
-  status: { width: 196 },
-  updated_at: { width: 112 },
+  status: { width: 196, sx: { '@container (max-width: 759.95px)': { width: 156 } } },
+  updated_at: { width: 112, sx: { '@container (max-width: 879.95px)': { display: 'none' } } },
   actions: { width: 56 },
 }
 
@@ -80,7 +82,7 @@ function ProductCell({ product }: { product: Product }) {
   )
 }
 
-function SkeletonRows({ columns }: { columns: number }) {
+function SkeletonRows() {
   return Array.from({ length: PAGE_SIZE }, (_, i) => (
     <TableRow key={i} sx={{ height: 56 }}>
       <TableCell padding="checkbox" />
@@ -93,8 +95,8 @@ function SkeletonRows({ columns }: { columns: number }) {
           </Box>
         </Stack>
       </TableCell>
-      {Array.from({ length: columns - 3 }, (_, c) => (
-        <TableCell key={c}>
+      {(['category', 'price', 'stock', 'status', 'updated_at'] as const).map((column) => (
+        <TableCell key={column} sx={layout[column]!.sx}>
           <Skeleton variant="text" />
         </TableCell>
       ))}
@@ -190,23 +192,23 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
   const loading = items === undefined
 
   return (
-    <Card sx={{ position: 'relative' }}>
+    <Card sx={{ position: 'relative', containerType: 'inline-size' }}>
       <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2, zIndex: 1 }}>
         {fetching && !loading && <LinearProgress aria-label={productsCopy.updating} sx={{ height: 2 }} />}
       </Box>
       <TableContainer>
-        <Table aria-label={copy.label} aria-busy={loading || undefined} sx={{ minWidth: 860, tableLayout: 'fixed' }}>
+        <Table aria-label={copy.label} aria-busy={loading || undefined} sx={{ minWidth: 640, tableLayout: 'fixed' }}>
           <TableHead>
             {table.getHeaderGroups().map((group) => (
               <TableRow key={group.id}>
                 {group.headers.map((header) => {
-                  const { align, width } = layout[header.column.id] ?? {}
+                  const { align, width, sx } = layout[header.column.id] ?? {}
                   return (
                     <TableCell
                       key={header.id}
                       align={align}
                       padding={header.column.id === 'select' ? 'checkbox' : 'normal'}
-                      sx={{ width, typography: 'subtitle2', color: 'text.secondary', py: 1, borderColor: neutral.line }}
+                      sx={{ width, typography: 'subtitle2', color: 'text.secondary', py: 1, borderColor: neutral.line, ...sx }}
                     >
                       {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableCell>
@@ -217,7 +219,7 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
           </TableHead>
           <TableBody>
             {loading ? (
-              <SkeletonRows columns={columns.length} />
+              <SkeletonRows />
             ) : (
               table.getRowModel().rows.map((row) => (
                 <TableRow
@@ -234,14 +236,14 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
                   }}
                 >
                   {row.getAllCells().map((cell) => {
-                    const { align } = layout[cell.column.id] ?? {}
+                    const { align, sx } = layout[cell.column.id] ?? {}
                     const id = cell.column.id
                     return (
                       <TableCell
                         key={cell.id}
                         align={align}
                         padding={id === 'select' ? 'checkbox' : id === 'actions' ? 'none' : 'normal'}
-                        sx={{ py: 1, borderColor: neutral.line, ...(align === 'right' ? tabular : null) }}
+                        sx={{ py: 1, borderColor: neutral.line, ...(align === 'right' ? tabular : null), ...sx }}
                       >
                         <table.FlexRender cell={cell} />
                       </TableCell>

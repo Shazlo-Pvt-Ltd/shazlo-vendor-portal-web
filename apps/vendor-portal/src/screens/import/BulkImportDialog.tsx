@@ -15,6 +15,22 @@ import { checkImportFile, failedFileMessage, fileErrorMessage } from './rules'
 import { TemplateStep } from './TemplateStep'
 import { UploadStep } from './UploadStep'
 
+// The number of each step reads on its circle: light on the steps reached, dark on the ones to come.
+const stepperSx = {
+  mt: 3,
+  '& .MuiStepIcon-root': { color: neutral.line },
+  '& .MuiStepIcon-text': { fill: neutral.ink },
+  '& .MuiStepIcon-root.Mui-active, & .MuiStepIcon-root.Mui-completed': { color: neutral.ink },
+  '& .MuiStepIcon-root.Mui-active .MuiStepIcon-text': { fill: neutral.surface },
+} as const
+
+// A phone has no height to spare: everything under the title scrolls together, above the buttons.
+const phoneBodySx = {
+  overflowY: 'auto',
+  '& > .MuiDialogContent-root': { flex: '1 0 auto', overflow: 'visible', px: 2 },
+  '& > .MuiDialogActions-root': { position: 'sticky', bottom: 0, zIndex: 1, bgcolor: neutral.surface, borderTop: `1px solid ${neutral.line}` },
+} as const
+
 type Stage = 'template' | 'upload' | 'review' | 'photos'
 
 // V-08: the import wizard in a dialog over Products. Full screen on phones, which also say a
@@ -123,6 +139,12 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
     )
   }
 
+  const subtitle = (
+    <Typography id={subtitleId} variant="body1" color="textSecondary" sx={{ mt: 0.5, maxWidth: '68ch' }}>
+      {copy.subtitle}
+    </Typography>
+  )
+
   return (
     <Dialog
       open
@@ -144,29 +166,18 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
             <Typography id={titleId} variant="h1" component="h2">
               {copy.title}
             </Typography>
-            <Typography id={subtitleId} variant="body1" color="textSecondary" sx={{ mt: 0.5, maxWidth: '68ch' }}>
-              {copy.subtitle}
-            </Typography>
+            {!phone && subtitle}
           </Box>
           <IconButton aria-label={copy.close} onClick={onClose} sx={{ mt: -0.5, mr: -1, width: 44, height: 44, color: neutral.inkSecondary }}>
             <X size={20} strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
         </Stack>
         {phone ? (
-          <>
-            <Typography variant="body2" color="textSecondary" sx={{ mt: 2 }}>
-              {copy.stepOf(active + 1, copy.steps.length, stepLabel)}
-            </Typography>
-            {stage !== 'photos' && (
-              <Box sx={{ mt: 1.5 }}>
-                <Banner tone="info" title={copy.laptop.title}>
-                  {copy.laptop.body}
-                </Banner>
-              </Box>
-            )}
-          </>
+          <Typography variant="body2" color="textSecondary">
+            {copy.stepOf(active + 1, copy.steps.length, stepLabel)}
+          </Typography>
         ) : (
-          <Stepper activeStep={active} sx={{ mt: 3, '& .MuiStepIcon-root.Mui-active, & .MuiStepIcon-root.Mui-completed': { color: neutral.ink } }}>
+          <Stepper activeStep={active} sx={stepperSx}>
             {copy.steps.map((label) => (
               <Step key={label}>
                 <StepLabel>{label}</StepLabel>
@@ -178,7 +189,17 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
           {phone ? '' : copy.stepOf(active + 1, copy.steps.length, stepLabel)}
         </Box>
       </Box>
-      <Box ref={body} tabIndex={-1} sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, outline: 'none' }}>
+      <Box ref={body} tabIndex={-1} data-testid="import-body" sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, outline: 'none', ...(phone && phoneBodySx) }}>
+        {phone && (
+          <Stack spacing={1.5} sx={{ px: 2, pt: 2 }}>
+            {subtitle}
+            {stage !== 'photos' && (
+              <Banner tone="info" title={copy.laptop.title}>
+                {copy.laptop.body}
+              </Banner>
+            )}
+          </Stack>
+        )}
         {content}
       </Box>
     </Dialog>
