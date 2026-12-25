@@ -29,7 +29,7 @@ async function findThePage(page: Page) {
     const own = window as Window & { pageCorner?: { x: number; y: number } }
     window.addEventListener('pointerdown', (e) => (own.pageCorner = { x: e.screenX - e.clientX, y: e.screenY - e.clientY }), { once: true, capture: true })
   })
-  const middle = await page.evaluate(() => ({ x: 3 * devicePixelRatio, y: (screen.height / 2) * devicePixelRatio }))
+  const middle = await page.evaluate(() => ({ x: 8 * devicePixelRatio, y: (screen.height / 2) * devicePixelRatio }))
   tap(middle.x, middle.y)
   await expect.poll(() => page.evaluate(() => 'pageCorner' in window), { message: 'the touch reaches the page' }).toBe(true)
 }
