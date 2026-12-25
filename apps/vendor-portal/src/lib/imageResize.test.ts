@@ -78,11 +78,19 @@ describe('prepareImage', () => {
     expect(close).toHaveBeenCalled()
   })
 
-  it('sends a JPEG that is already small as it is', async () => {
-    const { tools, encoded } = fakeTools({ width: 1600, height: 2000 })
-    const file = photo(JPEG, 'front.jpg', 'image/jpeg')
-    expect(await prepareImage(file, { tools })).toBe(file)
-    expect(encoded).toEqual([])
+  it.each([
+    ['JPEG', JPEG, 'front.jpg', 'image/jpeg'],
+    ['WebP', WEBP, 'front.webp', 'image/webp'],
+  ])('draws a %s that is already small again, at its own size and in high quality, so nothing written beside the picture is sent', async (_name, bytes, name, type) => {
+    const { tools, encoded, close } = fakeTools({ width: 1600, height: 2000 })
+    const file = photo(bytes, name, type)
+    const out = await prepareImage(file, { tools })
+    expect(encoded).toEqual([{ size: { width: 1600, height: 2000, scaled: false }, type, quality: 0.92 }])
+    expect(out.name).toBe(name)
+    expect(out.type).toBe(type)
+    expect(out).not.toBe(file)
+    expect(out.size).not.toBe(file.size)
+    expect(close).toHaveBeenCalled()
   })
 
   it('converts an iPhone photo renamed to .jpg by what its bytes are, not its name', async () => {

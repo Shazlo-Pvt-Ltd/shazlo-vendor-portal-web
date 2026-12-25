@@ -1,6 +1,8 @@
 // Photos shrink on the device before they upload (spec §7): a 12-megapixel phone photo becomes about
 // 2000 px on its long side, so it uploads in seconds on a mobile connection and never hits the 10 MB
-// limit. The result is always a JPEG or a WebP, the types the upload accepts.
+// limit. The result is always a JPEG or a WebP, the types the upload accepts. Every photo that can be
+// opened is drawn again, a small one too: what the camera wrote beside the picture, such as where it was
+// taken, stays on the device, and the picture is saved the right way up.
 //
 // The type comes from the file's first bytes, not its name or the browser's label: an iPhone photo
 // (HEIC) renamed to .jpg is still HEIC, and is converted like any other HEIC. Browsers that can open
@@ -10,6 +12,8 @@ import { garmentColour } from '@shazlo/ui'
 
 export const MAX_EDGE = 2000
 export const QUALITY = 0.8
+/** For a JPEG or WebP that needs no shrinking: it is saved a second time, so close to what it was. */
+export const RESAVE_QUALITY = 0.92
 /** What shows through a see-through photo once it is a JPEG. */
 export const MATTE = garmentColour.White
 
@@ -157,9 +161,9 @@ export function browserImageTools(): ImageTools | null {
 
 export type PrepareOptions = { maxEdge?: number; quality?: number; tools?: ImageTools | null }
 
-// The file to upload for a picked photo: shrunk to maxEdge on the long side and saved as a JPEG
-// (a WebP stays a WebP). A JPEG or WebP that is already small enough goes as it is. Throws
-// ImageReadError when the photo cannot be opened and the upload would not accept it either.
+// The file to upload for a picked photo: drawn at no more than maxEdge on the long side and saved as a
+// JPEG (a WebP stays a WebP). Only a photo this browser cannot draw goes as it is. Throws ImageReadError
+// when the photo cannot be opened and the upload would not accept it either.
 export async function prepareImage(file: File, { maxEdge = MAX_EDGE, quality = QUALITY, tools = browserImageTools() }: PrepareOptions = {}): Promise<File> {
   const kind = sniffImage(await readHead(file)) ?? kindFromType(file.type)
   if (!tools) return relabel(file, kind)
@@ -177,14 +181,14 @@ export async function prepareImage(file: File, { maxEdge = MAX_EDGE, quality = Q
 
   try {
     const size = fitWithin(image.width, image.height, maxEdge)
-    if (!size.scaled && (kind === 'jpeg' || kind === 'webp')) return relabel(file, kind)
+    const saveAt = !size.scaled && (kind === 'jpeg' || kind === 'webp') ? Math.max(quality, RESAVE_QUALITY) : quality
     const wanted: OutputKind = kind === 'webp' ? 'webp' : 'jpeg'
     let out: OutputKind = wanted
-    let blob = await tools.encode(image, size, MIME[wanted], quality)
+    let blob = await tools.encode(image, size, MIME[wanted], saveAt)
     // A browser that cannot write WebP hands back a PNG instead: write a JPEG.
     if (wanted === 'webp' && blob?.type !== MIME.webp) {
       out = 'jpeg'
-      blob = await tools.encode(image, size, MIME.jpeg, quality)
+      blob = await tools.encode(image, size, MIME.jpeg, saveAt)
     }
     if (!blob || blob.type !== MIME[out]) {
       if (kind && UPLOADABLE.includes(kind)) return relabel(file, kind)
