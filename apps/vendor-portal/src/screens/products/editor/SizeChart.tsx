@@ -1,7 +1,7 @@
 import { Box, Button, LinearProgress, Stack, TextField, Typography } from '@mui/material'
 import { neutral, radius, status } from '@shazlo/ui'
 import { ChevronDown, ImagePlus, Trash2 } from 'lucide-react'
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { ApiError } from '../../../api/errors'
 import type { Schemas } from '../../../api/model'
 import { useSaveSizeChart, useSizeChart, useUploadImage } from '../../../api/queries'
@@ -17,6 +17,10 @@ const labels = catalogCopy.sizeChart
 type Chart = Schemas['SizeChart']
 type Texts = Record<string, Record<string, string>>
 
+/** What is typed and not saved yet. The editor keeps it, so closing the chart or changing step loses nothing. */
+export type ChartDraft = { group: SizeChartGroup; texts: Texts; photoUrl: string | null }
+type Drafting = { draft: ChartDraft | null; onDraft: Dispatch<SetStateAction<ChartDraft | null>> }
+
 const cellKey = (size: string, measurement: string) => `${size}.${measurement}`
 
 function textsOf(measurements: Chart['measurements']): Texts {
@@ -25,10 +29,12 @@ function textsOf(measurements: Chart['measurements']): Texts {
 
 // The brand's chart for one group, edited for the sizes this product has. Saving keeps the other
 // sizes already in the chart, since every product of the group shares it.
-function ChartForm({ group, chart, sizes, readOnly }: { group: SizeChartGroup; chart: Chart; sizes: readonly string[]; readOnly: boolean }) {
+function ChartForm({ group, chart, sizes, readOnly, draft: kept, onDraft }: { group: SizeChartGroup; chart: Chart; sizes: readonly string[]; readOnly: boolean } & Drafting) {
   const measurements = MEASUREMENTS[group]
-  const [texts, setTexts] = useState<Texts>(() => textsOf(chart.measurements))
-  const [photoUrl, setPhotoUrl] = useState(chart.photo_url)
+  const draft = kept?.group === group ? kept : null
+  const { texts, photoUrl } = draft ?? { texts: textsOf(chart.measurements), photoUrl: chart.photo_url }
+  const change = (next: (from: ChartDraft) => ChartDraft) => onDraft((d) => next(d?.group === group ? d : { group, texts: textsOf(chart.measurements), photoUrl: chart.photo_url }))
+  const setPhotoUrl = (url: string | null) => change((d) => ({ ...d, photoUrl: url }))
   const [invalid, setInvalid] = useState<Record<string, string>>({})
   const [result, setResult] = useState<{ tone: 'saved' | 'error'; text: string } | null>(null)
   const [photo, setPhoto] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
@@ -41,7 +47,7 @@ function ChartForm({ group, chart, sizes, readOnly }: { group: SizeChartGroup; c
 
   const edit = (size: string, measurement: string, text: string) => {
     setResult(null)
-    setTexts((t) => ({ ...t, [size]: { ...t[size], [measurement]: text } }))
+    change((d) => ({ ...d, texts: { ...d.texts, [size]: { ...d.texts[size], [measurement]: text } } }))
     setInvalid(({ [cellKey(size, measurement)]: _fixed, ...rest }) => rest)
   }
 
@@ -83,6 +89,8 @@ function ChartForm({ group, chart, sizes, readOnly }: { group: SizeChartGroup; c
     }
     try {
       await save.mutateAsync({ measurements: out, photo_url: photoUrl })
+      // Typed while it was saving: that is not saved yet.
+      onDraft((d) => (d === draft ? null : d))
       setResult({ tone: 'saved', text: copy.saved })
     } catch (error) {
       if (error instanceof ApiError && error.status === 422) {
@@ -215,7 +223,7 @@ function ChartForm({ group, chart, sizes, readOnly }: { group: SizeChartGroup; c
   )
 }
 
-function ChartPanel({ group, sizes, readOnly }: { group: SizeChartGroup; sizes: readonly string[]; readOnly: boolean }) {
+function ChartPanel({ group, sizes, readOnly, ...drafting }: { group: SizeChartGroup; sizes: readonly string[]; readOnly: boolean } & Drafting) {
   const chart = useSizeChart(group)
   if (chart.isPending) {
     return (
@@ -234,13 +242,14 @@ function ChartPanel({ group, sizes, readOnly }: { group: SizeChartGroup; sizes: 
       </Stack>
     )
   }
-  return <ChartForm key={group} group={group} chart={chart.data} sizes={sizes} readOnly={readOnly} />
+  return <ChartForm key={group} group={group} chart={chart.data} sizes={sizes} readOnly={readOnly} {...drafting} />
 }
 
 // Size chart (optional), closed until tapped. Product types without a chart (sarees, dupattas,
 // stoles) and products with no type yet show nothing.
-export function SizeChart({ category, sizes, readOnly }: { category: ProductType | null; sizes: readonly string[]; readOnly: boolean }) {
-  const [open, setOpen] = useState(false)
+export function SizeChart({ category, sizes, readOnly, ...drafting }: { category: ProductType | null; sizes: readonly string[]; readOnly: boolean } & Drafting) {
+  // Open again after a step away with something typed in it.
+  const [open, setOpen] = useState(drafting.draft !== null)
   const panelId = useId()
   const group = sizeChartGroupFor(category)
   if (!group) return null
@@ -258,7 +267,7 @@ export function SizeChart({ category, sizes, readOnly }: { category: ProductType
         {copy.toggle}
       </Button>
       <Box id={panelId} hidden={!open}>
-        {open && <ChartPanel group={group} sizes={sizes} readOnly={readOnly} />}
+        {open && <ChartPanel group={group} sizes={sizes} readOnly={readOnly} {...drafting} />}
       </Box>
     </Box>
   )
