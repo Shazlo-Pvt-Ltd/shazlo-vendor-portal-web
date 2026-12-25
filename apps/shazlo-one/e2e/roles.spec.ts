@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { CHOSEN_PASSWORD, E2E, VENDORS } from './support/env'
-import { createAdmin, deactivateAdmin } from './support/identity'
-import { moduleFrame, moduleQueueAnswer, SIGN_IN_HEADING, sidebar, signInFirstTime, submitSignIn } from './support/shell'
+import { changeRoles, createAdmin, deactivateAdmin } from './support/identity'
+import { moduleFrame, moduleQueueAnswer, openReviewQueue, SIGN_IN_HEADING, sidebar, signInFirstTime, submitSignIn } from './support/shell'
 
 const FORBIDDEN_ADMINS = 'Only super admins can manage admins'
 
@@ -53,5 +53,28 @@ test.describe('roles', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Admins & roles' })).toBeVisible()
     await expect(page.getByRole('heading', { name: FORBIDDEN_ADMINS })).toHaveCount(0)
     await expect(page.getByText(boss.email)).toBeVisible()
+  })
+
+  test('a super admin made a reviewer while signed in loses Admins & roles at their next step there, and keeps the rest', async ({ page, request }) => {
+    const boss = await createAdmin(request, 'demoted', ['super_admin'])
+    await signInFirstTime(page, boss)
+    await sidebar(page).getByRole('link', { name: 'Admins & roles' }).click()
+    await expect(page.getByText(boss.email)).toBeVisible()
+
+    await changeRoles(request, boss, ['vendor_reviewer'])
+    // Their page is still open, with a token that says super admin: identity-api goes by what it knows now.
+    const refused = page.waitForResponse((answer) => new URL(answer.url()).pathname === '/v1/admins' && answer.status() === 403)
+    await page.getByRole('textbox', { name: 'Search name or email' }).fill('demoted')
+    await refused
+    await expect(page.getByRole('heading', { name: FORBIDDEN_ADMINS })).toBeVisible()
+    await expect(page.getByText(boss.email)).toHaveCount(0)
+    await expect(sidebar(page).getByRole('link', { name: 'Admins & roles' })).toHaveCount(0)
+
+    // Still signed in, with what a reviewer may do.
+    await openReviewQueue(page)
+    await page.reload()
+    await expect(moduleFrame(page).getByRole('heading', { level: 1, name: 'Review queue' })).toBeVisible()
+    await expect(sidebar(page).getByRole('link', { name: 'Admins & roles' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: SIGN_IN_HEADING })).toHaveCount(0)
   })
 })
