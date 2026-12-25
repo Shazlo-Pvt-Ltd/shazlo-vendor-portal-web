@@ -1,11 +1,6 @@
-import { QueryClient } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { StrictMode } from 'react'
-import { createMemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { App } from '../../App'
-import { routes } from '../../app/routes'
 import { DEMO_STAFF } from '../../mocks/db'
 import { countdownClock } from '../../test/countdown'
 import { renderApp } from '../../test/render'
@@ -14,6 +9,9 @@ import { typeFast } from '../../test/typeFast'
 
 const { server, db } = setupMockApi()
 const SLOW = { timeout: 8000 }
+const FORM = 'Confirm your email'
+const SUBMIT = 'Confirm my email'
+const REFUSED = 'That password is not right, or this link has expired or was already used.'
 const CONFIRMED = 'Your email is confirmed'
 const EXPIRED = 'This link has expired or was already used'
 
@@ -46,53 +44,96 @@ async function open(route: string, heading: string) {
   return view
 }
 
+/** Types the password and presses the button. */
+async function confirm(user: Awaited<ReturnType<typeof open>>['user'], password: string = DEMO_STAFF.password) {
+  await typeFast(user, screen.getByLabelText('Password'), password)
+  await user.click(screen.getByRole('button', { name: SUBMIT }))
+}
+
 describe('Verify your email', () => {
-  it('confirms the email from the link, then offers to sign in', async () => {
+  it('sends nothing until the seller types the sign-up password, then offers to sign in', async () => {
     const meera = unconfirmed()
     const calls = count('/v1/auth/verify-email')
-    await open('/verify-email#token=verify-meera', CONFIRMED)
-    expect(calls).toEqual([{ token: 'verify-meera' }])
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
+    // Opening the link, as a mail scanner or a stranger to the sign-up would, confirms nothing.
+    expect(calls).toEqual([])
+    expect(meera.verified).toBe(false)
+    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'current-password')
+
+    await confirm(user)
+    expect(await screen.findByRole('heading', { level: 1, name: CONFIRMED })).toHaveFocus()
+    expect(calls).toEqual([{ token: 'verify-meera', password: DEMO_STAFF.password }])
     expect(meera.verified).toBe(true)
-    expect(screen.getByRole('heading', { level: 1, name: CONFIRMED })).toHaveFocus()
     const signIn = screen.getByRole('link', { name: 'Sign in' })
     expect(signIn).toHaveAttribute('href', '/login')
     expect(signIn).toHaveClass('MuiButton-contained')
   })
 
+  it('tells someone who did not sign up to close the page, and someone who forgot the password to reset it', async () => {
+    unconfirmed()
+    await open('/verify-email#token=verify-meera', FORM)
+    expect(screen.getByText(/^Did not apply to sell on Shazlo\? Close this page\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Reset it' })).toHaveAttribute('href', '/forgot-password')
+  })
+
   it('takes the token out of the address bar and the history at once', async () => {
     unconfirmed()
-    const { router } = await open('/verify-email#token=verify-meera', CONFIRMED)
+    const { router } = await open('/verify-email#token=verify-meera', FORM)
     await waitFor(() => expect(router.state.location).toMatchObject({ pathname: '/verify-email', search: '', hash: '' }))
     expect(router.state.historyAction).toBe('REPLACE')
   })
 
   it('also takes the token from a ?token= query, and removes that too', async () => {
     unconfirmed('from-query')
-    const { router } = await open('/verify-email?token=from-query', CONFIRMED)
+    const { user, router } = await open('/verify-email?token=from-query', FORM)
     await waitFor(() => expect(router.state.location.search).toBe(''))
+    await confirm(user)
+    expect(await screen.findByRole('heading', { level: 1, name: CONFIRMED })).toBeInTheDocument()
   })
 
-  it('spends the token exactly once, even when effects run twice (StrictMode)', async () => {
+  it('asks for a password before sending anything', async () => {
     unconfirmed()
     const calls = count('/v1/auth/verify-email')
-    const router = createMemoryRouter(routes, { initialEntries: ['/verify-email#token=verify-meera'] })
-    render(
-      <StrictMode>
-        <App router={router} queryClient={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })} />
-      </StrictMode>,
-    )
-    await screen.findByRole('heading', { level: 1, name: CONFIRMED }, SLOW)
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
+    await user.click(screen.getByRole('button', { name: SUBMIT }))
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Enter the password you chose when you applied.')
+    expect(screen.getByLabelText('Password')).toHaveFocus()
+    expect(calls).toEqual([])
+  })
+
+  it('sends once for a double click', async () => {
+    unconfirmed()
+    const calls = count('/v1/auth/verify-email')
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
+    await typeFast(user, screen.getByLabelText('Password'), DEMO_STAFF.password)
+    await user.dblClick(screen.getByRole('button', { name: SUBMIT }))
+    await screen.findByRole('heading', { level: 1, name: CONFIRMED })
     expect(calls).toHaveLength(1)
   })
 
-  it('says a used link is used, and offers a new one and sign in', async () => {
+  it('lets a wrong password be corrected with the same link', async () => {
+    const meera = unconfirmed()
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
+    await confirm(user, 'not the password at all')
+    await waitFor(() => expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(REFUSED))
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(meera.verified).toBe(false)
+    await confirm(user)
+    expect(await screen.findByRole('heading', { level: 1, name: CONFIRMED })).toBeInTheDocument()
+  })
+
+  it('says a used link may be used, and offers a new one', async () => {
     unconfirmed()
-    await open('/verify-email#token=verify-meera', CONFIRMED)
+    const first = await open('/verify-email#token=verify-meera', FORM)
+    await confirm(first.user)
+    await screen.findByRole('heading', { level: 1, name: CONFIRMED })
     cleanup()
     // The same link again.
-    await open('/verify-email#token=verify-meera', EXPIRED)
-    expect(screen.getByRole('link', { name: 'sign in' })).toHaveAttribute('href', '/login')
-    expect(screen.getByRole('form', { name: 'Get a new link' })).toBeInTheDocument()
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
+    expect(screen.queryByRole('form', { name: 'Get a new link' })).toBeNull()
+    await confirm(user)
+    expect(await screen.findByRole('form', { name: 'Get a new link' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(REFUSED)
   })
 
   it.each([
@@ -102,25 +143,28 @@ describe('Verify your email', () => {
   ])('shows the expired page without calling the API for %s', async (_name, route) => {
     const calls = count('/v1/auth/verify-email')
     await open(route, EXPIRED)
+    expect(screen.getByRole('link', { name: 'sign in' })).toHaveAttribute('href', '/login')
     expect(calls).toEqual([])
   })
 
-  it('offers to try again, not "expired", when the server cannot be reached', async () => {
+  it('keeps the password and says why when the server cannot be reached', async () => {
     unconfirmed()
     db().faults.push({ path: '/v1/auth/verify-email', network: true })
-    const { user } = await open('/verify-email#token=verify-meera', 'We could not check your link')
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not reach the server.')
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
+    await confirm(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the server.')
+    await user.click(screen.getByRole('button', { name: SUBMIT }))
     expect(await screen.findByRole('heading', { level: 1, name: CONFIRMED })).toBeInTheDocument()
   })
 
   it('counts down after too many attempts', async () => {
     unconfirmed()
     server.use(http.post('*/v1/auth/verify-email', () => HttpResponse.json({ error: { code: 'rate_limited', message: 'x' } }, { status: 429, headers: { 'Retry-After': '30' } }), { once: true }))
+    const { user } = await open('/verify-email#token=verify-meera', FORM)
     const countdown = countdownClock(30)
-    await open('/verify-email#token=verify-meera', 'We could not check your link')
+    await confirm(user)
     countdown((await screen.findByText(/Too many attempts. Try again in \d+ s\./)).textContent, /Try again in (\d+) s\./)
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: SUBMIT })).toBeDisabled()
   })
 
   it('asks a signed-in seller first, and spends nothing until they choose', async () => {

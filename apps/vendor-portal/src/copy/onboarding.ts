@@ -86,7 +86,18 @@ export const onboardingCopy = {
   },
 
   verify: {
-    checking: 'Checking your link…',
+    title: 'Confirm your email',
+    subtitle: 'Enter the password you chose when you applied to sell on Shazlo.',
+    password: 'Password',
+    passwordRequired: 'Enter the password you chose when you applied.',
+    submit: 'Confirm my email',
+    submitting: 'Confirming…',
+    // vendor-api does not say which of the two was wrong.
+    refused: 'That password is not right, or this link has expired or was already used.',
+    forgotBefore: 'Forgot the password?',
+    forgotLink: 'Reset it',
+    forgotAfter: '. That confirms your email too, but you will enter your store and payout details again.',
+    notYou: 'Did not apply to sell on Shazlo? Close this page. Someone used your email address, and without this step nobody can sign in to that account.',
     confirmedTitle: 'Your email is confirmed',
     confirmedBody: 'Thank you. You can sign in now with your email and password.',
     signIn: 'Sign in',
@@ -94,8 +105,6 @@ export const onboardingCopy = {
     invalidBody: 'Links to confirm an email work once, for a limited time. If you already confirmed yours,',
     invalidSignIn: 'sign in',
     invalidAfter: '. Otherwise, ask for a new link below.',
-    problemTitle: 'We could not check your link',
-    tryAgain: 'Try again',
   },
 
   setPassword: {

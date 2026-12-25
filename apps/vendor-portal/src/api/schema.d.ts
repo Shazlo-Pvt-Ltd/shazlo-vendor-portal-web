@@ -196,7 +196,9 @@ export interface paths {
          * @description Accepts an invite or a reset link with a new password.
          *
          *     It activates an invited user, marks the email verified (the link proved it), spends the
-         *     token and ends every session of the user. A token that is unknown, used or expired is one
+         *     token and ends every session of the user. A reset by an owner whose email was never verified
+         *     also clears the store details given at sign-up, payout included: they are `missing` again. A
+         *     token that is unknown, used or expired is one
          *     generic `400 invalid_token`. It does not sign the user in: they log in with the new password.
          */
         post: operations["set_password_v1_auth_set_password_post"];
@@ -245,7 +247,12 @@ export interface paths {
         put?: never;
         /**
          * Verify Email
-         * @description Spends a verification token. An unknown, used or expired one is one generic 400.
+         * @description Verifies the email with the emailed token and the password chosen at sign-up, so opening a
+         *     link cannot activate an account someone else made with the address.
+         *
+         *     A wrong password, and a token that is unknown, used or expired, are one generic
+         *     `400 invalid_token`; a wrong password does not spend the token. Someone who forgot the password
+         *     uses forgot-password, which also verifies the email.
          */
         post: operations["verify_email_v1_auth_verify_email_post"];
         delete?: never;
@@ -2159,6 +2166,8 @@ export interface components {
         };
         /** VerifyEmailRequest */
         VerifyEmailRequest: {
+            /** Password */
+            password: string;
             /** Token */
             token: string;
         };

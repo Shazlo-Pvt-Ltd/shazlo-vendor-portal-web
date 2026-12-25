@@ -139,7 +139,7 @@ describe('mock auth behaves like vendor-api', () => {
     expect((await send('POST', '/v1/auth/signup', signUp(FRESH))).status).toBe(202)
     const verify = db.emails.at(-1)!
     expect(verify).toMatchObject({ to: FRESH, kind: 'verify' })
-    await send('POST', '/v1/auth/verify-email', { token: verify.token })
+    await send('POST', '/v1/auth/verify-email', { token: verify.token, password: 'a-long-enough-password' })
     expect((await send('POST', '/v1/auth/login', { email: FRESH, password: 'a-long-enough-password' })).status).toBe(200)
     const accept = await send('POST', '/v1/auth/set-password', { token: invite, password: 'another-long-password' })
     expect(accept.body).toMatchObject({ error: { code: 'invalid_token' } })

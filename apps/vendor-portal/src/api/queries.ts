@@ -516,9 +516,9 @@ export function useSignUp() {
   return useMutation({ mutationFn: signUp, ...FORGET_AT_ONCE })
 }
 
-/** `POST /v1/auth/verify-email` with the token from the emailed link. 400 `invalid_token` when it is used or old. */
+/** `POST /v1/auth/verify-email` with the token from the emailed link and the sign-up password. 400 `invalid_token` when either is wrong. */
 export function useVerifyEmail() {
-  return useMutation({ mutationFn: async (token: string) => void (await call(client().POST('/v1/auth/verify-email', { body: { token } }))) })
+  return useMutation({ mutationFn: async (body: { token: string; password: string }) => void (await call(client().POST('/v1/auth/verify-email', { body }))) })
 }
 
 /** Asks for a new verification email. Always accepted, so it never says whether the address exists. */

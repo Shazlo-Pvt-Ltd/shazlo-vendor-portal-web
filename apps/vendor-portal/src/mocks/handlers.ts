@@ -805,11 +805,15 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const read = await readJson(request)
       if (!read.ok) return badJson(db)
       const token = typeof read.body.token === 'string' ? read.body.token : ''
+      const fields: Record<string, string> = {}
+      for (const key of ['token', 'password']) if (typeof read.body[key] !== 'string' || read.body[key] === '') fields[key] = 'Field required'
+      if (hasErrors(fields)) return invalid(db, fields)
       const found = db.tokens.get(token)
-      if (!found || found.kind !== 'verify') return fail(db, 400, 'invalid_token', 'This link is not valid any more. Ask for a new one.')
+      const user = found?.kind === 'verify' ? db.users.find((u) => u.id === found.userId) : undefined
+      // One answer for a bad link and a wrong password, which does not spend the link.
+      if (!user || user.password !== read.body.password) return fail(db, 400, 'invalid_token', 'The password is wrong, or this link is invalid or has expired')
       db.tokens.delete(token)
-      const user = db.users.find((u) => u.id === found.userId)
-      if (user) user.verified = true
+      user.verified = true
       return noContent(db)
     })),
 
@@ -854,6 +858,8 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (!user || (isPendingInvite(user) && accountOf(db, user.email.toLowerCase()))) return fail(db, 400, 'invalid_token', 'This link is not valid any more. Ask for a new one.')
       db.tokens.delete(token)
       user.password = String(read.body.password)
+      // A reset that first proves an owner's address clears what the sign-up saved.
+      if (found.kind === 'reset' && user.role === 'owner' && !user.verified) db.stores.set(user.vendor_id, emptyStore())
       user.verified = true
       if (user.status === 'invited') user.status = 'active'
       // A new password ends every session of the user.

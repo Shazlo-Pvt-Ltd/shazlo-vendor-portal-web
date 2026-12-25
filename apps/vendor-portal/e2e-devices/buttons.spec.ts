@@ -32,7 +32,8 @@ for (const [name, path, heading] of [
   ['apply', '/signup', /./],
   ['set password', '/set-password#token=invite-kalki-demo', /password/],
   ['forgot password', '/forgot-password', /^Reset your password$/],
-  ['used email link', '/verify-email#token=not-a-real-token', /^This link has expired or was already used$/],
+  ['confirm email', '/verify-email#token=not-a-real-token', /^Confirm your email$/],
+  ['used email link', '/verify-email', /^This link has expired or was already used$/],
 ] as const) {
   test(`buttons: ${name}`, async ({ page }) => {
     await pressAll(page, async () => {
