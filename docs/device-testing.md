@@ -7,7 +7,7 @@ CI: [device-tests.yml](../.github/workflows/device-tests.yml).
 | What | Where it runs | How real it is |
 | --- | --- | --- |
 | 13 phone, tablet and laptop sizes ([matrix.ts](../test/devices/matrix.ts)) | Playwright's Chromium, WebKit and Firefox, and Edge and Chrome on Windows | Real engines at the device's size, touch and pixel ratio. Playwright's WebKit is not Safari. |
-| Safari on a Mac, an iPhone and an iPad ([safari.spec.ts](../test/devices/safari.spec.ts)) | A macOS runner: Safari itself, and Safari in the iOS Simulator | Real Safari, driven by Apple's `safaridriver`. |
+| Safari on a Mac, an iPhone and an iPad ([safari.spec.ts](../test/devices/safari.spec.ts)) | A macOS runner: Safari itself, and Safari in the iOS Simulator | Real Safari, driven by Apple's `safaridriver` on the Mac and by [Appium](https://appium.io) in the Simulator. |
 | Chrome on Android 14, 15 and 16 | An Android emulator | Real Chrome on real Android. |
 | Safari 16.4, the last one an iPhone 8 or X gets ([older.ts](../test/devices/older.ts)) | The engine from Playwright 1.33, on Windows | An old engine at a phone's and an old iPad's size. It finds what newer browsers no longer do wrong. |
 | Everything that can be pressed, pressed ([press.ts](../test/devices/press.ts)) | Playwright's Chromium, once as a phone and once as a laptop | Finds a control that does nothing, breaks the page, leads nowhere, or opens a dialog with no way out. Not links that open the mail app. |
@@ -69,7 +69,14 @@ safaridriver -p 4723 &
 npx playwright test -c test/devices/playwright.safari.config.ts
 ```
 
-Set `SAFARI_UDID` to a booted simulator's id (`xcrun simctl list devices booted`) for an iPhone or iPad.
+For an iPhone or iPad, start Appium with its XCUITest driver instead, and name a booted simulator
+(`xcrun simctl list devices booted`). The first run builds Appium's helper app, which takes minutes.
+
+```sh
+npx appium@4.1.0 driver install xcuitest
+npx appium@4.1.0 --port 4724 &
+SAFARI_DRIVER=http://localhost:4724 SAFARI_UDID=<id> npx playwright test -c test/devices/playwright.safari.config.ts
+```
 
 ## When it fails
 

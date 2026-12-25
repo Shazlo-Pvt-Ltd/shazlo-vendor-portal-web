@@ -5,7 +5,8 @@ import { measure, measureInput, type LayoutIssue } from './layout'
 import { report } from './report'
 import { Safari } from './webdriver'
 
-// Real Safari: the Mac's own, or an iPhone's or iPad's in the iOS Simulator (SAFARI_UDID). Both apps
+// Real Safari: the Mac's own through safaridriver, or an iPhone's or iPad's in the iOS Simulator
+// (SAFARI_UDID) through Appium, which speaks the same protocol. Both apps
 // run on their demo data (playwright.safari.config.ts starts them).
 
 const PORTAL = 'http://localhost:5274'
@@ -16,8 +17,10 @@ const ios = Boolean(udid)
 let safari: Safari
 
 test.beforeAll(async () => {
-  test.setTimeout(360_000)
-  safari = await Safari.open(process.env.SAFARI_DRIVER ?? 'http://localhost:4723', ios ? { browserName: 'safari', platformName: 'ios', 'safari:useSimulator': true, 'safari:deviceUDID': udid } : { browserName: 'safari' })
+  // Appium builds its helper app for the phone the first time.
+  test.setTimeout(ios ? 900_000 : 360_000)
+  const phone = { browserName: 'Safari', platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:udid': udid, 'appium:isHeadless': true, 'appium:wdaLaunchTimeout': 600_000, 'appium:wdaConnectionTimeout': 600_000, 'appium:webviewConnectTimeout': 60_000, 'appium:newCommandTimeout': 300 }
+  safari = await Safari.open(process.env.SAFARI_DRIVER ?? 'http://localhost:4723', ios ? phone : { browserName: 'safari' })
   if (!ios) await safari.resize(1440, 900)
 })
 test.afterAll(async () => void (await safari?.close()))

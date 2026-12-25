@@ -66,7 +66,8 @@ async function press(page: Page, target: Page | Frame, element: ElementHandle<HT
   let outside = false
   let broke = ''
   const left = () => void (outside = true)
-  const opened = (popup: Page) => void ((outside = true), popup.close().catch(() => {}))
+  const tabs: Promise<unknown>[] = []
+  const opened = (popup: Page) => void ((outside = true), tabs.push(popup.close().catch(() => {})))
   const onError = (error: Error) => void (broke ||= error.message)
   page.on('popup', opened).on('download', left).on('filechooser', left).on('pageerror', onError)
   try {
@@ -100,6 +101,8 @@ async function press(page: Page, target: Page | Frame, element: ElementHandle<HT
     return undefined
   } finally {
     page.off('popup', opened).off('download', left).off('filechooser', left).off('pageerror', onError)
+    // The next copy of the screen sets the clock of every tab there is, and fails on one that is closing.
+    await Promise.all(tabs)
   }
 }
 
