@@ -7,7 +7,7 @@
 
 ## Context
 
-Today no admin route checks who the caller is, and the reviewer ID is hardcoded in the frontend. The rewrite adds two kinds of sign-in:
+Every admin and vendor route must know its caller from a verified token. The rewrite adds two kinds of sign-in:
 
 - **Admins** of Shazlo-One (the admin shell). They are managed centrally and reach every module, such as vendor-admin, through the shell.
 - **Vendors**, who use the vendor portal and only ever see their own data.
