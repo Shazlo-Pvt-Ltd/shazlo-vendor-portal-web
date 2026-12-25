@@ -304,6 +304,26 @@ jobs:
       # contract schemas, and rejects an unsigned request.
       - run: docker compose --profile central build central-stub
       - run: docker compose --profile central up -d --wait central-stub
+      # As root, so find can read every directory; a file it prints is a way to gain rights.
+      - name: The images hold no setuid or setgid program, and the containers cannot gain rights
+        run: |
+          for service in identity-api vendor-api central-stub; do
+            found=$(docker compose --profile full run --rm --no-deps -T --user root --cap-add DAC_READ_SEARCH \
+              "$service" find / -xdev -type f -perm /6000)
+            test -z "$found" || { echo "::error::$service holds: $found"; exit 1; }
+            docker compose --profile full exec -T "$service" python -c "
+          import pathlib
+          status = dict(line.split(':', 1) for line in pathlib.Path('/proc/1/status').read_text().splitlines())
+          assert status['NoNewPrivs'].strip() == '1', 'NoNewPrivs'
+          assert int(status['CapBnd'], 16) == 0, 'CapBnd'
+          try:
+              pathlib.Path('/app/written').touch()
+          except OSError:
+              pass
+          else:
+              raise SystemExit('the filesystem is writable')
+          "
+          done
       - name: central-stub is up and enforces the signature
         run: |
           curl -fsS localhost:8003/health

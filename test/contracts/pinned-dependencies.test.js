@@ -92,6 +92,19 @@ describe('container images are pinned by digest (Scorecard: containerImage)', ()
   })
 })
 
+// The base image's setuid programs are the usual next step for whoever gets code running in a
+// container. The step must come last: a package installed after it could bring one back.
+describe('the final image has no setuid or setgid program', () => {
+  it.each(dockerfiles)('%s', (path) => {
+    const lines = shellLines(read(path)).filter((line) => /^[A-Z]+\s/.test(line))
+    const final = lines.slice(lines.findLastIndex((line) => line.startsWith('FROM ')))
+    const user = final.indexOf('USER app')
+    expect(user).toBeGreaterThan(0)
+    expect(final[user - 1]).toBe('RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +')
+    expect(final.slice(user + 1).filter((line) => /^(USER|RUN|COPY|ADD)\s/.test(line))).toEqual([])
+  })
+})
+
 // The services' containers and their compose twins move together: Dependabot updates docker-compose.yml
 // only, and this test then asks for the same digest in the workflow.
 describe('service containers in the workflows are the ones in docker-compose.yml', () => {

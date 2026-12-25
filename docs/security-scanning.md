@@ -39,6 +39,11 @@ CI jobs until Dependabot's update, which changes both, is reviewed. `services-ci
 Redis containers use the same digests; Dependabot does not update those, so copy the new digest into
 `services-ci.yml` on its pull request (a contract test fails until they match).
 
+No job scans the operating-system packages inside the services' images. Dependabot moves the base
+image's digest weekly, which is how Debian's fixes arrive, and the images keep no setuid or setgid
+program and run without capabilities (`docker-compose.yml`, [go-live.md](go-live.md)), which
+`services-ci`'s `compose` job checks in the built images.
+
 What each one covers:
 
 - **CodeQL** reads the TypeScript/JavaScript and Python source and the workflow files. The
