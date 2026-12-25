@@ -58,6 +58,15 @@ test.describe('laptops and tablets', () => {
     })
   }
 
+  test('search, filters and sort share one line on a 1280 px laptop', async ({ page }) => {
+    // Less the 15 px Windows gives its scroll bar, which this Chrome hides.
+    await at(page, 1265, 720, '/products')
+    const search = await box(page.getByLabel('Search').first())
+    const sort = await box(page.getByRole('combobox', { name: 'Sort' }))
+    expect(Math.abs(search.y + search.height / 2 - sort.y - sort.height / 2)).toBeLessThanOrEqual(6)
+    expect(search.width).toBeGreaterThanOrEqual(220)
+  })
+
   test('the invite button is level with its field', async ({ page }) => {
     await at(page, 1024, 800, '/team')
     const field = await box(page.getByRole('main').locator('.MuiInputBase-root').first())
