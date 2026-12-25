@@ -123,6 +123,24 @@ describe('module runtime (ADR 0001, module side)', () => {
     }
   })
 
+  // The shell gives the network half a minute after a sleep (ADR 0001): the page is not taken down before that.
+  it('keeps the page while the shell is still getting the next token', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const shell = fakeShell({ autoAuth: false })
+      renderModule({ shell })
+      await waitFor(() => expect(shell.sent).toHaveLength(1))
+      shell.deliver(shell.auth(shell.sent[0]!.id))
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Review queue' })
+      vi.setSystemTime(Date.now() + 8 * 3_600_000)
+      await act(() => vi.advanceTimersByTimeAsync(40_000))
+      expect(heading).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Your session ended' })).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('says the session ended when the shell does not answer', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
@@ -131,7 +149,7 @@ describe('module runtime (ADR 0001, module side)', () => {
       await waitFor(() => expect(shell.sent).toHaveLength(1))
       shell.deliver(shell.auth(shell.sent[0]!.id))
       await screen.findByRole('heading', { level: 1, name: 'Review queue' })
-      await act(() => vi.advanceTimersByTimeAsync(300_000 + 30_000 + 45_000))
+      await act(() => vi.advanceTimersByTimeAsync(300_000 + 30_000 + 75_000))
       expect(await screen.findByRole('heading', { name: 'Your session ended' })).toBeInTheDocument()
     } finally {
       vi.useRealTimers()

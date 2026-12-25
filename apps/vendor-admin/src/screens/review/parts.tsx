@@ -154,6 +154,10 @@ export function DecisionResult({ decision, ...props }: Omit<OutcomeProps, 'decis
   useEffect(() => {
     if (refusals > 0 && !worked) ref.current?.scrollIntoView?.({ block: 'center' })
   }, [refusals, worked, decided])
+  // The buttons go away with the decision, so the keyboard goes on from what comes next.
+  useEffect(() => {
+    if (worked) ref.current?.querySelector('a')?.focus({ preventScroll: true })
+  }, [worked])
   if (!decided && !conflict && !failure) return null
   return (
     <Stack ref={ref} spacing={3}>

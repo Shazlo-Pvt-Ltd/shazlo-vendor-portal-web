@@ -29,7 +29,7 @@ async function open(id: string, title: string) {
   return view
 }
 
-const compareTable = () => within(screen.getByRole('region', { name: /^Compared with the/ })).getByRole('table')
+const compareTable = () => within(screen.getByRole('region', { name: /^Compared with the/ })).getByRole('table', { name: /^Compared with the/ })
 const rowOf = (table: HTMLElement, field: RegExp) => within(table).getByRole('rowheader', { name: field }).closest('tr')!
 const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map((c) => c.textContent)
 
@@ -160,6 +160,8 @@ describe('A-05 Product review: approving', () => {
     expect(db.outbox).toHaveLength(events + 1)
     expect(db.outbox[0]).toMatchObject({ event_type: 'product.published', subject: AJRAKH, status: 'pending', attempts: 0 })
     expect(shell.toasts()).toContainEqual({ level: 'success', message: `Approved ${AJRAKH}. Publishing to the app.` })
+    // The keyboard goes on from there: the button that was pressed is gone.
+    expect(screen.getByRole('link', { name: 'Next item' })).toHaveFocus()
     // Last in the queue, so the next item offered is the oldest one still waiting.
     expect(screen.getByRole('link', { name: 'Next item' })).toHaveAttribute('href', `/review/product/${rev(PRODUCT_IDS.patola)}`)
     expect(screen.getByRole('link', { name: 'Back to the queue' })).toHaveAttribute('href', '/queue')

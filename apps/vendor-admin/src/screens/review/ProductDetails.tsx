@@ -149,7 +149,7 @@ export function CompareCard({ label, before, after }: { label: 'sent_back' | 'li
   return (
     <SectionCard title={heading} padded={false}>
       <Box sx={{ overflowX: 'auto' }}>
-        <Table sx={{ tableLayout: 'fixed', minWidth: 520 }}>
+        <Table aria-label={title} sx={{ tableLayout: 'fixed', minWidth: 520 }}>
           <TableHead>
             <TableRow>
               <TableCell component="th" scope="col" sx={{ width: '26%' }}>
@@ -316,7 +316,7 @@ export function SizesCard({ version }: { version: Version }) {
   return (
     <SectionCard title={<CardTitle icon={Tags}>{copy.sizes.title}</CardTitle>} padded={false}>
       <Box sx={{ overflowX: 'auto' }}>
-        <Table sx={referenceTableSx}>
+        <Table aria-label={copy.sizes.title} sx={referenceTableSx}>
           <TableHead>
             <TableRow>
               <TableCell component="th" scope="col">
@@ -382,7 +382,7 @@ export function SizeChartCard({ chart }: { chart: NonNullable<Version['size_char
         {c.forType(chart.product_type)}
       </Typography>
       <Box sx={{ overflowX: 'auto' }}>
-        <Table sx={chartTableSx}>
+        <Table aria-label={c.title} sx={chartTableSx}>
           <TableHead>
             <TableRow>
               <TableCell component="th" scope="col">

@@ -173,15 +173,12 @@ export function ModuleRuntime({ host, apiUrl, children }: { host: Host; apiUrl: 
     session.attach(client)
     client.sendReady()
     // A laptop that slept wakes with a token long past its end, before the shell has sent the next one:
-    // it is asked for, and the page stays for one more look.
-    let asked = false
+    // it is asked for, and the page stays longer than the half minute the shell gives the network.
+    let overdue = 0
     const watch = setInterval(() => {
-      if (!session.expired()) asked = false
-      else if (asked) setStatus('ended')
-      else {
-        asked = true
-        void session.requestToken('expired')
-      }
+      if (!session.expired()) overdue = 0
+      else if (++overdue === 1) void session.requestToken('expired')
+      else if (overdue > 3) setStatus('ended')
     }, 15_000)
     return () => {
       clearInterval(watch)

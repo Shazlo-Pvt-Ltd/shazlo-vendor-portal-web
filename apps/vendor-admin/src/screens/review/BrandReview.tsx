@@ -79,7 +79,7 @@ function ChangesCard({ live, draft, changed }: { live: Profile; draft: Profile; 
         </Typography>
       ) : (
         <Box sx={{ overflowX: 'auto' }}>
-          <Table sx={{ tableLayout: 'fixed', minWidth: 480 }}>
+          <Table aria-label={copy.changes.title} sx={{ tableLayout: 'fixed', minWidth: 480 }}>
             <TableHead>
               <TableRow>
                 <TableCell component="th" scope="col" sx={{ width: '22%' }}>

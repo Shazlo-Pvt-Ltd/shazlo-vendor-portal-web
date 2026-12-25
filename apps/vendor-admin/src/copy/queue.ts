@@ -19,7 +19,7 @@ export const queueCopy = {
 
   figures: {
     waiting: 'Waiting',
-    waitingBaseline: (products: number, brands: number, applications: number) => `Products ${products} · Brand pages ${brands} · Applications ${applications}`,
+    waitingBaseline: (products: number, brands: number, applications: number) => `Products ${products.toLocaleString('en-IN')} · Brand pages ${brands.toLocaleString('en-IN')} · Applications ${applications.toLocaleString('en-IN')}`,
     decidedToday: 'Decided today',
     decidedBaseline: 'Approved or sent back since midnight',
     median: 'Median time to decision',

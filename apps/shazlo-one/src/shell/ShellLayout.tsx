@@ -142,7 +142,7 @@ function Navigation({ touch, onNavigate }: { touch: boolean; onNavigate?: () => 
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 2, py: 1.75 }}>
         <Avatar sx={{ width: 32, height: 32, bgcolor: brand.amber, color: brand.wine, fontSize: 12 }} aria-hidden="true">{initials}</Avatar>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography variant="body1" noWrap sx={{ color: brand.offWhite }}>{admin?.display_name}</Typography>
+          <Typography variant="body1" noWrap title={admin?.display_name} sx={{ color: brand.offWhite }}>{admin?.display_name}</Typography>
           <Typography variant="caption" noWrap component="p" sx={{ color: NAVY_TEXT }}>{role}</Typography>
         </Box>
         <Box
