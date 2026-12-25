@@ -39,9 +39,11 @@ export default function ProductEditor() {
     return <Editor key={`new-${session.n}-${round}`} product={(id && product) || null} onCreated={(created) => setSession((s) => ({ ...s, adopted: created }))} onStale={refetch} onReload={reload} />
   }
   if (query.isPending) return <EditorSkeleton twoColumn={twoColumn} />
-  if (query.isError) {
-    // Another vendor's product, or none, is a 404; an address that is not a product id is vendor-api's 422.
-    if (query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 422)) {
+  // Another vendor's product, or none, is a 404; an address that is not a product id is vendor-api's 422.
+  const notFound = query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 422)
+  // Reading it again (the window regained focus, say) can fail: the form on screen stays, with what was typed.
+  if (query.isError && (!product || notFound)) {
+    if (notFound) {
       return (
         <EmptyState
           illustration="box"

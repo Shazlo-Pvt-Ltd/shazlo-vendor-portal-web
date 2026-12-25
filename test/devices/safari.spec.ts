@@ -101,12 +101,23 @@ test.describe('Shazlo One', () => {
     await signIn(`${ONE}/sign-in`, DEMO_ADMIN, '/')
     const issues: LayoutIssue[] = []
     let screen = await safari.screenshot()
-    const pages = { '/': 'Good', '/admins': 'Admins & roles', '/vendors/dashboard': 'Vendor dashboard', '/vendors/queue': 'Review queue', '/vendors/vendors': 'Vendors', '/vendors/publishing': 'Publishing' }
-    for (const [path, title] of Object.entries(pages)) {
+    // A page of the module has a name as well, which the module gives the shell once it has drawn it.
+    const pages: { path: string; words: string; name?: string }[] = [
+      { path: '/', words: 'Good' },
+      { path: '/admins', words: 'Admins & roles' },
+      { path: '/vendors/dashboard', words: 'Vendor dashboard', name: 'Dashboard' },
+      { path: '/vendors/queue', words: 'Review queue', name: 'Review queue' },
+      { path: '/vendors/vendors', words: 'Vendors', name: 'Vendors' },
+      { path: '/vendors/publishing', words: 'Publishing', name: 'Publishing to the app' },
+    ]
+    for (const { path, words, name } of pages) {
       if (path !== '/') await follow(path)
-      const inModule = path.startsWith('/vendors')
+      // Appium enters a frame by evaluating code in the page, which Shazlo One's security policy forbids.
+      // There the name says that the module has drawn the page; the Mac and the other suites measure inside it.
+      const inModule = name !== undefined && !ios
+      if (name !== undefined) await safari.until(`the module to name ${name}`, () => safari.run<boolean>('return document.title.startsWith(arguments[0])', `${name} · Vendors · `))
       if (inModule) await safari.enter(await safari.find('iframe[title="Vendors"]'))
-      await heading(title)
+      if (inModule || name === undefined) await heading(words)
       await quiet()
       const found = await measureHere()
       if (inModule) {

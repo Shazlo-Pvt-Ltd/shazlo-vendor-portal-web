@@ -26,7 +26,9 @@ function hrefFor(item: ReviewItem) {
 export function NotificationsMenu() {
   const navigate = useNavigate()
   const vendorId = useSession().vendor?.id
-  const all = useReviews(undefined, 20).data?.items ?? []
+  const reviews = useReviews(undefined, 20)
+  const all = reviews.data?.items ?? []
+  const nothing = reviews.data ? copy.noNotifications : reviews.isError && !reviews.isFetching ? copy.notificationsFailed : copy.notificationsLoading
   const decided = all.filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, 6)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [seenAt, setSeenAt] = useState<number | null>(null)
@@ -73,10 +75,11 @@ export function NotificationsMenu() {
         {decided.length === 0 && (
           <Box sx={{ px: 2, py: 1.5 }}>
             <Typography variant="body2" color="textSecondary">
-              {copy.noNotifications}
+              {nothing}
             </Typography>
           </Box>
         )}
+        {nothing === copy.notificationsFailed && <MenuItem onClick={() => void reviews.refetch()}>{copy.notificationsRetry}</MenuItem>}
         {decided.map((item) => (
           <MenuItem key={item.id} onClick={() => go(hrefFor(item))} sx={{ alignItems: 'flex-start', gap: 1.5, py: 1.25, whiteSpace: 'normal' }}>
             <Box sx={{ flex: 1, minWidth: 0 }}>
