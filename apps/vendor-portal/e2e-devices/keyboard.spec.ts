@@ -2,12 +2,13 @@ import { execFileSync } from 'node:child_process'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { onAndroid } from '../../../test/devices/matrix'
 import { test } from '../../../test/devices/test'
-import { DEMO, signIn } from '../e2e/support'
+import { DEMO } from '../e2e/support'
 
 // Only a real phone has an on-screen keyboard: the emulated ones never open one.
 test.skip(!onAndroid, 'needs a real on-screen keyboard')
 
-const tap = (x: number, y: number) => execFileSync('adb', ['shell', 'input', 'tap', String(Math.round(x)), String(Math.round(y))])
+const adb = (...words: string[]) => execFileSync('adb', ['shell', ...words])
+const tap = (x: number, y: number) => adb('input', 'tap', String(Math.round(x)), String(Math.round(y)))
 
 /**
  * A finger on the phone's glass, where the page draws this. Chrome opens the keyboard for nothing less,
@@ -46,12 +47,21 @@ async function findThePage(page: Page) {
     window.addEventListener('pointerdown', (e) => (own.pageCorner = { x: e.screenX - e.clientX, y: e.screenY - e.clientY }), { once: true, capture: true })
   })
   const middle = await page.evaluate(() => ({ x: 8 * devicePixelRatio, y: (screen.height / 2) * devicePixelRatio }))
-  tap(middle.x, middle.y)
-  await expect.poll(() => page.evaluate(() => 'pageCorner' in window), { message: 'the touch reaches the page' }).toBe(true)
+  await expect(async () => {
+    // A slow emulator says "Pixel Launcher isn't responding" over the page. The box goes with the launcher.
+    adb('am', 'force-stop', 'com.google.android.apps.nexuslauncher')
+    tap(middle.x, middle.y)
+    await expect.poll(() => page.evaluate(() => 'pageCorner' in window), { message: 'the touch reaches the page', timeout: 4000 }).toBe(true)
+  }).toPass({ timeout: 25_000 })
 }
 
 test('Save stays above the on-screen keyboard, and works from there', async ({ page }) => {
-  await signIn(page, '/payouts')
+  await page.goto('/login?next=%2Fpayouts')
+  await page.getByLabel('Work email').fill(DEMO.email)
+  await page.getByLabel('Password', { exact: true }).fill(DEMO.password)
+  // The keyboard may be open already, and then Playwright's own press misses the button.
+  await page.getByLabel('Password', { exact: true }).press('Enter')
+  await page.waitForURL((url) => url.pathname === '/payouts')
   // First of all: the touch may land on something.
   await findThePage(page)
   await page.getByRole('radio', { name: 'UPI ID' }).check()
