@@ -36,7 +36,7 @@ Native iOS-only features, multi-city logistics, an agentic salesperson, vendor s
 | Deadline | Code freeze Oct 30, buffer to Nov 2 |
 | Budget | As low as practical: one small VM, free tiers where allowed |
 | Payments | Razorpay account **not yet approved**; launch path is cash or UPI on delivery |
-| Existing code | A Django backend with known security and logic bugs; a React Native app; a Vite website; a half-built `shazlo-server` scaffold |
+| Existing code | A Django backend; a React Native app; a Vite website; a half-built `shazlo-server` scaffold |
 | Scale target | Launch plus six months: hundreds, growing to about 10,000 daily users and 20,000 products |
 
 ## 2. Architecture overview
@@ -475,7 +475,7 @@ One VM, Docker Compose: `caddy`, `core`, `vendor`, `postgres` (pgvector image), 
 ### 10.2 Repositories `[Decided]`
 | Repository | Holds |
 | --- | --- |
-| `shaz` (`MauryaSamanta/shaz`) | `app/` the customer app; `backend/` the Core service; `docs/`; `infra/` (production Compose file, Caddy config) |
+| Core repo (private) | `app/` the customer app; `backend/` the Core service; `docs/`; `infra/` (production Compose file, Caddy config) |
 | Portal repo (name to be confirmed) | `frontend/` the vendor portal; `backend/` the vendor-admin service; `contracts/` (internal OpenAPI and event schemas) |
 | Website repo (`naby001/Shazlo`) | The marketing site |
 

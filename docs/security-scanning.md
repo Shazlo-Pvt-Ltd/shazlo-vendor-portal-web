@@ -24,7 +24,7 @@ repository and open the pull request from there.
 | `dependency-review.yml` | GitHub dependency review | every PR | the PR adds a dependency with a high or critical vulnerability (any scope), or a runtime dependency under GPL or AGPL | job log and run summary |
 | `osv-scanner.yml` | OSV-Scanner | every PR, push to `main`, Mondays 04:00 UTC | the scan cannot run (findings are reported, not failed) | Security > Code scanning (tool `osv-scanner`), run summary |
 | `pip-audit.yml` (`pip-audit (<project>)`) | pip-audit | every PR, push to `main`, Mondays 04:15 UTC | a PR that changes a Python `pyproject.toml` or `requirements*.txt` leaves a known vulnerability; otherwise it reports only | job log and run summary |
-| `secret-scan.yml` (`gitleaks`) | gitleaks | every PR (its commits), push to `main` (the pushed commits), Mondays 04:30 UTC (all history, all branches) | the allowlist test fails, or a secret is found that `.gitleaks.toml` does not allow | job log (values redacted) |
+| `secret-scan.yml` (`gitleaks`) | gitleaks | every PR (its commits), push to `main` (the pushed commits), Mondays 04:30 UTC (all history, all branches); each time also every file as it is | the allowlist test fails, or a secret is found that `.gitleaks.toml` does not allow | job log (values redacted) |
 | `workflow-lint.yml` (`zizmor`) | zizmor | PRs and `main` pushes that change `.github/workflows/`, `.github/scripts/` or `dependabot.yml`, Mondays 05:00 UTC | never (reporting) | Security > Code scanning (tool `zizmor`) |
 | `workflow-lint.yml` (`actionlint`) | actionlint and shellcheck | same as zizmor | any error in a workflow or in a script in `.github/scripts/` | job log |
 | `scorecard.yml` | OpenSSF Scorecard | Mondays 04:45 UTC on `main`, manual | never (reporting); results are not published to the Scorecard API | Security > Code scanning (tool `Scorecard`) |
@@ -35,7 +35,14 @@ Python code is also linted by ruff's `S` rules (flake8-bandit) in `services-ci`,
 updates for npm, pip, GitHub Actions, the services' Dockerfiles and `docker-compose.yml`, each after
 a 7-day cooldown. The images in `docker-compose.yml` are pinned by digest beside their tag
 (`postgres:16@sha256:...`), so a tag that moves upstream changes nothing locally or in the compose
-CI jobs until Dependabot's update, which changes both, is reviewed.
+CI jobs until Dependabot's update, which changes both, is reviewed. `services-ci`'s Postgres and
+Redis containers use the same digests; Dependabot does not update those, so copy the new digest into
+`services-ci.yml` on its pull request (a contract test fails until they match).
+
+No job scans the operating-system packages inside the services' images. Dependabot moves the base
+image's digest weekly, which is how Debian's fixes arrive, and the images keep no setuid or setgid
+program and run without capabilities (`docker-compose.yml`, [go-live.md](go-live.md)), which
+`services-ci`'s `compose` job checks in the built images.
 
 What each one covers:
 
@@ -44,8 +51,8 @@ What each one covers:
   log injection, partial server-side request forgery, and code injection in workflows).
 - **dependency-review** compares the dependency graph of the PR's base and head, so only what the
   PR adds can fail it. A dependency that is already on `main` never does.
-- **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json` and `backend/package-lock.json`,
-  and each Python project's hash-locked `requirements.txt` (what a service's image installs) and
+- **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json`, `backend/package-lock.json` and
+  the device tests' tools in `.github/requirements/*/package-lock.json`, and each Python project's hash-locked `requirements.txt` (what a service's image installs) and
   `requirements-dev.txt` (what CI installs). An alert names the project by its lock's path.
 - **pip-audit** audits the same Python locks as they are (`--disable-pip`: nothing installed or
   resolved). The locks hold every third-party package and nothing else: the repository's own
@@ -56,7 +63,13 @@ What each one covers:
   (`mongodb://`, `postgresql://`, `redis://`, ...). Before scanning, the job runs
   `.github/scripts/check-gitleaks-allowlist.sh`, which checks that each allowlisted test value is
   allowed only in its own file, that another password or secret in those files is still reported,
-  and that local-looking hosts (`localhost`, `postgres`, `*.example`, ...) get no free pass.
+  and that local-looking hosts (`localhost`, `postgres`, `*.example`, ...) get no free pass. An
+  inline gitleaks comment allows nothing (`--ignore-gitleaks-allow`), what a merge commit itself
+  changed is scanned too (`--diff-merges=remerge`), files git takes for binary are read as text
+  (`--text`), and the files of the checkout are scanned as well as the commits. A merge of more than
+  two parents fails the job, because git cannot show what it changed: merge the branches one at a
+  time. A whole-history scan leaves out two large binaries in the old history (named in the
+  workflow), which take many minutes to read as text; a pull request that touches them is scanned.
 - **zizmor** looks for template injection, excessive permissions, unpinned actions, persisted
   credentials, risky triggers and similar workflow problems; **actionlint** for mistakes.
 
@@ -109,8 +122,8 @@ with the same reason. pip-audit takes `--ignore-vuln <id>` in `pip-audit.yml`, a
 Run it locally the same way CI does (with the released binary, checksum checked):
 
 ```bash
-gitleaks git . --config .gitleaks.toml --redact --log-opts="origin/main..HEAD"   # your branch
-gitleaks git . --config .gitleaks.toml --redact --log-opts="--all"               # everything
+gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge --text origin/main..HEAD"   # your branch
+gitleaks git . --config .gitleaks.toml --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge --text --all --full-history -- . :(exclude)app/public/shopping-bag.glb :(exclude)app/public/app-release.apk"   # everything
 ```
 
 **zizmor or Scorecard alert.** Fix the workflow (zizmor's audit documentation explains each

@@ -6,7 +6,7 @@ Razorpay and online payments are out of scope for this launch.
 
 ## Do first
 
-1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). Old values are in the public git history and nobody has confirmed they were changed. Do not reuse them for the new services.
+1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). The steps and the status are in #286. Do not reuse old values for the new services.
 
 ## 1. What is ready
 
@@ -124,6 +124,14 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 | Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
 
 Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
+
+Run every container with the limits the local stack and CI run with: no Linux capabilities, no way to gain rights, and a read-only filesystem with only `/tmp` writable. With `docker run`:
+
+```sh
+--cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:size=64m,mode=1777
+```
+
+On another host, set the same in its own settings (on Kubernetes, the container's `securityContext`). The images already run as uid 10001 and hold no setuid program. Mount `JWT_KEYS_DIR` read-only if you use it, and give `generate-key --dir` a writable mount if you run it in a container.
 
 Give the proxy limits of its own, as a second layer in front of the ones in the services:
 

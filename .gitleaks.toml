@@ -3,7 +3,9 @@
 # The default rules stay on. One rule is added (connection strings with an inline password, which
 # the defaults do not cover), and the allowlists below cover ONLY values that are deliberately
 # committed test or demo data. Each allowlist names the file and the exact value, so the same
-# value anywhere else, or any other value in these files, is still reported.
+# value anywhere else, or any other value in these files, is still reported. The optional b/ before
+# each path is how gitleaks names a file whose merge conflict the scanned commit resolved. Inline
+# gitleaks comments in a file allow nothing (the scans ignore them).
 #
 # Never allowlist a real credential here. Rotate it at the provider first; after that, a finding
 # that only remains in history can be silenced by its fingerprint in a .gitleaksignore file at the
@@ -29,7 +31,7 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
   [[rules.allowlists]]
   description = "services-ci Postgres service container"
   condition = "AND"
-  paths = ['''^\.github/workflows/services-ci\.yml$''']
+  paths = ['''^(?:b/)?\.github/workflows/services-ci\.yml$''']
   regexTarget = "match"
   regexes = ['''^postgresql://shazlo:shazlo@localhost$''']
 
@@ -37,7 +39,7 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
   [[rules.allowlists]]
   description = "identity-api and vendor-api .env.example placeholder"
   condition = "AND"
-  paths = ['''^services/(?:identity|vendor)-api/\.env\.example$''']
+  paths = ['''^(?:b/)?services/(?:identity|vendor)-api/\.env\.example$''']
   regexTarget = "match"
   regexes = ['''^postgresql\+asyncpg://shazlo:change-me@localhost$''']
 
@@ -46,7 +48,7 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
   [[rules.allowlists]]
   description = "vendor-api settings test: invented production-shaped URL"
   condition = "AND"
-  paths = ['''^services/vendor-api/tests/test_settings\.py$''']
+  paths = ['''^(?:b/)?services/vendor-api/tests/test_settings\.py$''']
   regexTarget = "match"
   regexes = ['''^postgresql://shazlo:DbPassw0rd@db\.internal$''']
 
@@ -55,7 +57,7 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
   [[rules.allowlists]]
   description = "identity-api settings test: invented URL with a password"
   condition = "AND"
-  paths = ['''^services/identity-api/tests/test_settings\.py$''']
+  paths = ['''^(?:b/)?services/identity-api/tests/test_settings\.py$''']
   regexTarget = "match"
   regexes = ['''^mysql://identity:hunter2-db-password@db$''']
 
@@ -63,7 +65,7 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
   [[rules.allowlists]]
   description = "Legacy backend README placeholder password"
   condition = "AND"
-  paths = ['''^backend/README\.md$''']
+  paths = ['''^(?:b/)?backend/README\.md$''']
   regexes = ['''^YOUR_PASSWORD$''']
 
 # Values that gitleaks' default generic-api-key rule reports. Every global entry below has
@@ -77,7 +79,7 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
 description = "vendor-portal upload test fixture key"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^apps/vendor-portal/src/api/uploads/testing\.ts$''']
+paths = ['''^(?:b/)?apps/vendor-portal/src/api/uploads/testing\.ts$''']
 regexes = ['''^key-123456789012345$''']
 
 # The signing secret the publishing end-to-end test shares between vendor-api and central-stub.
@@ -85,7 +87,7 @@ regexes = ['''^key-123456789012345$''']
 description = "vendor-api publishing e2e test signing secret"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^services/vendor-api/tests/test_e2e_publishing\.py$''']
+paths = ['''^(?:b/)?services/vendor-api/tests/test_e2e_publishing\.py$''']
 regexes = ['''^e2e-publishing-secret-0123456789-abcdef$''']
 
 # Tests that assert these values never appear in logs or error messages.
@@ -93,7 +95,7 @@ regexes = ['''^e2e-publishing-secret-0123456789-abcdef$''']
 description = "vendor-api redaction tests: invented password and signing secret"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^services/vendor-api/tests/test_(?:publisher|settings)\.py$''']
+paths = ['''^(?:b/)?services/vendor-api/tests/test_(?:publisher|settings)\.py$''']
 regexes = ['''^(?:Sup3rSecretPassw0rd|Hunter2-central-secret-0123456789abcdef)$''']
 
 # Invented email-link tokens rendered into the email templates under test.
@@ -101,7 +103,7 @@ regexes = ['''^(?:Sup3rSecretPassw0rd|Hunter2-central-secret-0123456789abcdef)$'
 description = "vendor-api email tests: invented link tokens"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^services/vendor-api/tests/test_email_(?:senders|service|templates)\.py$''']
+paths = ['''^(?:b/)?services/vendor-api/tests/test_email_(?:senders|service|templates)\.py$''']
 regexes = ['''^(?:tok_Secret-9f8e7d|tok_AbC-123_xyz)$''']
 
 # An example request header in the contract document (a UUID event id, not a key).
@@ -109,7 +111,7 @@ regexes = ['''^(?:tok_Secret-9f8e7d|tok_AbC-123_xyz)$''']
 description = "ADR 0003 example Idempotency-Key header"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^docs/adr/0003-contract/README\.md$''']
+paths = ['''^(?:b/)?docs/adr/0003-contract/README\.md$''']
 regexes = ['''^d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35$''']
 
 # Demo passwords of the in-browser mock APIs (MSW) and their Playwright tests. These files are not
@@ -120,12 +122,12 @@ regexes = ['''^d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35$''']
 description = "Shazlo-One mock identity-api demo admin password"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^apps/(?:shazlo-one/src/(?:mocks/identity|api/mock)|vendor-admin/e2e/support)\.ts$''']
+paths = ['''^(?:b/)?apps/(?:shazlo-one/src/(?:mocks/identity|api/mock)|vendor-admin/e2e/support)\.ts$''']
 regexes = ['''^shazlo-one-2026$''']
 
 [[allowlists]]
 description = "vendor-portal mock vendor-api demo seller password"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^apps/vendor-portal/(?:src/mocks/db\.ts|e2e/support\.ts|src/screens/auth/SignIn\.test\.tsx)$''']
+paths = ['''^(?:b/)?apps/vendor-portal/(?:src/mocks/db\.ts|e2e/support\.ts|src/screens/auth/SignIn\.test\.tsx)$''']
 regexes = ['''^ajrakh-indigo-26$''']

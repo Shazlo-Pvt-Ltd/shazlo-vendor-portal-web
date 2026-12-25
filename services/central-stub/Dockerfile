@@ -2,7 +2,7 @@
 #   docker build -f services/central-stub/Dockerfile -t central-stub .
 # The base image is pinned by digest, so every build starts from the same image; Dependabot's
 # docker updates move the digest (and only within Python 3.12) in a reviewed PR.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 WORKDIR /build
 # Third-party packages: exactly the versions and files in the service's hash-locked
 # requirements.txt (.github/scripts/lock-python.sh), and only as wheels, so the build never runs a
@@ -19,7 +19,7 @@ COPY services/central-stub/central_stub ./services/central-stub/central_stub
 RUN pip wheel --no-cache-dir --no-deps --no-build-isolation --wheel-dir /wheels \
     ./packages/py-security ./services/central-stub
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 CONTRACT_DIR=/app/contract
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /wheels /wheels
@@ -29,6 +29,9 @@ RUN pip install --no-cache-dir --no-index --no-deps /wheels/*.whl && pip check &
 WORKDIR /app
 # The one source of truth for the event schemas is docs/adr/0003-contract (not a copy in the repo).
 COPY docs/adr/0003-contract/schemas /app/contract/schemas
+# The base image's setuid and setgid programs (su, mount, passwd, ...) run with more rights than their
+# caller, and nothing here needs one: take those bits off. Last, so no later step brings one back.
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 USER app
 EXPOSE 8003
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \
