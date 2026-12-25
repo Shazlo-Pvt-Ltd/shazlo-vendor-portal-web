@@ -9,6 +9,7 @@ CI: [device-tests.yml](../.github/workflows/device-tests.yml).
 | 13 phone, tablet and laptop sizes ([matrix.ts](../test/devices/matrix.ts)) | Playwright's Chromium, WebKit and Firefox, and Edge and Chrome on Windows | Real engines at the device's size, touch and pixel ratio. Playwright's WebKit is not Safari. |
 | Safari on a Mac, an iPhone and an iPad ([safari.spec.ts](../test/devices/safari.spec.ts)) | A macOS runner: Safari itself, and Safari in the iOS Simulator | Real Safari, driven by Apple's `safaridriver`. |
 | Chrome on Android 14, 15 and 16 | An Android emulator | Real Chrome on real Android. |
+| Safari 16.4, the last one an iPhone 8 or X gets ([older.ts](../test/devices/older.ts)) | The engine from Playwright 1.33, on Windows | An old engine at a phone's and an old iPad's size. It finds what newer browsers no longer do wrong. |
 | Everything that can be pressed, pressed ([press.ts](../test/devices/press.ts)) | Playwright's Chromium, once as a phone and once as a laptop | Finds a control that does nothing, breaks the page, leads nowhere, or opens a dialog with no way out. Not links that open the mail app. |
 | A phone in the hand | Nobody's machine: [the checklist issue](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/454) | The camera, the photo picker, a slow network and the keyboard's own bar need one. |
 
@@ -50,6 +51,14 @@ The device names are in [matrix.ts](../test/devices/matrix.ts). The screenshots 
 
 ```sh
 DEVICE_TARGET=android bash .github/scripts/android-device-tests.sh
+```
+
+**Safari 16.4** needs the Playwright of its time, in a folder of its own:
+
+```sh
+npm install --prefix ~/old-playwright playwright-core@1.33.0
+node ~/old-playwright/node_modules/playwright-core/cli.js install webkit
+cd apps/vendor-portal && OLD_PLAYWRIGHT=~/old-playwright npx playwright test -c playwright.devices.config.ts --project=mac-safari older-safari
 ```
 
 **Safari on a Mac**, once `safaridriver --enable` has been run:

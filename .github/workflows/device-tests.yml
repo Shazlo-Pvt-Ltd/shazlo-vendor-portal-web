@@ -132,6 +132,45 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The last Safari an iPhone 8 or X gets (iOS 16), from the Playwright release of its time.
+  older-safari:
+    name: Safari 16.4
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Install the older engine, outside the project
+        timeout-minutes: 8
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          npm install --prefix "$RUNNER_TEMP/old" --no-audit --no-fund --ignore-scripts playwright-core@1.33.0
+          node "$RUNNER_TEMP/old/node_modules/playwright-core/cli.js" install webkit
+          echo "OLD_PLAYWRIGHT=$RUNNER_TEMP/old" >> "$GITHUB_ENV"
+        env:
+          PLAYWRIGHT_DOWNLOAD_HOST: https://cdn.playwright.dev
+      - run: npx playwright test -c playwright.devices.config.ts --project=mac-safari --workers=1 older-safari
+        working-directory: apps/vendor-portal
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: older-safari
+          path: apps/*/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # Safari itself: the Mac's, and an iPhone's and an iPad's in the iOS Simulator. One after another in
   # one job: Mac runners are scarce, and jobs that wait too long for one are cancelled.
   safari:
