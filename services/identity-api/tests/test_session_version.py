@@ -31,7 +31,7 @@ from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin, Role
 from identity_api.db.session import create_engine, create_sessionmaker, get_session
-from identity_api.services.admins import AdminService
+from identity_api.services.admins import Actor, AdminService
 
 ORIGIN = "https://shell.test"
 PASSWORD = "correct horse battery"
@@ -572,15 +572,15 @@ def test_token_session_version_reads_only_plain_integers() -> None:
 
 # --- concurrent changes (real Postgres, one connection each, as two requests would have) ------
 
-Bump = Callable[[AdminService, AsyncSession, Admin], Coroutine[Any, Any, object]]
+Bump = Callable[[AdminService, AsyncSession, Admin, Actor], Coroutine[Any, Any, object]]
 
 
-async def _reset(admins: AdminService, db: AsyncSession, admin: Admin) -> object:
-    return await admins.reset_password(db, admin.id, TEMPORARY_PASSWORD)
+async def _reset(admins: AdminService, db: AsyncSession, admin: Admin, boss: Actor) -> object:
+    return await admins.reset_password(db, admin.id, TEMPORARY_PASSWORD, actor=boss)
 
 
-async def _deactivate(admins: AdminService, db: AsyncSession, admin: Admin) -> object:
-    return await admins.update_admin(db, admin.id, actor_id=uuid.uuid4(), is_active=False)
+async def _deactivate(admins: AdminService, db: AsyncSession, admin: Admin, boss: Actor) -> object:
+    return await admins.update_admin(db, admin.id, actor=boss, is_active=False)
 
 
 @pytest.mark.parametrize("bump", [_reset, _deactivate], ids=["reset", "deactivate"])
@@ -603,14 +603,22 @@ async def test_a_change_waiting_for_another_moves_the_version_on_from_the_latest
                 must_change_password=False,
                 roles=[await setup.get_one(Role, "vendor_reviewer")],
             )
-            setup.add(admin)
+            boss = Admin(
+                email=f"boss-{email}",
+                password_hash="unused",
+                display_name="Boss",
+                must_change_password=False,
+                roles=[await setup.get_one(Role, "super_admin")],
+            )
+            setup.add_all([admin, boss])
             await setup.commit()
+            actor = Actor(boss.id, 0)
         async with sessions() as first, sessions() as second:
             stale = await second.get_one(Admin, admin.id)  # loaded while the version is 0
             locked = await first.get_one(Admin, admin.id, with_for_update=True)
             locked.session_version += 1
             await first.flush()  # updated and locked, not committed
-            task = asyncio.create_task(bump(app.state.admins, second, stale))
+            task = asyncio.create_task(bump(app.state.admins, second, stale, actor))
             await wait_for_a_lock_wait(engine, task)
             await first.commit()
             await asyncio.wait_for(task, 10)
@@ -618,7 +626,9 @@ async def test_a_change_waiting_for_another_moves_the_version_on_from_the_latest
             assert (await check.get_one(Admin, admin.id)).session_version == 2
     finally:
         async with engine.begin() as connection:
-            await connection.execute(text("DELETE FROM admins WHERE email = :e"), {"e": email})
+            await connection.execute(
+                text("DELETE FROM admins WHERE email LIKE :e"), {"e": f"%{email}"}
+            )
         await engine.dispose()
 
 

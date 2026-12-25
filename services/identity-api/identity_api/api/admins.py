@@ -6,17 +6,18 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from shazlo_auth import AccessClaims
 from shazlo_auth.fastapi import AuthenticatedAdmin
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity_api.api.auth import no_store
-from identity_api.api.deps import require_role
+from identity_api.api.deps import current_access_claims, require_role, token_session_version
 from identity_api.core.errors import BODY_ERRORS, error_responses
 from identity_api.core.validation import DatabaseText, without_nul
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
 from identity_api.db.session import get_session
-from identity_api.services.admins import AdminService
+from identity_api.services.admins import Actor, AdminService
 
 # Every endpoint here is for super_admin only (ADR 0009). One dependency object, so FastAPI
 # runs the check once per request even where an endpoint also asks for the acting admin.
@@ -90,7 +91,18 @@ def get_admin_service(request: Request) -> AdminService:
 
 
 Service = Annotated[AdminService, Depends(get_admin_service)]
-Actor = Annotated[AuthenticatedAdmin, Depends(super_admin)]
+
+
+def acting_admin(
+    admin: Annotated[AuthenticatedAdmin, Depends(super_admin)],
+    claims: Annotated[AccessClaims, Depends(current_access_claims)],
+) -> Actor:
+    """The acting admin as the service checks them again under its locks. The version is the
+    token's, so a change that ends the token ends the request too."""
+    return Actor(admin.id, token_session_version(claims))
+
+
+ActingAdmin = Annotated[Actor, Depends(acting_admin)]
 
 
 class AdminOut(BaseModel):
@@ -194,12 +206,13 @@ async def list_admins(
     ),
 )
 async def create_admin(
-    body: CreateAdminRequest, response: Response, db: Db, service: Service
+    body: CreateAdminRequest, response: Response, db: Db, service: Service, actor: ActingAdmin
 ) -> AdminOut:
     """The new admin must change the initial password at the first sign-in."""
     no_store(response)
     admin = await service.create_admin(
         db,
+        actor=actor,
         email=body.email,
         display_name=body.display_name,
         password=body.password,
@@ -234,13 +247,13 @@ async def update_admin(
     response: Response,
     db: Db,
     service: Service,
-    actor: Actor,
+    actor: ActingAdmin,
 ) -> AdminOut:
     no_store(response)
     admin = await service.update_admin(
         db,
         admin_id,
-        actor_id=actor.id,
+        actor=actor,
         display_name=body.display_name,
         roles=body.roles,
         is_active=body.is_active,
@@ -254,15 +267,20 @@ async def update_admin(
     responses=error_responses(
         *COMMON,
         (404, ("admin_not_found",)),
+        (409, ("cannot_reset_self",)),
         *BODY_ERRORS,
         (422, ("weak_password", "validation_error")),
     ),
 )
 async def reset_password(
-    admin_id: uuid.UUID, body: ResetPasswordRequest, db: Db, service: Service
+    admin_id: uuid.UUID,
+    body: ResetPasswordRequest,
+    db: Db,
+    service: Service,
+    actor: ActingAdmin,
 ) -> Response:
     """Sets a temporary password and ends all of the admin's sessions."""
-    await service.reset_password(db, admin_id, body.new_password)
+    await service.reset_password(db, admin_id, body.new_password, actor=actor)
     response = Response(status_code=204)
     no_store(response)
     return response

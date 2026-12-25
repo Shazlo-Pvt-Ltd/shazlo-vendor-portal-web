@@ -24,6 +24,7 @@ SHELL_ERROR_CODES = [
     "weak_password",
     "unknown_role",
     "cannot_deactivate_self",
+    "cannot_reset_self",
     "last_super_admin",
     "admin_not_found",
 ]
@@ -116,6 +117,7 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         **BODY,
         **ADMIN_ONLY,
         "404": {"admin_not_found"},
+        "409": {"cannot_reset_self"},
         "422": {"weak_password", "validation_error"},
     },
 }

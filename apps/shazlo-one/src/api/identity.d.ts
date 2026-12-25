@@ -941,6 +941,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `cannot_reset_self`: An admin cannot reset their own password; change-password asks for the current one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description `content_too_large`: The request body is larger than 64 KiB. */
             413: {
                 headers: {

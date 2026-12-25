@@ -1098,6 +1098,16 @@
             },
             "description": "`request_timeout`: The request body took more than 30 seconds to arrive."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`cannot_reset_self`: An admin cannot reset their own password; change-password asks for the current one."
+          },
           "413": {
             "content": {
               "application/json": {
