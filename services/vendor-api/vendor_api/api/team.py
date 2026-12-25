@@ -87,11 +87,25 @@ def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
 
 
-async def _limit_invites(request: Request, limits: Limits, owner: CurrentVendorUser) -> None:
-    # Invites send email, so they are limited per vendor (and fail closed when Redis is down).
+async def _limit_invites(
+    request: Request, limits: Limits, owner: CurrentVendorUser, email: str
+) -> None:
+    # Invites send email, so they are limited per vendor (and fail closed when Redis is down), and
+    # more tightly per address within it, so a vendor cannot flood one inbox. The address is
+    # counted as typed, registered or not. It comes first: a refused repeat costs the vendor none
+    # of its invites to other people.
+    settings = _settings(request)
+    vendor = str(owner.vendor.id)
     await limits.check(
         "staff_invite",
-        [Check("vendor", str(owner.vendor.id), _settings(request).rate_limit_staff_invite_vendor)],
+        [
+            Check(
+                "vendor_email",
+                f"{vendor} {email.strip().lower()}",
+                settings.rate_limit_staff_invite_email,
+            ),
+            Check("vendor", vendor, settings.rate_limit_staff_invite_vendor),
+        ],
     )
 
 
@@ -114,7 +128,7 @@ async def invite_staff(
     in the list and no email, so the endpoint cannot be used to find out who is registered.
     """
     no_store(response)
-    await _limit_invites(request, limits, owner)
+    await _limit_invites(request, limits, owner, body.email)
     emails.queue(background, await team.invite_staff(db, owner.vendor, body.email))
     return Message(message=INVITE_ACCEPTED)
 
@@ -159,7 +173,8 @@ async def resend_invite(
 ) -> Response:
     """A new invite for a pending invite or a user who has not set a password yet; it ends the
     older links. An address registered elsewhere gets the same answer and no email."""
-    await _limit_invites(request, limits, owner)
+    email = await team.invited_address(db, owner.vendor.id, user_id)
+    await _limit_invites(request, limits, owner, email)
     emails.queue(background, await team.resend_invite(db, owner.vendor, user_id))
     response = Response(status_code=204)
     no_store(response)

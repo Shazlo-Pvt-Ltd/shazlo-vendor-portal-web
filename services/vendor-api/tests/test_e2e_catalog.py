@@ -99,7 +99,9 @@ async def onboard(w: World) -> dict[str, str]:
     """Signs a vendor up, follows the link in the email, signs in. Returns the vendor's headers."""
     assert (await w.http.post("/v1/auth/signup", json=SIGNUP)).status_code == 202
     token = w.sender.tokens()[-1]
-    assert (await w.http.post("/v1/auth/verify-email", json={"token": token})).status_code == 204
+    assert (
+        await w.http.post("/v1/auth/verify-email", json={"token": token, "password": PASSWORD})
+    ).status_code == 204
     login = await w.api.login(OWNER, PASSWORD)
     assert login.status_code == 200
     return bearer(login.json()["access_token"])

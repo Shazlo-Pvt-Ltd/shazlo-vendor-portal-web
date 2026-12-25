@@ -147,11 +147,15 @@ class Settings(BaseSettings):
     rate_limit_resend_verification_ip: Rule = RateRule(limit=10, window_seconds=3600)
     rate_limit_resend_verification_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_verify_email_ip: Rule = RateRule(limit=20, window_seconds=60)
+    # Tries for one user (or one unknown token): verifying checks the sign-up password.
+    rate_limit_verify_email_user: Rule = RateRule(limit=5, window_seconds=900)
     # Used by the password-reset and invite endpoints (issue #83).
     rate_limit_forgot_password_ip: Rule = RateRule(limit=10, window_seconds=3600)
     rate_limit_forgot_password_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_set_password_ip: Rule = RateRule(limit=20, window_seconds=900)
     rate_limit_staff_invite_vendor: Rule = RateRule(limit=20, window_seconds=3600)
+    # Invites (and resends) from one vendor to one address.
+    rate_limit_staff_invite_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_refresh_ip: Rule = RateRule(limit=60, window_seconds=60)
     rate_limit_refresh_session: Rule = RateRule(limit=20, window_seconds=60)
     rate_limit_change_password_user: Rule = RateRule(limit=5, window_seconds=900)
@@ -174,14 +178,15 @@ class Settings(BaseSettings):
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
     rate_limit_commission_proposal_vendor: Rule = RateRule(limit=10, window_seconds=3600)
     # What happens when Redis is down. Endpoints listed here answer 503 (fail closed): the ones
-    # that check a password (login, change_password) so guessing stays limited, and the ones that
-    # send email (signup, resend_verification, forgot_password, staff_invite) so an outage cannot
-    # be used to flood an inbox. The others skip the limit and log a warning (fail open):
-    # refresh (signed-in vendors keep working), verify_email and set_password (they need a 256-bit
-    # token, which cannot be guessed at any rate).
+    # that check a password (login, verify_email, change_password) so guessing stays limited, and
+    # the ones that send email (signup, resend_verification, forgot_password, staff_invite) so an
+    # outage cannot be used to flood an inbox. The others skip the limit and log a warning (fail
+    # open): refresh (signed-in vendors keep working) and set_password (it needs a 256-bit token,
+    # which cannot be guessed at any rate).
     rate_limit_fail_closed: Annotated[list[str], NoDecode] = [
         "login",
         "signup",
+        "verify_email",
         "resend_verification",
         "forgot_password",
         "change_password",
@@ -212,6 +217,11 @@ class Settings(BaseSettings):
 
     # How long an email-verification link works (24 hours).
     email_verification_ttl_minutes: int = Field(default=24 * 60, ge=5, le=7 * 24 * 60)
+
+    # Sign-up answers no sooner than this after the request arrived, so its response time does not
+    # show whether the address already had an account (a new one takes longer to save). Keep it
+    # above the slowest usual sign-up. 0 turns it off (the tests).
+    signup_min_response_ms: int = Field(default=500, ge=0, le=5000)
 
     # Transactional email (signup verification, invites, password reset). The code depends on a
     # small interface; the provider is this setting. `console` sends nothing (it logs the link

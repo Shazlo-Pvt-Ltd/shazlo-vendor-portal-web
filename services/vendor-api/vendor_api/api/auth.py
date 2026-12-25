@@ -1,5 +1,9 @@
+import asyncio
+import logging
+import time
 import unicodedata
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
@@ -31,7 +35,7 @@ from vendor_api.core.errors import ApiError, FieldProblems, error_response
 from vendor_api.core.settings import Settings
 from vendor_api.core.validation import VisibleText
 from vendor_api.db.models import COMMISSION_MAX_BPS, Vendor, VendorUser
-from vendor_api.db.session import get_session
+from vendor_api.db.session import SessionFactory, get_session, get_session_factory
 from vendor_api.services.auth import (
     INVALID_CURRENT_PASSWORD,
     INVALID_REFRESH_TOKEN,
@@ -40,6 +44,7 @@ from vendor_api.services.auth import (
     AuthSession,
 )
 from vendor_api.services.credentials import CredentialService
+from vendor_api.services.email import EmailService, OutgoingEmail
 from vendor_api.services.signup import SignupData, SignupService
 from vendor_api.services.store_details import (
     BrandIn,
@@ -56,12 +61,15 @@ from vendor_api.services.store_details import (
 COOKIE_NAME = "vendor_refresh"
 COOKIE_PATH = "/v1/auth"
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 # How long a successful login exempts its (email, IP) pair from the per-email login counter.
 KNOWN_LOGIN_PAIR_TTL_SECONDS = 30 * 24 * 3600
 
 Db = Annotated[AsyncSession, Depends(get_session)]
+TaskSessions = Annotated[SessionFactory, Depends(get_session_factory)]
 Sessions = Annotated[AuthService, Depends(get_sessions)]
 RefreshCookie = Annotated[str | None, Cookie(alias=COOKIE_NAME)]
 
@@ -105,6 +113,27 @@ def get_credential_service(request: Request) -> CredentialService:
 
 
 Credentials = Annotated[CredentialService, Depends(get_credential_service)]
+
+
+async def _prepare_and_send(
+    endpoint: str,
+    open_session: SessionFactory,
+    emails: EmailService,
+    prepare: Callable[[AsyncSession], Awaitable[OutgoingEmail | None]],
+) -> None:
+    """Looks an address up, issues its link and sends it, all after the response has gone out, so
+    how long the answer took says nothing about the address. The caller has been told `202`
+    already, so a failure is logged and dropped, like a failed email."""
+    try:
+        async with open_session() as db:
+            outgoing = await prepare(db)
+    except Exception as error:
+        logger.error(
+            "email not prepared", extra={"endpoint": endpoint, "error": type(error).__name__}
+        )
+        return
+    if outgoing is not None:
+        await emails.deliver(outgoing.to, outgoing.template, outgoing.context)
 
 
 class Message(BaseModel):
@@ -211,6 +240,8 @@ class VerifyEmailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: str = Field(min_length=1, max_length=200)
+    # The password chosen at sign-up, used exactly as typed.
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
 class ResendRequest(BaseModel):
@@ -246,6 +277,7 @@ async def signup(
     (422 `price_rule_not_accepted`). A registered email gets the same answer, and an "you already
     have an account" email: nothing of it is changed.
     """
+    started = time.monotonic()
     no_store(response)
     settings = _settings(request)
     # Counted before anything else, and keyed on the address as typed, not on whether it is
@@ -282,6 +314,9 @@ async def signup(
         ),
     )
     emails.queue(background, outgoing)
+    # Everything is saved: the wait must not keep a database connection.
+    await db.rollback()
+    await asyncio.sleep(started + settings.signup_min_response_ms / 1000 - time.monotonic())
     return Message(message=SIGNUP_ACCEPTED)
 
 
@@ -294,11 +329,19 @@ async def verify_email(
     limits: Limits,
     ip: ClientIp,
 ) -> Response:
-    """Spends a verification token. An unknown, used or expired one is one generic 400."""
+    """Verifies the email with the emailed token and the password chosen at sign-up, so opening a
+    link cannot activate an account someone else made with the address.
+
+    A wrong password, and a token that is unknown, used or expired, are one generic
+    `400 invalid_token`; a wrong password does not spend the token. Someone who forgot the password
+    uses forgot-password, which also verifies the email."""
+    settings = _settings(request)
+    await limits.check("verify_email", [Check("ip", ip, settings.rate_limit_verify_email_ip)])
+    subject = await service.verification_subject(db, body.token)
     await limits.check(
-        "verify_email", [Check("ip", ip, _settings(request).rate_limit_verify_email_ip)]
+        "verify_email", [Check("user", subject, settings.rate_limit_verify_email_user)]
     )
-    await service.verify_email(db, body.token)
+    await service.verify_email(db, body.token, body.password)
     response = Response(status_code=204)
     no_store(response)
     return response
@@ -310,7 +353,7 @@ async def resend_verification(
     request: Request,
     response: Response,
     background: BackgroundTasks,
-    db: Db,
+    open_session: TaskSessions,
     service: Service,
     emails: Emails,
     limits: Limits,
@@ -330,7 +373,13 @@ async def resend_verification(
             ),
         ],
     )
-    emails.queue(background, await service.resend_verification(db, body.email))
+    background.add_task(
+        _prepare_and_send,
+        "resend_verification",
+        open_session,
+        emails,
+        lambda db: service.resend_verification(db, body.email),
+    )
     return Message(message=RESEND_ACCEPTED)
 
 
@@ -524,7 +573,7 @@ async def forgot_password(
     request: Request,
     response: Response,
     background: BackgroundTasks,
-    db: Db,
+    open_session: TaskSessions,
     credentials: Credentials,
     emails: Emails,
     limits: Limits,
@@ -541,7 +590,13 @@ async def forgot_password(
             Check("email", body.email.strip().lower(), settings.rate_limit_forgot_password_email),
         ],
     )
-    emails.queue(background, await credentials.forgot_password(db, body.email))
+    background.add_task(
+        _prepare_and_send,
+        "forgot_password",
+        open_session,
+        emails,
+        lambda db: credentials.forgot_password(db, body.email),
+    )
     return Message(message=RESET_ACCEPTED)
 
 
@@ -558,7 +613,9 @@ async def set_password(
     """Accepts an invite or a reset link with a new password.
 
     It activates an invited user, marks the email verified (the link proved it), spends the
-    token and ends every session of the user. A token that is unknown, used or expired is one
+    token and ends every session of the user. A reset by an owner whose email was never verified
+    also clears the store details given at sign-up, payout included: they are `missing` again. A
+    token that is unknown, used or expired is one
     generic `400 invalid_token`. It does not sign the user in: they log in with the new password.
     """
     await limits.check(

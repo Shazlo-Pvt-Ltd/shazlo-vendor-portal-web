@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import cast
 
 from fastapi import Request
@@ -8,6 +9,9 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+
+# Opens a session of its own, for work that runs after the response.
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 # Accepted DATABASE_URL schemes; each consumer swaps in the driver it needs.
 POSTGRES_SCHEMES = ("postgresql+asyncpg://", "postgresql+psycopg://", "postgresql://")
@@ -53,3 +57,8 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     sessionmaker = cast(async_sessionmaker[AsyncSession], request.app.state.sessionmaker)
     async with sessionmaker() as session:
         yield session
+
+
+def get_session_factory(request: Request) -> SessionFactory:
+    """FastAPI dependency: opens sessions for work after the response."""
+    return cast(SessionFactory, request.app.state.sessionmaker)
