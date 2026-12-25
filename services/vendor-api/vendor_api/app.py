@@ -144,7 +144,7 @@ def create_seller_app(
         body_limits={
             "/v1/auth/signup": SIGNUP_MAX_BYTES,
             "/v1/vendor/products": PRODUCT_MAX_BYTES,
-            "/v1/vendor/products/import": None,  # reads its own, larger limit as it streams
+            "POST /v1/vendor/products/import": None,  # reads its own, larger limit as it streams
             "/v1/vendor/products/*": PRODUCT_MAX_BYTES,
             "/v1/vendor/store-details/delivery": DELIVERY_MAX_BYTES,
         },

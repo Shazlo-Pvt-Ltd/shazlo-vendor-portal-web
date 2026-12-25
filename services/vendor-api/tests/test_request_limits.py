@@ -122,6 +122,25 @@ async def test_the_import_keeps_its_own_limit(apps: dict[str, FastAPI]) -> None:
         assert other.status_code == 413
 
 
+@pytest.mark.parametrize("chunked", [False, True])
+@pytest.mark.parametrize("path", [IMPORT, "/v1/vendor/products/%69mport"])
+@pytest.mark.parametrize("method", ["GET", "PUT", "PATCH", "DELETE"])
+async def test_only_the_import_itself_is_exempt(
+    apps: dict[str, FastAPI], method: str, path: str, chunked: bool
+) -> None:
+    """Another method on that path is a product route, with "import" as the product's ID."""
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for _ in range(DELIVERY_MAX_BYTES // CHUNK + 1):
+            yield b" " * CHUNK
+
+    body: Any = chunks() if chunked else b" " * (DELIVERY_MAX_BYTES + 1)
+    async with client_of(apps["seller"]) as http:
+        response = await http.request(method, path, content=body)  # no token
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "content_too_large"
+
+
 def test_a_body_of_unknown_fields_gets_a_bounded_reply(settings: Settings) -> None:
     app = create_seller_app(settings, readiness_checks={})
 

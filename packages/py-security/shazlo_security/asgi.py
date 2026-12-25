@@ -46,7 +46,8 @@ class BodyLimitMiddleware:
 
     Every path has the `default` limit unless `limits` names it. A pattern ending in `/*` covers
     everything under it that has no entry of its own. A `None` entry is for a route that reads its
-    body itself, as a stream, under its own size limit: only the time is limited here.
+    body itself, as a stream, under its own size limit: only the time is limited here. It names its
+    method (`"POST /files"`), because another method on that path can reach a route that does not.
 
     Add it first, so it runs inside CORS and the request ID and its refusals carry both.
     """
@@ -62,13 +63,17 @@ class BodyLimitMiddleware:
     ) -> None:
         self.app = app
         self.limits = dict(limits or {})
+        for path, limit in self.limits.items():
+            if limit is None and (path.startswith("/") or path.endswith("/*")):
+                raise ValueError(f"{path}: an entry without a limit names one method and path")
         self.default = default
         self.seconds = seconds
         self.streamed_seconds = streamed_seconds
 
-    def _limit_for(self, path: str) -> int | None:
-        if path in self.limits:
-            return self.limits[path]
+    def _limit_for(self, method: str, path: str) -> int | None:
+        for entry in (f"{method} {path}", path):
+            if entry in self.limits:
+                return self.limits[entry]
         return next(
             (
                 limit
@@ -82,7 +87,7 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = self._limit_for(scope["path"])
+        limit = self._limit_for(scope["method"], scope["path"])
         if limit is None:
             await self._stream(scope, receive, send)
             return

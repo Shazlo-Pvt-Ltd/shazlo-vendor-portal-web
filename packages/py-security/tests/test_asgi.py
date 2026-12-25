@@ -17,7 +17,7 @@ from shazlo_security.asgi import (
     security_headers,
 )
 
-LIMITS = {"/upload/file": None, "/upload/*": 30, "/upload/big": 50}
+LIMITS = {"POST /upload/file": None, "/upload/*": 30, "/upload/big": 50}
 
 
 class App:
@@ -65,9 +65,10 @@ class Client:
         return dict(self.sent[0]["headers"])
 
 
-def scope(path: str = "/x", length: bytes | None = None) -> Scope:
+def scope(path: str = "/x", length: bytes | None = None, method: str = "POST") -> Scope:
     headers = [] if length is None else [(b"content-length", length)]
-    return {"type": "http", "path": path, "headers": headers, "state": {"request_id": "r-1"}}
+    state = {"request_id": "r-1"}
+    return {"type": "http", "method": method, "path": path, "headers": headers, "state": state}
 
 
 async def call(app: ASGIApp, client: Client, request: Scope | None = None) -> None:
@@ -126,6 +127,22 @@ async def test_an_exempt_path_streams_a_body_of_any_size() -> None:
     limited = BodyLimitMiddleware(app, limits=LIMITS, default=10)
     await call(limited, client, scope("/upload/file", b"500"))
     assert (client.status, app.body) == (200, b"a" * 500)
+
+
+@pytest.mark.parametrize("length", [None, b"31"])
+@pytest.mark.parametrize("method", ["GET", "PUT", "PATCH", "DELETE", "post"])
+async def test_only_the_named_method_is_exempt(method: str, length: bytes | None) -> None:
+    app, client = App(), Client([b"a" * 31])
+    limited = BodyLimitMiddleware(app, limits=LIMITS, default=10)
+    await call(limited, client, scope("/upload/file", length, method))
+    assert refusal(client) == (413, "content_too_large")
+    assert app.body is None
+
+
+@pytest.mark.parametrize("entry", ["/upload/file", "/upload/*", "POST /upload/*"])
+def test_an_exemption_names_one_method_and_path(entry: str) -> None:
+    with pytest.raises(ValueError, match="names one method and path"):
+        BodyLimitMiddleware(App(), limits={entry: None})
 
 
 @pytest.mark.parametrize("path", ["/x", "/upload/file"])

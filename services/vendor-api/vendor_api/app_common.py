@@ -119,7 +119,7 @@ def add_middleware(
     methods: list[str],
     body_limits: Mapping[str, int | None] | None = None,
 ) -> None:
-    """`body_limits` names the paths whose request bodies need more than the default limit."""
+    """`body_limits` is `BodyLimitMiddleware`'s `limits`: what needs more than the default."""
     settings: Settings = app.state.settings
     # Added first, so it runs inside CORS and the request ID: its refusals carry both.
     app.add_middleware(BodyLimitMiddleware, limits=body_limits)
