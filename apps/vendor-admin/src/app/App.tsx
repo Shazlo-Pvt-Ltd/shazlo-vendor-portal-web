@@ -25,8 +25,9 @@ function Panel({ title, body, action }: { title: string; body: string; action?: 
 
 // A new page starts at the top. The module is one document inside the shell's iframe, so without
 // this a page opened from the shell's menus or a dashboard card keeps the last page's scroll. Tabs
-// and filters (same path, new query) and replace navigations (the root redirect) are left alone.
-// Before it is painted, so the new page is never seen part-way down.
+// and filters (same path, new query), the root redirect and the browser's own Back are left alone.
+// The shell's moves are replace navigations (runtime.tsx), so those count. Before the page is painted,
+// so it is never seen part-way down.
 function useScrollToTopOnNewPage() {
   const { pathname, hash } = useLocation()
   const type = useNavigationType()
@@ -34,7 +35,7 @@ function useScrollToTopOnNewPage() {
   useLayoutEffect(() => {
     const from = previous.current
     previous.current = pathname
-    if (from === pathname || type !== 'PUSH' || hash) return
+    if (from === pathname || from === '/' || type === 'POP' || hash) return
     window.scrollTo(0, 0)
   }, [pathname, hash, type])
 }
