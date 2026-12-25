@@ -115,7 +115,8 @@ _SIZE_ALIASES = {
     "FREESIZE": ONE_SIZE,
     "OS": ONE_SIZE,
 }
-# "S:4": a colon, "=" or "-" between the size and its stock (plain digits).
+# "S:4": a colon, "=" or "-" between the size and its stock (plain digits). Matched only against
+# text with single spaces: a long run of them would make it try every way to split the run.
 _SIZE_AND_STOCK = re.compile(r"(.+?)\s*[:=-]\s*([0-9]{1,5})", re.DOTALL)
 
 SIZES_EMPTY = "Required. Write each size and its stock, like S:4, M:6, L:3."
@@ -188,24 +189,31 @@ def _singular(word: str) -> str:
     return word.removesuffix("s")
 
 
+# The listed types by their simplified name and its singular, worked out once: the closest match
+# below asks for every word of a cell.
+_TYPES = {_simplify(listed): listed for listed in PRODUCT_TYPES}
+_TYPES_SINGULAR = {_singular(name): listed for name, listed in _TYPES.items()}
+
+
+def _match_simplified(value: str) -> str | None:
+    singular = _singular(value)
+    return (
+        _TYPES.get(value)
+        or _TYPE_ALIASES.get(value)
+        or _TYPE_ALIASES.get(singular)
+        or _TYPES_SINGULAR.get(singular)
+    )
+
+
 def match_product_type(text: str) -> str | None:
     """ "kurta", "T shirt", "co-ord set" as the listed product type; None when nothing matches."""
-    value = _simplify(text)
-    if not value:
-        return None
-    for listed in PRODUCT_TYPES:
-        if _simplify(listed) == value:
-            return listed
-    alias = _TYPE_ALIASES.get(value) or _TYPE_ALIASES.get(_singular(value))
-    if alias:
-        return alias
-    return next((t for t in PRODUCT_TYPES if _singular(_simplify(t)) == _singular(value)), None)
+    return _match_simplified(_simplify(text))
 
 
 def closest_product_type(text: str) -> str | None:
     """The first listed type that shares a word with text that is not one."""
     for word in _simplify(text).split():
-        found = match_product_type(_singular(word))
+        found = _match_simplified(_singular(word))
         if found:
             return found
     return None
@@ -224,7 +232,7 @@ class SizesError(ValueError):
 
 def parse_sizes_stock(text: str) -> list[tuple[str, int]]:
     """ "S:4, M:6, L:3, XL:0" as sizes with their stock, in size order. A sold-out size is kept."""
-    parts = [part.strip() for part in re.split(r"[,;]", text) if part.strip()]
+    parts = [" ".join(part.split()) for part in re.split(r"[,;]", text) if part.strip()]
     if not parts:
         raise SizesError(SIZES_EMPTY)
     sizes: dict[str, int] = {}
@@ -234,7 +242,7 @@ def parse_sizes_stock(text: str) -> list[tuple[str, int]]:
             raise SizesError(sizes_format(part))
         size = match_size(found[1])
         if size is None:
-            raise SizesError(size_unknown(found[1].strip()))
+            raise SizesError(size_unknown(found[1]))
         if size in sizes:
             raise SizesError(size_repeated(size))
         sizes[size] = int(found[2])

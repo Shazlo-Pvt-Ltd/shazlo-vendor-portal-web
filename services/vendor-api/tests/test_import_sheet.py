@@ -566,3 +566,29 @@ def test_a_workbook_with_many_formats_and_named_styles_is_read() -> None:
 )
 def test_number_formats_that_take_for_ever_are_refused(styles: bytes) -> None:
     refused(with_parts(xlsx_bytes([good_row()]), {"xl/styles.xml": styles}), "invalid_file")
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_a_part_packed_as_no_spreadsheet_program_does_is_refused_unopened(
+    method: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = xlsx_bytes([good_row()])
+    out = io.BytesIO(data)
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.writestr("xl/media/extra.bin", b"x" * 100, compress_type=method)
+
+    def opened(*_: object, **__: object) -> None:
+        raise AssertionError("a part was opened")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", opened)
+    error = refused(out.getvalue(), "invalid_file")
+    assert error.message == "This .xlsx file is not a normal spreadsheet"
+
+
+def test_long_text_in_every_cell_is_refused_as_a_whole() -> None:
+    long = "x" * import_sheet.MAX_CELL_CHARS
+    rows = [good_row(title=long, description=long) for _ in range(10)]
+    # Within one text per row the import may have, the rows say what is wrong with each of them.
+    assert len(read(xlsx_bytes(rows), max_rows=30).rows) == 10
+    error = refused(xlsx_bytes(rows), "invalid_file", max_rows=10)
+    assert "far more text" in error.message

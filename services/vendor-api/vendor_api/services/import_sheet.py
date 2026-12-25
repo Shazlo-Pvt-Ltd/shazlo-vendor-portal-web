@@ -35,6 +35,10 @@ MAX_COLUMNS = 40
 # Longer than any field a product can hold (4000), so a legitimate cell is never cut off here and a
 # multi-megabyte cell never reaches the validators.
 MAX_CELL_CHARS = 5000
+# The text of all the columns read, on average per row of the most rows an import may have: a full
+# row (a description of 4000, a name of 200 and the short columns) is below it. It bounds the work
+# of the checks after this, which read every character.
+MAX_ROW_CHARS = 5000
 # The unpacked size of an `.xlsx`, over every file in the zip, and the most files it may hold.
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ZIP_ENTRIES = 200
@@ -183,6 +187,18 @@ def read_sheet(
         )
         for number, cells in records[1:]
     ]
+    # Every cell is short enough by now, but one long text can be repeated in all of them.
+    text_chars = sum(
+        len(cell.value)
+        for row in rows
+        for cell in row.cells.values()
+        if isinstance(cell.value, str)
+    )
+    if text_chars > max_rows * MAX_ROW_CHARS:
+        raise invalid_file(
+            "The cells of this file hold far more text than a product list. Shorten the long texts "
+            "or split the file"
+        )
     return Sheet(file_format, rows, ignored)
 
 
@@ -280,8 +296,14 @@ def _check_zip(data: bytes, max_rows: int) -> None:
                 "This workbook has macros, links to other files or embedded objects. "
                 "Save a plain .xlsx (or a CSV) with the values only"
             )
-        # zipfile never unpacks more than an entry's stated size (the CRC check fails instead),
-        # so the stated sizes can be trusted here.
+        # Spreadsheet programs only store or deflate. For these two zipfile never unpacks more than
+        # an entry's stated size (the CRC check fails instead), so the stated sizes can be trusted
+        # below; for bzip2 and LZMA that depends on the Python version.
+        if any(
+            entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+            for entry in entries
+        ):
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
         if sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES or any(
             entry.file_size > MAX_PART_BYTES for entry in entries
         ):

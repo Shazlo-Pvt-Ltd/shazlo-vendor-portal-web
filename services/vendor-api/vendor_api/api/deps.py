@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -7,7 +9,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from shazlo_auth import InvalidTokenError
 from shazlo_security.client_ip import Network, client_ip, rate_limit_subject
-from shazlo_security.rate_limit import RateLimitGuard
+from shazlo_security.rate_limit import Check, RateLimiterUnavailable, RateLimitGuard, RateRule
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +19,8 @@ from vendor_api.db.models import Vendor, VendorUser, VendorUserRole
 from vendor_api.db.session import get_session
 from vendor_api.services.auth import AuthService, user_may_sign_in, vendor_may_sign_in
 from vendor_api.services.tokens import VendorClaims, VendorTokens
+
+logger = logging.getLogger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -160,3 +164,42 @@ def require_vendor_role(*roles: VendorUserRole) -> Callable[..., Awaitable[Curre
         return current
 
     return dependency
+
+
+# A save waits this long for its limit's answer. After that Redis counts as down.
+WRITE_LIMIT_SECONDS = 0.5
+
+
+async def _limit_writes(
+    request: Request, limits: RateLimitGuard, claims: VendorClaims, endpoint: str, rule: RateRule
+) -> None:
+    """The vendor is the signed token's, not the database's: the limits below are route
+    dependencies, which run first, so no database connection is held while Redis answers."""
+    try:
+        async with asyncio.timeout(WRITE_LIMIT_SECONDS):
+            await limits.check(endpoint, [Check("vendor", str(claims.vendor_id), rule)])
+    except TimeoutError as error:
+        settings = cast(Settings, request.app.state.settings)
+        if endpoint in settings.rate_limit_fail_closed:
+            raise RateLimiterUnavailable(endpoint) from error
+        logger.warning("rate limiter too slow, allowing", extra={"endpoint": endpoint})
+
+
+async def limit_product_writes(
+    request: Request,
+    limits: Limits,
+    claims: Annotated[VendorClaims, Depends(current_access_claims)],
+) -> None:
+    """Counts a change to the vendor's products (`429 rate_limited` over the limit)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_product_write_vendor
+    await _limit_writes(request, limits, claims, "product_write", rule)
+
+
+async def limit_store_writes(
+    request: Request,
+    limits: Limits,
+    claims: Annotated[VendorClaims, Depends(current_access_claims)],
+) -> None:
+    """Counts a change to the vendor's store details or size charts (`429 rate_limited`)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_store_write_vendor
+    await _limit_writes(request, limits, claims, "store_write", rule)
