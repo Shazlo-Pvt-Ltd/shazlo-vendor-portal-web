@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from vendor_api.admin_app import check_admin_settings
 from vendor_api.app import check_seller_settings
 from vendor_api.core.settings import Settings
+from vendor_api.db.roles import PUBLISHED_PASSWORDS
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -38,7 +39,7 @@ def dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
-        "database_url": "postgresql://u:p@localhost/db",
+        "database_url": "postgresql://u:p@localhost/db?sslmode=verify-full",  # prod needs the mode
         "redis_url": "redis://localhost:6379/0",
     }
     values.update(overrides)
@@ -903,3 +904,52 @@ def test_a_password_minimum_that_is_a_typo_is_refused() -> None:
         make(env="prod", **prod, password_min_length=1)
     assert make(env="prod", **prod, password_min_length=16).password_min_length == 16
     assert make(password_min_length=8).password_min_length == 8
+
+
+# --- TLS to Postgres ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "query", ["", "?sslmode=prefer", "?sslmode=require", "?sslmode=verify-ca", "?ssl=require"]
+)
+def test_prod_needs_a_database_url_that_verifies_the_server(query: str) -> None:
+    password = "DbPassw0rd"  # apart from the URL, which the secret scan would report
+    url = f"postgresql://u:{password}@db.example.com/db{query}"
+    assert make(database_url=url).database_url == url  # fine for local work
+    with pytest.raises(ValidationError, match="sslmode=verify-full") as refused:
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=url)
+    assert password not in str(refused.value)
+    verified = "postgresql://u:p@db.example.com/db?sslmode=verify-full&sslrootcert=/run/ca.pem"
+    assert (
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=verified).database_url
+        == verified
+    )
+
+
+def test_the_tls_opt_out_is_explicit_and_only_for_a_private_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_ALLOW_PRIVATE_WITHOUT_TLS", "true")
+    socket = "postgresql://u:p@/db?host=/var/run/postgresql"
+    assert (
+        make(
+            env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=socket
+        ).database_allow_private_without_tls
+        is True
+    )
+    with pytest.raises(ValidationError, match="names another host"):
+        make(
+            env="prod",
+            **PROD_EMAIL,
+            **PROD_IDENTITY,
+            database_url="postgresql://u:p@db.example.com/db",
+        )
+
+
+@pytest.mark.parametrize("password", sorted(PUBLISHED_PASSWORDS))
+def test_prod_refuses_a_database_password_published_in_the_repository(password: str) -> None:
+    url = f"postgresql://vendor_seller_app:{password}@db.example.com/vendor?sslmode=verify-full"
+    assert make(database_url=url).database_url == url
+    with pytest.raises(ValidationError, match="development password") as refused:
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=url)
+    assert password not in str(refused.value)

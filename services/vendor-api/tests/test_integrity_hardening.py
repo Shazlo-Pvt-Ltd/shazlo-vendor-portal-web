@@ -540,3 +540,91 @@ async def test_the_review_subject_indexes_cover_every_review(session: AsyncSessi
         definition = definitions[f"ix_reviews_{column}"]
         assert f"btree ({column})" in definition
         assert "WHERE" not in definition  # a full index, unlike the partial unique ones
+
+
+# --- migration 0021: the checks read the tables in public, whatever the session made ------
+
+
+async def test_every_function_pins_its_search_path(session: AsyncSession) -> None:
+    # A function without one reads whatever table comes first in the caller's search_path. A
+    # CREATE OR REPLACE that leaves the SET clause out loses it.
+    functions = await session.execute(
+        text(
+            "SELECT p.oid::regprocedure::text, p.proconfig FROM pg_proc p "
+            "WHERE p.pronamespace = 'public'::regnamespace AND NOT EXISTS (SELECT FROM pg_depend d "
+            "WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')"
+        )
+    )
+    settings = {row[0]: row[1] for row in functions}
+    assert len(settings) > 20
+    pinned = (
+        ["search_path=pg_catalog, public, pg_temp"],
+        ["search_path=pg_catalog, pg_temp"],  # reads no table of ours
+    )
+    assert {name: config for name, config in settings.items() if config not in pinned} == {}
+
+
+async def as_seller(session: AsyncSession, *temporary: str) -> None:
+    await session.execute(text("SET LOCAL ROLE vendor_seller"))
+    for table in temporary:
+        await session.execute(text(f"CREATE TEMP TABLE {table} ON COMMIT DROP"))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE product_revision_variants SET price_paise = 1 WHERE revision_id = :id",
+        "UPDATE product_images SET alt_text = 'new' WHERE revision_id = :id",
+        "DELETE FROM product_images WHERE revision_id = :id",
+    ],
+    ids=["price", "image", "delete-image"],
+)
+async def test_a_temporary_table_does_not_lift_the_freeze(
+    session: AsyncSession, statement: str
+) -> None:
+    _, _, _, revision = await submitted_revision(session)
+    revision_id = revision.id
+    await as_seller(session, "product_revisions (id uuid, submitted_at timestamptz)")
+    with pytest.raises(IntegrityError, match="of a submitted product revision cannot be changed"):
+        await session.execute(text(statement), {"id": revision_id})
+
+
+async def test_temporary_tables_do_not_make_an_empty_draft_complete(session: AsyncSession) -> None:
+    vendor, user = await vendor_and_user(session)
+    product = await saved_product(session, vendor, "EMPTY-01")
+    revision_id = (await saved_revision(session, product, user)).id
+    await as_seller(
+        session,
+        "product_revision_variants (revision_id uuid, is_active boolean, price_paise int)",
+        "product_images (revision_id uuid, asset_id uuid)",
+    )
+    await session.execute(
+        text("INSERT INTO pg_temp.product_revision_variants VALUES (:id, true, 100)"),
+        {"id": revision_id},
+    )
+    await session.execute(
+        text("INSERT INTO pg_temp.product_images VALUES (:id, NULL)"), {"id": revision_id}
+    )
+    with pytest.raises(IntegrityError, match="needs at least one active variant"):
+        await session.execute(
+            text("UPDATE product_revisions SET submitted_at = now() WHERE id = :id"),
+            {"id": revision_id},
+        )
+
+
+async def test_a_temporary_table_does_not_hide_the_versions_there_are(
+    session: AsyncSession,
+) -> None:
+    vendor, user = await vendor_and_user(session)
+    product = await saved_product(session, vendor, "VERSION-01")
+    await saved_revision(session, product, user, 2)
+    ids = {"p": product.id, "v": vendor.id, "u": user.id}
+    await as_seller(session, "product_revisions (product_id uuid, version int)")
+    with pytest.raises(IntegrityError, match="must be higher than every earlier version"):
+        await session.execute(
+            text(
+                "INSERT INTO public.product_revisions (product_id, vendor_id, version, title, "
+                "created_by) VALUES (:p, :v, 1, 'Old', :u)"
+            ),
+            ids,
+        )

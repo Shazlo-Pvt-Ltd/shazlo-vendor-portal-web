@@ -51,26 +51,30 @@ docker build -f services/vendor-api/Dockerfile -t vendor-api .
 
 Create two databases, one for identity-api and one for vendor-api, each with its own owner login. Do not use the local `docker-compose.yml` for production: it sets `ENV: dev`.
 
-Connecting to a Postgres that requires TLS parameters in the URL is **not verified** (the apps and the migrations use different drivers); test it before launch.
+**TLS.** With `ENV=prod` every process refuses a `DATABASE_URL` that does not verify the server. End it with `?sslmode=verify-full&sslrootcert=<CA file>`: the CA certificate your Postgres host gives you, mounted into the container (for a certificate from a public CA, the image's own `/etc/ssl/certs/ca-certificates.crt`; `sslrootcert=system` is not supported). The apps, `/ready` and the migrations all read these two parameters, or `PGSSLMODE` and `PGSSLROOTCERT`. Use the same ending for the owner's URL in steps 3 and 4: those commands run without `ENV`, so nothing checks it for you. Tested against a local server with its own CA; the certificate of the hosted database is **not verified**.
+
+The `docker run` commands below mount that file with `-v "$DB_CA_FILE:/run/db-ca.pem:ro"`: set `DB_CA_FILE` to its full path on your machine and use `sslrootcert=/run/db-ca.pem`. The container user (uid 10001) must be able to read it. Leave the `-v` out if you use the image's own file or the opt-out below. They pass `DATABASE_URL` and not the `PG…` variables, so put both parameters in the URL.
+
+Only for a database on the same machine or a private network, set `DATABASE_ALLOW_PRIVATE_WITHOUT_TLS=true` instead. It accepts a Unix socket, localhost, a private address or a private network's own host name (no dot, or ending in `.internal`), and nothing else.
 
 ### Step 3: migrations
 
 With `DATABASE_URL` set to the **owner** of that database:
 
 ```sh
-docker run --rm -e DATABASE_URL identity-api alembic upgrade head
-docker run --rm -e DATABASE_URL vendor-api alembic upgrade head
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL identity-api alembic upgrade head
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL vendor-api alembic upgrade head
 ```
 
 ### Step 4: separate logins for the running services
 
-**The three vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different.
+**The three vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different. The example passwords in `.env.example` are refused.
 
 ```sh
-docker run --rm -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
 ```
 
-It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. Each process then uses its own login in `DATABASE_URL`.
+It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. It sends Postgres a SCRAM verifier, never the password; if your host accepts only clear-text passwords it stops with Postgres's reason (whether yours does is **not verified**). Each process then uses its own login in `DATABASE_URL`.
 
 **identity-api.** Create its login `identity_app` with an administrator login of the Postgres server, connected to the identity database (`psql`). `\password` asks for the password and sends only its hash:
 
@@ -84,6 +88,8 @@ Then, as the **owner** of the identity database, give it its rights:
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/identity-api/app_login.sql
 ```
+
+(`psql` runs on your own machine here, not in the container, so `sslrootcert` in its URL must be the path of `$DB_CA_FILE`.)
 
 Run that again after a release that changes the file. Migrations and the first super admin (step 6) keep using the owner login. Never give a service the admin ("master") login that a provider hands out, superuser or not: with `ENV=prod`, `/ready` on identity-api fails while its login is a superuser, may create roles or databases, bypasses row security, may replicate, or may run programs or read or write files on the server, itself or through a role it is a member of. It does not fail for an owner login without those rights, so check this one yourself.
 
@@ -103,7 +109,7 @@ Give a key to its service as `JWT_KEYS` (JSON) or `JWT_KEYS_DIR` (files; they mu
 ### Step 6: first super admin
 
 ```sh
-docker run --rm -e ENV -e DATABASE_URL -e REDIS_URL -e JWT_ISSUER -e RATE_LIMIT_HMAC_KEY -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-api python -m identity_api.cli seed
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DATABASE_ALLOW_PRIVATE_WITHOUT_TLS -e REDIS_URL -e JWT_ISSUER -e RATE_LIMIT_HMAC_KEY -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-api python -m identity_api.cli seed
 ```
 
 `DATABASE_URL` is the identity database's owner login here. The command prints an `identity_api.audit` line for the admin it creates; keep it with the service's log. The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
@@ -132,7 +138,7 @@ Give the proxy limits of its own, as a second layer in front of the ones in the 
 | Setting | What it is | Example | Without it |
 |---|---|---|---|
 | `ENV` | `prod` | `prod` | Does not start |
-| `DATABASE_URL` | The `identity_app` login | `postgresql://identity_app:<password>@db.example.com:5432/identity` | Does not start; with a superuser or provider admin login `/ready` fails |
+| `DATABASE_URL` | The `identity_app` login | `postgresql://identity_app:<password>@db.example.com:5432/identity?sslmode=verify-full&sslrootcert=/run/db-ca.pem` | Does not start; with a superuser or provider admin login `/ready` fails |
 | `REDIS_URL` | Sessions and rate limits | `rediss://:<password>@redis.example.com:6379/0` | Does not start |
 | `JWT_ISSUER` | Its own public https address | `https://identity.example.com` | Does not start |
 | `JWT_KEYS` or `JWT_KEYS_DIR` | Its signing key(s) | `/run/keys` | Does not start |
@@ -146,7 +152,7 @@ Give the proxy limits of its own, as a second layer in front of the ones in the 
 | Setting | What it is | Example | Without it |
 |---|---|---|---|
 | `ENV` | `prod` | `prod` | Does not start |
-| `DATABASE_URL` | The `vendor_seller_app` login | `postgresql://vendor_seller_app:<password>@db.example.com:5432/vendor` | Does not start; with another login `/ready` fails |
+| `DATABASE_URL` | The `vendor_seller_app` login | `postgresql://vendor_seller_app:<password>@db.example.com:5432/vendor?sslmode=verify-full&sslrootcert=/run/db-ca.pem` | Does not start; with another login `/ready` fails |
 | `REDIS_URL` | **Same value as the admin app** | `rediss://:<password>@redis.example.com:6379/1` | Does not start; if different, suspending a vendor ends no session |
 | `JWT_ISSUER` | Its own public https address | `https://api.example.com` | Does not start |
 | `JWT_KEYS` or `JWT_KEYS_DIR` | Its own key, never identity-api's | `/run/keys` | Does not start |
@@ -169,7 +175,7 @@ Give the proxy limits of its own, as a second layer in front of the ones in the 
 | Setting | What it is | Example | Without it |
 |---|---|---|---|
 | `ENV` | `prod` | `prod` | Does not start |
-| `DATABASE_URL` | The `vendor_admin_app` login | `postgresql://vendor_admin_app:<password>@db.example.com:5432/vendor` | Does not start; with another login `/ready` fails |
+| `DATABASE_URL` | The `vendor_admin_app` login | `postgresql://vendor_admin_app:<password>@db.example.com:5432/vendor?sslmode=verify-full&sslrootcert=/run/db-ca.pem` | Does not start; with another login `/ready` fails |
 | `REDIS_URL` | **Same as the seller app** | `rediss://:<password>@redis.example.com:6379/1` | See the seller app |
 | `IDENTITY_JWKS_URL` | identity-api's public keys | `https://identity.example.com/.well-known/jwks.json` | Does not start |
 | `IDENTITY_ISSUER` | identity-api's `JWT_ISSUER`, exactly | `https://identity.example.com` | Does not start; if different, admins get 401 |
@@ -182,7 +188,7 @@ Give the proxy limits of its own, as a second layer in front of the ones in the 
 | Setting | What it is | Example | Without it |
 |---|---|---|---|
 | `ENV` | `prod` | `prod` | Does not start |
-| `DATABASE_URL` | The `vendor_worker_app` login | `postgresql://vendor_worker_app:<password>@db.example.com:5432/vendor` | Does not start (also refuses an over-powered login when publishing) |
+| `DATABASE_URL` | The `vendor_worker_app` login | `postgresql://vendor_worker_app:<password>@db.example.com:5432/vendor?sslmode=verify-full&sslrootcert=/run/db-ca.pem` | Does not start (also refuses an over-powered login when publishing) |
 | `REDIS_URL`, `JWT_ISSUER`, `EMAIL_BACKEND`, `SMTP_HOST`, `PORTAL_BASE_URL` | As on the seller app: the same start-up checks run | as above | Does not start |
 | `CENTRAL_PUBLISHING_ENABLED` | Turns sending on (default `false`) | `true` | Nothing is sent; events queue |
 | `CENTRAL_API_URL` | The central app, https | `https://central.example.com` | With publishing on, does not start |
@@ -227,7 +233,7 @@ Each is built with `npm run build` in its folder (the repository is an npm works
 ### Rolling back
 
 - **Code:** redeploy the previous images and front-end builds. Whether older code runs on a newer database is **not verified**, so test it before relying on it.
-- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. `0020` drops product colours, stock and photo slots, and the photos past the tenth.
+- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. `0020` drops product colours, stock and photo slots, and the photos past the tenth. `0021` changes only checks: undoing it loses no data but weakens the freeze on submitted products.
 - **Publishing:** set `CENTRAL_PUBLISHING_ENABLED=false` and restart the worker; events keep queueing. After restoring a database, see "Resyncing" in the [runbook](runbooks/central-publishing.md).
 
 ## 5. Known limits at launch

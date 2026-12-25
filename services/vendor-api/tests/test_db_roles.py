@@ -7,12 +7,16 @@ cover the `db-logins` command and the production checks that refuse an all-power
 """
 
 import json
+import re
 import secrets
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import asyncpg
+import psycopg
 import pytest
 from factories import (
     saved_asset,
@@ -49,7 +53,7 @@ from vendor_api.db.models import (
     VendorUser,
     VendorUserRole,
 )
-from vendor_api.db.roles import GROUP_ROLES, POWER_SQL, power_problems
+from vendor_api.db.roles import GROUP_ROLES, POWER_SQL, PUBLISHED_PASSWORDS, power_problems
 from vendor_api.db.session import async_url, libpq_url
 
 ROLES = (SELLER_ROLE, ADMIN_ROLE, WORKER_ROLE)
@@ -1065,3 +1069,100 @@ async def test_db_logins_refuses_a_login_that_holds_another_apps_rights(
         await connection.close()
     assert cli.main(["db-logins", "--app", "seller"]) == 1
     assert "is also a member of vendor_admin" in capsys.readouterr().err
+
+
+@pytest.fixture
+def statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The text of every statement psycopg sends, as the server's log would have it."""
+    sent: list[str] = []
+    execute = psycopg.Cursor.execute
+
+    def recording(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
+        sent.append(query.as_string(self) if hasattr(query, "as_string") else str(query))
+        return execute(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Cursor, "execute", recording)
+    return sent
+
+
+async def test_db_logins_never_sends_a_password(
+    logins: dict[str, str], migrated_db: str, statements: list[str]
+) -> None:
+    assert cli.main(["db-logins"]) == 0  # CREATE ROLE
+    assert cli.main(["db-logins"]) == 0  # ALTER ROLE
+    with_password = [statement for statement in statements if " PASSWORD " in statement]
+    assert len(with_password) == 6
+    assert all("PASSWORD 'SCRAM-SHA-256$" in statement for statement in with_password)
+    for app in ("seller", "admin", "worker"):
+        assert not [statement for statement in statements if logins[app] in statement]
+        await (await connect_as(migrated_db, logins[f"{app}_user"], logins[app])).close()
+
+
+async def test_db_logins_that_postgres_refuses_says_why_and_no_more(
+    logins: dict[str, str],
+    migrated_db: str,
+    statements: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A login that may not create roles: Postgres logs a statement it refuses, whole.
+    powerless, password = f"t_powerless_{uuid.uuid4().hex[:8]}", secrets.token_urlsafe(24)
+    owner = await asyncpg.connect(libpq_url(migrated_db))
+    try:
+        await owner.execute(f"CREATE ROLE {powerless} LOGIN PASSWORD '{password}'")
+        await owner.execute(f"GRANT SELECT ON alembic_version TO {powerless}")
+        url = make_url(libpq_url(migrated_db)).set(username=powerless, password=password)
+        monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+        assert cli.main(["db-logins", "--app", "seller"]) == 1
+    finally:
+        await owner.execute(f"DROP OWNED BY {powerless}")
+        await owner.execute(f"DROP ROLE {powerless}")
+        await owner.close()
+    err = capsys.readouterr().err
+    assert f"Postgres refused to set up {logins['seller_user']}: permission denied" in err
+    assert "SCRAM" not in err
+    assert not [text for text in (err, *statements) if logins["seller"] in text]
+
+
+def example_passwords() -> dict[str, str]:
+    example = Path(__file__).resolve().parents[3] / ".env.example"
+    return dict(
+        re.findall(
+            r"^(VENDOR_\w+_DB_PASSWORD)=(\S+)$", example.read_text(encoding="utf-8"), re.MULTILINE
+        )
+    )
+
+
+def test_the_example_passwords_are_the_published_ones() -> None:
+    assert len(example_passwords()) == 3
+    assert set(example_passwords().values()) == PUBLISHED_PASSWORDS
+
+
+@pytest.mark.parametrize("env", [None, "", "prod", "staging"])
+def test_db_logins_refuses_the_example_passwords_unless_local(
+    logins: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    env: str | None,
+) -> None:
+    # The go-live command passes no ENV, so none at all counts as production.
+    monkeypatch.delenv("ENV", raising=False)
+    if env is not None:
+        monkeypatch.setenv("ENV", env)
+    for name, value in example_passwords().items():
+        monkeypatch.setenv(name, value)
+    assert cli.main(["db-logins"]) == 1
+    err = capsys.readouterr().err
+    for name, value in example_passwords().items():
+        assert f"{name} is the example password" in err
+        assert value not in err
+
+
+@pytest.mark.parametrize("env", ["dev", "test"])
+def test_db_logins_takes_the_example_passwords_locally(
+    logins: dict[str, str], monkeypatch: pytest.MonkeyPatch, env: str
+) -> None:
+    monkeypatch.setenv("ENV", env)
+    for name, value in example_passwords().items():
+        monkeypatch.setenv(name, value)
+    assert cli.main(["db-logins"]) == 0

@@ -36,6 +36,7 @@ def test_send_test_email_only_runs_in_dev(
     configure(
         monkeypatch,
         env,
+        database_url="postgresql://u:p@localhost/db?sslmode=verify-full",  # prod needs the mode
         email_backend="smtp",
         smtp_host="smtp.provider.example",
         portal_base_url="https://vendors.shazlo.store",

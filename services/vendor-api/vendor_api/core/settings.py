@@ -4,7 +4,7 @@ import re
 import secrets
 from functools import lru_cache
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     BeforeValidator,
@@ -17,10 +17,12 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from shazlo_auth.jwks import check_jwks_url
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
+from shazlo_security.postgres_url import check_database_tls
 from shazlo_security.rate_limit import RateRule
 from shazlo_security.settings_checks import check_proxy_networks, exact_origins
 from shazlo_security.signing import check_key_id
 
+from vendor_api.db.roles import PUBLISHED_PASSWORDS
 from vendor_api.db.session import POSTGRES_SCHEMES
 from vendor_api.services.payout_cipher import parse_keys
 
@@ -94,7 +96,11 @@ class Settings(BaseSettings):
     env: Literal["dev", "test", "prod"]
     log_level: str = "INFO"
 
+    # In prod the URL must verify the server's certificate (`?sslmode=verify-full&sslrootcert=...`).
     database_url: str
+    # The opt-out, for a database on this machine (or its Unix socket) or a private network only: a
+    # URL that names any other host is refused all the same.
+    database_allow_private_without_tls: bool = False
     redis_url: str
 
     # Origins allowed to call the seller app with credentials (the vendor portal).
@@ -339,6 +345,20 @@ class Settings(BaseSettings):
         if not value.startswith(POSTGRES_SCHEMES):
             raise ValueError("must start with " + ", ".join(POSTGRES_SCHEMES))
         return value
+
+    @model_validator(mode="after")
+    def _check_database_tls(self) -> Self:
+        if self.env == "prod":
+            check_database_tls(
+                self.database_url,
+                allow_private_without_tls=self.database_allow_private_without_tls,
+            )
+            if unquote(urlsplit(self.database_url).password or "") in PUBLISHED_PASSWORDS:
+                raise ValueError(
+                    "DATABASE_URL has a development password from the repository: run db-logins "
+                    "with a password of your own"
+                )
+        return self
 
     @field_validator("redis_url")
     @classmethod

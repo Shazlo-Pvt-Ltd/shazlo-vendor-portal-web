@@ -594,3 +594,43 @@ def test_0020_can_be_undone_and_redone_over_products_of_the_new_shape(
                 )
             connection.execute(text("DELETE FROM vendors WHERE id = :v"), of_vendor)
         engine.dispose()
+
+
+def _pins(engine: Engine) -> dict[str, tuple[str, ...]]:
+    """Each of FUNCTIONS with the settings it runs with."""
+    query = text("SELECT proname, proconfig FROM pg_proc WHERE proname = ANY(:names)")
+    with engine.connect() as connection:
+        rows = connection.execute(query, {"names": list(FUNCTIONS)})
+        return {name: tuple(config or ()) for name, config in rows}
+
+
+def _freeze_function(engine: Engine) -> str:
+    query = text("SELECT prosrc FROM pg_proc WHERE proname = 'protect_submitted_revision_content'")
+    with engine.connect() as connection:
+        return str(connection.scalar(query))
+
+
+def test_0021_can_be_undone_and_redone(alembic_config: Config, migrated_db: str) -> None:
+    pinned = ("search_path=pg_catalog, public, pg_temp",)
+    engine = create_engine(sync_url(migrated_db))
+    try:
+        assert set(_pins(engine).values()) == {pinned}
+        new = _freeze_function(engine)
+        assert "FOR NO KEY UPDATE" in new
+        try:
+            command.downgrade(alembic_config, "0005")
+            command.upgrade(alembic_config, "0006")
+            as_0006_made_it = _freeze_function(engine)
+            command.upgrade(alembic_config, "head")
+            command.downgrade(alembic_config, "0020")
+            assert _freeze_function(engine) == as_0006_made_it != new
+            # 0020's own function was made with its pin and keeps it.
+            assert {name for name, config in _pins(engine).items() if config == pinned} == {
+                "require_finished_details_on_submit"
+            }
+        finally:
+            command.upgrade(alembic_config, "head")
+        assert _freeze_function(engine) == new
+        assert set(_pins(engine).values()) == {pinned}
+    finally:
+        engine.dispose()

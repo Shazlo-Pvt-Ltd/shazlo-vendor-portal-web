@@ -1,6 +1,6 @@
 # shazlo-security
 
-Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, reading the refresh cookie, refresh-token sessions, the signing key ring and token issuer, request body limits, response headers, log redaction, settings checks, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
+Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, the check on a production database URL, reading the refresh cookie, refresh-token sessions, the signing key ring and token issuer, request body limits, response headers, log redaction, settings checks, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
 
 ## Install (path dependency)
 
@@ -81,6 +81,10 @@ Plain ASGI middleware for a service's apps:
 ## Settings (`shazlo_security.settings_checks`)
 
 `exact_origins`, `public_https_origins` and `check_proxy_networks`: what both services ask of `CORS_ALLOWED_ORIGINS` and `TRUSTED_PROXIES`.
+
+## Database URL (`shazlo_security.postgres_url`)
+
+`check_database_tls(url, allow_private_without_tls=...)` raises `DatabaseTlsError` unless the URL (or `PGSSLMODE`) says `sslmode=verify-full`. With the opt-out it also accepts a URL whose every host is a Unix socket, localhost, a private address or a private network's own name. Both services call it when `ENV=prod`. The message never repeats the URL.
 
 ## Tests
 
