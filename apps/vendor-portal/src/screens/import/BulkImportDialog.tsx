@@ -61,8 +61,9 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
   const active = stage === 'template' ? 0 : stage === 'upload' || (stage === 'review' && !checked) ? 1 : stage === 'review' ? 2 : 3
   const stepLabel = copy.steps[active]!
 
-  // Each step replaces the buttons that led to it; keep keyboard focus inside the step.
+  // Each step replaces the buttons that led to it; keep keyboard focus inside the step, and start at its top.
   useEffect(() => {
+    if (body.current) body.current.scrollTop = 0
     body.current?.focus({ preventScroll: true })
   }, [active])
 
