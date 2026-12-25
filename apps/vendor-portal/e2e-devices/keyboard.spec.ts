@@ -36,9 +36,10 @@ async function findThePage(page: Page) {
 
 test('Save stays above the on-screen keyboard, and works from there', async ({ page }) => {
   await signIn(page, '/payouts')
+  // First of all: the touch may land on something.
+  await findThePage(page)
   await page.getByRole('radio', { name: 'UPI ID' }).check()
   await page.getByRole('textbox', { name: 'UPI ID' }).fill('kalkistudio@okhdfcbank')
-  await findThePage(page)
   const password = page.getByLabel('Your Shazlo password')
   await password.scrollIntoViewIfNeeded()
   await press(page, password)
