@@ -84,8 +84,7 @@ If network B is also limited, `TRUST_PROXY` is too low (every visitor shares one
 - `POST /api/upload/products`: `sellerId` must be a 24-character ObjectId and `products` a list of 1 to 1000 objects. Only the catalog columns of each row are kept (`productId`, `name`, `category`, `subcategory`, `brand`, `description`, `price`, `discount`, `stock`, `color`, `size`, `material`, `gender`, `imageUrl1` to `imageUrl3`, `weight`, `returnable`): the `_id`, upload time, seller and review fields are the server's. A row with a missing column or a value of the wrong type answers `400` and none of the batch is stored.
 - `POST /api/upload/images`: at most 20 images of 5 MB each, declared as JPEG, PNG, WebP, GIF, AVIF or HEIC/HEIF (not SVG, which can carry script; a `.heic`/`.heif` file the browser could not name is accepted too), and at most 10 small text fields beside them. The declared type is the client's word, so each file must also start the way one of those formats does (an SVG or a PDF declared as `image/png` answers `415`, and nothing in the batch is uploaded), and Cloudinary is told to store only those formats.
 - Only strings reach a database query: an object such as `{"$gt": ""}` in an email or id answers `400`. Mongoose's `sanitizeFilter` is on as a second line of defence.
-- Errors answer in JSON without the underlying error text or a stack trace; the details go to the server log.
-
+- Errors answer in JSON without the underlying error text or a stack trace; the details go to the server log.
 - Every response carries [helmet](https://helmetjs.github.io/)'s default security headers (`X-Content-Type-Options: nosniff`, a `Content-Security-Policy` that lets nothing run if an answer is opened as a page, `X-Frame-Options`, `Referrer-Policy: no-referrer`, `Strict-Transport-Security` and the cross-origin policies). They do not affect the site's CORS requests.
 
 ## Data models
