@@ -116,7 +116,8 @@ A module is an entry in a registry file, built into the shell. `VITE_SHELL_REGIS
 `frame-ancestors 'none'` (and `X-Frame-Options: DENY`), scripts, images and fonts only from the shell (inline
 script only on the dev server, for React's refresh), `connect-src` only identity-api and the modules' manifest and
 summary origins (`'self'` only when identity-api is reached through the shell's own origin), `frame-src` only the
-registry's origins (`'none'` without any), no workers except the demo's mock, and HSTS with
+registry's origins (`'none'` without any), no workers except the demo's mock, `Cross-Origin-Opener-Policy:
+same-origin` (a page that opened the shell keeps no handle to its tab), and HSTS with
 `upgrade-insecure-requests` in production. `npm run build` first runs `scripts/write-vercel-headers.mjs`: on
 Vercel it writes `vercel.json`'s headers for that build's identity-api origin and registry (and fails on a bad
 one); elsewhere it leaves the committed file, which holds the policy for the placeholder origin and no modules
@@ -160,7 +161,7 @@ own admin through identity-api with a temporary password, using the seeded super
 | `journey.spec.ts` | Sign-in, the forced first-login password change (every page holds a new admin there), Home with the module's summary, opening the module (its frame address and sandbox, a vendor-admin-api `200` with the token the shell sent), the title, address and crumbs following the module, a deep link after a reload, a refused password |
 | `admins.spec.ts` | A super admin invites, edits the roles of, resets the password of and deactivates an admin through Admins & roles; the admin signs in with each temporary password, stays signed in across a reload and signs out |
 | `session.spec.ts` | With the browser clock moved 4 min 30 s, a fresh module token is exchanged and the module's next call uses it; sign-out in one tab ends the other tab's session and removes its frame; Back after sign-out brings nothing back |
-| `security.spec.ts` | Forged `title`, `toast` and `logout` from the shell's own window and from another origin's window are ignored (checked after a real toast from the module, with a watcher for a forged toast the real one replaced); the shell refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options`, and a real frame checked after its `load`); the module refuses any framer but the shell; no token in an address, a `Referer`, web storage or a readable cookie |
+| `security.spec.ts` | Forged `title`, `toast` and `logout` from the shell's own window are ignored (checked after a real toast from the module, with a watcher for a forged toast the real one replaced); a page on another origin that opens the shell is left without a handle to it; the shell refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options`, and a real frame checked after its `load`); the module refuses any framer but the shell; no token in an address, a `Referer`, web storage or a readable cookie |
 | `roles.spec.ts` | A vendor reviewer gets the 403 page for Admins & roles (and no admin route is called), opens the Vendors module, and loses the session when deactivated; a super admin sees the list |
 | `accessibility.spec.ts` | axe, WCAG 2.1 A and AA (serious and critical fail): sign-in, the password change, Home, a module page (the shell around the frame), Admins & roles, the invite dialog, the 403 page |
 | `work.spec.ts` | The admin's work in Vendors, at 1440 and 390 px (the `chromium` and `phone` projects), with axe over the shell and the module: approve a product, send back a brand page, approve a vendor application, approve a proposed commission and set one, retry a failed event, sign out. Results are read back from vendor-admin-api |
