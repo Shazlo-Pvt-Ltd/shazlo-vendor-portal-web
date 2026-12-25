@@ -1,7 +1,7 @@
 import { Box, Button, ButtonBase, IconButton, LinearProgress, Link, ListItemIcon, Menu, MenuItem, Stack, Typography } from '@mui/material'
 import { brand, neutral, radius, status } from '@shazlo/ui'
 import { ArrowLeft, ArrowRight, Camera, ImageOff, ImagePlus, MoreHorizontal, Plus, Replace, Star, Trash2 } from 'lucide-react'
-import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { memo, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import type { Schemas } from '../../../api/model'
 import { useMoveProductImage, useRemoveProductImage, useSwapProductImages } from '../../../api/queries'
 import { catalogCopy } from '../../../copy/catalog'
@@ -109,7 +109,7 @@ function ImageTile({ image, name, readOnly, onOptions }: { image: Image; name: s
 // A photo on its way up: its preview right away, then its own progress and Cancel, or why it
 // failed with Try again (when trying again can help). The preview stays until the photo is added
 // or the seller cancels it.
-function PendingTile({ upload, name, onRetry, onCancel }: { upload: PendingPhoto; name: string; onRetry: () => void; onCancel: () => void }) {
+function PendingTile({ upload, name, onRetry, onCancel }: { upload: PendingPhoto; name: string; onRetry: () => void; onCancel: (from: HTMLElement) => void }) {
   const failed = upload.state === 'failed'
   const determinate = upload.state === 'uploading' && upload.progress !== null
   return (
@@ -142,7 +142,7 @@ function PendingTile({ upload, name, onRetry, onCancel }: { upload: PendingPhoto
               {copy.retry}
             </Button>
           )}
-          <Button size="small" color="inherit" onClick={onCancel} aria-label={copy.discardLabel(name)} sx={{ minHeight: 44, px: 1, ml: failed && upload.retryable ? 0 : -1 }}>
+          <Button size="small" color="inherit" onClick={(event) => onCancel(event.currentTarget)} aria-label={copy.discardLabel(name)} sx={{ minHeight: 44, px: 1, ml: failed && upload.retryable ? 0 : -1 }}>
             {copy.discard}
           </Button>
         </Stack>
@@ -203,6 +203,17 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
   const tryonCamera = useRef<HTMLInputElement>(null)
   const start = useRef<PhotoAngle | null>(null)
   const replacing = useRef<NamedPhotoAngle | null>(null)
+
+  // Cancel goes away with the photo: the keyboard moves to what takes the slot's place.
+  const cancelled = useRef<{ key: string; slot: number; list: Element | null } | null>(null)
+  useEffect(() => {
+    const { key, slot, list } = cancelled.current ?? {}
+    if (key === undefined || uploads.pending.some((p) => p.key === key)) return
+    cancelled.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const tiles = list?.children ?? []
+    tiles[Math.min(slot!, tiles.length - 1)]?.querySelector('button')?.focus()
+  }, [uploads.pending])
 
   const disabled = !productId
   const { pending } = uploads
@@ -270,7 +281,11 @@ export const PhotosSection = memo(function PhotosSection({ productId, images, up
   const menuMoves = menu?.moves ?? {}
 
   function slotContent(name: string, image: Image | undefined, upload: PendingPhoto | undefined, kind: Kind, empty: ReactNode) {
-    if (upload) return <PendingTile upload={upload} name={name} onRetry={() => uploads.retry(upload.key)} onCancel={() => uploads.cancel(upload.key)} />
+    if (upload) return <PendingTile upload={upload} name={name} onRetry={() => uploads.retry(upload.key)} onCancel={(from) => {
+            const slot = from.closest('li')
+            cancelled.current = { key: upload.key, slot: slot ? [...slot.parentElement!.children].indexOf(slot) : 0, list: slot?.parentElement ?? null }
+            uploads.cancel(upload.key)
+          }} />
     if (image) return <ImageTile image={image} name={name} readOnly={readOnly} onOptions={options({ image, name, kind })} />
     return empty
   }

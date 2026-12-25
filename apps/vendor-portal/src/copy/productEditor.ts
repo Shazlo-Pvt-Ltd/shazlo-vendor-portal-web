@@ -76,6 +76,7 @@ export const productEditorCopy = {
     problems: catalogCopy.errors.product.submitProblems,
     problem: (label: string, message: string) => `${label}: ${message}`,
     unsaved: 'Your latest changes did not save, so we have not sent this for review. Check your connection and try again.',
+    photosFailed: (n: number) => `${photos(n)} did not upload, so we have not sent this for review. Try ${n === 1 ? 'it' : 'them'} again or remove ${n === 1 ? 'it' : 'them'}, then send.`,
     // The server refused a value: its field says why.
     refused: 'Fix the highlighted fields, then send it again.',
     retry: 'Try again',

@@ -376,7 +376,7 @@ export default function ProductList({ importOpen }: { importOpen?: boolean }) {
         </Stack>
       )}
 
-      <RowMenu target={menu} onClose={() => setMenu(null)} onEdit={(product) => navigate(paths.product(product.id))} onAction={onRowAction} />
+      <RowMenu target={menu} busy={pending !== null} onClose={() => setMenu(null)} onEdit={(product) => navigate(paths.product(product.id))} onAction={onRowAction} />
       <DeleteDialog target={confirm} pending={pending === 'archive'} onCancel={closeConfirm} onConfirm={(outcome) => confirm && void run('archive', confirm.products, outcome).then(focusSelectAll)} />
       {importOpen && (
         <Suspense fallback={null}>

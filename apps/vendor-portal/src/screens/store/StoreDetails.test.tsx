@@ -303,6 +303,21 @@ describe('Store details: when things go wrong', () => {
     expect(within(card('Contact')).getByRole('link', { name: /^Change/ })).toBeInTheDocument()
   })
 
+  it.each([
+    ['agreed', { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null }, '12% of each sale.'],
+    ['not set', { state: 'not_set', agreed_bps: null, proposed_bps: null, note: null }, 'Not agreed yet.'],
+    ['sent back', { state: 'sent_back', agreed_bps: null, proposed_bps: 800, note: 'Too low for handmade.' }, 'Shazlo sent your proposal of 8% back.'],
+  ] as const)('does not offer staff a proposal only the owner can send (%s)', async (_, rate, says) => {
+    setCommission(rate)
+    await renderApp({ route: '/store/details', credentials: DEMO_STAFF })
+    await screen.findByRole('region', { name: 'Payouts' }, SLOW)
+    const commission = card('Commission')
+    expect(await within(commission).findByText(says)).toBeInTheDocument()
+    expect(within(commission).getByText('Only the account owner can change this')).toBeInTheDocument()
+    expect(within(commission).queryByRole('textbox')).toBeNull()
+    expect(within(commission).queryByRole('button')).toBeNull()
+  })
+
   it('keeps long and non-Latin answers inside their cards', async () => {
     const city = 'अहमदाबाद, गुजरात — '.repeat(12)
     await openStoreDetails({ prepare: () => (store().city = city) })

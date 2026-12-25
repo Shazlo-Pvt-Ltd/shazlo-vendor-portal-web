@@ -81,7 +81,14 @@ export function usePhotoUploads(productId: string | null) {
   const [pending, setPending] = useState<PendingPhoto[]>([])
   const running = useRef(false)
 
-  const publish = useCallback(() => setPending([...items.current]), [])
+  // Whoever waits for the queue to come to rest (`settled`), and whether the editor is still open.
+  const waiters = useRef<(() => void)[]>([])
+  const open = useRef(true)
+  const wake = useCallback(() => waiters.current.splice(0).forEach((resolve) => resolve()), [])
+  const publish = useCallback(() => {
+    setPending([...items.current])
+    wake()
+  }, [wake])
   const patch = useCallback(
     (key: string, change: Partial<PendingPhoto>) => {
       if (!items.current.some((i) => i.key === key)) return
@@ -158,16 +165,24 @@ export function usePhotoUploads(productId: string | null) {
     [patch, pump],
   )
 
+  /** Resolves once every photo is added, cancelled or failed: how many failed, or null when the seller has left. */
+  const settled = useCallback(async (): Promise<number | null> => {
+    while (open.current && items.current.some((i) => i.state !== 'failed')) await new Promise<void>((resolve) => waiters.current.push(resolve))
+    return open.current ? items.current.length : null
+  }, [])
+
   // Leaving the editor stops what is on its way, and frees the previews (object URLs).
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+      wake()
       for (const controller of controllers.current.values()) controller.abort()
       for (const item of items.current) URL.revokeObjectURL(item.preview)
-    },
-    [],
-  )
+    }
+  }, [wake])
 
-  return useMemo(() => ({ pending, enqueue, retry, cancel: drop }), [pending, enqueue, retry, drop])
+  return useMemo(() => ({ pending, enqueue, retry, cancel: drop, settled }), [pending, enqueue, retry, drop, settled])
 }
 
 export type PhotoUploads = ReturnType<typeof usePhotoUploads>

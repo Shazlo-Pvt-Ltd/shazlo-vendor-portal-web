@@ -26,10 +26,10 @@ function hrefFor(item: ReviewItem) {
 export function NotificationsMenu() {
   const navigate = useNavigate()
   const vendorId = useSession().vendor?.id
-  const reviews = useReviews(undefined, 20)
-  const all = reviews.data?.items ?? []
+  const reviews = useReviews('decided', 20)
+  const all = reviews.data?.newest ?? []
   const nothing = reviews.data ? copy.noNotifications : reviews.isError && !reviews.isFetching ? copy.notificationsFailed : copy.notificationsLoading
-  const decided = all.filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, 6)
+  const decided = (reviews.data?.items ?? []).filter((r) => r.decided_at).slice(0, 6)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [seenAt, setSeenAt] = useState<number | null>(null)
   // Decisions older than a week are never "new"; measured from when the shell mounted.

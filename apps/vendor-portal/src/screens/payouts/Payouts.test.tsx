@@ -124,6 +124,14 @@ describe('Payouts page', () => {
   it('tells staff to ask the owner, instead of showing them the editor', async () => {
     await renderApp({ route: '/products/new', credentials: DEMO_STAFF })
     expect(await screen.findByText('The account owner needs to save the payout details first. Ask them to open Payouts.', {}, SLOW)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'New product' })).toBeInTheDocument()
+  })
+
+  it('names the page when the store details did not load', async () => {
+    db().faults.push({ path: '/v1/vendor/store-details', method: 'GET', status: 500 }, { path: '/v1/vendor/store-details', method: 'GET', status: 500 }, { path: '/v1/vendor/store-details', method: 'GET', status: 500 })
+    await renderApp({ route: '/products/import' })
+    expect(await screen.findByRole('button', { name: 'Try again' }, SLOW)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Bulk import' })).toBeInTheDocument()
   })
 
   it('takes a new owner from Home to Payouts once, not every time', async () => {
