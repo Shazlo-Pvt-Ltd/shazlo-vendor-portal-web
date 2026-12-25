@@ -12,11 +12,11 @@ from datetime import UTC, datetime
 import pytest
 from conftest import Tenants
 from review_builders import submitted_product
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_outbox_writer import decide, envelope, outbox, pending_first_product, pending_profile
 
-from vendor_api.db.models import BrandProfile, OutboxEvent, Product, Vendor
+from vendor_api.db.models import BrandProfile, OutboxEvent, Product, ProductImage, Vendor
 from vendor_api.services import outbox as outbox_module
 from vendor_api.services.central_contract import contract
 from vendor_api.services.outbox import OutboxWriter
@@ -279,6 +279,90 @@ async def test_a_page_is_not_approved_and_so_not_shown_again_while_the_vendor_is
         ("brand_profile.published", 1),
         ("brand_profile.unpublished", 2),  # the last word: shoppers do not see the page
     ]
+
+
+# --- Content approved before its vendor ------------------------------------------------------
+
+
+async def back_to_pending(tenants: Tenants, session: AsyncSession) -> uuid.UUID:
+    vendor_id = tenants.a.vendor.id
+    await session.execute(update(Vendor).where(Vendor.id == vendor_id).values(status="pending"))
+    await session.commit()
+    return vendor_id
+
+
+def published(events: list[OutboxEvent]) -> set[tuple[uuid.UUID, int]]:
+    return {(e.aggregate_id, e.version) for e in events if e.event_type.endswith(".published")}
+
+
+async def test_nothing_is_published_before_the_vendor_is_approved_and_then_all_of_it_is(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    vendor_id = await back_to_pending(tenants, session)
+    await publish_brand(tenants, session)
+    one = await publish_product(tenants, session, "E-1")
+    two, _, review_id = await pending_first_product(session, tenants.a, "E-2")
+    bulk = await tenants.api.http.post(
+        "/v1/admin/reviews/bulk-approve",
+        json={"reviews": [{"review_id": str(review_id), "version": 1}]},
+        headers=bearer(tenants.admin_token),
+    )
+    assert [r["outcome"] for r in bulk.json()["results"]] == ["approved"]
+    gone = await publish_product(tenants, session, "E-3")
+    assert await archive(tenants, gone) == 204
+    await pending_first_product(session, tenants.a, "E-4")  # still waiting for a reviewer
+    assert await outbox(session) == []
+
+    assert await act(tenants, vendor_id, "approve") == 200
+
+    events = await outbox(session)
+    assert published(events) == {(vendor_id, 1), (one, 2), (two, 2)}
+    assert len(events) == 4  # and the vendor's status
+    assert await product_version(session, one) == 2
+    for event in events:
+        contract().validate(envelope(event))
+    # From here on it is an ordinary vendor: hidden and shown again above these versions.
+    assert await act(tenants, vendor_id, "suspend") == 200
+    assert await act(tenants, vendor_id, "approve") == 200
+    assert versions_of(await outbox(session), one) == [2, 3, 4]
+
+
+async def test_rejecting_an_applicant_publishes_nothing_until_an_appeal_succeeds(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    vendor_id = await back_to_pending(tenants, session)
+    product_id = await publish_product(tenants, session, "J-1")
+    assert await act(tenants, vendor_id, "reject") == 200
+    assert [e.event_type for e in await outbox(session)] == ["vendor.status_changed"]
+    assert await act(tenants, vendor_id, "approve") == 200
+    assert published(await outbox(session)) == {(product_id, 2)}
+
+
+async def test_one_product_that_cannot_be_published_does_not_hold_up_an_approval(
+    tenants: Tenants, session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    vendor_id = await back_to_pending(tenants, session)
+    broken = await publish_product(tenants, session, "U-1")
+    fine = await publish_product(tenants, session, "U-2")
+    await break_photos(session, broken)
+
+    with caplog.at_level(logging.WARNING):
+        assert await act(tenants, vendor_id, "approve") == 200
+
+    assert published(await outbox(session)) == {(fine, 2)}
+    assert "cannot be published" in caplog.text
+    # What shoppers saw before a suspension still has to come back whole.
+    assert await act(tenants, vendor_id, "suspend") == 200
+    await break_photos(session, fine)
+    assert await act(tenants, vendor_id, "approve") == 409
+
+
+async def break_photos(session: AsyncSession, product_id: uuid.UUID) -> None:
+    """Leaves the product's live revision without photos, which no event can be built from."""
+    await session.execute(text("SET LOCAL session_replication_role = replica"))
+    live = select(Product.live_revision_id).where(Product.id == product_id).scalar_subquery()
+    await session.execute(delete(ProductImage).where(ProductImage.revision_id == live))
+    await session.commit()
 
 
 # --- The fan-out itself ----------------------------------------------------------------------

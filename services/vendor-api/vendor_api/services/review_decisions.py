@@ -25,9 +25,10 @@ rejected revision stays where it is, so the vendor sees the reason and edits a n
   a newer version of the profile is already live (approving would put an older page over it).
 
 **A suspended or rejected vendor's reviews cannot be approved** (`409 vendor_not_active`); sending
-them back stays allowed, and a vendor still `pending` can be approved. The status is read under the
-vendor row's lock, so a suspension racing an approval either happens first and stops it, or happens
-after it (and hides what was published).
+them back stays allowed. A vendor still `pending` can have its content approved ahead of it, but
+nothing is published until the vendor itself is approved (`services/outbox.py`). The status is read
+under the vendor row's lock, so a suspension racing an approval either happens first and stops it,
+or happens after it (and hides what was published).
 
 All decisions of one vendor are serialised (its row is locked), so two reviewers working on the
 same vendor cannot interleave the two updates of an approval.

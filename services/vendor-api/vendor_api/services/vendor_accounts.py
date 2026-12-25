@@ -31,6 +31,11 @@ approved. Approving an applicant ends nothing.
 event carrying the question; a pending vendor with one is "under review" (#296). No other change
 writes such an event, so it needs no status of its own, and signing in is unaffected.
 
+**An unverified email.** An application whose owner signed up but has not verified the login email
+is not approved (`409 owner_email_unverified`): the address shown may be somebody else's. An owner
+who was invited, or none (a vendor brought over from before), does not stop it, and neither does
+bringing back a suspended or rejected vendor. Every vendor carries `owner_email_verified`.
+
 **Approving** may set the agreed commission in the same transaction, so a vendor does not go live
 without one; the agreement's reference is kept in that commission change's audit detail.
 
@@ -65,12 +70,13 @@ from vendor_api.db.models import (
     VendorStatusEvent,
     VendorUser,
     VendorUserRole,
+    VendorUserStatus,
 )
 from vendor_api.services.commission import CommissionService, set_rate
 from vendor_api.services.commission import state_condition as commission_state_condition
 from vendor_api.services.email import EmailTemplate, OutgoingEmail
 from vendor_api.services.indian_formats import is_valid_gstin
-from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.outbox import OutboxWriter, lock_publishing
 
 logger = logging.getLogger("vendor_api.vendor_accounts")
 
@@ -156,6 +162,8 @@ class VendorExtras:
     live_products: int = 0
     # The latest question to a still-pending applicant; None when nothing was asked.
     info_requested_at: datetime | None = None
+    # Whether the owner proved the login email; None when the vendor has no owner.
+    owner_email_verified: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +234,16 @@ def _live_products() -> Any:
             Vendor.status == VendorStatus.APPROVED,
         )
         .correlate(Vendor)
+        .scalar_subquery()
+    )
+
+
+def _owner(column: Any) -> Any:
+    return (
+        select(column)
+        .where(VendorUser.vendor_id == Vendor.id, VendorUser.role == VendorUserRole.OWNER)
+        .correlate(Vendor)
+        .limit(1)
         .scalar_subquery()
     )
 
@@ -348,13 +366,20 @@ class VendorAccountService:
             .scalar_subquery()
         )
         rows = await db.execute(
-            select(Vendor.id, StoreDetails.city, StoreDetails.sells, _live_products(), asked_at)
+            select(
+                Vendor.id,
+                StoreDetails.city,
+                StoreDetails.sells,
+                _live_products(),
+                asked_at,
+                _owner(VendorUser.email_verified_at.is_not(None)),
+            )
             .outerjoin(StoreDetails, StoreDetails.vendor_id == Vendor.id)
             .where(Vendor.id.in_(vendor_ids))
         )
         return {
-            vendor_id: VendorExtras(city, sells, live, asked)
-            for vendor_id, city, sells, live, asked in rows
+            vendor_id: VendorExtras(city, sells, live, asked, verified)
+            for vendor_id, city, sells, live, asked, verified in rows
         }
 
     async def _counts(self, db: AsyncSession) -> VendorCounts:
@@ -491,10 +516,14 @@ class VendorAccountService:
         return email
 
     async def _locked(self, db: AsyncSession, vendor_id: uuid.UUID) -> Vendor:
+        """The vendor, locked against every other change of it, but not against rows that point at
+        it (`FOR NO KEY UPDATE`). A seller's request locks a product and then writes a review or an
+        event of the vendor: waiting for this lock there, while a suspension waits for the product,
+        would be a deadlock."""
         vendor = await db.scalar(
             select(Vendor)
             .where(Vendor.id == vendor_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         if vendor is None:
@@ -533,6 +562,8 @@ class VendorAccountService:
                     "invalid_status_transition",
                     f"This vendor is {vendor.status}. You can {action.value} only {rule.only_for}",
                 )
+            if action is VendorAction.APPROVE and vendor.status == VendorStatus.PENDING:
+                await self._require_proven_email(db, vendor.id)
             email_sent = (terms.owner_email or "").strip().lower() if terms else ""
             if email_sent and email_sent != vendor.email:
                 raise FieldProblems(
@@ -600,6 +631,23 @@ class VendorAccountService:
         return VendorChange(vendor, previous, email)
 
     @staticmethod
+    async def _require_proven_email(db: AsyncSession, vendor_id: uuid.UUID) -> None:
+        unproven = await db.scalar(
+            select(VendorUser.id).where(
+                VendorUser.vendor_id == vendor_id,
+                VendorUser.role == VendorUserRole.OWNER,
+                VendorUser.status == VendorUserStatus.ACTIVE,
+                VendorUser.email_verified_at.is_(None),
+            )
+        )
+        if unproven is not None:
+            raise ApiError(
+                409,
+                "owner_email_unverified",
+                "The owner has not verified their email yet. Approve them once they have",
+            )
+
+    @staticmethod
     async def _tell_central_app(
         events: OutboxWriter,
         db: AsyncSession,
@@ -612,7 +660,8 @@ class VendorAccountService:
         """Writes the outbox events of a status change, in the change's own transaction: the
         status event first, then what the change does to what is shown. Suspending hides the
         vendor's page and products; rejecting does the same for anything that was published;
-        approving again shows what the suspension hid, and only that."""
+        approving shows what the suspension hid and what was approved while the vendor waited."""
+        await lock_publishing(db, [vendor.id])
         await events.vendor_status_changed(db, vendor, audit_id, vendor.status, reason, at)
         if action is VendorAction.SUSPEND:
             await events.unpublish_vendor(db, vendor.id, "vendor_suspended", at)

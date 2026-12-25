@@ -2820,6 +2820,17 @@
             "title": "Name",
             "type": "string"
           },
+          "owner_email_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email Verified"
+          },
           "phone": {
             "title": "Phone",
             "type": "string"
@@ -2973,6 +2984,7 @@
           "sells",
           "live_products",
           "info_requested_at",
+          "owner_email_verified",
           "events",
           "commission_events",
           "brand_live",
@@ -3036,6 +3048,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "owner_email_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email Verified"
           },
           "phone": {
             "title": "Phone",
@@ -3165,7 +3188,8 @@
           "city",
           "sells",
           "live_products",
-          "info_requested_at"
+          "info_requested_at",
+          "owner_email_verified"
         ],
         "title": "VendorOut",
         "type": "object"
@@ -4578,7 +4602,7 @@
     },
     "/v1/admin/vendors/{vendor_id}/approve": {
       "post": {
-        "description": "Approves a pending, rejected or suspended vendor, and tells it by email. With\n`commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`\nfor one that is already approved, or not in `expected_status`; `422` for an `owner_email`\nother than the one the vendor signed up with.",
+        "description": "Approves a pending, rejected or suspended vendor, and tells it by email. With\n`commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`\nfor one that is already approved, or not in `expected_status`; `409 owner_email_unverified` for\nan applicant who signed up and has not verified the login email; `422` for an `owner_email`\nother than the one the vendor signed up with.",
         "operationId": "approve_vendor_v1_admin_vendors__vendor_id__approve_post",
         "parameters": [
           {

@@ -250,6 +250,42 @@ async def test_an_unusable_answer_stops_the_run_with_a_clear_error(answer: httpx
     await client.close()
 
 
+@pytest.mark.parametrize(
+    ("version", "state"),
+    [
+        (2**31 - 1, "published"),
+        (2**31 - 2, "unpublished"),
+        (publisher.MAX_HELD_VERSION + 1, "published"),
+        (0, "published"),
+        (-1, "published"),
+        (True, "published"),
+        ("7", "published"),
+        (1.5, "published"),
+        (3, "hidden"),
+        (3, None),
+        (3, ["published"]),
+    ],
+)
+async def test_a_version_outside_the_contract_is_marked_unusable_and_the_rest_is_kept(
+    version: Any, state: Any
+) -> None:
+    bad, good = ident(), ident()
+    items = [
+        {"aggregate_id": str(bad), "version": version, "state": state},
+        {
+            "aggregate_id": str(good),
+            "version": publisher.MAX_HELD_VERSION,
+            "state": "unpublished",
+        },
+    ]
+    client = versions_client(
+        lambda request: httpx.Response(200, json={"items": items, "next_cursor": None})
+    )
+    held = await client.versions("product")
+    await client.close()
+    assert held == {bad: None, good: (publisher.MAX_HELD_VERSION, "unpublished")}
+
+
 async def test_a_versions_answer_that_is_too_large_or_too_slow_is_a_central_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,11 +324,13 @@ class FakeCentral:
     """What the central app holds, per aggregate type."""
 
     def __init__(self) -> None:
-        self.held: dict[str, dict[uuid.UUID, tuple[int, str]]] = {k: {} for k in AGGREGATE_TYPES}
+        self.held: dict[str, dict[uuid.UUID, tuple[int, str] | None]] = {
+            k: {} for k in AGGREGATE_TYPES
+        }
         self.error: str | None = None
         self.asked: list[str] = []
 
-    async def versions(self, aggregate_type: str) -> dict[uuid.UUID, tuple[int, str]]:
+    async def versions(self, aggregate_type: str) -> dict[uuid.UUID, tuple[int, str] | None]:
         self.asked.append(aggregate_type)
         if self.error:
             raise CentralError(self.error)
@@ -471,9 +509,10 @@ async def test_after_reconciliation_the_central_app_matches(
     await reconciler(session, central).reconcile()
     await deliver(session, central)
     assert set(central.held["product"]) == ids
-    assert {state for _, state in central.held["product"].values()} == {PUBLISHED}
+    assert {held[1] for held in central.held["product"].values() if held} == {PUBLISHED}
     assert set(central.held["brand_profile"]) == {world.a.vendor.id}
-    assert central.held["vendor"][world.a.vendor.id][1] == PUBLISHED
+    vendor = central.held["vendor"][world.a.vendor.id]
+    assert vendor is not None and vendor[1] == PUBLISHED
 
 
 async def test_a_central_app_that_is_behind_gets_a_newer_version(
@@ -576,6 +615,31 @@ async def test_a_suspended_vendor_is_hidden_everywhere(
     assert pending["product.unpublished"].version == 2
     assert pending["brand_profile.unpublished"].version == 2
     assert pending["vendor.status_changed"].version >= 2
+
+
+async def test_an_unusable_version_is_left_alone_and_the_others_are_repaired(
+    world: Tenants, session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    bad = (await live_product(session, world, "P-1")).id
+    good = (await live_product(session, world, "P-2")).id
+    vendor_id = world.a.vendor.id
+    before = await session.scalar(select(Product.version).where(Product.id == bad))
+    await session.commit()
+    central = FakeCentral()
+    central.held["product"][bad] = None
+    central.held["brand_profile"][vendor_id] = None
+
+    with caplog.at_level(logging.ERROR):
+        report = await reconciler(session, central).reconcile()
+
+    assert (report.unusable, report.conflicts) == (2, 0)
+    assert dict(report.written) == {"vendor": 1, "product": 1}  # not sent again, as if missing
+    assert {r.aggregate_id for r in await outbox(session)} == {vendor_id, good}
+    assert "unusable versions" in caplog.text
+    after = await session.scalar(
+        select(Product.version).where(Product.id == bad).execution_options(populate_existing=True)
+    )
+    assert after == before
 
 
 async def test_the_central_app_being_unreachable_writes_nothing(
