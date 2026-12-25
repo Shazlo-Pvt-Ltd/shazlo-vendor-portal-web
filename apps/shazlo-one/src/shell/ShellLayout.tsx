@@ -1,8 +1,8 @@
 import { Avatar, Box, Breadcrumbs, Divider, Drawer, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
 import { brand, emphasis, fontFamily, Logo, radius, roomToPress } from '@shazlo/ui'
 import { House, KeyRound, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
-import { Suspense, useEffect, useId, useRef, useState, type RefObject } from 'react'
-import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate } from 'react-router'
+import { Suspense, useEffect, useLayoutEffect, useId, useRef, useState, type RefObject } from 'react'
+import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate, useNavigationType } from 'react-router'
 import type { RegistryEntry } from '@shazlo/shell-protocol'
 import { useModuleBadge, useModuleManifest } from '../api/modules'
 import { usePageCrumb, type RouteHandle } from '../app/crumbs'
@@ -278,6 +278,19 @@ export function pageOf(pathname: string): string {
   return moduleFor(pathname)?.basePath ?? pathname
 }
 
+// A page opened from a link starts at its top (the browser keeps the old position otherwise), before it
+// is painted, so it is never seen part-way down. The browser's own Back is left alone.
+function useScrollToTopOnNewPage(pathname: string) {
+  const type = useNavigationType()
+  const page = pageOf(pathname)
+  const lastPage = useRef(page)
+  useLayoutEffect(() => {
+    if (lastPage.current === page) return
+    lastPage.current = page
+    if (type !== 'POP') window.scrollTo(0, 0)
+  }, [page, type])
+}
+
 // After a move to another page (another module counts, a path inside one module does not) the page
 // heading takes focus, so a screen reader says where the admin went. Not on the first page, which
 // would hide the skip link behind a focused heading.
@@ -312,6 +325,7 @@ export function ShellLayout() {
   const { pathname } = useLocation()
   const matches = useMatches()
   const main = useRef<HTMLElement>(null)
+  useScrollToTopOnNewPage(pathname)
   useFocusOnNewPage(pathname, main)
   const { can } = useSession()
   const theme = useTheme()

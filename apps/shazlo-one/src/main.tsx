@@ -27,8 +27,9 @@ async function start() {
     await startMockIdentity()
   }
   const context = createAppContext(apiUrls(settings.env.identityOrigin ?? undefined))
-  // Restore the session from the refresh cookie before routing; tokens never touch storage.
-  await context.session.start()
+  // Restores the session from the refresh cookie; tokens never touch storage. Not waited for: until
+  // identity-api answers, every route says the session is being checked (session/guards.tsx).
+  void context.session.start()
   root.render(
     <StrictMode>
       <App context={context} router={createBrowserRouter(routes)} />
