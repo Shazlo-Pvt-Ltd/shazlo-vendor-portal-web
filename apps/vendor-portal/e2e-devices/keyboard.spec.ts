@@ -26,9 +26,11 @@ async function press(page: Page, target: Locator) {
     return still
   }, { message: 'the page comes to rest', intervals: [300] }).toBeGreaterThanOrEqual(3)
   await target.evaluate((el) => {
-    const own = window as Window & { touched?: string }
-    own.touched = 'nothing'
-    window.addEventListener('pointerdown', (e) => (own.touched = el.contains(e.target as Node) ? 'it' : `${(e.target as Element).outerHTML.slice(0, 120)} at ${e.clientX}, ${e.clientY}`), { once: true, capture: true })
+    const own = window as Window & { touched?: string; clicked?: string }
+    const what = (e: MouseEvent) => (el.contains(e.target as Node) ? 'it' : `${(e.target as Element).outerHTML.slice(0, 120)} at ${e.clientX}, ${e.clientY}`)
+    own.touched = own.clicked = 'nothing'
+    window.addEventListener('pointerdown', (e) => (own.touched = what(e)), { once: true, capture: true })
+    window.addEventListener('click', (e) => (own.clicked = what(e)), { once: true, capture: true })
   })
   const at = await target.evaluate((el) => {
     const { left, top, width, height } = el.getBoundingClientRect()
@@ -38,6 +40,8 @@ async function press(page: Page, target: Locator) {
   })
   tap(at.x, at.y)
   await expect.poll(() => page.evaluate(() => (window as Window & { touched?: string }).touched), { message: 'the touch lands on it' }).toBe('it')
+  // The click comes a moment later, where the page is by then.
+  await expect.poll(() => page.evaluate(() => (window as Window & { clicked?: string }).clicked), { message: 'and so does its click' }).toBe('it')
 }
 
 /** Where the page's corner is on the glass, under the phone's own bars: from one touch at the page's edge. */
@@ -48,8 +52,6 @@ async function findThePage(page: Page) {
   })
   const middle = await page.evaluate(() => ({ x: 8 * devicePixelRatio, y: (screen.height / 2) * devicePixelRatio }))
   await expect(async () => {
-    // A slow emulator says "Pixel Launcher isn't responding" over the page. The box goes with the launcher.
-    adb('am', 'force-stop', 'com.google.android.apps.nexuslauncher')
     tap(middle.x, middle.y)
     await expect.poll(() => page.evaluate(() => 'pageCorner' in window), { message: 'the touch reaches the page', timeout: 4000 }).toBe(true)
   }).toPass({ timeout: 25_000 })

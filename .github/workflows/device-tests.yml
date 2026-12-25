@@ -52,7 +52,7 @@ jobs:
           - { device: windows-edge, browser: msedge, os: windows-2025 }
           - { device: windows-chrome, browser: chromium, os: windows-2025 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash
@@ -74,7 +74,7 @@ jobs:
         # Edge is already on the Windows image, and installing over it needs an administrator.
         if: matrix.browser != 'msedge'
         run: npx playwright install --with-deps "$BROWSER"
-        timeout-minutes: 8
+        timeout-minutes: 15 # one minute, unless Ubuntu's download server is slow
       - name: The layout checks' own tests
         if: matrix.device == 'pixel-7'
         run: npx playwright test -c test/devices/playwright.config.ts --project=chromium
@@ -120,7 +120,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
-        timeout-minutes: 8
+        timeout-minutes: 15 # one minute, unless Ubuntu's download server is slow
       - run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" --workers=4 --retries=0 buttons
         working-directory: apps/${{ matrix.app }}
       - name: Things that should line up, measured
@@ -140,7 +140,7 @@ jobs:
   older-safari:
     name: Safari 16.4
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash
@@ -156,7 +156,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
       - name: Install the older engine, outside the project
-        timeout-minutes: 8
+        timeout-minutes: 15 # one minute, unless Ubuntu's download server is slow
         run: |
           mkdir -p "$RUNNER_TEMP/old"
           npm install --prefix "$RUNNER_TEMP/old" --no-audit --no-fund --ignore-scripts playwright-core@1.33.0
