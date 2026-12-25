@@ -4,8 +4,9 @@ import type { Theme } from '@mui/material/styles'
 // Breakpoints are the module frame's width, not the window's: beside the shell's sidebar a 1,024 px
 // laptop gives the module about 770 px.
 
-// Below 900 px the lists are cards: the tables need about 900 px to read without sideways scroll.
-export const useCompact = () => useMediaQuery((theme: Theme) => theme.breakpoints.down('md'), { noSsr: true })
+// Below 1,000 px the lists are cards: the tables need about 900 px to read without sideways scroll,
+// and the page's margins (80 px) and a scrollbar (15 px on Windows) come out of the frame first.
+export const useCompact = () => useMediaQuery((theme: Theme) => theme.breakpoints.down(1000), { noSsr: true })
 
 // Below 600 px: phones.
 export const usePhone = () => useMediaQuery((theme: Theme) => theme.breakpoints.down('sm'), { noSsr: true })

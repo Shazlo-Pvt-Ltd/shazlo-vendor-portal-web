@@ -23,7 +23,7 @@ const features = tableFeatures({})
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 const SKELETON_ROWS = 8
 
-// Auto layout lets the columns share a 1024 px window; only the brand and sells columns wrap.
+// Auto layout lets the columns share the width; only the brand and sells columns wrap.
 const layout: Record<string, { align?: 'right'; width?: number | string }> = {
   live: { align: 'right' },
   commission: { align: 'right' },
@@ -116,7 +116,7 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
         id: 'sells',
         header: copy.sells,
         cell: ({ row }) => (
-          <Typography variant="body2" component="span" sx={{ whiteSpace: 'nowrap' }}>
+          <Typography variant="body2" component="span">
             {sellsText(row.original.sells)}
           </Typography>
         ),

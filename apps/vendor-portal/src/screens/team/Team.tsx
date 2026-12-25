@@ -75,7 +75,7 @@ function InviteCard({ team }: { team: readonly TeamUser[] }) {
               sx={{ flex: 1, '& .MuiInputBase-input': { fontSize: '1rem' } }}
               slotProps={{ htmlInput: { inputMode: 'email', maxLength: EMAIL_MAX, autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } }}
             />
-            <Button type="submit" variant="contained" size="large" disabled={inviteUser.isPending} onClick={ignoreRepeatClick} sx={{ ...touch, flexShrink: 0, mt: { sm: '4px' } }}>
+            <Button type="submit" variant="contained" size="large" disabled={inviteUser.isPending} onClick={ignoreRepeatClick} sx={{ ...touch, flexShrink: 0, height: { sm: 56 } }}>
               {inviteUser.isPending ? copy.invite.submitting : copy.invite.submit}
             </Button>
           </Stack>
@@ -148,7 +148,7 @@ function TeamTable({ members, myId, busy, onAction }: ListProps) {
   const c = copy.columns
   return (
     <Card sx={{ overflowX: 'auto' }}>
-      <Table aria-label={copy.listLabel} sx={{ '& td, & th': { borderColor: neutral.line } }}>
+      <Table aria-label={copy.listLabel} sx={{ '& td, & th': { borderColor: neutral.line }, '& tbody tr:last-of-type td': { borderBottom: 0 } }}>
         <TableHead>
           <TableRow>
             <TableCell>{c.email}</TableCell>

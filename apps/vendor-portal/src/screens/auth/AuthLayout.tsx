@@ -5,7 +5,7 @@ import { ChevronLeft, HelpCircle } from 'lucide-react'
 import type { ReactNode, Ref } from 'react'
 import { useLocation } from 'react-router'
 import { authCopy as copy } from '../../copy/auth'
-import { useKeyboardInset } from '../../shell/StickyFooter'
+import { RestAtBottom, useKeyboardInset } from '../../shell/StickyFooter'
 import { noticeOf } from './notice'
 
 function Header() {
@@ -16,7 +16,9 @@ function Header() {
         <HelpCircle size={16} aria-hidden="true" />
         <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>{copy.help}</Box>
         {/* The narrowest phones (320–399 px) have no room for the address beside the logo: a mail link instead. */}
-        <Box component="span" sx={{ userSelect: 'all', '@media (max-width: 399.95px)': { display: 'none' } }}>{copy.helpEmail}</Box>
+        <Link href={`mailto:${copy.helpEmail}`} color="inherit" underline="always" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: { xs: 44, sm: 24 }, '@media (max-width: 399.95px)': { display: 'none' } }}>
+          {copy.helpEmail}
+        </Link>
         <Link href={`mailto:${copy.helpEmail}`} color="inherit" underline="always" sx={{ display: 'none', '@media (max-width: 399.95px)': { display: 'inline-flex', alignItems: 'center', minHeight: 44 } }}>
           {copy.helpShort}
         </Link>
@@ -68,7 +70,7 @@ export function AuthLayout({ children, aside, width = 440, task = false }: { chi
         <Header />
         <Box
           component="main"
-          sx={{ flex: 1, display: 'flex', alignItems: task ? 'flex-start' : 'center', justifyContent: 'center', px: 2, py: flush ? 3 : { xs: 4, sm: 6 }, ...(task && { overscrollBehaviorY: 'contain' }) }}
+          sx={{ flex: 1, display: 'flex', alignItems: flush ? 'stretch' : task ? 'flex-start' : 'center', justifyContent: 'center', px: 2, py: flush ? 3 : { xs: 4, sm: 6 }, ...(task && { overscrollBehaviorY: 'contain' }) }}
         >
           {flush || (aside && wide) ? (
             <Box sx={{ width: '100%', maxWidth }}>{content}</Box>
@@ -99,6 +101,8 @@ export function TaskFooter({ children }: { children: ReactNode }) {
     return <Stack direction="row" sx={{ justifyContent: 'flex-end', gap: 1.5, mt: 4 }}>{children}</Stack>
   }
   return (
+    <>
+    <RestAtBottom />
     <Box
       data-sticky-footer=""
       sx={{
@@ -107,7 +111,8 @@ export function TaskFooter({ children }: { children: ReactNode }) {
         zIndex: 15,
         display: 'flex',
         gap: 1.5,
-        mt: 4,
+        // Edge to edge, down to the legal links: AuthLayout's padding around the page, taken back.
+        mb: -3,
         mx: -2,
         px: 2,
         pt: 1.5,
@@ -119,6 +124,7 @@ export function TaskFooter({ children }: { children: ReactNode }) {
     >
       {children}
     </Box>
+    </>
   )
 }
 

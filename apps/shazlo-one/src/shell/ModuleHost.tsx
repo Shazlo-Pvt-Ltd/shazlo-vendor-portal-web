@@ -12,6 +12,7 @@ import { pageTitle } from '../app/title'
 import { shellCopy } from '../copy/shell'
 import { AudienceNotAllowedError, NotSignedInError, UnknownAudienceError, type ModuleToken } from '../session/store'
 import { useSession } from '../session/useSession'
+import { pageFrame } from './metrics'
 import { MODULE_TEXT, moduleText } from './moduleText'
 import { backoffDelay, refreshDelay, TOKEN_REQUEST_THROTTLE_MS } from './refreshSchedule'
 
@@ -397,7 +398,7 @@ export function ModuleHost({ module }: { module: ResolvedModule }) {
   return (
     <Box sx={{ position: 'relative', height: '100%', minHeight: 'calc(100dvh - var(--shell-top, 56px))' }}>
       {state.kind === 'loading' && (
-        <Box role="status" aria-label={copy.loading(module.title)} aria-busy="true" sx={{ position: 'absolute', inset: 0, px: { xs: 2, md: 5 }, pt: { xs: 3, md: 4 }, bgcolor: neutral.canvas, zIndex: 1 }}>
+        <Box role="status" aria-label={copy.loading(module.title)} aria-busy="true" sx={{ position: 'absolute', inset: 0, ...pageFrame, bgcolor: neutral.canvas, zIndex: 1 }}>
           <Skeleton variant="text" sx={{ width: 320, maxWidth: '100%' }} height={60} />
           <Box sx={{ mt: 3, display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: 2 }}>
             {[0, 1, 2, 3].map((i) => <Skeleton key={i} variant="rounded" height={104} />)}

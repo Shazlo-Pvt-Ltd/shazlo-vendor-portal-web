@@ -119,7 +119,8 @@ function OwnerOnly({ topic }: { topic: Topic }) {
 
 function UnknownSection() {
   return (
-    <Frame>
+    // Its button is the way back.
+    <Frame standalone>
       <PageHeader title={copy.section.unknownTitle} subtitle={copy.section.unknownBody} />
       <Button variant="outlined" component={RouterLink} to={paths.storeDetails} sx={touch}>
         {copy.section.back}

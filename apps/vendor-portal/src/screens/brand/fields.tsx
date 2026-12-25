@@ -286,7 +286,8 @@ export function ImageField({
     <Box role="group" aria-labelledby={labelId}>
       <FieldLabel id={labelId} label={text.label} changed={changed} />
       {kind === 'logo' ? (
-        <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+        // On a phone the hint goes under the logo and its button, on lines of its own.
+        <Stack direction="row" useFlexGap spacing={2} sx={{ alignItems: 'center', '@media (max-width: 479.95px)': { flexWrap: 'wrap', rowGap: 1.5, [`& > #${CSS.escape(hintId)}`]: { order: 1, flexBasis: '100%' } } }}>
           <LogoMark url={value} name={brandName} size={64} alt={text.preview} />
           {hint}
           {button}

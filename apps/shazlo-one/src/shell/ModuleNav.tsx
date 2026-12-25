@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react'
 import { Link as RouterLink, useLocation } from 'react-router'
 import { currentLink, type ResolvedModule } from '../app/registry'
 import { shellCopy as copy } from '../copy/shell'
-import { MODULE_NAV } from './metrics'
+import { MODULE_NAV, navGutter } from './metrics'
 
 // The shell's focus ring on light chrome, drawn inside the link so the scroller never clips it.
 const focusRing = { outline: `2px solid ${brand.navy}`, outlineOffset: -2 } as const
@@ -35,7 +35,7 @@ export function ModuleNav({ module, phone }: { module: ResolvedModule; phone: bo
         height: MODULE_NAV,
         // Lined up with the crumbs: the links' own padding makes up the rest of the gutter. Below
         // 600 px the links are tighter (8 px, no gap between them), so all three fit at 360 px.
-        px: phone ? { xs: 1, sm: 1.5 } : 3.5,
+        ...(phone ? { px: { xs: 1, sm: 1.5 } } : navGutter),
         borderBottom: '1px solid',
         borderColor: 'divider',
         bgcolor: 'background.paper',

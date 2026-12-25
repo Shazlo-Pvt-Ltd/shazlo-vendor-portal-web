@@ -44,7 +44,9 @@ export function SearchField({ value, onCommit }: { value: string; onCommit: (q: 
       onKeyDown={(event) => {
         if (event.key === 'Enter') onCommit(text.trim())
       }}
-      sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0 }}
+      // On phones as tall as the Filters button beside it. On a small laptop it gives way, so that the
+      // filters and the sort stay on its line.
+      sx={{ width: { xs: '100%', md: 'auto' }, flex: { xs: '0 0 auto', md: '1 1 220px' }, maxWidth: { md: 280 }, '& .MuiInputBase-root': { minHeight: { xs: 44, md: 40 } } }}
       slotProps={{
         htmlInput: { enterKeyHint: 'search', spellCheck: false },
         input: {
@@ -135,11 +137,13 @@ function SortSelect({ value, onChange }: { value: string; onChange: (value: stri
 
 export function DesktopFilters({ params, update, onSearch }: { params: ListParams; update: Update; onSearch: (q: string) => void }) {
   return (
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minHeight: 56, flexWrap: 'wrap', rowGap: 1.5 }}>
+    // Gaps, not margins: a second line starts at the same edge as the first.
+    <Stack direction="row" useFlexGap spacing={1.5} sx={{ alignItems: 'center', minHeight: 56, flexWrap: 'wrap' }}>
       <SearchField value={params.q} onCommit={onSearch} />
       <FilterSelects params={params} update={update} />
-      <Box sx={{ flex: 1 }} />
-      <SortSelect value={params.sort} onChange={(sort) => update({ sort })} />
+      <Box sx={{ ml: 'auto' }}>
+        <SortSelect value={params.sort} onChange={(sort) => update({ sort })} />
+      </Box>
     </Stack>
   )
 }

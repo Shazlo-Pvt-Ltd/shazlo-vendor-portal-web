@@ -11,6 +11,7 @@ CI: [device-tests.yml](../.github/workflows/device-tests.yml).
 | Chrome on Android 14, 15 and 16 | An Android emulator | Real Chrome on real Android. |
 | Safari 16.4, the last one an iPhone 8 or X gets ([older.ts](../test/devices/older.ts)) | The engine from Playwright 1.33, on Windows | An old engine at a phone's and an old iPad's size. It finds what newer browsers no longer do wrong. |
 | Everything that can be pressed, pressed ([press.ts](../test/devices/press.ts)) | Playwright's Chromium, once as a phone and once as a laptop | Finds a control that does nothing, breaks the page, leads nowhere, or opens a dialog with no way out. Not links that open the mail app. |
+| Things that should line up, measured (`e2e-devices/alignment.spec.ts` in each app) | Playwright's Chromium, once as a phone and once as a laptop, stepping through the widths between | Edges, rows and bars that `layout.ts` cannot know belong together. |
 | A phone in the hand | Nobody's machine: [the checklist issue](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/454) | The camera, the photo picker, a slow network and the keyboard's own bar need one. |
 
 ## What is checked on every screen

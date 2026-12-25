@@ -48,7 +48,7 @@ export function NextStep() {
   const text = next ? copy.next[next.key] : copy.next.add_product
   const to = next ? next.to : paths.newProduct
   return (
-    <Card component="section" aria-labelledby={id} sx={{ p: 2.5 }}>
+    <Card component="section" aria-labelledby={id} sx={{ px: 2, py: 2.5 }}>
       <Typography id={id} variant="body2" component="h2" color="textSecondary">
         {copy.next.title}
       </Typography>

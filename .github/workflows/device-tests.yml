@@ -123,6 +123,10 @@ jobs:
         timeout-minutes: 8
       - run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" --workers=4 --retries=0 buttons
         working-directory: apps/${{ matrix.app }}
+      - name: Things that should line up, measured
+        if: always()
+        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" --workers=2 --output test-results/alignment alignment
+        working-directory: apps/${{ matrix.app }}
       - name: Keep the pictures and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,6 +166,9 @@ jobs:
           PLAYWRIGHT_DOWNLOAD_HOST: https://cdn.playwright.dev
       - run: npx playwright test -c playwright.devices.config.ts --project=mac-safari --workers=1 older-safari
         working-directory: apps/vendor-portal
+      - run: npx playwright test -c playwright.devices.config.ts --project=mac-safari --workers=1 older-safari
+        if: always()
+        working-directory: apps/shazlo-one
       - name: Keep the pictures and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

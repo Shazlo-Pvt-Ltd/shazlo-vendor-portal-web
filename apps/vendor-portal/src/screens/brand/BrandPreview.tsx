@@ -106,7 +106,8 @@ function TabBar() {
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'space-around',
-        backgroundImage: `linear-gradient(to top, ${PAGE} 72%, transparent)`,
+        // Solid up to the top of the icons, so no words show between them.
+        backgroundImage: `linear-gradient(to top, ${PAGE} 87%, transparent)`,
       }}
     >
       {TABS.map(({ icon: Icon, active }, i) => (
