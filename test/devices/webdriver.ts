@@ -34,9 +34,17 @@ export class Safari {
   }
   async type(css: string, text: string): Promise<void> {
     const element = `${this.session}/element/${(await this.find(css))[ELEMENT]}`
-    await call('POST', `${element}/value`, { text })
-    const typed = await call<string>('GET', `${element}/property/value`)
-    if (typed !== text) throw new Error(`Typed ${text.length} letters into ${css} and ${typed.length} arrived`)
+    // On a busy Mac safaridriver can lose a letter, so what arrived is read back and typed again.
+    for (let go = 1; ; go++) {
+      await call('POST', `${element}/value`, { text })
+      const typed = await call<string>('GET', `${element}/property/value`)
+      if (typed === text) return
+      const lost = [...text].findIndex((letter, i) => letter !== typed[i])
+      const problem = `Typed ${text.length} letters into ${css} and ${typed.length} arrived, the first one lost is number ${lost + 1}`
+      if (go === 4) throw new Error(problem)
+      console.log(`${problem}; typing it again`)
+      await call('POST', `${element}/clear`, {})
+    }
   }
   async click(css: string): Promise<void> {
     const element = await this.find(css)
