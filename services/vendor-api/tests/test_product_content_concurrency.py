@@ -463,3 +463,67 @@ async def test_an_open_change_of_the_content_does_not_block_what_points_at_the_r
     )
     await other.rollback()
     await editor.rollback()
+
+
+# A second revision of the same product with the draft's photos and its size M, then its submit.
+NEW_REVISION = (
+    """INSERT INTO product_revisions (id, version, product_id, vendor_id, title, description,
+            category, gender, fabric, main_colour, created_by)
+        SELECT :new, version + 1, product_id, vendor_id, title, description,
+            category, gender, fabric, main_colour, created_by
+        FROM product_revisions WHERE id = :r""",
+    """INSERT INTO product_revision_variants (revision_id, variant_id, product_id, price_paise,
+            stock)
+        SELECT :new, variant_id, v.product_id, price_paise, stock
+        FROM product_revision_variants v JOIN product_variants p ON p.id = v.variant_id
+        WHERE revision_id = :r AND p.size = 'M'""",
+    """INSERT INTO product_images (revision_id, vendor_id, asset_id, position, angle)
+        SELECT :new, vendor_id, asset_id, position, angle FROM product_images
+        WHERE revision_id = :r""",
+    SUBMIT.replace(":r", ":new"),
+)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        """INSERT INTO product_images (revision_id, vendor_id, asset_id, position)
+            SELECT :new, vendor_id, asset_id, 10 FROM product_images
+            WHERE revision_id = :r AND angle = 'worn'""",
+        """UPDATE product_images SET revision_id = :new, position = 10, angle = NULL
+            WHERE revision_id = :r AND angle = 'worn'""",
+        """INSERT INTO product_revision_variants (revision_id, variant_id, product_id)
+            SELECT :new, variant_id, product_id FROM product_revision_variants
+            WHERE revision_id = :r
+                AND variant_id IN (SELECT id FROM product_variants WHERE size = 'L')""",
+        """UPDATE product_revision_variants SET revision_id = :new
+            WHERE revision_id = :r
+                AND variant_id IN (SELECT id FROM product_variants WHERE size = 'L')""",
+    ],
+    ids=["insert-image", "move-image", "insert-variant", "move-variant"],
+)
+async def test_content_for_a_revision_that_is_not_there_yet_is_refused(
+    shop: Shop, two: tuple[AsyncConnection, AsyncConnection], change: str
+) -> None:
+    # The foreign key is checked at the end of the statement, so it would find a revision that was
+    # committed, already submitted, while the statement ran. The advisory lock keeps it running.
+    editor, sender = two
+    sizes = [{"size": size, "price_paise": 99_900, "stock": 2} for size in ("M", "L")]
+    values = {"r": uuid.UUID((await shop.create(variants=sizes))["working"]["id"])}
+    values["new"] = uuid.uuid4()
+    await editor.execute(text("SET lock_timeout = '20s'"))
+    await editor.commit()
+    await sender.execute(text("SELECT pg_advisory_xact_lock(21)"))
+    slow = f"""WITH c AS ({change} RETURNING 1)
+        SELECT count(*), pg_advisory_xact_lock(21) FROM c"""  # noqa: S608 (constants above)
+    changing = asyncio.create_task(editor.execute(text(slow), values))
+    await asyncio.wait({changing}, timeout=5)
+    for statement in NEW_REVISION:
+        await sender.execute(text(statement), values)
+    await sender.commit()
+    with pytest.raises(DBAPIError, match="needs a product revision that exists"):
+        await changing
+    await editor.rollback()
+    assert await shop.scalar(
+        "SELECT submitted_at IS NOT NULL FROM product_revisions WHERE id = :new", new=values["new"]
+    )

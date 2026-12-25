@@ -11,7 +11,8 @@ Create Date: 2026-12-25
 - `protect_submitted_revision_content` (0006) locks the revision before it looks at
   `submitted_at`. It used to lock only revisions that were already submitted, so an edit of a
   draft's variants or images and a submit in another transaction did not wait for each other, and
-  the edit could commit into content that had been submitted, or even reviewed.
+  the edit could commit into content that had been submitted, or even reviewed. It also refuses
+  content for a revision it cannot find, which it used to leave to the foreign key.
 
 No table, column or grant changes. The lock needs UPDATE on `product_revisions`, as before, which
 every role that writes variants or images has.
@@ -52,8 +53,10 @@ def upgrade() -> None:
     # transactions that each changed a draft's content and then submit it would both hold the
     # shared lock and wait for each other. It does not block the foreign key checks of rows that
     # point at the revision. By id, so two transactions lock two revisions in the same order.
-    # A revision that is not found is being deleted in this statement, which
+    # On a DELETE, a revision that is not found is being deleted in this statement, which
     # `protect_submitted_product_revision` allows only for a draft, so the cascade goes ahead.
+    # New content must find its revision here. The foreign key is checked only when the statement
+    # ends, and by then another transaction may have committed that revision, already submitted.
     op.execute(
         """
         CREATE OR REPLACE FUNCTION protect_submitted_revision_content() RETURNS trigger
@@ -61,6 +64,7 @@ def upgrade() -> None:
         DECLARE
             revision_ids uuid[];
             revision record;
+            new_revision_found boolean := false;
         BEGIN
             IF TG_OP = 'INSERT' THEN
                 revision_ids := ARRAY[NEW.revision_id];
@@ -70,7 +74,7 @@ def upgrade() -> None:
                 revision_ids := ARRAY[OLD.revision_id, NEW.revision_id];
             END IF;
             FOR revision IN
-                SELECT submitted_at FROM product_revisions
+                SELECT id, submitted_at FROM product_revisions
                 WHERE id = ANY(revision_ids)
                 ORDER BY id
                 FOR NO KEY UPDATE
@@ -80,9 +84,16 @@ def upgrade() -> None:
                         TG_TABLE_NAME
                         USING ERRCODE = 'integrity_constraint_violation';
                 END IF;
+                IF TG_OP <> 'DELETE' AND revision.id = NEW.revision_id THEN
+                    new_revision_found := true;
+                END IF;
             END LOOP;
             IF TG_OP = 'DELETE' THEN
                 RETURN OLD;
+            END IF;
+            IF NOT new_revision_found THEN
+                RAISE EXCEPTION '% needs a product revision that exists', TG_TABLE_NAME
+                    USING ERRCODE = 'foreign_key_violation';
             END IF;
             RETURN NEW;
         END;
