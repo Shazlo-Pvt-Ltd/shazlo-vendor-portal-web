@@ -88,21 +88,26 @@ export const screens: Record<string, Screen> = {
   '/payouts': { element: <Payouts />, handle: { back: back.account, fullScreen: true } },
 }
 
-/** A route's screen with its page title; signed-out pages load inside their own Suspense. */
-function Page({ title, children, ownSuspense }: { title: string; children: ReactNode; ownSuspense: boolean }) {
+// Two addresses of one page, which stays as it is when one becomes the other.
+const samePage: Record<string, string> = { '/products/new': '/products/:id', '/products/import': '/products' }
+
+/**
+ * A route's screen with its page title. The Suspense is the page's own (its key): with one shared by
+ * all pages, React keeps the page before on screen until the next one's code has arrived, and on a slow
+ * connection a pressed link looks dead.
+ */
+function Page({ title, path, children }: { title: string; path: string; children: ReactNode }) {
   useRouteTitle(title)
-  // The signed-in shell has its own Suspense around the page, so its navigation stays on screen.
-  return ownSuspense ? <Suspense fallback={<PageFallback />}>{children}</Suspense> : <>{children}</>
+  return <Suspense key={samePage[path] ?? path} fallback={<PageFallback />}>{children}</Suspense>
 }
 
 function route(portal: PortalRoute): RouteObject {
   const screen = screens[portal.path]!
-  const signedOut = portal.access === 'public' || portal.access === 'open'
   return {
     path: portal.path,
     handle: screen.handle,
     element: (
-      <Page title={portal.title} ownSuspense={signedOut}>
+      <Page title={portal.title} path={portal.path}>
         {screen.element}
       </Page>
     ),
