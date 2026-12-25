@@ -67,7 +67,8 @@
             "website_url": {
               "type": "string",
               "format": "uri",
-              "pattern": "^https://"
+              "pattern": "^https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?:[A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,58}[A-Za-z0-9])(?:[/?#]|$)",
+              "description": "A public web address: https:// and a domain name, with no user name, password, port or IP address"
             },
             "instagram_handle": {
               "type": "string",

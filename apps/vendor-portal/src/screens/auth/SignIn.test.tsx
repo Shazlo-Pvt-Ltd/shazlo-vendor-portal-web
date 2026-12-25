@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { apiErrorBody, renderPortal, TEST_API, WIDTHS } from '../../session/renderPortal'
+import { SIGN_OUT_PENDING_KEY } from '../../session/signOut'
 import { sessionBody } from '../../session/testing'
 
 const TITLE = 'Sign in to your seller account'
@@ -65,6 +66,26 @@ describe('V-01 Sign in', () => {
     })])
     await fill(user, address)
     await waitFor(() => expect(sent).toMatchObject({ email: address }))
+  })
+
+  it('says when a sign-out could not be confirmed, and restores no session while it is owed', async () => {
+    let refreshes = 0
+    localStorage.setItem(SIGN_OUT_PENDING_KEY, '1')
+    renderPortal({
+      route: '/login',
+      session: 'real',
+      width: WIDTHS.desktop,
+      handlers: [
+        http.post(`${TEST_API}/v1/auth/refresh`, () => {
+          refreshes += 1
+          return HttpResponse.json(sessionBody())
+        }),
+        http.post(`${TEST_API}/v1/auth/logout`, () => HttpResponse.error()),
+      ],
+    })
+    expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument()
+    expect(await screen.findByText(/We could not confirm your sign-out/)).toBeInTheDocument()
+    expect(refreshes).toBe(0)
   })
 
   it('drops the reasons panel on phones', async () => {

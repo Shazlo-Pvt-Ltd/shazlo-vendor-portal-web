@@ -132,4 +132,22 @@ describe('A-01 sign in: against identity-api', () => {
     expect(await screen.findByText('Too many requests. Try again later.')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/sign-in')
   })
+
+  it('says when the sign-out could not be confirmed, and opens no session on the next load', async () => {
+    let refreshes = 0
+    const { context, user } = await renderShell({ route: '/' })
+    server.use(
+      http.post('*/v1/auth/logout', () => HttpResponse.error()),
+      http.post('*/v1/auth/refresh', () => {
+        refreshes += 1
+        return HttpResponse.error()
+      }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })
+    expect(await screen.findByText(/We could not confirm your sign-out/)).toBeInTheDocument()
+    await act(() => context.session.retry())
+    expect(await screen.findByText(/We could not confirm your sign-out/)).toBeInTheDocument()
+    expect(refreshes).toBe(0)
+  })
 })

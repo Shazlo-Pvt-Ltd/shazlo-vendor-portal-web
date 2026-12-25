@@ -1,6 +1,7 @@
 import { ApiError } from '../api/http'
 import type { components } from '../api/identity'
 import { clearSensitiveState } from '../security/sensitiveState'
+import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut } from './signOut'
 
 type SessionResponse = components['schemas']['SessionResponse']
 type TokenResponse = components['schemas']['TokenResponse']
@@ -15,6 +16,8 @@ export interface SessionState {
   admin: Admin | null
   /** Why a session ended: on its own (`expired`), or the admin signed out, here or in another tab. */
   reason?: 'expired' | 'signed_out'
+  /** The server could not be told about the sign-out: the sign-in page says so, and the next load tries again. */
+  signOutUnconfirmed?: boolean
 }
 
 /** A token for one module's backend, from `POST /v1/auth/token`. */
@@ -58,8 +61,8 @@ export interface SessionDeps {
   refresh: () => Promise<unknown>
   /** `POST /v1/auth/token` with this identity token. */
   exchange: (audience: string, accessToken: string) => Promise<unknown>
-  /** `POST /v1/auth/logout`. A failure is ignored: the local session ends either way. */
-  logout: () => Promise<unknown>
+  /** `POST /v1/auth/logout`. The local session has already ended; a failure is remembered and tried again. */
+  logout: (signal: AbortSignal) => Promise<unknown>
   /** Called when the session ends or passes to another admin: drop every cached answer of the last one. */
   onCleared: () => void
   /** The other tabs of this browser; a `BroadcastChannel` by default, `null` for none. */
@@ -73,6 +76,13 @@ export interface SessionDeps {
 }
 
 export const SESSION_CHANNEL = 'shazlo-one-session'
+
+/** How long a sign-out waits for the server, and for a session request under way before it. */
+export const SIGN_OUT_TIMEOUT_MS = 5000
+/** How long a sign-in waits for a sign-out that is being finished, here or in another tab. */
+const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
+/** How long a password change may take. Shorter than a sign-in waits, so the two never set the cookie in the wrong order. */
+export const CHANGE_TIMEOUT_MS = 12_000
 
 /** A module token this close to its end is replaced rather than handed out. */
 const MODULE_TOKEN_SKEW_MS = 10_000
@@ -127,8 +137,9 @@ const sameRoles = (a: readonly string[], b: readonly string[]) => a.length === b
 
 /**
  * The admin's session (ADR 0009): a 15-minute identity-api access token kept in memory only, and the
- * HttpOnly refresh cookie the browser holds. Nothing here touches web storage, and only the words
- * `login` and `logout` travel between tabs, never a token. The shell is the only holder of the session:
+ * HttpOnly refresh cookie the browser holds. Web storage holds one flag and nothing else: that a
+ * sign-out still has to reach the server (signOut.ts). While it is set no session is restored. Only the
+ * words `login` and `logout` travel between tabs, never a token. The shell is the only holder of the session:
  * each module gets a short token of its own from {@link SessionStore.getModuleToken}.
  */
 export class SessionStore {
@@ -149,6 +160,16 @@ export class SessionStore {
    * starts a new one: a renewal under way must not sign the tab back in, or replace the new session.
    */
   private endings = 0
+  /** Aborted by a sign-out only, here or in another tab, and then replaced: a password change must not undo one. */
+  private untilSignOut = new AbortController()
+  /** Whether someone signed in, here or in another tab, since the last sign-out. */
+  private signedInSince = false
+  /**
+   * The pending sign-out that another tab's sign-in settled. Storage can show a cleared flag a moment
+   * longer in this tab, and acting on it would end the new session.
+   */
+  private settled: string | null = null
+  private readonly inTurn = createTurns(SESSION_CHANNEL)
   private moduleTokens = new Map<string, ModuleToken>()
   private moduleRequests = new Map<string, Promise<ModuleToken>>()
   /** Bumped when a module's tokens are dropped, so an exchange that started before does not keep its token. */
@@ -194,24 +215,154 @@ export class SessionStore {
     return this.started
   }
 
-  /** Takes the session a sign-in or change-password call returned, and tells the other tabs. */
+  /** Takes the session a sign-in or change-password call returned, and tells the other tabs. The calls go through {@link signInWith} and {@link replaceSessionWith}. */
   signIn(session: unknown): void {
     if (!isSessionResponse(session)) throw badAnswer()
     // A renewal from before (another tab's sign-in started one) belongs to no session now.
     this.endings += 1
+    this.signedInSince = true
+    // Only once there is a new session: a sign-in that fails leaves the old sign-out owed.
+    clearSignOutPending()
     this.adopt(session)
     this.channel?.postMessage({ type: 'login' })
   }
 
-  /** The admin's own sign-out: every tab of this browser ends its session too. */
-  async logout(): Promise<void> {
-    try {
-      await this.deps.logout()
-    } catch {
-      // The cookie may already be gone or the network down; the local session ends regardless.
+  /**
+   * Runs a sign-in call and takes its session. It waits for a sign-out that is still being finished, so
+   * that one cannot take the new session's cookie away.
+   */
+  signInWith<T>(request: () => Promise<T>): Promise<T> {
+    const run = async () => {
+      const session = await request()
+      this.signIn(session)
+      return session
     }
+    return this.inTurn(run, { waitMs: SIGN_IN_WAIT_MS, late: 'run' })
+  }
+
+  /**
+   * Runs a password change, which ends every session and starts a new one, and takes that one. False
+   * when the user signed out meanwhile, here or in another tab: the call is given up, and the server is
+   * asked to end the session it may have started, unless someone has signed in since. `request` must pass
+   * the signal on: a call the browser has given up sets no cookie.
+   */
+  async replaceSessionWith(request: (signal: AbortSignal) => Promise<unknown>): Promise<boolean> {
+    const signedOut = this.untilSignOut.signal
+    let owed: { marked: boolean } | undefined
+    const run = async () => {
+      // Signed out while it waited its turn: it is not sent at all.
+      if (signedOut.aborted) return false
+      const session = await this.untilGivenUp(request, signedOut)
+      if (!signedOut.aborted) {
+        this.signIn(session)
+        return true
+      }
+      if (!this.signedInSince) owed = { marked: markSignOutPending() }
+      return false
+    }
+    const taken = await this.inTurn(run, { waitMs: SIGN_IN_WAIT_MS, late: 'run' })
+    if (owed) await this.confirmSignOut(owed.marked)
+    return taken
+  }
+
+  /** The answer to `request`, or undefined at once when the user signs out. Throws when it takes longer than {@link CHANGE_TIMEOUT_MS}. */
+  private async untilGivenUp(request: (signal: AbortSignal) => Promise<unknown>, signedOut: AbortSignal): Promise<unknown> {
+    const call = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onSignOut = () => {}
+    const givenUp = new Promise<undefined>((resolve, reject) => {
+      onSignOut = () => {
+        // Settled before the abort, whose own error must not win.
+        resolve(undefined)
+        call.abort()
+      }
+      signedOut.addEventListener('abort', onSignOut, { once: true })
+      timer = setTimeout(() => {
+        reject(new ApiError(0, 'timeout', 'The server took too long to answer.'))
+        call.abort()
+      }, CHANGE_TIMEOUT_MS)
+    })
+    const answer = request(call.signal)
+    // Answered all the same after a sign-out: the cookie the browser now holds is the ended session's,
+    // whoever is signed in here, so that session ends too rather than come back with the next renewal.
+    void answer.then(() => {
+      if (call.signal.aborted && signedOut.aborted) void this.logout()
+    }, () => {})
+    try {
+      return await Promise.race([answer, givenUp])
+    } finally {
+      clearTimeout(timer)
+      signedOut.removeEventListener('abort', onSignOut)
+    }
+  }
+
+  /** A sign-out, here or in another tab: gives up a password change under way. */
+  private noteSignOut(): void {
+    this.untilSignOut.abort()
+    this.untilSignOut = new AbortController()
+  }
+
+  /**
+   * The admin's own sign-out: every tab of this browser ends its session at once. The promise settles
+   * when the server has answered, or did not in time; until it confirms, no session is restored here.
+   */
+  async logout(): Promise<void> {
+    this.signedInSince = false
+    // Before the request, so closing the page while it runs does not lose it.
+    const marked = markSignOutPending()
+    this.noteSignOut()
     this.end('signed_out')
     this.channel?.postMessage({ type: 'logout' })
+    await this.confirmSignOut(marked)
+  }
+
+  /** Tells the server about a sign-out it still has to hear of, and says so on the sign-in page if it could not be told. */
+  private async confirmSignOut(marked: boolean): Promise<void> {
+    if ((await this.finishSignOut(marked)) === 'failed' && this.state.status === 'signed_out') this.set({ ...this.state, signOutUnconfirmed: true })
+  }
+
+  /**
+   * `POST /v1/auth/logout`, in turn with every request that starts a session, so it can only ever end
+   * the one that was signed out. `none`: it is no longer owed, because another tab finished it or
+   * someone signed in since. `marked` is false when the browser keeps no flag to go by.
+   */
+  private async finishSignOut(marked = true): Promise<'done' | 'none' | 'failed'> {
+    const send = async () => {
+      if (marked ? !this.owesSignOut() : this.signedInSince) return 'none'
+      if (!(await this.sendLogout())) return 'failed'
+      clearSignOutPending()
+      return 'done'
+    }
+    try {
+      return await this.inTurn(send, { waitMs: SIGN_OUT_TIMEOUT_MS, late: 'throw' })
+    } catch {
+      return 'failed'
+    }
+  }
+
+  private owesSignOut(): boolean {
+    const pending = pendingSignOut()
+    return pending !== null && pending !== this.settled
+  }
+
+  /** True when the refresh cookie is gone: a 204, or the service's own 503, which clears it too. */
+  private async sendLogout(): Promise<boolean> {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(new Error('The sign-out took too long.'))
+      }, SIGN_OUT_TIMEOUT_MS)
+    })
+    try {
+      await Promise.race([this.deps.logout(controller.signal), late])
+      return true
+    } catch (error) {
+      return error instanceof ApiError && error.status === 503 && error.code === 'service_unavailable'
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /**
@@ -259,6 +410,14 @@ export class SessionStore {
   private async doRenew(endings: number): Promise<boolean> {
     const stale = () => this.closed || endings !== this.endings
     if (stale()) return false
+    if (this.owesSignOut()) {
+      const outcome = await this.finishSignOut()
+      if (stale()) return false
+      if (outcome !== 'none') {
+        this.end('signed_out', outcome === 'failed')
+        return false
+      }
+    }
     try {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) while the refresh ran: its answer belongs to nobody.
@@ -329,12 +488,12 @@ export class SessionStore {
     this.renewTimer = setTimeout(() => void this.renew(), Math.max(1, seconds) * 1000)
   }
 
-  private end(reason?: SessionState['reason']): void {
+  private end(reason?: SessionState['reason'], signOutUnconfirmed = false): void {
     this.endings += 1
     this.clearToken()
     // Typed passwords and temporary passwords never outlive the session, expired or not.
     clearSensitiveState()
-    this.set({ status: 'signed_out', admin: null, reason })
+    this.set({ status: 'signed_out', admin: null, reason, ...(signOutUnconfirmed && { signOutUnconfirmed }) })
     this.deps.onCleared()
   }
 
@@ -441,6 +600,11 @@ export class SessionStore {
 
   private onTabMessage(message: unknown): void {
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined
+    if (type === 'logout' || type === 'login') {
+      this.signedInSince = type === 'login'
+      this.settled = type === 'login' ? pendingSignOut() : null
+    }
+    if (type === 'logout') this.noteSignOut()
     if (type === 'logout' && this.state.status !== 'signed_out') this.end('signed_out')
     // Already signed out here, but a renewal that a sign-in elsewhere started is for a session that has
     // now ended too: it must not sign this tab in when it answers.

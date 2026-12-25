@@ -51,17 +51,18 @@ describe('the lint rules', () => {
 
 describe('the source files', () => {
   const files = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}', '!../test/**'], { query: '?raw', import: 'default', eager: true })
-  // The browser mock's own state on the dev server, the one exception (see its header).
-  const STORAGE_EXCEPTION = '../mocks/browser.ts'
+  // The browser mock's own state on the dev server, and the flag of a sign-out that still has to reach
+  // the server (see their headers).
+  const STORAGE_EXCEPTIONS = ['../mocks/browser.ts', '../session/signOut.ts']
 
   it('finds the files it is meant to check', () => {
     expect(Object.keys(files).length).toBeGreaterThan(40)
-    expect(files[STORAGE_EXCEPTION]).toBeDefined()
+    for (const path of STORAGE_EXCEPTIONS) expect(files[path]).toBeDefined()
   })
 
   it('touch no web storage', () => {
     const offenders = Object.entries(files)
-      .filter(([path, text]) => path !== STORAGE_EXCEPTION && /\b(localStorage|sessionStorage|indexedDB)\b/.test(text))
+      .filter(([path, text]) => !STORAGE_EXCEPTIONS.includes(path) && /\b(localStorage|sessionStorage|indexedDB)\b/.test(text))
       .map(([path]) => path)
     expect(offenders).toEqual([])
   })

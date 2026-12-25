@@ -1,0 +1,468 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../api/http'
+import { createTurns, SIGN_OUT_PENDING_KEY, TurnTimeoutError } from './signOut'
+import { CHANGE_TIMEOUT_MS, SIGN_OUT_TIMEOUT_MS } from './store'
+import { apiError, fakeChannels, fakeLocks, makeStore, sessionBody } from './testing'
+
+const offline = () => new ApiError(0, 'network_error', 'offline')
+const pending = () => localStorage.getItem(SIGN_OUT_PENDING_KEY) !== null
+
+/** The browser's refresh cookie and the service behind it, shared by the tabs and page loads of a test. */
+function fakeService() {
+  const service = {
+    /** The session the cookie belongs to; null when there is none. */
+    cookie: 'first' as string | null,
+    /** What a sign-out meets instead of the service, if anything. */
+    fault: null as (() => Promise<never>) | null,
+    calls: [] as string[],
+    refresh: async () => {
+      service.calls.push('refresh')
+      if (service.cookie === null) throw apiError(401, 'unauthorized')
+      return sessionBody({ token: service.cookie })
+    },
+    logout: async () => {
+      service.calls.push('logout')
+      if (service.fault) return service.fault()
+      service.cookie = null
+    },
+    /** A login or change-password call: its answer brings a new cookie. */
+    startSession: async (name: string) => {
+      service.calls.push(name)
+      service.cookie = name
+      return sessionBody({ token: name })
+    },
+  }
+  return service
+}
+
+let service: ReturnType<typeof fakeService>
+let channels: ReturnType<typeof fakeChannels>
+const stores: Array<ReturnType<typeof makeStore>['store']> = []
+
+/** A tab of the browser, or the same tab after a reload. */
+function openTab() {
+  const { store } = makeStore({ refresh: () => service.refresh(), logout: () => service.logout(), channel: channels() })
+  stores.push(store)
+  return store
+}
+
+const useLocks = () => Object.defineProperty(navigator, 'locks', { configurable: true, value: fakeLocks() })
+/** Browsers order the requests with Web Locks; one without them, like jsdom, only within a page. */
+const ORDERINGS: Array<[string, () => void]> = [
+  ['with Web Locks', useLocks],
+  ['without Web Locks', () => {}],
+]
+
+beforeEach(() => {
+  service = fakeService()
+  channels = fakeChannels()
+})
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close()
+  Reflect.deleteProperty(navigator, 'locks')
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe.each(ORDERINGS)('a sign-out the server did not confirm, %s', (_name, order) => {
+  beforeEach(order)
+
+  it('survives a reload: no session is restored, and the sign-out is finished once the server answers', async () => {
+    const tab = openTab()
+    await tab.start()
+    service.fault = async () => { throw offline() }
+    await tab.logout()
+    expect(tab.get()).toMatchObject({ status: 'signed_out', signOutUnconfirmed: true })
+
+    service.calls = []
+    const reloaded = openTab()
+    await reloaded.start()
+    expect(service.calls).toEqual(['logout'])
+    expect(reloaded.get()).toMatchObject({ status: 'signed_out', signOutUnconfirmed: true })
+    expect(reloaded.accessToken()).toBeNull()
+
+    service.fault = null
+    service.calls = []
+    const later = openTab()
+    await later.start()
+    expect(service.calls).toEqual(['logout'])
+    expect(later.get().status).toBe('signed_out')
+    expect(later.get().signOutUnconfirmed ?? false).toBe(false)
+    expect(service.cookie).toBeNull()
+    expect(pending()).toBe(false)
+  })
+
+  it.each([
+    ['nothing answered', () => offline()],
+    ['a 403', () => apiError(403, 'origin_not_allowed')],
+    ['a 429', () => apiError(429, 'rate_limited')],
+    ['a gateway’s 502', () => apiError(502, 'http_502')],
+    ['a gateway’s 503', () => apiError(503, 'http_503')],
+  ])('is still owed after %s', async (_name, error) => {
+    const tab = openTab()
+    await tab.start()
+    service.fault = async () => { throw error() }
+    await tab.logout()
+    expect(pending()).toBe(true)
+    expect(tab.get().signOutUnconfirmed).toBe(true)
+  })
+
+  it('is not owed after the service’s own 503, which clears the cookie', async () => {
+    const tab = openTab()
+    await tab.start()
+    service.fault = async () => { throw apiError(503, 'service_unavailable') }
+    await tab.logout()
+    expect(pending()).toBe(false)
+    expect(tab.get().signOutUnconfirmed ?? false).toBe(false)
+  })
+
+  it('keeps every way to refresh closed: retry and renew ask for the sign-out first', async () => {
+    const tab = openTab()
+    await tab.start()
+    service.fault = async () => { throw offline() }
+    await tab.logout()
+    service.calls = []
+    await tab.retry()
+    expect(await tab.renew()).toBe(false)
+    expect(service.calls).toEqual(['logout', 'logout'])
+    expect(tab.get().status).toBe('signed_out')
+  })
+
+  it('ends a tab that missed it, instead of renewing its session', async () => {
+    const tab = openTab()
+    const { store: missed } = makeStore({ refresh: () => service.refresh(), logout: () => service.logout(), channel: fakeChannels()() })
+    stores.push(missed)
+    await Promise.all([tab.start(), missed.start()])
+    service.fault = async () => { throw offline() }
+    await tab.logout()
+    expect(missed.get().status).toBe('signed_in')
+    expect(await missed.renew()).toBe(false)
+    expect(missed.get().status).toBe('signed_out')
+    expect(missed.accessToken()).toBeNull()
+  })
+})
+
+describe.each(ORDERINGS)('a sign-out the server is slow to answer, %s', (_name, order) => {
+  beforeEach(order)
+
+  it('ends the session here and in the other tabs at once, and gives up waiting after a few seconds', async () => {
+    vi.useFakeTimers()
+    const [tab, other] = [openTab(), openTab()]
+    await Promise.all([tab.start(), other.start()])
+    service.fault = () => new Promise<never>(() => {})
+    const leaving = tab.logout()
+    for (const store of [tab, other]) {
+      expect(store.get().status).toBe('signed_out')
+      expect(store.accessToken()).toBeNull()
+    }
+    // Remembered before the answer, so closing the page now does not lose it.
+    expect(pending()).toBe(true)
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS)
+    await leaving
+    expect(tab.get()).toMatchObject({ status: 'signed_out', signOutUnconfirmed: true })
+  })
+
+  it('holds the next sign-in back until it has finished, so it cannot end the new session', async () => {
+    const tab = openTab()
+    await tab.start()
+    let finish = () => {}
+    const answered = new Promise<void>((resolve) => { finish = resolve })
+    const { store: slow } = makeStore({
+      refresh: () => service.refresh(),
+      logout: async () => {
+        await answered
+        await service.logout()
+      },
+      channel: channels(),
+    })
+    stores.push(slow)
+    await slow.start()
+    const leaving = slow.logout()
+    const entering = slow.signInWith(() => service.startSession('second'))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(service.calls).toEqual(['refresh', 'refresh'])
+    finish()
+    await Promise.all([leaving, entering])
+    expect(service.calls.slice(2, 4)).toEqual(['logout', 'second'])
+    expect(service.cookie).toBe('second')
+    expect(slow.get().status).toBe('signed_in')
+  })
+})
+
+describe.each(ORDERINGS)('a sign-in after a sign-out that is still owed, %s', (_name, order) => {
+  beforeEach(order)
+
+  async function owed() {
+    const tab = openTab()
+    await tab.start()
+    service.fault = async () => { throw offline() }
+    await tab.logout()
+    service.fault = null
+    service.calls = []
+    return tab
+  }
+
+  it('settles it: nothing ends the new session afterwards', async () => {
+    const tab = await owed()
+    await tab.signInWith(() => service.startSession('second'))
+    expect(pending()).toBe(false)
+    expect(tab.get().signOutUnconfirmed ?? false).toBe(false)
+    const reloaded = openTab()
+    await reloaded.start()
+    expect(service.calls).not.toContain('logout')
+    expect(reloaded.accessToken()).toBe('second')
+  })
+
+  it('leaves it owed when it fails', async () => {
+    const tab = await owed()
+    await expect(tab.signInWith(async () => { throw apiError(401, 'invalid_credentials') })).rejects.toMatchObject({ status: 401 })
+    expect(pending()).toBe(true)
+  })
+
+  it('in another tab is followed here even while storage still shows the old flag', async () => {
+    const tab = await owed()
+    const stale = localStorage.getItem(SIGN_OUT_PENDING_KEY)!
+    const sender = channels()
+    service.cookie = 'second'
+    sender.postMessage({ type: 'login' })
+    await vi.waitFor(() => expect(tab.accessToken()).toBe('second'))
+    expect(localStorage.getItem(SIGN_OUT_PENDING_KEY)).toBe(stale)
+    expect(service.calls).not.toContain('logout')
+  })
+})
+
+describe.each(ORDERINGS)('a password change that answers late, %s', (_name, order) => {
+  beforeEach(order)
+
+  /** A change under way; `answer` lets the server finish it. */
+  function changing(tab: ReturnType<typeof openTab>) {
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => { answer = resolve })
+    const taken = tab.replaceSessionWith(async () => {
+      await gate
+      return service.startSession('changed')
+    })
+    return { answer, taken }
+  }
+
+  it('is taken when nothing happened meanwhile', async () => {
+    const tab = openTab()
+    await tab.start()
+    const { answer, taken } = changing(tab)
+    answer()
+    expect(await taken).toBe(true)
+    expect(tab.accessToken()).toBe('changed')
+  })
+
+  it.each(['here', 'in another tab'])('does not undo a sign-out made %s, and its session is ended too', async (where) => {
+    const [tab, other] = [openTab(), openTab()]
+    await Promise.all([tab.start(), other.start()])
+    const { answer, taken } = changing(tab)
+    const leaving = (where === 'here' ? tab : other).logout()
+    answer()
+    expect(await taken).toBe(false)
+    await leaving
+    for (const store of [tab, other]) {
+      expect(store.get().status).toBe('signed_out')
+      expect(store.accessToken()).toBeNull()
+    }
+    expect(service.cookie).toBeNull()
+    expect(pending()).toBe(false)
+  })
+
+  it('ends its session even when the sign-out had stopped waiting for it', async () => {
+    vi.useFakeTimers()
+    const tab = openTab()
+    await tab.start()
+    const { answer, taken } = changing(tab)
+    const leaving = tab.logout()
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS)
+    await leaving
+    answer()
+    expect(await taken).toBe(false)
+    expect(service.cookie).toBeNull()
+    expect(tab.get().status).toBe('signed_out')
+  })
+
+  /** A change that hangs, and a server that answers it only after the browser has given it up. */
+  function hanging(tab: ReturnType<typeof openTab>, answersAnyway = false) {
+    let signal!: AbortSignal
+    let answer = () => {}
+    const taken = tab.replaceSessionWith((given) => new Promise((resolve, reject) => {
+      signal = given
+      answer = () => {
+        if (signal.aborted && !answersAnyway) return
+        void service.startSession('changed').then(resolve)
+      }
+      if (!answersAnyway) given.addEventListener('abort', () => reject(offline()))
+    }))
+    return { taken, answer: () => answer(), signal: () => signal }
+  }
+
+  it.each(['here', 'in another tab'])('is given up at a sign-out %s, so the next sign-in neither waits for it nor loses its cookie', async (where) => {
+    const [tab, other] = [openTab(), openTab()]
+    await Promise.all([tab.start(), other.start()])
+    const change = hanging(tab)
+    await vi.waitFor(() => expect(change.signal()).toBeDefined())
+    const leaving = (where === 'here' ? tab : other).logout()
+    expect(change.signal().aborted).toBe(true)
+    expect(await change.taken).toBe(false)
+    await leaving
+    await tab.signInWith(() => service.startSession('second'))
+    change.answer()
+    await tab.renew()
+    expect(service.cookie).toBe('second')
+    expect(tab.accessToken()).toBe('second')
+  })
+
+  it('never comes back as the session of whoever signed in since, should its answer be taken all the same', async () => {
+    const tab = openTab()
+    await tab.start()
+    const change = hanging(tab, true)
+    await vi.waitFor(() => expect(change.signal()).toBeDefined())
+    await tab.logout()
+    expect(await change.taken).toBe(false)
+    await tab.signInWith(() => service.startSession('second'))
+    change.answer()
+    // The new session's cookie is gone from the browser: ask for a sign-in, and end the one that replaced it.
+    await vi.waitFor(() => expect(service.cookie).toBeNull())
+    await vi.waitFor(() => expect(pending()).toBe(false))
+    expect(tab.get().status).toBe('signed_out')
+    expect(tab.accessToken()).toBeNull()
+  })
+
+  it('is given up when it takes too long, and the session stays', async () => {
+    vi.useFakeTimers()
+    const tab = openTab()
+    await tab.start()
+    const change = hanging(tab)
+    const refused = expect(change.taken).rejects.toThrow('took too long')
+    await vi.advanceTimersByTimeAsync(CHANGE_TIMEOUT_MS)
+    await refused
+    expect(change.signal().aborted).toBe(true)
+    expect(tab.get().status).toBe('signed_in')
+  })
+
+  it('is not sent at all when the sign-out came while it waited its turn', async () => {
+    const tab = openTab()
+    await tab.start()
+    const first = hanging(tab)
+    const second = tab.replaceSessionWith(() => service.startSession('changed'))
+    await vi.waitFor(() => expect(first.signal()).toBeDefined())
+    await tab.logout()
+    expect(await second).toBe(false)
+    expect(service.calls).not.toContain('changed')
+  })
+
+  it('still signs in when the old session was refused meanwhile, because the change ends it', async () => {
+    const tab = openTab()
+    await tab.start()
+    const { answer, taken } = changing(tab)
+    service.cookie = null
+    await tab.renew()
+    expect(tab.get().status).toBe('signed_out')
+    answer()
+    expect(await taken).toBe(true)
+    expect(tab.accessToken()).toBe('changed')
+  })
+})
+
+describe.each(ORDERINGS)('without web storage, %s', (_name, order) => {
+  beforeEach(order)
+
+  beforeEach(() => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('refused') })
+  })
+
+  it('still tells the server, and says when it could not', async () => {
+    const tab = openTab()
+    await tab.start()
+    service.fault = async () => { throw offline() }
+    await tab.logout()
+    expect(service.calls).toEqual(['refresh', 'logout'])
+    expect(tab.get()).toMatchObject({ status: 'signed_out', signOutUnconfirmed: true })
+  })
+
+  it('never ends a session someone started since', async () => {
+    const tab = openTab()
+    await tab.start()
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => { answer = resolve })
+    const change = tab.replaceSessionWith(async () => {
+      await gate
+      return service.startSession('changed')
+    })
+    vi.useFakeTimers()
+    const leaving = tab.logout()
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS)
+    await leaving
+    // Waiting its turn behind the change, and before the sign-out that the change's answer brings.
+    const entering = tab.signInWith(() => service.startSession('second'))
+    answer()
+    expect(await change).toBe(false)
+    await entering
+    expect(service.cookie).toBe('second')
+    expect(tab.accessToken()).toBe('second')
+  })
+})
+
+describe.each(ORDERINGS)('requests that take turns, %s', (_name, order) => {
+  beforeEach(order)
+  const wait = { waitMs: 1000 }
+
+  it('run one after another, also after one that failed', async () => {
+    const inTurn = createTurns('test')
+    const done: string[] = []
+    let finish = () => {}
+    const first = inTurn(() => new Promise<void>((_resolve, reject) => { finish = () => { done.push('first'); reject(offline()) } }), { ...wait, late: 'throw' })
+    const second = inTurn(async () => void done.push('second'), { ...wait, late: 'throw' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(done).toEqual([])
+    finish()
+    await expect(first).rejects.toThrow()
+    await second
+    expect(done).toEqual(['first', 'second'])
+  })
+
+  it('stop waiting when the time is up: they go ahead or fail, as asked, and hold nobody else back', async () => {
+    vi.useFakeTimers()
+    const inTurn = createTurns('test')
+    let finish = () => {}
+    const slow = inTurn(() => new Promise<void>((resolve) => { finish = resolve }), { ...wait, late: 'throw' })
+    const sent = vi.fn(async () => 'sent')
+    const refused = expect(inTurn(sent, { ...wait, late: 'throw' })).rejects.toBeInstanceOf(TurnTimeoutError)
+    const ahead = inTurn(async () => 'ahead', { ...wait, late: 'run' })
+    await vi.advanceTimersByTimeAsync(wait.waitMs)
+    await refused
+    expect(sent).not.toHaveBeenCalled()
+    expect(await ahead).toBe('ahead')
+    finish()
+    await slow
+    expect(await inTurn(sent, { ...wait, late: 'throw' })).toBe('sent')
+  })
+})
+
+describe('with Web Locks', () => {
+  beforeEach(useLocks)
+
+  it('a sign-in waits for a sign-out that another tab is finishing', async () => {
+    const [tab, other] = [openTab(), openTab()]
+    await Promise.all([tab.start(), other.start()])
+    let finish = () => {}
+    const answered = new Promise<void>((resolve) => { finish = resolve })
+    const logout = service.logout
+    service.logout = async () => {
+      await answered
+      await logout()
+    }
+    service.calls = []
+    const leaving = tab.logout()
+    const entering = other.signInWith(() => service.startSession('second'))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(service.calls).toEqual([])
+    finish()
+    await Promise.all([leaving, entering])
+    expect(service.calls.slice(0, 2)).toEqual(['logout', 'second'])
+    expect(service.cookie).toBe('second')
+  })
+})

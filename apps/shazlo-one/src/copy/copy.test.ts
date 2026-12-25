@@ -10,6 +10,7 @@ const SENTENCES = new Set([
   'subtitle',
   'forgotHelp',
   'expired',
+  'signOutUnconfirmed',
   'signedOut',
   'body',
   'emptyBody',

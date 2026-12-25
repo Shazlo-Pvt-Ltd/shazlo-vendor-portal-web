@@ -43,7 +43,7 @@ export function createAppContext({ identityUrl, channel }: { identityUrl: string
     // Not through the client's 401 renewal: that calls renew() again, which would wait on itself.
     refresh: () => identity.call((c) => c.POST('/v1/auth/refresh'), { renew: false }),
     exchange: (audience, accessToken) => identity.call((c) => c.POST('/v1/auth/token', { body: { audience }, headers: { Authorization: `Bearer ${accessToken}` } }), { renew: false }),
-    logout: () => identity.call((c) => c.POST('/v1/auth/logout'), { renew: false }),
+    logout: (signal) => identity.call((c) => c.POST('/v1/auth/logout', { signal }), { renew: false }),
     // Everything cached for the last admin (queries, and mutations with what they sent) goes.
     onCleared: () => queryClient.clear(),
     channel,

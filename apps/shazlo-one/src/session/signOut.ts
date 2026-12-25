@@ -1,0 +1,106 @@
+/* eslint-disable no-restricted-globals -- The one exception to "no web storage" in the running app: a
+   flag that says a sign-out is still owed to the server. It holds no token, name or address. */
+
+// What makes a sign-out hold when the server could not be told. The refresh cookie is HttpOnly, so only
+// the server can remove it: until it has, the flag keeps every tab, and the next page load, from
+// restoring the session (store.ts). The turns keep a sign-out that is being finished from meeting a
+// new sign-in, whose cookie it would take away.
+
+export const SIGN_OUT_PENDING_KEY = 'shazlo-one-sign-out-pending'
+
+/** False when the browser refuses storage: the sign-out then holds only while this page is open. */
+export function markSignOutPending(): boolean {
+  try {
+    // Its own value each time, so a tab can tell this sign-out from one that is already settled.
+    localStorage.setItem(SIGN_OUT_PENDING_KEY, `${Date.now()}.${Math.random()}`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The sign-out still owed, or null. */
+export function pendingSignOut(): string | null {
+  try {
+    return localStorage.getItem(SIGN_OUT_PENDING_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function clearSignOutPending(): void {
+  try {
+    localStorage.removeItem(SIGN_OUT_PENDING_KEY)
+  } catch {
+    // Storage is refused: nothing was kept.
+  }
+}
+
+/** Another request that changes the session's cookie was still running when the wait ended. */
+export class TurnTimeoutError extends Error {
+  constructor() {
+    super('Another session request is still running.')
+    this.name = 'TurnTimeoutError'
+  }
+}
+
+export interface TurnOptions {
+  /** How long to wait for the one before, in milliseconds. */
+  waitMs: number
+  /** What to do when the wait ends: go ahead all the same, or throw {@link TurnTimeoutError}. */
+  late: 'run' | 'throw'
+}
+export type InTurn = <T>(run: () => Promise<T>, options: TurnOptions) => Promise<T>
+
+/**
+ * Runs one request at a time, in the order they were asked for: across the browser's tabs where it has
+ * Web Locks, otherwise within this page.
+ */
+export function createTurns(name: string): InTurn {
+  let last: Promise<void> = Promise.resolve()
+
+  /** Resolves to the function that ends the turn, or null when the wait ran out. */
+  const acquire = (waitMs: number): Promise<(() => void) | null> => {
+    const locks = (globalThis.navigator as { locks?: LockManager } | undefined)?.locks
+    return new Promise((resolve) => {
+      if (locks) {
+        const waiting = new AbortController()
+        const timer = setTimeout(() => waiting.abort(), waitMs)
+        const held = () =>
+          new Promise<void>((release) => {
+            clearTimeout(timer)
+            resolve(release)
+          })
+        locks.request(name, { signal: waiting.signal }, held).catch(() => {
+          clearTimeout(timer)
+          resolve(null)
+        })
+        return
+      }
+      const before = last
+      let release = () => {}
+      const held = new Promise<void>((done) => {
+        release = done
+      })
+      last = before.then(() => held)
+      const timer = setTimeout(() => {
+        release()
+        resolve(null)
+      }, waitMs)
+      void before.then(() => {
+        clearTimeout(timer)
+        resolve(release)
+      })
+    })
+  }
+
+  return async (run, { waitMs, late }) => {
+    const release = await acquire(waitMs)
+    if (release === null && late === 'throw') throw new TurnTimeoutError()
+    try {
+      return await run()
+    } finally {
+      release?.()
+    }
+  }
+}

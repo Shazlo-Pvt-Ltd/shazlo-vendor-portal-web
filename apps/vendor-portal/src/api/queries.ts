@@ -561,8 +561,8 @@ export function useAcceptInvite() {
  */
 export function useChangePassword() {
   return useMutation({
-    mutationFn: async ({ currentPassword, newPassword }: { currentPassword: string; newPassword: string }): Promise<SessionIn> => {
-      const send = () => callObject(client().POST('/v1/auth/change-password', { body: { current_password: currentPassword, new_password: newPassword } }))
+    mutationFn: async ({ currentPassword, newPassword, signal }: { currentPassword: string; newPassword: string; signal?: AbortSignal }): Promise<SessionIn> => {
+      const send = () => callObject(client().POST('/v1/auth/change-password', { body: { current_password: currentPassword, new_password: newPassword }, signal }))
       try {
         return await send()
       } catch (error) {
