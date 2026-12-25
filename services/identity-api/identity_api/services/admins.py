@@ -80,7 +80,7 @@ class AdminService:
     The routes check that the caller is a signed-in super_admin. Every change checks it again
     under the row locks, because the caller may have been deactivated, reset or demoted while the
     request hashed a password or waited for a lock (`_lock_for_change`). Every committed change
-    writes one line to the audit log (`_audit`).
+    writes one line to the audit log (`audit`).
 
     Role changes reach tokens when the next one is issued (within 15 minutes); identity-api
     itself reads roles from the database. Deactivating an admin or resetting their password ends
@@ -176,7 +176,7 @@ class AdminService:
             if violated_constraint(error) == EMAIL_UNIQUE_CONSTRAINT:
                 raise EMAIL_TAKEN from error
             raise
-        _audit("admin_created", actor, admin, roles_after=_role_names(admin.roles))
+        audit("admin_created", actor, admin, roles_after=_role_names(admin.roles))
         return admin
 
     async def update_admin(
@@ -235,7 +235,7 @@ class AdminService:
             if differs
         ]
         if changed:
-            _audit(
+            audit(
                 "admin_updated",
                 actor,
                 admin,
@@ -273,7 +273,7 @@ class AdminService:
         admin.must_change_password = True
         admin.session_version += 1
         await db.commit()
-        _audit("admin_password_reset", actor, admin)
+        audit("admin_password_reset", actor, admin)
         await self._refresh_tokens.revoke_all(admin.id)
         return admin
 
@@ -342,17 +342,17 @@ def _role_names(roles: list[Role]) -> list[str]:
     return sorted(role.name for role in roles)
 
 
-def _audit(action: str, actor: Actor, target: Admin, **details: object) -> None:
+def audit(action: str, actor: Actor | None, target: Admin, **details: object) -> None:
     """One log line for a committed change: who, whom and what, by id and role name only.
 
     Never an email, a name or a password. Written after the commit and before the families are
-    ended in Redis, which can raise although the change is made.
+    ended in Redis, which can raise although the change is made. No actor: the seed command.
     """
     audit_logger.info(
         "admin change",
         extra={
             "action": action,
-            "actor_id": str(actor.id),
+            "actor_id": str(actor.id) if actor else None,
             "target_id": str(target.id),
             **details,
         },
