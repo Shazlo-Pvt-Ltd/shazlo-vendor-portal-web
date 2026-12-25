@@ -101,6 +101,7 @@ export type DropReason =
   | 'invalid_payload'
   | 'before_ready'
   | 'stale_auth'
+  | 'stale_title'
   | 'not_framed'
   | 'handler_error'
 

@@ -242,6 +242,81 @@ describe('everything the shell can say', () => {
   })
 })
 
+// Both sides can move at once. Without an order, a title from before the shell's `navigate` moves the
+// shell back, the shell moves the module back, and the two swap pages for as long as they are open.
+describe('a page picked in the shell while the module reports another', () => {
+  const titles = (t: ReturnType<typeof setup>) => t.posts.filter((p) => (p.data as { type: string }).type === 'title').map((p) => p.data as { replyTo?: string })
+  const lastId = (t: ReturnType<typeof setup>, type: string) => (t.posts.filter((p) => (p.data as { type: string }).type === type).at(-1)!.data as { id: string }).id
+
+  it('a title says which shell message it follows: the last navigate, or else the auth', async () => {
+    const t = setup()
+    await t.handshake()
+    t.client.sendTitle('/queue', 'Queue')
+    expect(titles(t).at(-1)!.replyTo).toBe(lastId(t, 'auth'))
+    t.shell.sendNavigate('/vendors')
+    await flush()
+    t.client.sendTitle('/vendors', 'Vendors')
+    expect(titles(t).at(-1)!.replyTo).toBe(lastId(t, 'navigate'))
+    // A refresh is not a move.
+    t.shell.sendAuth(authPayload({ expiresAt: authPayload().expiresAt + 60 }))
+    await flush()
+    t.client.sendTitle('/vendors/1', 'Kalki Studio')
+    expect(titles(t).at(-1)!.replyTo).toBe(lastId(t, 'navigate'))
+  })
+
+  it('a title already on its way when the shell moved on is not heard', async () => {
+    const t = setup()
+    await t.handshake()
+    t.client.sendTitle('/publishing', 'Publishing')
+    t.shell.sendNavigate('/queue')
+    await flush()
+    expect(t.seen.titles).toEqual([])
+    t.client.sendTitle('/queue', 'Queue')
+    await flush()
+    expect(t.seen.titles).toEqual([{ path: '/queue', title: 'Queue' }])
+  })
+
+  it('only the answer to the last of several moves counts, and later pages of the module do too', async () => {
+    const t = setup()
+    await t.handshake()
+    t.shell.sendNavigate('/a')
+    await flush()
+    t.client.sendTitle('/a', 'A')
+    t.shell.sendNavigate('/b')
+    await flush()
+    t.client.sendTitle('/b', 'B')
+    t.client.sendTitle('/b/1', 'B1')
+    await flush()
+    expect(t.seen.titles.map((title) => title.path)).toEqual(['/b', '/b/1'])
+  })
+
+  it('still hears a module built before titles said what they follow', async () => {
+    const t = setup()
+    await t.handshake()
+    t.shell.sendNavigate('/vendors')
+    await flush()
+    t.moduleWindow.parent.postMessage(envelope('title', { path: '/vendors', title: 'Vendors' }), SHELL_ORIGIN)
+    await flush()
+    expect(t.seen.titles).toEqual([{ path: '/vendors', title: 'Vendors' }])
+  })
+
+  it('hears a module that reloaded, which knows nothing of an earlier navigate', async () => {
+    const t = setup()
+    await t.handshake()
+    t.shell.sendNavigate('/vendors')
+    await flush()
+    const again = createModuleClient({ shellOrigin: SHELL_ORIGIN, window: t.moduleWindow, module: 'vendor-admin', moduleVersion: '1.0.0' })
+    again.sendReady()
+    await flush()
+    t.shell.sendAuth(authPayload() as unknown as AuthPayload, { replyTo: t.seen.ready.at(-1)!.id })
+    await flush()
+    again.sendTitle('/queue', 'Queue')
+    await flush()
+    expect(t.seen.titles).toEqual([{ path: '/queue', title: 'Queue' }])
+    again.dispose()
+  })
+})
+
 describe('the token in the module', () => {
   it('has none before the first auth and after it expires, and says when it needs a new one', async () => {
     const t = setup()
@@ -525,7 +600,7 @@ describe('the wire format is the one ADR 0001 fixes', () => {
     const ids = new Set<string>()
     for (const { data } of t.posts) {
       const message = data as Record<string, unknown>
-      const keys = message.type === 'auth' ? ['id', 'payload', 'protocol', 'replyTo', 'sentAt', 'type', 'v'] : ['id', 'payload', 'protocol', 'sentAt', 'type', 'v']
+      const keys = message.type === 'auth' || message.type === 'title' ? ['id', 'payload', 'protocol', 'replyTo', 'sentAt', 'type', 'v'] : ['id', 'payload', 'protocol', 'sentAt', 'type', 'v']
       expect(Object.keys(message).sort()).toEqual(keys)
       expect(message).toMatchObject({ protocol: 'shazlo-one', v: 1, sentAt: 1_700_000_000_000 })
       expect(message.id).toMatch(uuid)

@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { createContext, Suspense, useContext, useEffect, useRef, type ReactNode } from 'react'
 import { Outlet, RouterProvider, useLocation, useNavigationType, type createBrowserRouter } from 'react-router'
 import { ModuleRuntime, shellOrigin, useRuntime, type Host } from '../runtime/runtime'
+import { RouterContext } from './address'
 import { PageFallback } from './PageFallback'
 
 type Router = ReturnType<typeof createBrowserRouter>
@@ -82,7 +83,9 @@ export function App({ host, apiUrl, router }: Config & { router: Router }) {
     <ConfigContext.Provider value={{ host, apiUrl }}>
       <ThemeProvider theme={theme}>
         <CssBaseline />
-        <RouterProvider router={router} />
+        <RouterContext value={router}>
+          <RouterProvider router={router} />
+        </RouterContext>
       </ThemeProvider>
     </ConfigContext.Provider>
   )
