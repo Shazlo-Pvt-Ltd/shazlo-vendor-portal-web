@@ -1,3 +1,4 @@
+import logging
 import uuid
 from dataclasses import dataclass
 
@@ -8,8 +9,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity_api.core.errors import ApiError, fixed_error
+from identity_api.core.logging import AUDIT_LOGGER
 from identity_api.core.settings import Settings
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
+
+audit_logger = logging.getLogger(AUDIT_LOGGER)
 
 ADMIN_NOT_FOUND = fixed_error(404, "admin_not_found", "Admin not found")
 EMAIL_TAKEN = fixed_error(409, "email_taken", "An admin with this email already exists")
@@ -19,8 +23,27 @@ LAST_SUPER_ADMIN = fixed_error(
 CANNOT_DEACTIVATE_SELF = fixed_error(
     409, "cannot_deactivate_self", "You cannot deactivate yourself"
 )
+CANNOT_RESET_SELF = fixed_error(
+    409,
+    "cannot_reset_self",
+    "You cannot reset your own password; change it with the current one",
+)
+# The acting admin's session or role ended while their request waited. The same answers the
+# routes give when it ended before the request (`current_admin`, `require_role`).
+ACTOR_SIGNED_OUT = fixed_error(
+    401, "unauthorized", "Missing or invalid access token", headers={"WWW-Authenticate": "Bearer"}
+)
+ACTOR_NOT_SUPER_ADMIN = fixed_error(403, "forbidden", "Your roles do not allow this")
 # The unique constraint on admins.email (named by the metadata naming convention).
 EMAIL_UNIQUE_CONSTRAINT = "uq_admins_email"
+
+
+@dataclass(frozen=True)
+class Actor:
+    """The super_admin who asks for a change, and the `session_version` their token carries."""
+
+    id: uuid.UUID
+    session_version: int | None
 
 
 @dataclass(frozen=True)
@@ -52,7 +75,12 @@ def _escape_like(value: str) -> str:
 
 
 class AdminService:
-    """Admin management (super_admin only; the routes enforce that). Commits its own changes.
+    """Admin management (super_admin only). Commits its own changes.
+
+    The routes check that the caller is a signed-in super_admin. Every change checks it again
+    under the row locks, because the caller may have been deactivated, reset or demoted while the
+    request hashed a password or waited for a lock (`_lock_for_change`). Every committed change
+    writes one line to the audit log (`_audit`).
 
     Role changes reach tokens when the next one is issued (within 15 minutes); identity-api
     itself reads roles from the database. Deactivating an admin or resetting their password ends
@@ -117,6 +145,7 @@ class AdminService:
         self,
         db: AsyncSession,
         *,
+        actor: Actor,
         email: str,
         display_name: str,
         password: str,
@@ -127,10 +156,13 @@ class AdminService:
         role_rows = await self._roles(db, roles)
         if await db.scalar(select(Admin.id).where(Admin.email == email)):
             raise EMAIL_TAKEN
+        # Hashed before the locks are taken, so that they are held only briefly.
+        password_hash = await self._passwords.hash(password)
+        await self._lock_for_change(db, actor)
         admin = Admin(
             email=email,
             display_name=display_name.strip(),
-            password_hash=await self._passwords.hash(password),
+            password_hash=password_hash,
             must_change_password=True,
             roles=role_rows,
         )
@@ -144,6 +176,7 @@ class AdminService:
             if violated_constraint(error) == EMAIL_UNIQUE_CONSTRAINT:
                 raise EMAIL_TAKEN from error
             raise
+        _audit("admin_created", actor, admin, roles_after=_role_names(admin.roles))
         return admin
 
     async def update_admin(
@@ -151,23 +184,18 @@ class AdminService:
         db: AsyncSession,
         admin_id: uuid.UUID,
         *,
-        actor_id: uuid.UUID,
+        actor: Actor,
         display_name: str | None = None,
         roles: list[str] | None = None,
         is_active: bool | None = None,
     ) -> Admin:
         role_rows = await self._roles(db, roles) if roles is not None else None
-        # Every change that could remove a super_admin first locks them all, so two requests
-        # cannot each leave "one other" and together leave none.
-        await self._lock_super_admins(db)
-        admin = await self.get_admin(db, admin_id)
-        # The lock may have waited for another change: decide on the rows as they are now. The
-        # admin's own row is locked too, so a deactivation moves `session_version` on from its
-        # latest value.
-        await db.refresh(admin, with_for_update=True)
+        admin = await self._lock_for_change(db, actor, admin_id)
+        if admin is None:
+            raise ADMIN_NOT_FOUND
         deactivating = is_active is False and admin.is_active
         reactivating = is_active is True and not admin.is_active
-        if deactivating and admin.id == actor_id:
+        if deactivating and admin.id == actor.id:
             raise CANNOT_DEACTIVATE_SELF
         loses_super_admin = role_rows is not None and SUPER_ADMIN not in {
             role.name for role in role_rows
@@ -180,6 +208,8 @@ class AdminService:
         ):
             raise LAST_SUPER_ADMIN
 
+        name_before, active_before = admin.display_name, admin.is_active
+        roles_before = _role_names(admin.roles)
         if display_name is not None:
             admin.display_name = display_name.strip()
         if role_rows is not None:
@@ -194,6 +224,27 @@ class AdminService:
             # from before `session_version` existed. Nobody is reactivated while that fails.
             await self._refresh_tokens.revoke_all(admin.id)
         await db.commit()
+        roles_after = _role_names(admin.roles)
+        changed = [
+            field
+            for field, differs in (
+                ("display_name", admin.display_name != name_before),
+                ("roles", roles_after != roles_before),
+                ("is_active", admin.is_active != active_before),
+            )
+            if differs
+        ]
+        if changed:
+            _audit(
+                "admin_updated",
+                actor,
+                admin,
+                changed=changed,
+                roles_before=roles_before,
+                roles_after=roles_after,
+                active_before=active_before,
+                active_after=admin.is_active,
+            )
         # Also when they were inactive already, so that repeating a deactivation whose families
         # could not be cleared out of Redis finishes the job.
         if is_active is False:
@@ -201,18 +252,28 @@ class AdminService:
         return admin
 
     async def reset_password(
-        self, db: AsyncSession, admin_id: uuid.UUID, new_password: str
+        self, db: AsyncSession, admin_id: uuid.UUID, new_password: str, *, actor: Actor
     ) -> Admin:
-        """Sets a temporary password. The admin must change it at the next sign-in."""
+        """Sets a temporary password. The admin must change it at the next sign-in.
+
+        Not for the acting admin's own account: change-password asks for the current password
+        and limits wrong ones, and a reset would skip both.
+        """
+        if admin_id == actor.id:
+            raise CANNOT_RESET_SELF
         admin = await self.get_admin(db, admin_id)
         self._check_password(new_password, admin.email)
         new_hash = await self._passwords.hash(new_password)
-        # Locked, so a concurrent change or reset cannot move the version from the same value.
-        await db.refresh(admin, ["session_version"], with_for_update=True)
+        # Every column is read again, `must_change_password` included: with the value from before
+        # the admin's own first password change, setting it to True would look like no change and
+        # be left out of the UPDATE.
+        if await self._lock_for_change(db, actor, admin_id) is None:
+            raise ADMIN_NOT_FOUND
         admin.password_hash = new_hash
         admin.must_change_password = True
         admin.session_version += 1
         await db.commit()
+        _audit("admin_password_reset", actor, admin)
         await self._refresh_tokens.revoke_all(admin.id)
         return admin
 
@@ -230,13 +291,43 @@ class AdminService:
             raise ApiError(422, "unknown_role", f"Unknown role: {', '.join(sorted(unknown))}")
         return rows
 
-    async def _lock_super_admins(self, db: AsyncSession) -> None:
+    async def _lock_for_change(
+        self, db: AsyncSession, actor: Actor, target_id: uuid.UUID | None = None
+    ) -> Admin | None:
+        """Locks the rows a change depends on until its commit, checks that the actor is still
+        a signed-in super_admin, and returns the target (None if it does not exist).
+
+        Every super_admin is locked, so two requests cannot each leave "one other" and together
+        leave none, and `session_version` always moves on from its latest value. The actor and
+        the target are locked in the same statement, ordered by id: with one order for every
+        change, two of them cannot wait for each other.
+        """
+        ids = {actor.id} if target_id is None else {actor.id, target_id}
         await db.execute(
             select(Admin.id)
-            .where(Admin.roles.any(Role.name == SUPER_ADMIN))
+            .where(Admin.id.in_(ids) | Admin.roles.any(Role.name == SUPER_ADMIN))
             .order_by(Admin.id)
             .with_for_update()
         )
+        # The locks may have waited for another change: read the rows as they are now, over what
+        # this session loaded before. In a statement of its own, since the one above sees roles
+        # as they were when it started.
+        rows = await db.scalars(
+            select(Admin).where(Admin.id.in_(ids)).execution_options(populate_existing=True)
+        )
+        admins = {admin.id: admin for admin in rows}
+        acting = admins.get(actor.id)
+        if (
+            acting is None
+            or not acting.is_active
+            or acting.session_version != actor.session_version
+        ):
+            await db.rollback()
+            raise ACTOR_SIGNED_OUT
+        if not _is_super_admin(acting):
+            await db.rollback()
+            raise ACTOR_NOT_SUPER_ADMIN
+        return admins.get(target_id) if target_id is not None else None
 
     async def _active_super_admin_count(self, db: AsyncSession) -> int:
         count = await db.scalar(
@@ -245,6 +336,27 @@ class AdminService:
             .where(Admin.is_active.is_(True), Admin.roles.any(Role.name == SUPER_ADMIN))
         )
         return count or 0
+
+
+def _role_names(roles: list[Role]) -> list[str]:
+    return sorted(role.name for role in roles)
+
+
+def _audit(action: str, actor: Actor, target: Admin, **details: object) -> None:
+    """One log line for a committed change: who, whom and what, by id and role name only.
+
+    Never an email, a name or a password. Written after the commit and before the families are
+    ended in Redis, which can raise although the change is made.
+    """
+    audit_logger.info(
+        "admin change",
+        extra={
+            "action": action,
+            "actor_id": str(actor.id),
+            "target_id": str(target.id),
+            **details,
+        },
+    )
 
 
 def _is_super_admin(admin: Admin) -> bool:

@@ -1,3 +1,5 @@
+import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from http.cookies import SimpleCookie
@@ -7,10 +9,13 @@ import httpx
 import jwt
 import pytest
 from fakeredis import FakeAsyncRedis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from shazlo_security.passwords import PasswordService
+from shazlo_security.refresh_tokens import RefreshTokenStore
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity_api.app import create_app
+from identity_api.core.logging import AUDIT_LOGGER, JsonFormatter
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin, Role
@@ -726,6 +731,21 @@ async def test_reset_password_of_unknown_admin_is_404(
     assert response.status_code == 404
 
 
+async def test_an_admin_cannot_reset_their_own_password_here(
+    client: httpx.AsyncClient, boss: dict[str, str]
+) -> None:
+    """change-password asks for the current password; this endpoint would skip that."""
+    me = (await client.get("/v1/me", headers=boss)).json()
+    response = await client.post(
+        f"/v1/admins/{me['id']}/reset-password", headers=boss, json={"new_password": NEW_PASSWORD}
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "cannot_reset_self"
+    # The session and the password still work.
+    assert (await client.get("/v1/me", headers=boss)).status_code == 200
+    await login(client, BOSS)
+
+
 # --- Guards ------------------------------------------------------------------------------
 
 
@@ -801,3 +821,124 @@ async def test_a_rejected_guard_changes_nothing(
     assert (await client.get(f"/v1/admins/{me['id']}", headers=boss)).json()[
         "display_name"
     ] == "Boss"
+
+
+# --- Audit log -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def audit(api_settings: Settings) -> Any:
+    """The audit lines written during the test, as they are printed (parsed JSON)."""
+    lines: list[dict[str, Any]] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            lines.append(json.loads(self.format(record)))
+
+    handler = Collect()
+    handler.setFormatter(JsonFormatter())
+    logger = logging.getLogger(AUDIT_LOGGER)
+    logger.addHandler(handler)
+    yield lines
+    logger.removeHandler(handler)
+
+
+def facts(line: dict[str, Any]) -> dict[str, Any]:
+    assert line.pop("request_id")
+    return {key: line[key] for key in line.keys() - {"ts", "level", "logger", "message"}}
+
+
+async def test_every_committed_change_is_one_audit_line(
+    client: httpx.AsyncClient, boss: dict[str, str], audit: list[dict[str, Any]]
+) -> None:
+    actor = (await client.get("/v1/me", headers=boss)).json()["id"]
+    created = await client.post("/v1/admins", headers=boss, json=new_admin_body())
+    admin_id = created.json()["id"]
+    who = {"actor_id": actor, "target_id": admin_id}
+    path = f"/v1/admins/{admin_id}"
+    await client.patch(path, headers=boss, json={"roles": ["super_admin"]})
+    await client.patch(path, headers=boss, json={"is_active": False, "display_name": "Secret"})
+    await client.post(
+        f"{path}/reset-password", headers=boss, json={"new_password": "another initial password"}
+    )
+    assert [facts(line) for line in audit] == [
+        {"action": "admin_created", **who, "roles_after": ["vendor_reviewer"]},
+        {
+            "action": "admin_updated",
+            **who,
+            "changed": ["roles"],
+            "roles_before": ["vendor_reviewer"],
+            "roles_after": ["super_admin"],
+            "active_before": True,
+            "active_after": True,
+        },
+        {
+            "action": "admin_updated",
+            **who,
+            "changed": ["display_name", "is_active"],
+            "roles_before": ["super_admin"],
+            "roles_after": ["super_admin"],
+            "active_before": True,
+            "active_after": False,
+        },
+        {"action": "admin_password_reset", **who},
+    ]
+    printed = json.dumps(audit)
+    for private in ("shazlo.test", 'password"', NEW_PASSWORD, "another initial", "Secret"):
+        assert private not in printed
+
+
+async def test_what_changes_nothing_or_is_refused_is_no_audit_line(
+    client: httpx.AsyncClient,
+    boss: dict[str, str],
+    make_admin: Callable[..., Any],
+    audit: list[dict[str, Any]],
+) -> None:
+    me = (await client.get("/v1/me", headers=boss)).json()["id"]
+    path = f"/v1/admins/{(await make_admin()).id}"
+    same = {"roles": ["vendor_reviewer"], "is_active": True, "display_name": "Test Admin"}
+    assert (await client.patch(path, headers=boss, json=same)).status_code == 200
+    assert (await client.patch(path, headers=boss, json={})).status_code == 200
+    taken = await client.post("/v1/admins", headers=boss, json=new_admin_body(email=REVIEWER))
+    assert taken.status_code == 409
+    last = await client.patch(f"/v1/admins/{me}", headers=boss, json={"roles": ["vendor_reviewer"]})
+    assert last.status_code == 409
+    weak = await client.post(f"{path}/reset-password", headers=boss, json={"new_password": "short"})
+    assert weak.status_code == 422
+    assert audit == []
+
+
+@pytest.mark.parametrize("change", ["deactivate", "reset"])
+async def test_a_change_is_audited_even_when_redis_fails_after_the_commit(
+    client: httpx.AsyncClient,
+    boss: dict[str, str],
+    make_admin: Callable[..., Any],
+    audit: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    path = f"/v1/admins/{(await make_admin()).id}"
+
+    async def redis_down(*_args: object) -> int:
+        raise RedisConnectionError("Redis is down")
+
+    monkeypatch.setattr(RefreshTokenStore, "revoke_all", redis_down)
+    with pytest.raises(RedisConnectionError):
+        if change == "reset":
+            await client.post(
+                f"{path}/reset-password", headers=boss, json={"new_password": NEW_PASSWORD}
+            )
+        else:
+            await client.patch(path, headers=boss, json={"is_active": False})
+    assert len(audit) == 1
+
+
+def test_a_quieter_log_level_keeps_the_audit_lines(
+    settings: Settings, override: Callable[..., Settings], capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_app(override(settings, log_level="WARNING"), readiness_checks={})
+    logging.getLogger(AUDIT_LOGGER).info("admin change")
+    logging.getLogger("identity_api.other").info("dropped")
+    assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == [
+        "admin change"
+    ]

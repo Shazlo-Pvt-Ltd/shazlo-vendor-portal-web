@@ -74,6 +74,9 @@ ERROR_CODES: dict[str, str] = {
     "unknown_role": "A role in the request does not exist.",
     "admin_not_found": "No admin has this id.",
     "cannot_deactivate_self": "An admin cannot deactivate their own account.",
+    "cannot_reset_self": (
+        "An admin cannot reset their own password; change-password asks for the current one."
+    ),
     "last_super_admin": "This would leave no active super_admin.",
     "validation_error": "The request does not match the schema; `details` lists the problems.",
     "rate_limited": "Too many requests; wait `Retry-After` seconds.",

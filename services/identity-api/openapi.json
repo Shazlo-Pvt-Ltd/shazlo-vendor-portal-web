@@ -1048,6 +1048,16 @@
             },
             "description": "`admin_not_found`: No admin has this id."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`cannot_reset_self`: An admin cannot reset their own password; change-password asks for the current one."
+          },
           "422": {
             "content": {
               "application/json": {

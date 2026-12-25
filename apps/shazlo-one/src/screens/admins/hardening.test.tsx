@@ -124,11 +124,12 @@ describe('refusals', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/This is the only active super admin. Deactivating them/)
   })
 
-  it('the mock refuses, as identity-api does, to strip the last active super admin or let you deactivate yourself', async () => {
+  it('the mock refuses, as identity-api does, to strip the last active super admin, let you deactivate yourself or reset your own password', async () => {
     const { context, identityDb } = await openAdmins()
     const naman = ADMIN_ID.naman
     await expect(context.identity.call((c) => c.PATCH('/v1/admins/{admin_id}', { params: { path: { admin_id: naman } }, body: { roles: ['vendor_reviewer'] } }))).rejects.toMatchObject({ status: 409, code: 'last_super_admin' })
     await expect(context.identity.call((c) => c.PATCH('/v1/admins/{admin_id}', { params: { path: { admin_id: naman } }, body: { is_active: false } }))).rejects.toMatchObject({ status: 409, code: 'cannot_deactivate_self' })
+    await expect(context.identity.call((c) => c.POST('/v1/admins/{admin_id}/reset-password', { params: { path: { admin_id: naman } }, body: { new_password: 'a-long-temporary-pass' } }))).rejects.toMatchObject({ status: 409, code: 'cannot_reset_self' })
     expect(identityDb.admins.find((a) => a.id === naman)!.roles).toEqual(['super_admin'])
   })
 
