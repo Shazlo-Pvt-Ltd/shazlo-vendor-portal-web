@@ -6,6 +6,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { Link as RouterLink, useNavigate } from 'react-router'
 import { ApiError } from '../../../api/errors'
 import { ColourName } from '../../../components/ColourSwatch'
+import { LeaveDialog } from '../../../components/LeaveDialog'
 import type { Schemas } from '../../../api/model'
 import { useArchiveProduct, useCreateProduct, useMe, useSubmitProduct, useUpdateProduct } from '../../../api/queries'
 import { paths } from '../../../app/paths'
@@ -13,7 +14,7 @@ import { productEditorCopy } from '../../../copy/productEditor'
 import { productsCopy } from '../../../copy/products'
 import { useLeaveGuard } from '../../../hooks/useUnsavedChanges'
 import { SaveStatus, useAutosave } from '../../../lib/autosave'
-import { missingNamedPhotos, NAMED_PHOTO_ANGLES, productProblems, SUBMIT_REQUIREMENTS, TRYON_REQUIRED, tryonCount, type SubmitRequirement } from '../../../lib/catalog'
+import { missingNamedPhotos, NAMED_PHOTO_ANGLES, productProblems, sizeChartGroupFor, SUBMIT_REQUIREMENTS, TRYON_REQUIRED, tryonCount, type SubmitRequirement } from '../../../lib/catalog'
 import { formatCount, formatINR } from '../../../lib/format'
 import { FORM_MAX_WIDTH, useNavMode } from '../../../shell/layout'
 import { StickyFooter } from '../../../shell/StickyFooter'
@@ -22,7 +23,7 @@ import { deleteOutcome, deleteText } from '../deleteOutcome'
 import { ProductStatus, statusWords } from '../status'
 import { AboutSection, NameField } from './AboutSection'
 import { columnsSx } from './EditorSkeleton'
-import { DeleteDialog, LeaveDialog } from './Dialogs'
+import { DeleteDialog } from './Dialogs'
 import { baseOf, changedInput, colourIssues, editorResolver, forSubmit, parseRupees, priceWaitsForSize, stockOf, toInput, toValues, type EditorValues } from './form'
 import { fieldId, firstEmptyTryonId, otherColourId, slotId, STEP_OF, STEPS, type Problems } from './layout'
 import { PhotosSection } from './PhotosSection'
@@ -31,6 +32,7 @@ import { CheckPage, ProblemSummary, type SummaryRow } from './Problems'
 import { revisionChanges } from './revision'
 import { ReworkReason, SentBackBanner } from './SentBack'
 import { HistoryCard, ReturnsNote, RevisionCard } from './SideCards'
+import type { ChartDraft } from './SizeChart'
 import { SizesSection } from './SizesSection'
 import { usePhotoUploads } from './usePhotoUploads'
 
@@ -57,6 +59,19 @@ function lockOf(error: unknown): Locked {
   if (error.code === 'version_conflict') return 'conflict'
   if (error.code === 'product_archived') return 'archived'
   return 'in_review'
+}
+
+/** The values vendor-api refused (a 422), as they were sent, under the names of their fields. */
+type Refused = Partial<Record<SubmitRequirement, { message: string; sent: string }>>
+
+function refusalOf(error: unknown, input: Schemas['ProductInput']): Refused | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null
+  const out: Refused = {}
+  for (const key of SUBMIT_REQUIREMENTS) {
+    const message = error.fields[key]
+    if (message && key in input) out[key] = { message, sent: JSON.stringify(input[key as keyof typeof input]) }
+  }
+  return Object.keys(out).length ? out : null
 }
 
 // The editor for one product (V-07). `product` is null on /products/new until the first save
@@ -101,6 +116,9 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [creating, setCreating] = useState<{ busy: boolean; failedFor: string | null }>({ busy: false, failedFor: null })
   const [step, setStep] = useState(0)
+  const [refused, setRefused] = useState<Refused>({})
+  // The size chart is saved with its own button, and may be closed or on another step by then.
+  const [chartDraft, setChartDraft] = useState<ChartDraft | null>(null)
   const summaryRef = useRef<HTMLDivElement>(null)
   const pendingFocus = useRef<string | null>(null)
 
@@ -115,17 +133,20 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   // What the last save sent. A save sends only what changed since (vendor-api applies it to the
   // product as it is now), so another tab's or a teammate's changes to other fields survive.
   const sent = useRef<Schemas['ProductInput'] | null>(product ? toInput(defaultValues, baseOf(product)) : null)
+  const input = toInput(values, baseOf(current))
   const autosave = useAutosave<Schemas['ProductInput']>({
-    values: toInput(values, baseOf(current)),
+    values: input,
     enabled: Boolean(current) && !readOnly,
     savedAt: product?.updated_at ?? null,
-    save: async (input) => {
+    isInvalid: (error) => refusalOf(error, input) !== null,
+    save: async (next) => {
       try {
-        await update.mutateAsync(changedInput(input, sent.current))
-        sent.current = input
+        await update.mutateAsync(changedInput(next, sent.current))
+        sent.current = next
         lastSaveError.current = null
       } catch (error) {
         lastSaveError.current = error
+        setRefused(refusalOf(error, next) ?? {})
         const lock = lockOf(error)
         if (lock) {
           setLocked(lock)
@@ -145,26 +166,42 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
 
   // ---- new product: created once the seller types a name -------------------------------------
   const create = useCreateProduct()
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
   const createDraft = useEffectEvent(async () => {
     const snapshot = getValues()
+    const first = toInput(snapshot, baseOf(null))
     setCreating({ busy: true, failedFor: null })
     try {
-      const made = await create.mutateAsync(toInput(snapshot, baseOf(null)))
+      const made = await create.mutateAsync(first)
+      // The seller left meanwhile: the draft is in Products, and they stay where they went.
+      if (!here.current) return
       setCreated(made)
       sent.current = toInput(snapshot, baseOf(made))
       autosave.reset(sent.current, made.updated_at)
       onCreated?.(made.id)
+      guard.allowNext()
       void navigate(paths.product(made.id), { replace: true })
-    } catch {
-      setCreating({ busy: false, failedFor: snapshot.title })
+    } catch (error) {
+      const refusal = refusalOf(error, first)
+      setRefused(refusal ?? {})
+      setCreating({ busy: false, failedFor: refusal ? null : snapshot.title })
     }
   })
+  // What the server refused, until that field says something else.
+  const refusedNow = SUBMIT_REQUIREMENTS.filter((key) => refused[key]?.sent === JSON.stringify((input as Record<string, unknown>)[key]) && refused[key])
+  const isRefused = refusedNow.length > 0
   const title = values.title
   useEffect(() => {
-    if (current || creating.busy || !title.trim() || title === creating.failedFor) return
+    if (current || creating.busy || isRefused || !title.trim() || title === creating.failedFor) return
     const timer = setTimeout(() => void createDraft(), 1000)
     return () => clearTimeout(timer)
-  }, [current, creating, title])
+  }, [current, creating, isRefused, title])
 
   // ---- what is missing -------------------------------------------------------------------------
   const missingNow = useMemo(() => productProblems(forSubmit(values, images), { storeDetailsComplete }), [values, images, storeDetailsComplete])
@@ -174,6 +211,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     const message = key === 'store_details' ? (missingNow.store_details ?? asked?.fields.store_details) : missingNow[key]
     if (message) shownNow[key] = message
   }
+  for (const key of refusedNow) shownNow[key] = refused[key]!.message
   // The same object while nothing changes, so the memoised sections skip re-rendering as the
   // seller types.
   const shownKey = JSON.stringify(shownNow)
@@ -277,7 +315,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
       await flush()
       const saveError = lastSaveError.current
       if (saveError) {
-        if (!lockOf(saveError)) setActionError(copy.banners.unsaved)
+        if (!lockOf(saveError)) setActionError(refusalOf(saveError, input) ? copy.banners.refused : copy.banners.unsaved)
         return
       }
       const result = await submit.mutateAsync()
@@ -300,13 +338,15 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   // ---- leaving with something not saved --------------------------------------------------------
   const waitingPhotos = uploads.pending.length
   const priceWaits = Boolean(current) && !readOnly && priceWaitsForSize(values)
-  const notSaved = autosave.state === 'error' && autosave.dirty && locked === null
-  const notStarted = !current && creating.failedFor !== null && values.title.trim() !== ''
+  const notSaved = (autosave.state === 'error' || autosave.state === 'invalid') && autosave.dirty && locked === null
+  const notStarted = !current && JSON.stringify(values) !== JSON.stringify(defaultValues)
+  const chartWaits = !readOnly && chartDraft !== null && chartDraft.group === sizeChartGroupFor(values.category || null)
   const leaveReasons = [
     waitingPhotos > 0 && copy.leave.photos(waitingPhotos),
     priceWaits && copy.leave.price,
     notSaved && copy.leave.notSaved,
     notStarted && copy.leave.notStarted,
+    chartWaits && copy.leave.sizeChart,
   ].filter((r): r is string => Boolean(r))
   const guard = useLeaveGuard(leaveReasons.length > 0)
 
@@ -345,7 +385,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const mainLabel = status === 'rejected' || reason || reworked ? copy.submit.rejected : live ? copy.submit.approved : copy.submit.draft
   let saveNote: ReactNode = null
   if (!current) {
-    saveNote = creating.busy ? <SaveStatus component="span" state="saving" savedAt={null} /> : creating.failedFor !== null ? <Box component="span" sx={{ color: 'error.main' }}>{copy.save.createFailed}</Box> : null
+    saveNote = creating.busy ? <SaveStatus component="span" state="saving" savedAt={null} /> : isRefused ? <SaveStatus component="span" state="invalid" savedAt={null} /> : creating.failedFor !== null ? <Box component="span" sx={{ color: 'error.main' }}>{copy.save.createFailed}</Box> : null
   } else if (locked === null) {
     saveNote = <SaveStatus component="span" state={autosave.state} savedAt={autosave.savedAt} />
   }
@@ -434,7 +474,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
       />
     ),
     about: <AboutSection form={form} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} />,
-    sizes: <SizesSection control={control} sku={current?.sku ?? null} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} />,
+    sizes: <SizesSection control={control} sku={current?.sku ?? null} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} chartDraft={chartDraft} onChartDraft={setChartDraft} />,
     price: <PriceSection form={form} readOnly={readOnly} live={live} commission={commission} problems={shown} idPrefix={idPrefix} plain={plain} />,
   })
 
@@ -463,7 +503,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void onArchive()}
       />
-      <LeaveDialog open={guard.blocked} reasons={leaveReasons} onStay={guard.stay} onLeave={guard.leave} />
+      <LeaveDialog open={guard.blocked} title={copy.leave.title} reasons={leaveReasons} onStay={guard.stay} onLeave={guard.leave} />
     </>
   )
 

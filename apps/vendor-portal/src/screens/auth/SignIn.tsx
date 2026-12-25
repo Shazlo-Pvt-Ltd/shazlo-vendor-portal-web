@@ -17,6 +17,7 @@ import yellowShirt from '../../assets/signin/yellow-shirt.jpg'
 import { authCopy } from '../../copy/auth'
 import { frameCopy } from '../../copy/frame'
 import { srOnly } from '../../lib/a11y'
+import { checkEmail } from '../../lib/account'
 import { fieldProps } from '../../lib/forms'
 import { PasswordField } from '../../security/PasswordField'
 import { registerSensitiveReset } from '../../security/sensitiveState'
@@ -25,11 +26,9 @@ import { useLogin } from '../../session/useLogin'
 import { AuthLayout, AuthTitle } from './AuthLayout'
 
 const copy = authCopy.signIn
-// The longest address vendor-api accepts.
-const EMAIL_MAX = 320
-
 const schema = z.object({
-  email: z.string().trim().min(1, copy.errors.emailRequired).max(EMAIL_MAX, copy.errors.emailFormat).email(copy.errors.emailFormat),
+  // The rule sign-up uses: zod's own refuses addresses vendor-api takes (orders&returns@brand.in).
+  email: z.string().trim().min(1, copy.errors.emailRequired).refine((address) => address === '' || checkEmail(address) === undefined, copy.errors.emailFormat),
   password: z.string().min(1, copy.errors.passwordRequired),
 })
 type Values = z.infer<typeof schema>
