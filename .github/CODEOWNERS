@@ -6,6 +6,14 @@
 /apps/                    @notnamansinha
 /packages/ui/             @notnamansinha
 
+# The messages that hand tokens between Shazlo One and the modules it frames: a trust boundary.
+/packages/shell-protocol/ @notnamansinha @suryaraj09
+/packages/mock-vendor-api/ @notnamansinha
+
+# The legacy site and its backend.
+/app/                     @notnamansinha
+/backend/                 @notnamansinha
+
 # The Python services and the shared Python packages.
 /services/                @pratika719 @suryaraj09
 /packages/py-auth/        @pratika719 @suryaraj09
@@ -16,7 +24,19 @@
 /test/contracts/          @notnamansinha
 /SECURITY.md              @notnamansinha
 /.gitleaks.toml           @notnamansinha
+/.gitleaksignore          @notnamansinha
 /.gitignore               @notnamansinha
+/.gitattributes           @notnamansinha
+
+# What npm installs and runs, in CI and in the front ends' builds, and what the checks run with.
+/package.json             @notnamansinha
+/package-lock.json        @notnamansinha
+/eslint.config.js         @notnamansinha
+/vitest.config.ts         @notnamansinha
+
+# The decisions the services follow, and the contract with the central app (ADR 0003).
+/docs/adr/                @notnamansinha @suryaraj09
+/LICENSE                  @notnamansinha
 
 # The local stack the services run in.
 /docker-compose.yml       @pratika719 @suryaraj09
