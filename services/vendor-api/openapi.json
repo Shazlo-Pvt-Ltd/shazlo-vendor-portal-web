@@ -4762,7 +4762,7 @@
     },
     "/v1/vendor/products/import": {
       "post": {
-        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`, and a file that has not arrived within two minutes is `408 upload_timeout`. One row\nis one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the\ncodes. Download the template for the columns. Imported products are drafts without photos. A\nproduct whose name is already used is left as it is (`unchanged`), so uploading the same file\nagain creates nothing new. Limited per vendor.\n`409 payout_required`, in every mode, until the owner has saved the payout details.",
+        "description": "Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a\nreport listing every rejected row (row, column, reason); file-level problems are `413`, `415`\nor `422`, and a file that has not arrived within two minutes is `408 upload_timeout`. One row\nis one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the\ncodes. Download the template for the columns. Imported products are drafts without photos. A\nproduct whose name is already used is left as it is (`unchanged`), so uploading the same file\nagain creates nothing new. Imports of one vendor are saved one after the other; one that has\nwaited a minute for its turn is `409 import_in_progress` (nothing was imported). Limited per\nvendor.\n`409 payout_required`, in every mode, until the owner has saved the payout details.",
         "operationId": "import_products_v1_vendor_products_import_post",
         "parameters": [
           {

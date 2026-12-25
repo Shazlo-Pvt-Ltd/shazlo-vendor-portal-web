@@ -495,7 +495,9 @@ export interface paths {
          *     is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the
          *     codes. Download the template for the columns. Imported products are drafts without photos. A
          *     product whose name is already used is left as it is (`unchanged`), so uploading the same file
-         *     again creates nothing new. Limited per vendor.
+         *     again creates nothing new. Imports of one vendor are saved one after the other; one that has
+         *     waited a minute for its turn is `409 import_in_progress` (nothing was imported). Limited per
+         *     vendor.
          *     `409 payout_required`, in every mode, until the owner has saved the payout details.
          */
         post: operations["import_products_v1_vendor_products_import_post"];

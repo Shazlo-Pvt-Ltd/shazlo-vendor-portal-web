@@ -243,10 +243,16 @@ async def import_products(
     is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the
     codes. Download the template for the columns. Imported products are drafts without photos. A
     product whose name is already used is left as it is (`unchanged`), so uploading the same file
-    again creates nothing new. Limited per vendor.
+    again creates nothing new. Imports of one vendor are saved one after the other; one that has
+    waited a minute for its turn is `409 import_in_progress` (nothing was imported). Limited per
+    vendor.
     `409 payout_required`, in every mode, until the owner has saved the payout details."""
     no_store(response)
     await require_payout(db, current.vendor.id)
+    # The checks above opened a transaction. End it, so no database connection is held while Redis
+    # answers and the file arrives, for as long as the client likes. A commit, not a rollback: it
+    # leaves the loaded user and vendor readable (expire_on_commit=False), and nothing was written.
+    await db.commit()
     settings = cast(Settings, request.app.state.settings)
     await limits.check(
         "bulk_import",
@@ -257,16 +263,16 @@ async def import_products(
         raise ApiError(
             415, "unsupported_file_type", "Send a .xlsx or .csv file as the request body"
         )
-    # The checks above opened a transaction. End it, so no database connection is held while the
-    # file arrives, for as long as the client likes. A commit, not a rollback: it leaves the loaded
-    # user and vendor readable (expire_on_commit=False), and nothing was written.
-    await db.commit()
     data = await read_body(request, settings.import_max_bytes)
-    # Either may have been disabled while the file arrived. Then the connection goes back again:
-    # reading and checking the file needs none.
-    current = await current_vendor_user(claims, db)
-    await db.commit()
-    report = await imports.run(db, current.vendor, current.user.id, data, mode)
+    # Either may be disabled while the file arrives or the import waits for its turn.
+    report = await imports.run(
+        db,
+        current.vendor,
+        current.user.id,
+        data,
+        mode,
+        confirm_access=lambda: current_vendor_user(claims, db),
+    )
     return report_out(report)
 
 
