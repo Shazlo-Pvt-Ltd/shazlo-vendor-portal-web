@@ -63,6 +63,8 @@ export interface VendorRecord {
   brand_name: string
   owner_name: string
   email: string
+  // An application is only approved once its owner proved the email.
+  email_verified: boolean
   phone: string
   city: string
   sells: S.Sells
@@ -391,6 +393,7 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
       brand_name: name,
       owner_name: owner,
       email: `${owner.split(' ')[0]!.toLowerCase()}@${slug}.in`,
+      email_verified: true,
       phone: `+91 98${String(2500000 + ageDays * 7919).slice(0, 3)} ${String(10000 + ageDays * 313).slice(0, 5)}`,
       city,
       sells,

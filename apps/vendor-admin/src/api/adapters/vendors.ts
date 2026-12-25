@@ -34,6 +34,7 @@ export function toSummary(wire: VendorOut): M.VendorSummary {
     brand_name: wire.name,
     owner_name: wire.contact_name,
     email: wire.email,
+    owner_email_verified: wire.owner_email_verified,
     phone: wire.phone,
     city: wire.city ?? '',
     sells: wire.sells ?? '',
