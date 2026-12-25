@@ -1,5 +1,5 @@
-import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http } from 'msw'
+import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { addAsset, DEMO_STAFF, NOT_SET, type MockDb } from '../../mocks/db'
 import { decide } from '../../mocks/handlers'
@@ -1094,6 +1094,25 @@ describe('V-07 Product editor', () => {
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Renamed elsewhere'))
     expect(screen.getByLabelText('Material')).toHaveValue('')
     expect(screen.getByLabelText('Name')).not.toHaveAttribute('readonly')
+  })
+
+  it('stays locked, with the form, when the latest cannot be loaded', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-KAL-011') })
+    const path = `/v1/vendor/products/${record(db, 'KS-KAL-011').id}`
+    const conflict = { path, method: 'PUT', status: 409, code: 'version_conflict', message: 'This product changed after you opened it.' }
+    db.faults.push({ ...conflict }, { ...conflict })
+    await user.type(await screen.findByLabelText('Material'), 'Kala cotton')
+    const banner = await screen.findByText('This product was changed somewhere else (another tab or someone on your team), so your last change was not saved', {}, SAVED)
+    let reads = 0
+    server.use(http.get(`*${path}`, () => {
+      reads += 1
+      return HttpResponse.json({ error: { code: 'internal_error', message: 'Down' } }, { status: 500 })
+    }))
+    await user.click(within(banner.closest('[role="alert"]')!).getByRole('button', { name: 'Load the latest' }))
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect(screen.getByRole('button', { name: 'Load the latest' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Material')).toHaveValue('Kala cotton')
   })
 
   it('never shows a photo from an address that is not safe', { timeout: LONG }, async () => {

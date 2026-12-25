@@ -56,11 +56,16 @@ function ChartForm({ group, chart, sizes, readOnly, draft: kept, onDraft }: { gr
     if (!file) return
     setResult(null)
     setPhoto({ busy: true, error: null })
+    // A photo on its way counts as not saved, so leaving or closing the tab asks first.
+    change((d) => d)
     try {
       const { url } = await upload.mutateAsync({ file: await prepareImage(file), purpose: 'size_chart' })
       setPhotoUrl(url)
       setPhoto({ busy: false, error: null })
     } catch (error) {
+      // Nothing else was changed: there is nothing left to save.
+      const saved = JSON.stringify({ group, texts: textsOf(chart.measurements), photoUrl: chart.photo_url })
+      onDraft((d) => (d && JSON.stringify(d) === saved ? null : d))
       setPhoto({ busy: false, error: error instanceof ImageReadError ? productEditorCopy.photos.unreadable : error instanceof Error ? error.message : '' })
     }
   }

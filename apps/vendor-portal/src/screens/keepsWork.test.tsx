@@ -141,6 +141,16 @@ describe('the product editor', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
   })
 
+  it('asks before leaving while a size chart photo is still uploading', async () => {
+    const { user } = await renderApp({ route: productRoute('KS-AJR-014') })
+    await user.click(await screen.findByText('Size chart (optional)', { selector: 'button' }))
+    await screen.findByLabelText('Bust for XL, in cm')
+    hold('post', '*/v1/vendor/assets/sign')
+    await user.upload(screen.getByLabelText<HTMLInputElement>('Size chart photo file'), new File(['x'], 'chart.jpg', { type: 'image/jpeg' }))
+    await goToProducts(user)
+    expect(await leaveDialog('Leave this product?')).toHaveTextContent('The size chart is not saved yet.')
+  })
+
   it('keeps size chart measurements across the phone steps', async () => {
     const { user } = await renderApp({ route: productRoute('KS-AJR-014'), viewport: 'mobile' })
     const next = () => user.click(screen.getByText('Next', { selector: 'button' }))
@@ -471,7 +481,7 @@ describe('the bell', () => {
     await user.click(await screen.findByRole('button', { name: /^Notifications/ }))
     const menu = await screen.findByRole('menu')
     expect(await within(menu).findByText('Review decisions did not load')).toBeInTheDocument()
-    expect(within(menu).queryByText(/No review decisions yet/)).toBeNull()
+    expect(within(menu).queryByText(/Nothing new/)).toBeNull()
     server.resetHandlers()
     await user.click(within(menu).getByText('Try again'))
     await waitFor(() => expect(within(menu).getAllByRole('menuitem').length).toBeGreaterThan(2))
