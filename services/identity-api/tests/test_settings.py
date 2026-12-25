@@ -1,6 +1,9 @@
+import json
+
 import pytest
 from pydantic import ValidationError
 
+from identity_api.app import create_app
 from identity_api.core.settings import Settings
 
 PROD = {"env": "prod", "jwt_issuer": "https://identity.shazlo.example"}
@@ -303,3 +306,47 @@ def test_reuse_grace_window_bounds_are_inclusive(seconds: int) -> None:
 @pytest.mark.parametrize("ttl", [1, 3600])
 def test_access_token_ttl_bounds_are_inclusive(ttl: int) -> None:
     assert make(access_token_ttl_seconds=ttl).access_token_ttl_seconds == ttl
+
+
+@pytest.mark.parametrize("origin", ["*", "null", "https://one.example/path", "one.example"])
+def test_only_exact_origins_may_send_credentials(origin: str) -> None:
+    with pytest.raises(ValidationError, match="origin"):
+        make(cors_allowed_origins=origin)
+
+
+@pytest.mark.parametrize("origins", ["http://one.example", "https://localhost:5192", ""])
+def test_prod_refuses_to_start_without_public_https_origins(
+    key_pems: dict[str, str], origins: str
+) -> None:
+    keys = {"jwt_keys": json.dumps({"k": key_pems["test-key-1"]}), "rate_limit_hmac_key": "k" * 32}
+    # The settings alone load: the seed command and the migrations do not need the origins.
+    settings = make(**PROD, **keys, cors_allowed_origins=origins)
+    with pytest.raises(RuntimeError, match="CORS_ALLOWED_ORIGINS"):
+        create_app(settings, readiness_checks={})
+    create_app(
+        make(**PROD, **keys, cors_allowed_origins="https://one.example"), readiness_checks={}
+    )
+
+
+def test_prod_with_the_default_origins_does_not_start(key_pems: dict[str, str]) -> None:
+    keys = json.dumps({"k": key_pems["test-key-1"]})
+    with pytest.raises(RuntimeError, match="CORS_ALLOWED_ORIGINS"):
+        create_app(make(**PROD, jwt_keys=keys, rate_limit_hmac_key="k" * 32), readiness_checks={})
+
+
+@pytest.mark.parametrize("network", ["0.0.0.0/0", "0.0.0.0/1", "::/0"])
+def test_prod_refuses_a_proxy_network_that_takes_in_the_clients(network: str) -> None:
+    with pytest.raises(ValidationError, match="too wide"):
+        make(**PROD, trusted_proxies=f"10.0.0.0/8,{network}")
+    make(**PROD, rate_limit_hmac_key="k" * 32, trusted_proxies="10.0.0.0/8")
+
+
+def test_a_password_minimum_that_is_a_typo_is_refused() -> None:
+    for wrong in (0, 129):
+        with pytest.raises(ValidationError, match="password_min_length"):
+            make(password_min_length=wrong)
+    with pytest.raises(ValidationError, match="at least 12"):
+        make(**PROD, password_min_length=1)
+    prod = make(**PROD, rate_limit_hmac_key="k" * 32, password_min_length=16)
+    assert prod.password_min_length == 16
+    assert make(password_min_length=8).password_min_length == 8

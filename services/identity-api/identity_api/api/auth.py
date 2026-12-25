@@ -20,7 +20,13 @@ from identity_api.api.deps import (
     get_rate_limit_ip,
     get_rate_limits,
 )
-from identity_api.core.errors import ApiError, error_response, error_responses, fixed_error
+from identity_api.core.errors import (
+    BODY_ERRORS,
+    ApiError,
+    error_response,
+    error_responses,
+    fixed_error,
+)
 from identity_api.core.settings import Settings
 from identity_api.core.validation import DatabaseText
 from identity_api.db.models import Admin
@@ -185,6 +191,7 @@ def _session_response(
     "/login",
     responses=error_responses(
         (401, ("invalid_credentials",)),
+        *BODY_ERRORS,
         (422, ("validation_error",)),
         (429, ("rate_limited",)),
         (503, ("rate_limiter_unavailable",)),
@@ -325,6 +332,7 @@ def _log_sessions_unavailable(endpoint: str, error: RedisError) -> None:
     responses=error_responses(
         (400, ("invalid_current_password",)),
         (401, ("unauthorized", "invalid_credentials")),
+        *BODY_ERRORS,
         (422, ("weak_password", "validation_error")),
         (429, ("rate_limited",)),
         (503, ("rate_limiter_unavailable",)),
@@ -363,6 +371,7 @@ async def change_password(
         (400, ("unknown_audience", "audience_not_exchangeable")),
         (401, ("unauthorized",)),
         (403, ("password_change_required", "audience_not_allowed")),
+        *BODY_ERRORS,
         (422, ("validation_error",)),
         (429, ("rate_limited",)),
         (503, ("rate_limiter_unavailable",)),

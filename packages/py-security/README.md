@@ -1,6 +1,6 @@
 # shazlo-security
 
-Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, refresh-token sessions, the signing key ring and token issuer, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
+Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, refresh-token sessions, the signing key ring and token issuer, request body limits, response headers, log redaction, settings checks, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
 
 ## Install (path dependency)
 
@@ -62,6 +62,21 @@ Cookie names are the service's business, and must differ per service: identity-a
 ## Client IP (`shazlo_security.client_ip`)
 
 `client_ip(peer, forwarded_for, trusted_networks)` believes `X-Forwarded-For` only when the TCP peer is a trusted proxy, reading it from the right. `rate_limit_subject(ip, ipv6_prefix)` counts IPv6 clients per network. `parse_networks(cidrs)` builds the trusted list.
+
+## Requests and answers (`shazlo_security.asgi`)
+
+Plain ASGI middleware for a service's apps:
+
+- `BodyLimitMiddleware(limits=..., default=64 KiB)` refuses a request body that is too large (`413 content_too_large`) or takes too long to arrive (`408 request_timeout`, 30 seconds) on **every** path, before anything parses it or checks a token. `limits` names the paths that need more; `None` is for a route that streams its body under a limit of its own (only the time is limited, to 120 seconds). Add it first, so it runs inside CORS and the request ID.
+- `SecurityHeadersMiddleware(production=...)` adds `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` and, in production, `Strict-Transport-Security` to every answer. An answer sent outside the middleware (an unhandled error's) takes them from `security_headers(production=...)`.
+
+## Logs (`shazlo_security.log_safety`)
+
+`format_exception(error)` is the traceback for a log line, with causes and group members, but without the messages of database errors, which can quote a whole row: those are logged as their type, SQLSTATE, table, column and constraint.
+
+## Settings (`shazlo_security.settings_checks`)
+
+`exact_origins`, `public_https_origins` and `check_proxy_networks`: what both services ask of `CORS_ALLOWED_ORIGINS` and `TRUSTED_PROXIES`.
 
 ## Tests
 

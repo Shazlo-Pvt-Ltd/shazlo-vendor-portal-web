@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity_api.api.auth import no_store
 from identity_api.api.deps import require_role
-from identity_api.core.errors import error_responses
+from identity_api.core.errors import BODY_ERRORS, error_responses
 from identity_api.core.validation import DatabaseText, without_nul
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
 from identity_api.db.session import get_session
@@ -189,6 +189,7 @@ async def list_admins(
     responses=error_responses(
         *COMMON,
         (409, ("email_taken",)),
+        *BODY_ERRORS,
         (422, ("weak_password", "unknown_role", "validation_error")),
     ),
 )
@@ -223,6 +224,7 @@ async def get_admin(admin_id: uuid.UUID, response: Response, db: Db, service: Se
         *COMMON,
         (404, ("admin_not_found",)),
         (409, ("cannot_deactivate_self", "last_super_admin")),
+        *BODY_ERRORS,
         (422, ("unknown_role", "validation_error")),
     ),
 )
@@ -252,6 +254,7 @@ async def update_admin(
     responses=error_responses(
         *COMMON,
         (404, ("admin_not_found",)),
+        *BODY_ERRORS,
         (422, ("weak_password", "validation_error")),
     ),
 )

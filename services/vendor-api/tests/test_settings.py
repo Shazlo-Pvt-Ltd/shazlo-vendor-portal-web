@@ -24,6 +24,7 @@ PROD_IDENTITY = {
     "identity_jwks_url": "https://identity.shazlo.store/.well-known/jwks.json",
     "identity_issuer": "https://identity.shazlo.store",
     "jwt_issuer": "https://vendor-api.shazlo.store",
+    "cors_allowed_origins": "https://vendors.shazlo.store",
     "admin_cors_allowed_origins": "https://vendor-admin.shazlo.store,https://one.shazlo.store",
     **PROD_PAYOUT,
 }
@@ -858,3 +859,46 @@ def test_the_admin_app_refuses_plain_http_origins_in_prod() -> None:
     with pytest.raises(RuntimeError, match="ADMIN_CORS_ALLOWED_ORIGINS"):
         check_admin_settings(plain)
     check_seller_settings(plain)  # the seller app does not read them
+
+
+# --- the portal's origins, proxies and passwords ----------------------------------------------
+
+
+@pytest.mark.parametrize("origin", ["*", "null", "https://vendors.test/path", "vendors.test"])
+def test_a_portal_origin_is_an_exact_origin(origin: str) -> None:
+    with pytest.raises(ValidationError, match="origin"):
+        make(cors_allowed_origins=origin)
+
+
+@pytest.mark.parametrize("origins", ["http://vendors.test", "https://localhost:5174", "", None])
+def test_the_seller_app_refuses_origins_that_are_not_public_https_in_prod(
+    origins: str | None,
+) -> None:
+    prod = {**PROD_EMAIL, **PROD_IDENTITY, "rate_limit_hmac_key": "k" * 32}
+    check_seller_settings(make(env="prod", **prod))
+    del prod["cors_allowed_origins"]
+    if origins is not None:  # None: the default, localhost
+        prod["cors_allowed_origins"] = origins
+    settings = make(env="prod", **prod)
+    with pytest.raises(RuntimeError, match="CORS_ALLOWED_ORIGINS"):
+        check_seller_settings(settings)
+    check_admin_settings(settings)  # the admin app does not read them
+
+
+@pytest.mark.parametrize("network", ["0.0.0.0/0", "0.0.0.0/1", "::/0"])
+def test_prod_refuses_a_proxy_network_that_takes_in_the_clients(network: str) -> None:
+    prod = {**PROD_EMAIL, **PROD_IDENTITY}
+    with pytest.raises(ValidationError, match="too wide"):
+        make(env="prod", **prod, trusted_proxies=f"10.0.0.0/8,{network}")
+    make(env="prod", **prod, trusted_proxies="10.0.0.0/8")
+
+
+def test_a_password_minimum_that_is_a_typo_is_refused() -> None:
+    prod = {**PROD_EMAIL, **PROD_IDENTITY}
+    for wrong in (0, 129):
+        with pytest.raises(ValidationError, match="password_min_length"):
+            make(password_min_length=wrong)
+    with pytest.raises(ValidationError, match="at least 12"):
+        make(env="prod", **prod, password_min_length=1)
+    assert make(env="prod", **prod, password_min_length=16).password_min_length == 16
+    assert make(password_min_length=8).password_min_length == 8

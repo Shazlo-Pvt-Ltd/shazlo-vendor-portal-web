@@ -104,6 +104,14 @@ The password must be changed at the first sign-in. Do not run `seed-dev` in prod
 
 Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 
+Give the proxy limits of its own, as a second layer in front of the ones in the services:
+
+| Proxy limit | Value |
+|---|---|
+| Request body | 1 MB; on the seller app 3 MB, to let product files through (`IMPORT_MAX_BYTES`, default 2 MB) |
+| Time for a request to arrive | 30 seconds for the headers, 120 for the body |
+| Open connections per client | A limit that fits your traffic |
+
 **identity-api**
 
 | Setting | What it is | Example | Without it |
@@ -115,8 +123,8 @@ Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 | `JWT_KEYS` or `JWT_KEYS_DIR` | Its signing key(s) | `/run/keys` | Does not start |
 | `JWT_SIGNING_KID` | Which key signs | `<kid>` | Needed only with more than one key |
 | `RATE_LIMIT_HMAC_KEY` | 32+ random characters | `<random>` | Does not start |
-| `CORS_ALLOWED_ORIGINS` | Shazlo One's address | `https://one.example.com` | Only localhost is allowed: admins cannot sign in |
-| `TRUSTED_PROXIES` | Your proxy's network | `10.0.0.0/8` | All users share one rate limit |
+| `CORS_ALLOWED_ORIGINS` | Shazlo One's address | `https://one.example.com` | Does not start (the default is localhost) |
+| `TRUSTED_PROXIES` | Your proxy's own network, at most a `/8` (IPv6: `/7`); wider does not start | `10.0.0.0/8` | All users share one rate limit |
 
 **Seller app**
 
@@ -131,7 +139,7 @@ Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 | `PAYOUT_ENCRYPTION_KEYS` | Keys that seal payout numbers | `{"<kid>": "<base64 key>"}` | Does not start |
 | `PAYOUT_ENCRYPTION_KID` | The key in use | `<kid>` | Does not start |
 | `RATE_LIMIT_HMAC_KEY` | 32+ random characters, not identity-api's | `<random>` | Does not start |
-| `CORS_ALLOWED_ORIGINS` | The portal's address | `https://vendors.example.com` | Only localhost is allowed: the portal cannot call it |
+| `CORS_ALLOWED_ORIGINS` | The portal's address | `https://vendors.example.com` | Does not start (the default is localhost) |
 | `EMAIL_BACKEND` | `smtp` | `smtp` | Does not start |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | Mail server; port defaults to `587`, security to `starttls` | `smtp.example.com` | Does not start without the host |
 | `SMTP_USER`, `SMTP_PASSWORD` | Mail login, both or neither | `<user>` | Mail may be refused |
@@ -139,7 +147,7 @@ Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 | `PORTAL_BASE_URL` | Where email links point | `https://vendors.example.com` | Does not start |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Image uploads, all or none | `<value>` | Uploads answer 503 |
 | `CLOUDINARY_ROOT_FOLDER` | A folder for this environment | `shazlo-prod` | `shazlo` |
-| `TRUSTED_PROXIES` | Your proxy's network | `10.0.0.0/8` | All users share one rate limit |
+| `TRUSTED_PROXIES` | Your proxy's own network, at most a `/8` (IPv6: `/7`); wider does not start | `10.0.0.0/8` | All users share one rate limit |
 
 **Admin app**
 

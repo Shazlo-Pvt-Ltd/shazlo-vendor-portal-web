@@ -5,11 +5,13 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 from shazlo_auth import StaticKeySource, TokenVerifier
+from shazlo_security.asgi import BodyLimitMiddleware, SecurityHeadersMiddleware
 from shazlo_security.client_ip import parse_networks
 from shazlo_security.keys import load_keyring
 from shazlo_security.passwords import PasswordService
 from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from shazlo_security.refresh_tokens import RefreshTokenStore
+from shazlo_security.settings_checks import public_https_origins
 
 from identity_api import __version__
 from identity_api.api import admin_names, admins, auth, health, jwks, me
@@ -43,6 +45,10 @@ def create_app(
     redis: Redis | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    # Here and not in Settings: the seed command and the migrations run without this setting.
+    if settings.env == "prod" and not public_https_origins(settings.cors_allowed_origins):
+        # The default (localhost) left in place would keep every admin out.
+        raise RuntimeError("CORS_ALLOWED_ORIGINS must be public https origins in prod")
     configure_logging(settings.log_level)
 
     # OpenAPI docs are for development; production does not serve them.
@@ -84,6 +90,8 @@ def create_app(
         else health.default_readiness_checks(settings)
     )
 
+    # Added first, so it runs inside CORS and the request ID: its refusals carry both.
+    app.add_middleware(BodyLimitMiddleware)
     # Middleware added last runs first: request ID wraps CORS so even CORS answers carry an ID.
     app.add_middleware(
         CORSMiddleware,
@@ -96,6 +104,7 @@ def create_app(
         expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
     )
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, production=settings.env == "prod")
     register_exception_handlers(app)
 
     app.include_router(health.router)

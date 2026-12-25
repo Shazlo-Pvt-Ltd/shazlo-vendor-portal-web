@@ -179,7 +179,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
 | `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5174` | the seller app's: comma separated; credentials allowed for these only; no wildcard. The portal only |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5174` | the seller app's: comma separated; credentials allowed for these only. The portal only. Exact origins (no path, no wildcard); in `prod` the seller app refuses to start unless they are public `https` ones |
 | `ADMIN_CORS_ALLOWED_ORIGINS` | `http://localhost:5193,http://localhost:5192` | the admin app's (ADR 0011): the Vendors module and the Shazlo One shell (which reads `/v1/admin/module-summary` for its Home and badge). Exact origins (no path, no wildcard); bearer tokens only, no credentials; the admin app refuses plain `http` ones in prod. `docker-compose.yml` adds the preview ports (4193, 4192) |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (host-only); `none` requires `COOKIE_SECURE=true`; prod requires `COOKIE_SECURE=true` |
 | `JWT_ISSUER` | `http://localhost:8002` | `iss` of the tokens vendor-api issues; prod requires this service's public `https://` URL (not localhost), and it must always differ from `IDENTITY_ISSUER` |
@@ -187,13 +187,13 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `JWT_SIGNING_KID` | unset | the key that signs; needed with several keys, the others are only published |
 | `ACCESS_TOKEN_TTL_SECONDS` | `900` | 1 to 3600 |
 | `ARGON2_MEMORY_COST_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | password hashing cost (OWASP baseline); changing it rehashes each password at its next login, so `prod` refuses a memory and time cost under every one of OWASP's equivalent settings (47104 KiB with 1 pass, 19456 with 2, 12288 with 3, 9216 with 4, 7168 with 5; at least 1 lane) |
-| `PASSWORD_MIN_LENGTH` | `12` | the longest accepted is 128 |
+| `PASSWORD_MIN_LENGTH` | `12` | the longest accepted is 128; `prod` refuses less than 12 |
 | `IDENTITY_JWKS_URL` / `IDENTITY_ISSUER` | unset | where admin tokens come from (identity-api). Both or neither; https outside dev. **The admin app refuses to start without them**; the seller app and the worker never read them |
 | `RATE_LIMIT_*` | see Rate limits | `"<limit>/<window seconds>"` per endpoint, e.g. `RATE_LIMIT_SIGNUP_IP=10/3600` |
 | `RATE_LIMIT_FAIL_CLOSED` | see Rate limits | endpoints that answer `503` when Redis is down |
 | `RATE_LIMIT_HMAC_KEY` | random per process | **the seller app requires it in prod** (the admin app and the worker do not read it), at least 32 characters, shared by every instance, and not identity-api's |
 | `RATE_LIMIT_IPV6_PREFIX` | `64` | IPv6 clients are counted per network of this length |
-| `TRUSTED_PROXIES` | empty | CIDRs of the reverse proxies whose `X-Forwarded-For` is believed (comma separated); empty means the TCP peer is the client |
+| `TRUSTED_PROXIES` | empty | CIDRs of the reverse proxies whose `X-Forwarded-For` is believed (comma separated); empty means the TCP peer is the client. `prod` refuses a network wider than a `/8` (IPv6: `/7`) |
 | `REFRESH_TOKEN_TTL_DAYS` / `REFRESH_FAMILY_MAX_DAYS` | `7` / `30` | a refresh token lives 7 days and never outlives its family |
 | `REFRESH_REUSE_GRACE_SECONDS` | `10` | a refresh token reused within this many seconds is a concurrent request (`409`), not theft; `0` revokes on any reuse |
 | `INVITE_TOKEN_TTL_MINUTES` / `RESET_TOKEN_TTL_MINUTES` | `1440` / `60` | how long an invite link and a password-reset link work (5 minutes to 14 days / 1 day) |
@@ -729,7 +729,10 @@ alembic check                                    # fails if models and migration
 
 - `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails; it also carries the outbox counts (`outbox`), which never change the verdict. It needs no token, so one round of checks runs at a time and its answer stands for 2 seconds: a burst of probes opens one set of connections, not one per request.
 - Every response has an `X-Request-ID` header. A sane incoming value is reused; it is also in every log line. CORS exposes it and `Retry-After` (on a 429) to the allowed origins.
-- Logs are one JSON object per line on stdout.
+- A request body may be 64 KiB and take 30 seconds to arrive: more is `413 content_too_large` or `408 request_timeout`, before anything is parsed or any token checked. Signup, products and the delivery section may send 256 KiB; a product file has its own limit (`IMPORT_MAX_BYTES`) and 120 seconds.
+- A `422 validation_error` lists at most 500 problems.
+- Every response carries `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` (not `/docs`) and, in `prod`, `Strict-Transport-Security`.
+- Logs are one JSON object per line on stdout. A database error is logged without its message, which can quote a row: its type, SQLSTATE and constraint are there.
 - Errors always look like `{"error": {"code", "message", "request_id", "details"?}}`. Unhandled errors return a generic message; details go to the log only.
 
 ## Checks (run by CI)

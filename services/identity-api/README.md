@@ -91,7 +91,7 @@ SEED_ADMIN_EMAIL=admin@example.com SEED_ADMIN_PASSWORD='<at least 12 characters>
 - `SEED_ADMIN_NAME` is optional (default `Super Admin`). Without the two required variables the command asks in the terminal; in a non-interactive shell it stops with an error.
 - It creates the `super_admin` and `vendor_reviewer` roles and one admin who **must change the password at the first login**.
 - It is safe to run again: existing roles and an existing admin are left untouched, so a changed `SEED_ADMIN_PASSWORD` never overwrites a password someone has since set.
-- The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12; at most 128; not the email) and is hashed with Argon2id. The password and its hash are never printed.
+- The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12 and no less in `prod`; at most 128; not the email) and is hashed with Argon2id. The password and its hash are never printed.
 - `ARGON2_MEMORY_COST_KIB`, `ARGON2_TIME_COST` and `ARGON2_PARALLELISM` set the hashing cost (OWASP baseline by default; `ENV=prod` refuses a cost below every OWASP setting: at least 47104 KiB for 1 pass, 19456 for 2, 12288 for 3, 9216 for 4, 7168 for 5 or more). A stored hash weaker than the cost is rehashed on the next successful login; a stronger one is kept, so lowering the cost changes new passwords only. Hashing itself is `packages/py-security`.
 
 ## Layout
@@ -119,7 +119,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
 | `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them. Exact origins (no path, no wildcard); in `prod` the app refuses to start unless they are public `https` ones |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (always host-only: no `Domain` attribute) |
 | `JWT_ISSUER` | `http://localhost:8001` | `iss` claim. `ENV=prod` requires this service's public `https` URL (not the default, not localhost), and vendor-api's `IDENTITY_ISSUER` must be the same value |
 | `JWT_KEYS_DIR` / `JWT_KEYS` | none (one is required) | RS256 keys: a directory of `<kid>.pem` files and/or JSON `{"<kid>": "<PEM>"}`; the app refuses to start without a key, or (on Linux/macOS) with a private key file other users can read (looser than `0600`, or `0640` if owned by root) |
@@ -137,7 +137,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `RATE_LIMIT_FAIL_CLOSED` | `login,change_password` | endpoints that answer 503 when Redis is down; the others skip the limit |
 | `RATE_LIMIT_HMAC_KEY` | random per process (required in `prod`) | keys the hashes of emails and IPs in Redis; every instance must share it; at least 32 characters (empty counts as unset) |
 | `RATE_LIMIT_IPV6_PREFIX` | `64` | IPv6 clients are counted per network of this many bits |
-| `TRUSTED_PROXIES` | none | CIDRs of the reverse proxies whose `X-Forwarded-For` is believed, comma separated |
+| `TRUSTED_PROXIES` | none | CIDRs of the reverse proxies whose `X-Forwarded-For` is believed, comma separated; `prod` refuses a network wider than a `/8` (IPv6: `/7`) |
 
 ## Database
 
@@ -234,7 +234,10 @@ Fixed-window counters in Redis (`identity:rl:<endpoint>:<scope>:<hash>`), so the
 
 - `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails. It needs no sign-in, so the checks run once at a time and their answer is reused for a second: a burst of probes opens one connection, not one each.
 - Every response has an `X-Request-ID` header. A sane incoming value is reused; it is also in every log line.
-- Logs are one JSON object per line on stdout.
+- A request body may be 64 KiB and take 30 seconds to arrive: more is `413 content_too_large` or `408 request_timeout`, before anything is parsed or any token checked.
+- A `422 validation_error` lists at most 500 problems.
+- Every response carries `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` (not `/docs`) and, in `prod`, `Strict-Transport-Security`.
+- Logs are one JSON object per line on stdout. A database error is logged without its message, which can quote a row: its type, SQLSTATE and constraint are there.
 - Errors always look like `{"error": {"code", "message", "request_id", "details"?}}`. Unhandled errors return a generic message; details go to the log only.
 
 ## Checks (run by CI)

@@ -7,12 +7,17 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from shazlo_security.asgi import security_headers
 from shazlo_security.rate_limit import RateLimited, RateLimiterUnavailable
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from identity_api.core.middleware import REQUEST_ID_HEADER
 
 logger = logging.getLogger("identity_api.errors")
+
+# The problems a validation error lists at most. Each unknown field is one, so without a cap a
+# small body gets a reply many times its size. A form never has this many.
+MAX_DETAILS = 500
 
 
 def error_response(
@@ -75,7 +80,11 @@ ERROR_CODES: dict[str, str] = {
     "admin_not_found": "No admin has this id.",
     "cannot_deactivate_self": "An admin cannot deactivate their own account.",
     "last_super_admin": "This would leave no active super_admin.",
-    "validation_error": "The request does not match the schema; `details` lists the problems.",
+    "content_too_large": "The request body is larger than 64 KiB.",
+    "request_timeout": "The request body took more than 30 seconds to arrive.",
+    "validation_error": (
+        "The request does not match the schema; `details` lists the problems (the first 500)."
+    ),
     "rate_limited": "Too many requests; wait `Retry-After` seconds.",
     "rate_limiter_unavailable": (
         "The rate limiter (Redis) is down and this endpoint fails closed: login and "
@@ -86,6 +95,10 @@ ERROR_CODES: dict[str, str] = {
         "shortly. A refresh keeps the cookie; a logout clears it all the same."
     ),
 }
+
+
+# What a route that takes a body can answer before it runs (`BodyLimitMiddleware`).
+BODY_ERRORS = ((408, ("request_timeout",)), (413, ("content_too_large",)))
 
 
 def error_responses(*codes_by_status: tuple[int, tuple[str, ...]]) -> dict[int | str, Any]:
@@ -189,7 +202,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Pydantic echoes the rejected `input`: a password that is too long, or the whole body
         # (passwords included) when a field is missing. Say where and why, never what was sent.
-        details = [{key: value for key, value in e.items() if key != "input"} for e in exc.errors()]
+        errors = exc.errors()[:MAX_DETAILS]
+        details = [{key: value for key, value in e.items() if key != "input"} for e in errors]
         return error_response(
             request, 422, "validation_error", "Request validation failed", details=details
         )
@@ -197,4 +211,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
         logger.error("unhandled exception", exc_info=exc)
-        return error_response(request, 500, "internal_error", "Internal server error")
+        # Answered outside every middleware, so the headers they add are set here.
+        headers = security_headers(production=request.app.state.settings.env == "prod")
+        return error_response(
+            request, 500, "internal_error", "Internal server error", headers=headers
+        )
