@@ -15,6 +15,8 @@ echo "Testing on $model"
 trap 'xcrun simctl shutdown "$udid" || true; xcrun simctl delete "$udid" || true' EXIT
 xcrun simctl boot "$udid"
 xcrun simctl bootstatus "$udid" -b
+# safaridriver asks macOS where Simulator.app is, and macOS knows only the one that was opened last.
+open "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
 # Safari's first start is slow; do it before safaridriver's own time limit runs.
 xcrun simctl launch "$udid" com.apple.mobilesafari
 sleep 15

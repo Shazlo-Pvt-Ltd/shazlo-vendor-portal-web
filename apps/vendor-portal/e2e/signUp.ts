@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import { putKeyboardAway } from './support'
 
 /** One page of the application a new seller fills in, in order. */
 export interface SignUpStep {
@@ -81,6 +82,7 @@ export const signUpSteps: SignUpStep[] = [
       await choice(page, 'Is your business registered for GST?').last().check()
       await page.getByRole('radio', { name: 'Propose a rate' }).check()
       await page.getByRole('textbox', { name: 'Rate you propose, in %' }).fill('12')
+      await putKeyboardAway(page)
       await page.getByRole('checkbox', { name: /I agree to the/ }).check()
       await page.getByRole('checkbox', { name: /never be higher than my price anywhere else/ }).check()
     },
