@@ -3,12 +3,15 @@
  * the Android device adb is connected to (an emulator in CI), so the same specs run on it. The
  * device reaches this machine's servers through `adb reverse` (docs/device-testing.md).
  */
+import { execFileSync } from 'node:child_process'
 import { _android, test as base, type BrowserContext, type Page, type TestInfo } from '@playwright/test'
 import { onAndroid } from './matrix'
 
 /** Playwright keeps no pictures of a browser it did not start: what the phone showed when a test failed. */
 async function attachWhatItShowed(page: Page, testInfo: TestInfo) {
-  await testInfo.attach('the phone when it failed', { body: await page.screenshot(), contentType: 'image/png' })
+  await testInfo.attach('the page when it failed', { body: await page.screenshot(), contentType: 'image/png' })
+  // The glass itself: Android's own prompts lie over the page, and the page does not know.
+  await testInfo.attach('the phone when it failed', { body: execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 32 * 1024 * 1024 }), contentType: 'image/png' })
   const seen = await page.evaluate(() => {
     const view = window.visualViewport
     return {
