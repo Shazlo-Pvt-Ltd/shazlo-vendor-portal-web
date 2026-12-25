@@ -42,7 +42,24 @@ def test_error_never_contains_the_password() -> None:
 
 @pytest.mark.parametrize(
     "password",
-    ["password1234", "PassWord1234", " password1234 ", "123456789012", "qwerty123456"],
+    [
+        "password1234",
+        "PassWord1234",
+        " password1234 ",
+        "123456789012",
+        "qwerty123456",
+        "password1234.",
+        "!!iloveyou1234!!",
+        "password12345!",
+        "Password2026!",
+        "Welcome2026!",
+        "Qwertyuiop123!",
+        "P@ssw0rd#7391",
+        "pass-word-7391",
+        "administrator",
+        "123456789012!",
+        "lightpower12345!",
+    ],
 )
 def test_rejects_a_common_password_in_any_letter_case(password: str) -> None:
     with pytest.raises(PasswordPolicyError, match="too common") as info:
@@ -56,7 +73,15 @@ def test_rejects_a_common_password_in_any_letter_case(password: str) -> None:
         ("ashameena1234", "ashameena@atelier.test"),
         ("AshaMeena@2026", "ashameena@atelier.test"),
         ("ashameena.ashameena", "AshaMeena@atelier.test"),
+        ("jane.doe123456", "jane.doe@atelier.test"),
+        ("janedoe123456", "jane.doe@atelier.test"),
+        ("jane_doe12345", "jane.doe@atelier.test"),
+        ("Jane.Doe-2026", "janedoe@atelier.test"),
         ("shazlo123456", EMAIL),
+        ("Shazlo One 2026", EMAIL),
+        ("shazloone2026", EMAIL),
+        ("shazlo-one-2026", EMAIL),
+        ("ShazloStore2026", EMAIL),
         ("Shazlo@Shazlo1", EMAIL),
     ],
 )
@@ -71,7 +96,13 @@ def test_rejects_the_email_name_or_the_service_name_with_padding(password: str, 
         ("ashameena sells indigo", "ashameena@atelier.test"),
         ("my shazlo passphrase", EMAIL),
         ("password of the third loom", EMAIL),
+        ("welcome to the third loom", EMAIL),
+        ("jane doe sells indigo", "jane.doe@atelier.test"),
+        ("demo-password-1234", "owner@atelier.test"),  # the dev seed's
+        ("compose-ci-password-1", "admin@shazlo.test"),  # the compose check's
+        ("e2e-admin-password-1", "admin@shazlo.test"),  # the browser tests'
         ("7402-9918-3365-a", "a@atelier.test"),  # too short a name to say anything
+        ("7402-ab-9918-3365", "a.b@atelier.test"),
         ("1234-not-that-one-5678", "@atelier.test"),
     ],
 )

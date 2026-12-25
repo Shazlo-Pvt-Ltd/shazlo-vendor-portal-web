@@ -1,4 +1,5 @@
 import asyncio
+import re
 import secrets
 from dataclasses import dataclass
 from importlib.resources import files
@@ -15,7 +16,24 @@ class PasswordPolicyError(ValueError):
 # Argon2 accepts long inputs, but hashing megabytes per request is a cheap way to burn CPU.
 MAX_PASSWORD_LENGTH = 128
 
-# Words an attacker tries first here, besides the ones of the email address.
+# Words an attacker tries first, besides the ones of the email address. The list of common
+# passwords holds them with usual endings only; here any digits and symbols count.
+COMMON_WORDS = (
+    "password",
+    "passw0rd",
+    "p@ssword",
+    "p@ssw0rd",
+    "welcome",
+    "letmein",
+    "iloveyou",
+    "changeme",
+    "admin",
+    "administrator",
+    "master",
+    "secret",
+    "qwerty",
+    "qwertyuiop",
+)
 SERVICE_NAMES = ("shazlo", "shazlo one", "shazlo.store")
 # A shorter local part (`a@...`) says too little: digits chosen at random could contain it.
 _MIN_WORD_LENGTH = 3
@@ -30,9 +48,15 @@ def _load_common_passwords() -> frozenset[str]:
 COMMON_PASSWORDS = _load_common_passwords()
 
 
+# Symbols and spaces at either end: they add little to a common password.
+_OUTER_SYMBOLS = re.compile(r"^[\W_]+|[\W_]+$")
+
+
 def _is_only(password: str, word: str) -> bool:
-    """Whether the password is just `word`, once or repeated, with digits or symbols around it.
-    One that contains the word among other letters is not."""
+    """Whether the password is just `word`, once or repeated, with digits or symbols around it or
+    in between. One that contains the word among other letters is not."""
+    # `jane.doe`, `jane_doe` and `janedoe` are the same word here.
+    password, word = (re.sub(r"[\W_]", "", text) for text in (password, word))
     if len(word) < _MIN_WORD_LENGTH or word not in password:
         return False
     return not any(char.isalpha() for char in password.replace(word, ""))
@@ -52,7 +76,11 @@ def check_password(password: str, *, email: str, min_length: int) -> None:
         raise PasswordPolicyError("Password must not be the same as the email address")
     # Compared without letter case and outer spaces; the password itself is never changed.
     folded = password.strip().casefold()
-    if folded in COMMON_PASSWORDS:
+    if (
+        folded in COMMON_PASSWORDS
+        or _OUTER_SYMBOLS.sub("", folded) in COMMON_PASSWORDS
+        or any(_is_only(folded, word) for word in COMMON_WORDS)
+    ):
         raise PasswordPolicyError("Password is too common. Choose one that is harder to guess")
     if _is_only(folded, email.strip().casefold().partition("@")[0]):
         raise PasswordPolicyError(
