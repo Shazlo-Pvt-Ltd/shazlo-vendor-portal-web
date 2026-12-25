@@ -53,6 +53,8 @@ Create two databases, one for identity-api and one for vendor-api, each with its
 
 **TLS.** With `ENV=prod` every process refuses a `DATABASE_URL` that does not verify the server. End it with `?sslmode=verify-full&sslrootcert=<CA file>`: the CA certificate your Postgres host gives you, mounted into the container (for a certificate from a public CA, the image's own `/etc/ssl/certs/ca-certificates.crt`; `sslrootcert=system` is not supported). The apps, `/ready` and the migrations all read these two parameters, or `PGSSLMODE` and `PGSSLROOTCERT`. Use the same ending for the owner's URL in steps 3 and 4: those commands run without `ENV`, so nothing checks it for you. Tested against a local server with its own CA; the certificate of the hosted database is **not verified**.
 
+The `docker run` commands below mount that file with `-v "$DB_CA_FILE:/run/db-ca.pem:ro"`: set `DB_CA_FILE` to its full path on your machine and use `sslrootcert=/run/db-ca.pem`. The container user (uid 10001) must be able to read it. Leave the `-v` out if you use the image's own file or the opt-out below. They pass `DATABASE_URL` and not the `PG…` variables, so put both parameters in the URL.
+
 Only for a database on the same machine or a private network, set `DATABASE_ALLOW_PRIVATE_WITHOUT_TLS=true` instead. It accepts a Unix socket, localhost, a private address or a private network's own host name (no dot, or ending in `.internal`), and nothing else.
 
 ### Step 3: migrations
@@ -60,8 +62,8 @@ Only for a database on the same machine or a private network, set `DATABASE_ALLO
 With `DATABASE_URL` set to the **owner** of that database:
 
 ```sh
-docker run --rm -e DATABASE_URL identity-api alembic upgrade head
-docker run --rm -e DATABASE_URL vendor-api alembic upgrade head
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL identity-api alembic upgrade head
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL vendor-api alembic upgrade head
 ```
 
 ### Step 4: separate logins for the three vendor processes
@@ -69,7 +71,7 @@ docker run --rm -e DATABASE_URL vendor-api alembic upgrade head
 Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different. The example passwords in `.env.example` are refused.
 
 ```sh
-docker run --rm -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
 ```
 
 It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. It sends Postgres a SCRAM verifier, never the password; if your host accepts only clear-text passwords it stops with Postgres's reason (whether yours does is **not verified**). Each process then uses its own login in `DATABASE_URL`. identity-api has no such command.
@@ -90,7 +92,7 @@ Give a key to its service as `JWT_KEYS` (JSON) or `JWT_KEYS_DIR` (files; they mu
 ### Step 6: first super admin
 
 ```sh
-docker run --rm -e ENV -e DATABASE_URL -e REDIS_URL -e JWT_ISSUER -e RATE_LIMIT_HMAC_KEY -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-api python -m identity_api.cli seed
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DATABASE_ALLOW_PRIVATE_WITHOUT_TLS -e REDIS_URL -e JWT_ISSUER -e RATE_LIMIT_HMAC_KEY -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-api python -m identity_api.cli seed
 ```
 
 The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
