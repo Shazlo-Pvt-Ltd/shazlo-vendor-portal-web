@@ -2,6 +2,7 @@ import type { components } from '../api/schema'
 import { ApiError, NetworkError } from '../api/errors'
 import { clearSensitiveState } from '../security/sensitiveState'
 import { clearDrafts } from './drafts'
+import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut } from './signOut'
 
 type SessionResponse = components['schemas']['SessionResponse']
 
@@ -20,6 +21,8 @@ export interface SessionState {
   expired: boolean
   /** True when the user signed out (in this tab or another): do not send them "back" after login. */
   signedOutByUser: boolean
+  /** True when the server could not be told about the sign-out: the login page says so, and the next load tries again. */
+  signOutUnconfirmed: boolean
   /** True after a sign-in on this page; false when a page load (or another tab) brought the session. */
   signedInHere: boolean
 }
@@ -27,8 +30,8 @@ export interface SessionState {
 export interface SessionDeps {
   /** `POST /v1/auth/refresh`: the new session. Throws `ApiError` or `NetworkError`. */
   refresh: () => Promise<SessionResponse>
-  /** `POST /v1/auth/logout`. Failure is ignored: the local session ends either way. */
-  logout: () => Promise<void>
+  /** `POST /v1/auth/logout`. The local session has already ended; a failure is remembered and tried again. */
+  logout: (signal: AbortSignal) => Promise<void>
   /** Called when the session ends, to drop every cached answer of the previous user. */
   onCleared: () => void
   /** Tabs of the same browser; defaults to a `BroadcastChannel` when there is one. */
@@ -48,11 +51,17 @@ const SIGNED_OUT: SessionState = {
   role: null,
   expired: false,
   signedOutByUser: false,
+  signOutUnconfirmed: false,
   signedInHere: false,
 }
 const LOADING: SessionState = { ...SIGNED_OUT, status: 'loading' }
 
 export const SESSION_CHANNEL = 'shazlo-vendor-session'
+
+/** How long a sign-out waits for the server, and for a session request under way before it. */
+export const SIGN_OUT_TIMEOUT_MS = 5000
+/** How long a sign-in waits for a sign-out that is being finished, here or in another tab. */
+const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
 
 function roleOf(role: string): Role {
   return role === 'owner' ? 'owner' : 'staff'
@@ -74,8 +83,9 @@ export function isSessionResponse(value: unknown): value is SessionResponse {
 
 /**
  * The vendor's session (ADR 0009): a 15-minute access token kept in memory only, and a refresh
- * cookie the browser holds. Nothing here touches web storage. Only the words `login` and `logout`
- * travel between tabs, never a token.
+ * cookie the browser holds. Web storage holds one flag and nothing else: that a sign-out still has to
+ * reach the server (signOut.ts). While it is set no session is restored. Only the words `login` and
+ * `logout` travel between tabs, never a token.
  */
 export class SessionStore {
   private state: SessionState = LOADING
@@ -91,6 +101,16 @@ export class SessionStore {
    * replace the new session, when it answers.
    */
   private endings = 0
+  /** Bumped by a sign-out only, here or in another tab: a password change that answers later must not undo it. */
+  private signOuts = 0
+  /** Whether someone signed in, here or in another tab, since the last sign-out. */
+  private signedInSince = false
+  /**
+   * The pending sign-out that another tab's sign-in settled. Storage can show a cleared flag a moment
+   * longer in this tab, and acting on it would end the new session.
+   */
+  private settled: string | null = null
+  private readonly inTurn = createTurns(SESSION_CHANNEL)
   /**
    * Whose session this tab last had. It outlives a session that ran out (whose drafts are kept for the
    * next sign-in), so a sign-in by someone else can drop them; a sign-out forgets it.
@@ -148,7 +168,8 @@ export class SessionStore {
   }
 
   /**
-   * Takes a session a login call returned. It also starts the store when nothing has yet (the app
+   * Takes a session a login or change-password call returned; the calls go through {@link signInWith} and
+   * {@link replaceSessionWith}. It also starts the store when nothing has yet (the app
    * starts it through AuthProvider), so renewal, sign-out and the other tabs always work; a later
    * `start()` then keeps this session instead of refreshing it.
    */
@@ -157,6 +178,9 @@ export class SessionStore {
     this.started ??= Promise.resolve()
     // A renewal from before (another tab's sign-in started one) belongs to no session now.
     this.endings += 1
+    this.signedInSince = true
+    // Only once there is a new session: a login that fails leaves the old sign-out owed.
+    clearSignOutPending()
     this.adopt(session, true)
     this.channel?.postMessage({ type: 'login' })
   }
@@ -172,15 +196,102 @@ export class SessionStore {
     this.deps.onCleared()
   }
 
-  /** The user's own sign-out. */
-  async logout(): Promise<void> {
-    try {
-      await this.deps.logout()
-    } catch {
-      // The cookie may already be gone or the network down; the local session ends regardless.
+  /**
+   * Runs a sign-in call and takes its session. It waits for a sign-out that is still being finished, so
+   * that one cannot take the new session's cookie away.
+   */
+  signInWith<T extends SessionResponse>(request: () => Promise<T>): Promise<T> {
+    const run = async () => {
+      const session = await request()
+      this.signIn(session)
+      return session
     }
+    return this.inTurn(run, { waitMs: SIGN_IN_WAIT_MS, late: 'run' })
+  }
+
+  /**
+   * Runs a password change, which ends every session and starts a new one, and takes that one. False
+   * when the user signed out meanwhile, here or in another tab: the answer is not used, and the server
+   * is asked to end the session it started, unless someone has signed in since.
+   */
+  async replaceSessionWith(request: () => Promise<SessionResponse>): Promise<boolean> {
+    const signOuts = this.signOuts
+    let owed: { marked: boolean } | undefined
+    const run = async () => {
+      const session = await request()
+      if (signOuts === this.signOuts) {
+        this.signIn(session)
+        return true
+      }
+      if (!this.signedInSince) owed = { marked: markSignOutPending() }
+      return false
+    }
+    const taken = await this.inTurn(run, { waitMs: SIGN_IN_WAIT_MS, late: 'run' })
+    if (owed) await this.confirmSignOut(owed.marked)
+    return taken
+  }
+
+  /**
+   * The user's own sign-out: every tab of this browser ends its session at once. The promise settles
+   * when the server has answered, or did not in time; until it confirms, no session is restored here.
+   */
+  async logout(): Promise<void> {
+    this.signOuts += 1
+    this.signedInSince = false
+    // Before the request, so closing the page while it runs does not lose it.
+    const marked = markSignOutPending()
     this.end({ expired: false, byUser: true })
     this.channel?.postMessage({ type: 'logout' })
+    await this.confirmSignOut(marked)
+  }
+
+  /** Tells the server about a sign-out it still has to hear of, and says so on the sign-in page if it could not be told. */
+  private async confirmSignOut(marked: boolean): Promise<void> {
+    if ((await this.finishSignOut(marked)) === 'failed' && this.state.status === 'signedOut') this.set({ ...this.state, signOutUnconfirmed: true })
+  }
+
+  /**
+   * `POST /v1/auth/logout`, in turn with every request that starts a session, so it can only ever end
+   * the one that was signed out. `none`: it is no longer owed, because another tab finished it or
+   * someone signed in since. `marked` is false when the browser keeps no flag to go by.
+   */
+  private async finishSignOut(marked = true): Promise<'done' | 'none' | 'failed'> {
+    const send = async () => {
+      if (marked ? !this.owesSignOut() : this.signedInSince) return 'none'
+      if (!(await this.sendLogout())) return 'failed'
+      clearSignOutPending()
+      return 'done'
+    }
+    try {
+      return await this.inTurn(send, { waitMs: SIGN_OUT_TIMEOUT_MS, late: 'throw' })
+    } catch {
+      return 'failed'
+    }
+  }
+
+  private owesSignOut(): boolean {
+    const pending = pendingSignOut()
+    return pending !== null && pending !== this.settled
+  }
+
+  /** True when the refresh cookie is gone: a 204, or the service's own 503, which clears it too. */
+  private async sendLogout(): Promise<boolean> {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(new Error('The sign-out took too long.'))
+      }, SIGN_OUT_TIMEOUT_MS)
+    })
+    try {
+      await Promise.race([this.deps.logout(controller.signal), late])
+      return true
+    } catch (error) {
+      return error instanceof ApiError && error.status === 503 && error.code === 'service_unavailable'
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** Stops timers and listeners; for unmounting. */
@@ -220,6 +331,14 @@ export class SessionStore {
     const hadSession = this.state.status === 'signedIn'
     const stale = () => this.closed || endings !== this.endings
     if (stale()) return false
+    if (this.owesSignOut()) {
+      const outcome = await this.finishSignOut()
+      if (stale()) return false
+      if (outcome !== 'none') {
+        this.end({ expired: false, byUser: true, unconfirmed: outcome === 'failed' })
+        return false
+      }
+    }
     try {
       const session = await this.refreshWithConflictRetry()
       // Signed out (here or in another tab) or blocked while the refresh ran: its answer belongs to nobody.
@@ -279,6 +398,7 @@ export class SessionStore {
       role: roleOf(session.user.role),
       expired: false,
       signedOutByUser: false,
+      signOutUnconfirmed: false,
       // A renewal of the same seller's session keeps it.
       signedInHere: here || (this.state.signedInHere && !changed),
     })
@@ -292,7 +412,7 @@ export class SessionStore {
     this.renewTimer = setTimeout(() => void this.renew(), Math.max(1, seconds) * 1000)
   }
 
-  private end(options: { expired: boolean; byUser?: boolean }): void {
+  private end(options: { expired: boolean; byUser?: boolean; unconfirmed?: boolean }): void {
     this.endings += 1
     this.clearToken()
     // A session that ran out keeps the unsaved forms for the next sign-in (if that is the same seller);
@@ -303,7 +423,7 @@ export class SessionStore {
     }
     // Typed passwords and half-filled sensitive forms never survive the session, expired or not.
     clearSensitiveState()
-    this.set({ ...SIGNED_OUT, expired: options.expired, signedOutByUser: options.byUser === true })
+    this.set({ ...SIGNED_OUT, expired: options.expired, signedOutByUser: options.byUser === true, signOutUnconfirmed: options.unconfirmed === true })
     this.deps.onCleared()
   }
 
@@ -316,6 +436,11 @@ export class SessionStore {
 
   private onTabMessage(message: unknown): void {
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined
+    if (type === 'logout') this.signOuts += 1
+    if (type === 'logout' || type === 'login') {
+      this.signedInSince = type === 'login'
+      this.settled = type === 'login' ? pendingSignOut() : null
+    }
     if (type === 'logout' && this.state.status !== 'signedOut') {
       this.end({ expired: false, byUser: true })
     } else if (type === 'logout') {

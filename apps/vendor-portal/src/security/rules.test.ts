@@ -53,13 +53,17 @@ describe('the source files', () => {
     eager: true,
   })
 
+  // The flag of a sign-out that still has to reach the server (see its header).
+  const STORAGE_EXCEPTION = '../session/signOut.ts'
+
   it('finds the source files it is meant to check', () => {
     expect(Object.keys(files).length).toBeGreaterThan(8)
+    expect(files[STORAGE_EXCEPTION]).toBeDefined()
   })
 
   it('touch no web storage', () => {
     const offenders = Object.entries(files)
-      .filter(([, text]) => /\b(localStorage|sessionStorage|indexedDB)\b/.test(text))
+      .filter(([path, text]) => path !== STORAGE_EXCEPTION && /\b(localStorage|sessionStorage|indexedDB)\b/.test(text))
       .map(([path]) => path)
     expect(offenders).toEqual([])
   })

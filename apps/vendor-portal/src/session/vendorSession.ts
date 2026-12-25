@@ -12,8 +12,8 @@ export function createVendorSessionStore(onCleared: () => void): SessionStore {
       }
       return data
     },
-    logout: async () => {
-      await getApiClient().POST('/v1/auth/logout')
+    logout: async (signal) => {
+      await getApiClient().POST('/v1/auth/logout', { signal })
     },
     onCleared,
   })
