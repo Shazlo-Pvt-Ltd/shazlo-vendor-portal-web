@@ -39,6 +39,8 @@ export const commissionCopy = {
 
 export const vendorsCopy = {
   title: 'Vendors',
+  // The module is Vendors too: its name for this page is the one in the top bar.
+  crumb: 'All vendors',
   subtitle: (brands: number, waiting: number) => `${plural(brands, 'brand', 'brands')} · ${plural(waiting, 'application', 'applications')} waiting`,
   exportCsv: 'Export CSV',
   exported: (n: number) => `Exported ${plural(n, 'vendor', 'vendors')}`,
