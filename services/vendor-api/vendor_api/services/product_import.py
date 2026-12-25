@@ -287,7 +287,8 @@ def _colour(row: ImportRow, column: str, typed: str) -> str | None:
 
 def _other_colours(row: ImportRow, typed: list[str], main: str | None) -> list[str]:
     colours: list[str] = []
-    for part in typed:
+    # One more than allowed is enough to say there are too many.
+    for part in typed[: MAX_OTHER_COLOURS + 1]:
         colour = _colour(row, "other_colours", part)
         if colour is None:
             return []
