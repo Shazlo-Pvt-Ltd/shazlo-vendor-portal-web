@@ -56,7 +56,7 @@ Messages larger than **64 KB** are dropped.
 | Type | Payload | When |
 | --- | --- | --- |
 | `ready` | `{ module, supportedVersions, moduleVersion }` | On every page load, before anything else |
-| `title` | `{ path, title }` | On each in-module navigation, so the shell can update its breadcrumb, tab title and URL. `path` is a module path as for `navigate`; `title` is one line of plain text, at most 200 characters, and text that looks like an HTML tag is refused |
+| `title` | `{ path, title }` | On each in-module navigation, so the shell can update its breadcrumb, tab title and URL. `path` is a module path as for `navigate`; `title` is one line of plain text, at most 200 characters, and text that looks like an HTML tag is refused. `replyTo` is the last `navigate` the module has handled (or else the `auth` that opened it): the shell drops a title from before its newest `navigate`, or the two would swap pages for ever |
 | `token:request` | `{ reason: "expired" \| "unauthorized" }` | The module's API call returned 401 or its token is about to expire |
 | `logout` | `{ reason? }` | The user chose to sign out inside the module |
 | `toast` | `{ level, message, durationMs? }` | The module wants the shell to show a notification. `level` is `info`, `success`, `warning` or `error`. `message` is plain text of at most 280 characters, never HTML: text that looks like a tag is refused |

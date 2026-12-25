@@ -100,6 +100,8 @@ export const reviewCopy = {
   product: {
     notFound: 'We could not find this product',
     notFoundTitle: 'Product not found',
+    // The page's name until the product's own is known.
+    pageTitle: 'Product review',
     notFoundBody: 'It may have been removed by the seller. The queue shows what is still waiting.',
     pending: 'Pending review',
     resubmission: (n: number) => `Resubmission #${n}`,
@@ -203,6 +205,7 @@ export const reviewCopy = {
     title: (vendor: string) => `${vendor} brand page`,
     notFound: 'We could not find this brand page',
     notFoundTitle: 'Brand page not found',
+    pageTitle: 'Brand page review',
     notFoundBody: 'The seller may have withdrawn it. The queue shows what is still waiting.',
     editToLive: 'Edit to live page',
     firstPage: 'First brand page',

@@ -11,8 +11,10 @@ import type { Schemas } from '../../api/model'
 import { useBrandPage, useDiscardBrandDraft, useMe, useSaveBrandDraft, useSubmitBrandPage } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
 import { paths } from '../../app/paths'
+import { LeaveDialog } from '../../components/LeaveDialog'
 import { StatusPill } from '../../components/StatusPill'
 import { brandCopy as copy } from '../../copy/brand'
+import { useLeaveGuard } from '../../hooks/useUnsavedChanges'
 import { SaveStatus, useAutosave } from '../../lib/autosave'
 import { brandReviewPill } from '../../lib/status'
 import { BrandPreview, PHONE_OUTLINE } from './BrandPreview'
@@ -260,6 +262,9 @@ function BrandForm({
     },
   })
 
+  // Nothing saves while a field is wrong or the last save failed: ask before the page goes.
+  const guard = useLeaveGuard(editable && autosave.dirty && (!valid || autosave.state === 'error' || autosave.state === 'invalid'))
+
   // Submitting stays a click: save whatever is still waiting, then send the saved draft.
   const submit = useSubmitBrandPage()
   const [outcome, setOutcome] = useState<Outcome | null>(null)
@@ -441,6 +446,7 @@ function BrandForm({
         )}
       </Box>
       <DiscardDialog open={confirming} firstPage={!live} working={discard.isPending} error={discardError} onCancel={() => setConfirming(false)} onConfirm={() => void confirmDiscard()} />
+      <LeaveDialog open={guard.blocked} onStay={guard.stay} onLeave={guard.leave} />
     </>
   )
 }

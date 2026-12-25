@@ -76,6 +76,8 @@ export const productEditorCopy = {
     problems: catalogCopy.errors.product.submitProblems,
     problem: (label: string, message: string) => `${label}: ${message}`,
     unsaved: 'Your latest changes did not save, so we have not sent this for review. Check your connection and try again.',
+    // The server refused a value: its field says why.
+    refused: 'Fix the highlighted fields, then send it again.',
     retry: 'Try again',
   },
 
@@ -272,9 +274,7 @@ export const productEditorCopy = {
     price: 'The price is not saved yet: add a size first.',
     notSaved: 'Your last change did not save.',
     notStarted: 'This new product is not saved yet.',
-    lost: 'If you leave now, it is lost.',
-    stay: 'Stay',
-    leave: 'Leave anyway',
+    sizeChart: 'The size chart is not saved yet.',
   },
 
   notFound: {

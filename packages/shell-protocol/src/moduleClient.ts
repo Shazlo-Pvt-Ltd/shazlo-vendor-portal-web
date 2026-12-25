@@ -81,6 +81,9 @@ export function createModuleClient(options: ModuleClientOptions): ModuleClient {
   let version = Math.max(...supported)
   let auth: AuthPayload | undefined
   let lastTokenRequest = Number.NEGATIVE_INFINITY
+  // The shell's last word on which page to show: its last `navigate`, or else the `auth` that opened the
+  // module. Every title carries it, so the shell can tell one sent before it moved on.
+  let follows: string | undefined
   let disposed = false
 
   /** The shell's window, or undefined when the page is not framed (its parent is itself). */
@@ -102,10 +105,12 @@ export function createModuleClient(options: ModuleClientOptions): ModuleClient {
           if (auth !== undefined && message.payload.expiresAt < auth.expiresAt) return drop('stale_auth', 'auth')
           auth = message.payload
           version = message.v
+          follows ??= message.id
           options.onAuth?.(message.payload)
           return
         }
         case 'navigate':
+          follows = message.id
           return options.onNavigate?.(message.payload.path)
         case 'error':
           return options.onShellError?.(message.payload)
@@ -118,14 +123,14 @@ export function createModuleClient(options: ModuleClientOptions): ModuleClient {
   // Listening starts here, at construction, before `sendReady`.
   own.addEventListener('message', handle)
 
-  const send = <T extends string, P>(type: T, payload: P): boolean => {
+  const send = <T extends string, P>(type: T, payload: P, replyTo?: string): boolean => {
     if (disposed) return false
     const parent = parentWindow()
     if (parent === undefined) {
       logger('not_framed')
       return false
     }
-    return postExact(parent, createEnvelope(type, payload, { version, newId, now }), shellOrigin)
+    return postExact(parent, createEnvelope(type, payload, { version, newId, now }, replyTo), shellOrigin)
   }
 
   const checked = <P>(payload: P | undefined, type: string): P | undefined => {
@@ -140,7 +145,7 @@ export function createModuleClient(options: ModuleClientOptions): ModuleClient {
     },
     sendTitle(path, title) {
       const payload = checked(payloadChecks.title({ path, title }), 'title')
-      return payload !== undefined && send('title', payload)
+      return payload !== undefined && send('title', payload, follows)
     },
     requestToken(reason) {
       const payload = checked(payloadChecks.tokenRequest({ reason }), 'token:request')

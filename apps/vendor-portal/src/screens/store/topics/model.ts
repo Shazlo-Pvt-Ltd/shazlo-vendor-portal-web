@@ -16,6 +16,7 @@ import {
   type StoreSection,
 } from '../../../lib/storeDetails'
 import { isValidAccountNumber, normaliseAccountNumber } from '../../../lib/validators'
+import { visibleLine } from '../../../lib/visibleText'
 
 // The store-details topics as forms (spec §5). Sign-up (V-02) and Store details (/store/details/:section)
 // show the same fields with the same checks: what a seller types is kept as "answers" (strings,
@@ -110,7 +111,7 @@ export const fieldId = (path: string) => `field-${path.replace(/\./g, '-')}`
 
 // ---- bodies ---------------------------------------------------------------------------------
 
-const trim = (s: string) => s.trim()
+const trim = visibleLine
 
 // Places typed but not added yet count as added. Commas separate several.
 export function placesOf(a: DeliveryAnswers): string[] {
@@ -121,17 +122,17 @@ export function placesOf(a: DeliveryAnswers): string[] {
 // The body for PUT store-details/{section} (and the matching part of the application). Unanswered
 // choices go up as they are, so the check names them; send only bodies that passed checkTopic.
 export function brandBody(a: BrandAnswers): Schemas['StoreBrandInput'] {
-  return { sells: a.sells as Schemas['Sells'], city: a.city.trim(), instagram_or_website: a.instagram_or_website.trim() || null }
+  return { sells: a.sells as Schemas['Sells'], city: trim(a.city), instagram_or_website: trim(a.instagram_or_website) || null }
 }
 
 export function contactBody(a: ContactAnswers): Schemas['Contact'] {
-  return { name: a.name.trim(), phone: a.phone.trim(), email: a.email.trim() }
+  return { name: trim(a.name), phone: trim(a.phone), email: trim(a.email) }
 }
 
 export function deliveryBody(a: DeliveryAnswers): Schemas['Delivery'] {
   if (a.mode === 'shazlo') {
     const p = a.pickup_address
-    return { mode: 'shazlo', pickup_address: { line1: p.line1.trim(), area: p.area.trim(), city: p.city.trim(), pin: p.pin.trim() } }
+    return { mode: 'shazlo', pickup_address: { line1: trim(p.line1), area: trim(p.area), city: trim(p.city), pin: trim(p.pin) } }
   }
   const allIndia = a.areas.all_india === true
   return {
@@ -152,12 +153,12 @@ export function paymentBody(a: PaymentAnswers): Schemas['PayOnDelivery'] {
 }
 
 export function payoutBody(a: PayoutAnswers): Schemas['PayoutInput'] {
-  if (a.method === 'upi') return { method: 'upi', upi_id: a.upi_id.trim() }
-  return { method: a.method as 'bank', holder_name: a.holder_name.trim(), account_number: a.account_number.trim(), ifsc: a.ifsc.trim() }
+  if (a.method === 'upi') return { method: 'upi', upi_id: trim(a.upi_id) }
+  return { method: a.method as 'bank', holder_name: trim(a.holder_name), account_number: trim(a.account_number), ifsc: trim(a.ifsc) }
 }
 
 export function businessBody(a: BusinessAnswers): Schemas['BusinessDetails'] {
-  return { legal_name: a.legal_name.trim() || null, gstin: a.gstin.trim() || null }
+  return { legal_name: trim(a.legal_name) || null, gstin: trim(a.gstin) || null }
 }
 
 // A number typed before the seller said "not registered" is not sent.

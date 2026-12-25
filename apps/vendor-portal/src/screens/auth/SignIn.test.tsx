@@ -57,6 +57,16 @@ describe('V-01 Sign in', () => {
     expect(within(why).getAllByRole('heading', { level: 3 })).toHaveLength(3)
   })
 
+  it.each(['orders&returns@brand.in', "x=y!z@brand.co.in"])('lets %s in: an address that can sign up can sign in', async (address) => {
+    let sent: unknown
+    const { user } = await open('/login', [login(async ({ request }) => {
+      sent = await request.json()
+      return HttpResponse.json(sessionBody({ token: 'login-token' }))
+    })])
+    await fill(user, address)
+    await waitFor(() => expect(sent).toMatchObject({ email: address }))
+  })
+
   it('drops the reasons panel on phones', async () => {
     await open('/login', undefined, WIDTHS.phone)
     expect(screen.queryByRole('complementary', { name: 'Why sell on Shazlo' })).toBeNull()

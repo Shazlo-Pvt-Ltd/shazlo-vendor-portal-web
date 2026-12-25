@@ -8,7 +8,9 @@ import type { Schemas } from '../../api/model'
 import { useIfsc, useSaveStoreSection, useStoreDetails } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
 import { paths } from '../../app/paths'
+import { LeaveDialog } from '../../components/LeaveDialog'
 import { storeCopy as copy } from '../../copy/store'
+import { useLeaveGuard } from '../../hooks/useUnsavedChanges'
 import { failureOf } from '../../lib/failure'
 import type { FieldErrors } from '../../lib/storeDetails'
 import { PasswordField } from '../../security/PasswordField'
@@ -128,10 +130,12 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
   const navigate = useNavigate()
   const save = useSaveStoreSection()
   const email = useSession().user?.email ?? ''
-  const [answers, setAnswers] = useState<TopicAnswers>(() => answersFrom(details))
+  const [saved] = useState<TopicAnswers>(() => answersFrom(details))
+  const [answers, setAnswers] = useState(saved)
   const [failure, setFailure] = useState<string | null>(null)
   const asksPassword = topic === 'payout'
   const [password, setPassword] = useState('')
+  const guard = useLeaveGuard(password !== '' || JSON.stringify(answers[topic]) !== JSON.stringify(saved[topic]))
   const form = useFormErrors(asksPassword ? PAYOUT_CHANGE_ORDER : FIELD_ORDER[topic])
   const wait = useCountdown()
   // A typed password never outlives the session.
@@ -184,9 +188,10 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
     }
     save.mutate(sectionBody(topic, answers, password), {
       onSuccess: () => {
-        const saved: SavedState = { saved: topic, wasIncomplete: !details.complete }
-        if (panel) panel.onSaved(saved)
-        else navigate(paths.storeDetails, { state: saved })
+        const done: SavedState = { saved: topic, wasIncomplete: !details.complete }
+        if (panel) return panel.onSaved(done)
+        guard.allowNext()
+        void navigate(paths.storeDetails, { state: done })
       },
       onError: (error) => {
         saving.current = false
@@ -261,6 +266,7 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
           {save.isPending ? copy.section.saving : copy.section.save}
         </Button>
       </StickyFooter>
+      <LeaveDialog open={guard.blocked} onStay={guard.stay} onLeave={guard.leave} />
     </Frame>
   )
 }

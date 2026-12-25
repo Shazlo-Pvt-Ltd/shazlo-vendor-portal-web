@@ -220,6 +220,27 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(document.body.textContent).not.toMatch(/\binvit/i)
   })
 
+  it('approves an owner whose email has any character vendor-api takes', async () => {
+    let sent: unknown
+    server.use(
+      http.post('*/v1/admin/vendors/:id/approve', async ({ request }) => {
+        sent = await request.clone().json()
+        return undefined
+      }),
+    )
+    const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+    await heading('Rann Weaves')
+    const email = screen.getByRole('textbox', { name: 'Owner login email' })
+    await user.clear(email)
+    await user.type(email, 'orders&returns@brand.in')
+    await user.type(screen.getByRole('textbox', { name: 'Commission' }), '12')
+    await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
+    await waitFor(() => expect(approve).toBeEnabled())
+    await user.click(approve)
+    await waitFor(() => expect(sent).toMatchObject({ owner_email: 'orders&returns@brand.in' }))
+  })
+
   it('keeps Approve disabled until the settings are valid, and explains why', async () => {
     const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
     await heading('Saanjh Label')
