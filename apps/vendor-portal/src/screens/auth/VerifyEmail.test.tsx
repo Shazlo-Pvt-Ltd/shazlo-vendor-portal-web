@@ -122,7 +122,7 @@ describe('Verify your email', () => {
     expect(await screen.findByRole('heading', { level: 1, name: CONFIRMED })).toBeInTheDocument()
   })
 
-  it('says a used link may be used, and offers a new one', async () => {
+  it('says a used link may be used, and offers to sign in or a new one', async () => {
     unconfirmed()
     const first = await open('/verify-email#token=verify-meera', FORM)
     await confirm(first.user)
@@ -131,9 +131,12 @@ describe('Verify your email', () => {
     // The same link again.
     const { user } = await open('/verify-email#token=verify-meera', FORM)
     expect(screen.queryByRole('form', { name: 'Get a new link' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'sign in' })).toBeNull()
     await confirm(user)
     expect(await screen.findByRole('form', { name: 'Get a new link' })).toBeInTheDocument()
     expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(REFUSED)
+    expect(screen.getByText(/^If you already confirmed your email,/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'sign in' })).toHaveAttribute('href', '/login')
   })
 
   it.each([

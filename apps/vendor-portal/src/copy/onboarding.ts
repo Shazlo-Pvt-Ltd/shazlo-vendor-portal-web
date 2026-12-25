@@ -94,6 +94,9 @@ export const onboardingCopy = {
     submitting: 'Confirming…',
     // vendor-api does not say which of the two was wrong.
     refused: 'That password is not right, or this link has expired or was already used.',
+    // Shown once a try was refused: the link of a confirmed email is used up.
+    confirmedBefore: 'If you already confirmed your email,',
+    confirmedLink: 'sign in',
     forgotBefore: 'Forgot the password?',
     forgotLink: 'Reset it',
     forgotAfter: '. That confirms your email too, but you will enter your store and payout details again.',

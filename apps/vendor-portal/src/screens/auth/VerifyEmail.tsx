@@ -28,8 +28,8 @@ const isRefused = (error: unknown) => error instanceof ApiError && [400, 404, 42
  * The page the emailed link opens: `/verify-email#token=…` (main's VerifyEmailPage). The token is
  * read once into memory and removed from the address bar and the history. Opening the page sends
  * nothing: anyone can sign up with someone else's address, so the email counts as confirmed only
- * with the password chosen at sign-up. Confirmed: sign in. Refused: try again, ask for a new link or
- * reset the password.
+ * with the password chosen at sign-up. Confirmed: sign in. Refused: try again, sign in if it was
+ * confirmed before, ask for a new link or reset the password.
  */
 export default function VerifyEmail() {
   const location = useLocation()
@@ -122,6 +122,15 @@ export default function VerifyEmail() {
               </Button>
             </Stack>
           </Box>
+          {refused && (
+            <Typography variant="body1" sx={{ mt: 2.5 }}>
+              {copy.confirmedBefore}{' '}
+              <Link component={RouterLink} to={paths.signIn}>
+                {copy.confirmedLink}
+              </Link>
+              .
+            </Typography>
+          )}
           <Typography variant="body1" sx={{ mt: 2.5 }}>
             {copy.forgotBefore}{' '}
             <Link component={RouterLink} to={paths.forgotPassword}>
