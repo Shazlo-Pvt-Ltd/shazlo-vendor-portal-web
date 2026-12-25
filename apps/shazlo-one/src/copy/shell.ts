@@ -5,6 +5,8 @@ export const shellCopy = {
   modules: 'Modules',
   administration: 'Administration',
   admins: 'Admins & roles',
+  yourAccount: 'Your account',
+  changePassword: 'Change password',
   signOut: 'Sign out',
   menu: 'Menu',
   closeMenu: 'Close menu',

@@ -1,6 +1,6 @@
 import { Avatar, Box, Breadcrumbs, Divider, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
-import { Banner, brand, Logo, neutral, radius } from '@shazlo/ui'
+import { Banner, brand, Logo, neutral, radius, roomToPress } from '@shazlo/ui'
 import { ChevronLeft, CircleUserRound, ExternalLink, FileSpreadsheet, HelpCircle, History, House, Landmark, LayoutGrid, LogOut, Package, SlidersHorizontal, Store, Users, type LucideIcon } from 'lucide-react'
 import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigationType } from 'react-router'
@@ -61,6 +61,7 @@ function useSidebarNav() {
           { to: paths.team, label: copy.team, icon: Users, match: (p: string) => under(p, paths.team) },
         ]
       : []),
+    { to: paths.account, label: copy.account, icon: CircleUserRound, match: (p) => under(p, paths.account) },
     { to: paths.help, label: copy.help, icon: HelpCircle, match: (p) => under(p, paths.help) },
   ]
   return { main, more }
@@ -98,7 +99,7 @@ function SideNavItem({ item, active }: { item: NavItem; active: boolean }) {
         <ListItemIcon sx={{ minWidth: 32, color: active ? brand.navy : 'inherit' }}>
           <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
         </ListItemIcon>
-        <ListItemText primary={item.label} slotProps={{ primary: active ? { variant: 'h3', sx: display('body1') } : { variant: 'body1' } }} />
+        <ListItemText primary={item.label} slotProps={{ primary: active ? { variant: 'h3', component: 'span', sx: display('body1') } : { variant: 'body1' } }} />
         {item.count != null && (
           <>
             {/* Read as "Review status, 5 in review"; the visible number is the short form. */}
@@ -386,7 +387,7 @@ function TopBar({ mode, fullScreen, back }: { mode: NavMode; fullScreen: boolean
         <Trail />
       )}
       {mode === 'desktop' && pathname === paths.overview && (
-        <Link component={RouterLink} to={paths.brand} underline="hover" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: neutral.ink }}>
+        <Link component={RouterLink} to={paths.brand} underline="hover" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: neutral.ink, ...roomToPress }}>
           <ExternalLink size={14} aria-hidden="true" />
           {copy.viewLivePage}
         </Link>

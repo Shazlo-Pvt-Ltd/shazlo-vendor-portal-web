@@ -37,7 +37,8 @@ function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLE
   const pill = vendorPillOf(vendor.status)
   return (
     <ListCard>
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+      {/* useFlexGap: without it Stack sets every child's margins, and the menu button loses its own. */}
+      <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'flex-start' }}>
         <BrandAvatar name={vendor.brand_name} size={40} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Link component={RouterLink} to={modulePaths.vendor(vendor.id)} data-stretch="" underline="none" variant="body1" sx={{ ...stretchSx, ...emphasis.semibold, display: 'block', color: neutral.ink, overflowWrap: 'break-word' }}>
@@ -52,12 +53,13 @@ function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLE
             aria-label={copy.actions(vendor.brand_name)}
             aria-haspopup="menu"
             onClick={(event) => onMenu(event.currentTarget, vendor)}
-            sx={{ ...aboveStretch, width: 44, height: 44, mt: -0.5, mr: -1, color: neutral.inkSecondary }}
+            sx={{ ...aboveStretch, width: 44, height: 44, mt: -0.25, color: neutral.inkSecondary }}
           >
             <MoreHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
         )}
-        <Box sx={{ display: 'flex', flexShrink: 0, pt: 0.25 }}>
+        {/* Level with the menu button and the avatar. */}
+        <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, height: 40 }}>
           <RowChevron />
         </Box>
       </Stack>
@@ -88,7 +90,7 @@ function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLE
   )
 }
 
-// A-08 on frames under 900 px: each vendor a card that opens it; approved and suspended vendors
+// A-08 on frames too narrow for the table: each vendor a card that opens it; approved and suspended vendors
 // keep their row menu.
 export function VendorCards({ items, fetching, onMenu }: { items: Vendor[] | undefined; fetching: boolean; onMenu: (anchor: HTMLElement, vendor: Vendor) => void }) {
   return (

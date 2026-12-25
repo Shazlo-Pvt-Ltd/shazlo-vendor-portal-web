@@ -186,6 +186,27 @@ Status: not started. The `invite-owner` command it needs exists (Phase 2).
 - Deploy services and apps with per-environment config and domains.
 - Remove the legacy seller/crm routes from `app/` and the vendor/admin parts of `backend/`. Keep the consumer landing/waitlist until it gets its own migration.
 
+### Phase 10: Device testing & polish
+Status (2026-12-25): started. Every screen is checked on phones, tablets and laptops for each pull request: [device-testing.md](device-testing.md). Work: [milestone](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/milestone/11).
+
+- Fix what the device checks and the audits find.
+- Decide whether and how to A/B test (https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/453).
+- Check by hand, on a real phone, what no emulator can show (https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/454).
+
+### Phase 11: Orders, stock & returns
+Status: not started. Work: [milestone](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/milestone/12).
+
+- A stock count per size, and the commission event the customer app needs.
+- Orders reach the seller, who accepts, packs and hands over; returns and cancellations come back.
+- Order operations in Shazlo One, then a cash order end to end across both systems.
+
+### Phase 12: Razorpay, statements & payouts
+Status: not started. Needs Phase 11. Work: [milestone](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/milestone/13).
+
+- Decide how vendors are paid (https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/463).
+- A test-mode order, refund and webhook against Razorpay, end to end.
+- Statements and payouts for sellers.
+
 ## How we work
 1. All phases exist as milestones.
 2. When a phase starts, its issues are drafted, reviewed, and then filed under its milestone.

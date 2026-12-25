@@ -32,7 +32,7 @@ const DAY_MS = 86_400_000
 
 function BackLink() {
   return (
-    <Link component={RouterLink} to={modulePaths.vendors} underline="hover" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mb: 1.5, color: neutral.inkSecondary, typography: 'body2', minHeight: { xs: 44, md: 0 } }}>
+    <Link component={RouterLink} to={modulePaths.vendors} underline="hover" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mb: 1.5, color: neutral.inkSecondary, typography: 'body2', minHeight: { xs: 44, md: 0 }, '@media (pointer: coarse)': { minHeight: 44 } }}>
       <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
       {copy.back}
     </Link>

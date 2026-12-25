@@ -209,7 +209,7 @@ const dlSx = { display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '160px 1fr
 const MULTI = ['#8C2F25', '#C99A2E', '#2E3F6E', '#5C6B4E']
 
 function Swatch({ colour }: { colour: M.Colour }) {
-  const ring = { width: 14, height: 14, borderRadius: '50%', border: `1px solid ${neutral.lineStrong}`, flexShrink: 0, display: 'inline-block', overflow: 'hidden' } as const
+  const ring = { width: 14, height: 14, borderRadius: '50%', border: `1px solid ${neutral.lineStrong}`, display: 'inline-block', overflow: 'hidden', verticalAlign: '-2px', mr: 0.75 } as const
   if (colour.hex == null) {
     return (
       <Box component="span" aria-hidden="true" data-swatch="multicolour" sx={{ ...ring, display: 'inline-grid', gridTemplateColumns: '1fr 1fr' }}>
@@ -224,7 +224,8 @@ function Swatch({ colour }: { colour: M.Colour }) {
 
 function Colour({ colour }: { colour: M.Colour }) {
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
+    // Plain text around the swatch, so a comma after the name sits on the same line as the name.
+    <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
       <Swatch colour={colour} />
       {colour.name}
     </Box>

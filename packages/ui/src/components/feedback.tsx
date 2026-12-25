@@ -20,7 +20,7 @@ export function Banner({ tone, title, children, action, onClose, label }: { tone
     <Box
       role={tone === 'warning' || tone === 'error' ? 'alert' : 'status'}
       aria-label={label}
-      sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', bgcolor: bg, borderRadius: `${radius.card}px`, px: { xs: 2, sm: 2.5 }, py: 1.75, color: neutral.ink }}
+      sx={{ display: 'flex', gap: 1.5, alignItems: action && !children ? 'center' : 'flex-start', bgcolor: bg, borderRadius: `${radius.card}px`, px: { xs: 2, sm: 2.5 }, py: 1.75, color: neutral.ink }}
     >
       <Box component="span" sx={{ color: fg, display: 'flex', pt: '2px', flexShrink: 0 }}>
         <Icon size={18} strokeWidth={1.75} aria-hidden="true" />

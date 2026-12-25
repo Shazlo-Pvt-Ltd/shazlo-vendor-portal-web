@@ -6,7 +6,7 @@ import { focusRing } from './rows'
 
 const SKELETON_CARDS = 4
 
-// A table's rows as cards, for frames under 900 px: one column on phones, two side by side on
+// A table's rows as cards, for frames too narrow for the table (lib/responsive.ts): one column on phones, two side by side on
 // tablets. Each card is a list item; its link (or button) stretches over the whole card.
 export function CardList({ label, loading, fetching, updatingLabel, children }: { label: string; loading: boolean; fetching: boolean; updatingLabel: string; children: ReactNode }) {
   return (
@@ -63,8 +63,9 @@ export function ListCard({ selected = false, item, children }: { selected?: bool
 }
 
 // On a card's main link or button (with data-stretch): it covers the card, so the whole card is
-// the tap target, and the card shows its keyboard focus.
-export const stretchSx = { '&::after': { content: '""', position: 'absolute', inset: 0, zIndex: 0 }, '&:focus-visible': { outline: 'none' } } as const
+// the tap target, and the card shows its keyboard focus. Static, because MUI's buttons are positioned
+// and would hold the cover to their own size.
+export const stretchSx = { position: 'static', '&::after': { content: '""', position: 'absolute', inset: 0, zIndex: 0 }, '&:focus-visible': { outline: 'none' } } as const
 
 // Anything else a card holds that can be pressed sits above the stretched link.
 export const aboveStretch = { position: 'relative', zIndex: 1 } as const

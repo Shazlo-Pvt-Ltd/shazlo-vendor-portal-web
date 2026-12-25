@@ -81,3 +81,12 @@ describe('theme', () => {
     expect(t.palette.secondary.main).toBe('#103C64')
   })
 })
+
+describe('touch screens', () => {
+  // The rules a tablet held sideways gets: as wide as a laptop, but still a finger.
+
+  it('keeps fields at 16 px at any width, so iOS does not zoom in when one takes focus', () => {
+    // Narrow windows get it too, whatever points at them.
+    expect(theme.components?.MuiInputBase?.styleOverrides?.input).toEqual({ '@media (max-width: 899.95px), (pointer: coarse)': { fontSize: '1rem' } })
+  })
+})

@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderShell } from '../test/render'
-import { ADMIN_ID } from '../mocks/identity'
+import { ADMIN_ID, DEMO_ADMIN } from '../mocks/identity'
 import { server } from '../test/server'
 
 const NOW = new Date('2026-11-09T14:00:00+05:30')
@@ -109,5 +109,80 @@ describe('Change password', () => {
     await user.click(screen.getByRole('button', { name: 'Save password and continue' }))
     await waitFor(() => expect(field('New password')).toHaveAccessibleDescription(expect.stringContaining('This password is on a list of common passwords.')))
     expect(field('New password')).toHaveFocus()
+  })
+})
+
+// The same page for an admin who already has a password of their own and wants another.
+describe('Change password, by choice', () => {
+  const OWN = DEMO_ADMIN.password
+  async function openOwn() {
+    const view = await renderShell({ route: '/change-password' })
+    await screen.findByRole('heading', { level: 1, name: 'Change your password' })
+    return view
+  }
+
+  it('says nothing about a temporary password', async () => {
+    await openOwn()
+    expect(document.body).not.toHaveTextContent(/temporary/i)
+    expect(document.body).not.toHaveTextContent(/welcome/i)
+    expect(field('Current password')).toBeInTheDocument()
+    expect(rule('Different from the current password')).toHaveTextContent('not yet')
+  })
+
+  it('names the current password in its messages', async () => {
+    const { user } = await openOwn()
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    expect(await screen.findByText('Enter your current password.')).toBeInTheDocument()
+    await user.type(field('Current password'), OWN)
+    await user.type(field('New password'), OWN)
+    expect(await screen.findByText('Use a different password from your current one.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/temporary/i)
+  })
+
+  it('goes back to Home without changing anything', async () => {
+    const { user, router, identityDb } = await openOwn()
+    await user.type(field('Current password'), OWN)
+    await user.type(field('New password'), NEW)
+    await user.click(screen.getByRole('link', { name: 'Back to Home' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.naman)!.password).toBe(OWN)
+  })
+
+  it('saves the new password and lands on Home', async () => {
+    const { user, router, identityDb } = await openOwn()
+    await user.type(field('Current password'), OWN)
+    await user.type(field('New password'), NEW)
+    await user.type(field('Confirm new password'), NEW)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(await screen.findByText('Password saved')).toBeInTheDocument()
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.naman)!.password).toBe(NEW)
+  })
+})
+
+describe('Change password, with a temporary password', () => {
+  it('offers no way back until the password is changed', async () => {
+    const { router } = await open()
+    expect(screen.queryByRole('link', { name: 'Back to Home' })).toBeNull()
+    await act(() => router.navigate('/'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/change-password'))
+  })
+
+  it('keeps its own words while saving, though the session no longer asks for a change', async () => {
+    const { user, context } = await open()
+    const titles = new Set<string>()
+    const watch = new MutationObserver(() => {
+      const h1 = document.querySelector('h1')?.textContent
+      if (h1) titles.add(h1)
+    })
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true })
+    await user.type(field('Temporary password'), TEMP)
+    await user.type(field('New password'), NEW)
+    await user.type(field('Confirm new password'), NEW)
+    await user.click(screen.getByRole('button', { name: 'Save password and continue' }))
+    await screen.findByRole('heading', { level: 1, name: 'Good afternoon, Sneha' })
+    watch.disconnect()
+    expect(context.session.get().admin?.must_change_password).toBe(false)
+    expect([...titles]).not.toContain('Change your password')
   })
 })

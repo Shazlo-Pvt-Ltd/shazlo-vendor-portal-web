@@ -1,0 +1,287 @@
+name: device-tests
+
+# Every screen of the Vendor Portal and Shazlo One on the devices people use, on demo data: nothing
+# covered, cut off, crooked or too small to press. docs/device-testing.md says what each job proves
+# and what still needs a phone in the hand. Not a required check.
+on:
+  pull_request:
+    paths:
+      - "apps/vendor-portal/**"
+      - "apps/vendor-admin/**"
+      - "apps/shazlo-one/**"
+      - "packages/ui/**"
+      - "packages/shell-protocol/**"
+      - "packages/mock-vendor-api/**"
+      - "test/devices/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/device-tests.yml"
+  push:
+    branches: [main]
+  schedule:
+    # New browser versions reach the runners without a push.
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The sizes and touch of each device on its browser's engine (Playwright).
+  engine:
+    name: ${{ matrix.device }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: iphone-se, browser: webkit, os: ubuntu-24.04 }
+          - { device: iphone-15, browser: webkit, os: ubuntu-24.04 }
+          - { device: iphone-15-landscape, browser: webkit, os: ubuntu-24.04 }
+          - { device: iphone-15-pro-max, browser: webkit, os: ubuntu-24.04 }
+          - { device: ipad-mini, browser: webkit, os: ubuntu-24.04 }
+          - { device: ipad-pro-landscape, browser: webkit, os: ubuntu-24.04 }
+          - { device: galaxy-s9, browser: chromium, os: ubuntu-24.04 }
+          - { device: pixel-7, browser: chromium, os: ubuntu-24.04 }
+          - { device: galaxy-tab, browser: chromium, os: ubuntu-24.04 }
+          - { device: mac-safari, browser: webkit, os: macos-15 }
+          - { device: windows-firefox, browser: firefox, os: windows-2025 }
+          - { device: windows-edge, browser: msedge, os: windows-2025 }
+          - { device: windows-chrome, browser: chromium, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVICE: ${{ matrix.device }}
+      BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Install the browser
+        # Edge is already on the Windows image, and installing over it needs an administrator.
+        if: matrix.browser != 'msedge'
+        run: npx playwright install --with-deps "$BROWSER"
+        timeout-minutes: 8
+      - name: The layout checks' own tests
+        if: matrix.device == 'pixel-7'
+        run: npx playwright test -c test/devices/playwright.config.ts --project=chromium
+      - name: Vendor Portal
+        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" screens
+        working-directory: apps/vendor-portal
+      - name: Shazlo One and the Vendors module
+        if: always()
+        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" screens
+        working-directory: apps/shazlo-one
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devices-${{ matrix.device }}
+          path: |
+            apps/*/test-results/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Everything that can be pressed on every screen, pressed: once on a phone, once on a laptop.
+  buttons:
+    name: every button, ${{ matrix.app }} on ${{ matrix.device }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [vendor-portal, shazlo-one]
+        device: [pixel-7, windows-chrome]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEVICE: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+        timeout-minutes: 8
+      - run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" --workers=4 --retries=0 buttons
+        working-directory: apps/${{ matrix.app }}
+      - name: Things that should line up, measured
+        if: always()
+        run: npx playwright test -c playwright.devices.config.ts --project="$DEVICE" --workers=2 --output test-results/alignment alignment
+        working-directory: apps/${{ matrix.app }}
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: buttons-${{ matrix.app }}-${{ matrix.device }}
+          path: apps/*/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The last Safari an iPhone 8 or X gets (iOS 16), from the Playwright release of its time.
+  older-safari:
+    name: Safari 16.4
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Install the older engine, outside the project
+        timeout-minutes: 8
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          npm install --prefix "$RUNNER_TEMP/old" --no-audit --no-fund --ignore-scripts playwright-core@1.33.0
+          node "$RUNNER_TEMP/old/node_modules/playwright-core/cli.js" install webkit
+          echo "OLD_PLAYWRIGHT=$RUNNER_TEMP/old" >> "$GITHUB_ENV"
+        env:
+          PLAYWRIGHT_DOWNLOAD_HOST: https://cdn.playwright.dev
+      - run: npx playwright test -c playwright.devices.config.ts --project=mac-safari --workers=1 older-safari
+        working-directory: apps/vendor-portal
+      - run: npx playwright test -c playwright.devices.config.ts --project=mac-safari --workers=1 older-safari
+        if: always()
+        working-directory: apps/shazlo-one
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: older-safari
+          path: apps/*/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Safari itself: the Mac's, and an iPhone's and an iPad's in the iOS Simulator. One after another in
+  # one job: Mac runners are scarce, and jobs that wait too long for one are cancelled.
+  safari:
+    name: real Safari
+    # Not macos-26: GitHub often has none of those free, and gives up on the job.
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: The newest Xcode, for the newest iOS
+        run: |
+          sudo xcode-select -s "$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | sort -V | tail -1)"
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Start safaridriver
+        run: |
+          sudo safaridriver --enable
+          safaridriver --version
+          nohup safaridriver -p 4723 > safaridriver.log 2>&1 &
+      - name: A Mac
+        run: npx playwright test -c test/devices/playwright.safari.config.ts --output test-results/safari-mac
+        env:
+          SAFARI_NAME: safari-mac
+      - name: Start Appium, which drives Safari in the Simulator
+        if: always()
+        timeout-minutes: 10
+        run: |
+          npm install --prefix "$RUNNER_TEMP/appium" --no-audit --no-fund appium@4.1.0
+          "$RUNNER_TEMP/appium/node_modules/.bin/appium" driver install --source=npm appium-xcuitest-driver@13.13.1
+          nohup "$RUNNER_TEMP/appium/node_modules/.bin/appium" --port 4724 --log "$PWD/appium.log" > /dev/null 2>&1 &
+          for _ in $(seq 60); do curl -sf http://localhost:4724/status && break; sleep 1; done
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+      - name: An iPhone
+        if: always()
+        run: bash .github/scripts/ios-safari-tests.sh iphone "iPhone 17" "iPhone 16"
+      - name: An iPad
+        if: always()
+        run: bash .github/scripts/ios-safari-tests.sh ipad "iPad mini (A17 Pro)" "iPad (10th generation)"
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devices-safari
+          path: |
+            apps/*/test-results/
+            test-results/
+            safaridriver.log
+            appium.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Chrome on Android itself, in an emulator.
+  android:
+    name: real Android, API ${{ matrix.api }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Android 14, 15 and 16. Older images carry a Chrome older than the apps support.
+        api: [34, 35, 36]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEVICE_TARGET: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Let the emulator use the processor's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: bash .github/scripts/android-device-tests.sh
+      - name: Keep the pictures and reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devices-android-${{ matrix.api }}
+          path: |
+            apps/*/test-results/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore

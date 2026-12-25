@@ -7,6 +7,8 @@ import type { Update, VendorParams } from './useVendorParams'
 
 const copy = vendorsCopy
 const SEARCH_DELAY_MS = 300
+// Side by side on a phone, except the narrowest, where "Sort: Name A-Z" does not fit in half a row.
+const stackedBelow360 = { '@media (max-width:359.95px)': fullRow } as const
 
 // Typing updates the box at once; the URL (and so the request) follows 300 ms after typing stops.
 function SearchField({ value, onCommit }: { value: string; onCommit: (q: string) => void }) {
@@ -91,7 +93,7 @@ export function VendorFilters({ params, update, cities, onSearch }: { params: Ve
         label={copy.filters.city}
         value={params.city}
         onChange={(event) => update({ city: event.target.value })}
-        sx={{ minWidth: { xs: 0, sm: 200 } }}
+        sx={{ minWidth: { xs: 0, sm: 200 }, ...stackedBelow360 }}
         slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
       >
         <MenuItem value="">{copy.filters.allCities}</MenuItem>
@@ -107,7 +109,7 @@ export function VendorFilters({ params, update, cities, onSearch }: { params: Ve
         value={params.sort}
         onChange={(event) => update({ sort: event.target.value })}
         inputProps={{ 'aria-label': copy.filters.sort }}
-        sx={{ minWidth: 0 }}
+        sx={{ minWidth: 0, ...stackedBelow360 }}
         renderValue={(v) => (
           <>
             <Box component="span" sx={{ color: 'text.secondary' }}>

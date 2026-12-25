@@ -448,6 +448,14 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     expect(await within(dialog).findByText('2 drafts saved')).toBeInTheDocument()
   })
 
+  it('starts each step at its top on a phone', async () => {
+    const { user, dialog } = await openWizard({ viewport: 'mobile' })
+    const body = within(dialog).getByTestId('import-body')
+    body.scrollTop = 300
+    await toUpload(user, dialog)
+    expect(body.scrollTop).toBe(0)
+  })
+
   it('fills the screen on phones, says a laptop is easier, and lists the rows to fix', async () => {
     const { user, dialog } = await openWizard({ viewport: 'mobile' })
     expect(dialog.className).toMatch(/FullScreen/)

@@ -103,6 +103,14 @@ describe('phone shell: top bar and menu drawer', () => {
     await waitFor(() => expect(sections()).toBeNull())
   })
 
+  it('opens the password change from the drawer', async () => {
+    const { user, router } = await renderShell({ route: '/' })
+    await user.click(await screen.findByRole('button', { name: 'Menu' }))
+    await user.click(within(await screen.findByRole('navigation', { name: 'Shazlo One sections' })).getByRole('link', { name: 'Change password' }))
+    await screen.findByRole('heading', { level: 1, name: 'Change your password' })
+    expect(router.state.location.pathname).toBe('/change-password')
+  })
+
   it('signs out from the drawer', async () => {
     const { user, router } = await renderShell({ route: '/' })
     await screen.findByRole('heading', { level: 1 })

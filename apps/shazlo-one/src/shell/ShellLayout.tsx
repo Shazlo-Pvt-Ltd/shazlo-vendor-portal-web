@@ -1,6 +1,6 @@
 import { Avatar, Box, Breadcrumbs, Divider, Drawer, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
-import { brand, emphasis, fontFamily, Logo, radius } from '@shazlo/ui'
-import { House, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
+import { brand, emphasis, fontFamily, Logo, radius, roomToPress } from '@shazlo/ui'
+import { House, KeyRound, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
 import { Suspense, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate } from 'react-router'
 import type { RegistryEntry } from '@shazlo/shell-protocol'
@@ -11,11 +11,10 @@ import { currentLink, isModuleHome, moduleFor, registry, resolveModule, type Res
 import { shellCopy as copy } from '../copy/shell'
 import { srOnly } from '../lib/a11y'
 import { useSession } from '../session/useSession'
-import { PHONE_CRUMBS, shellTop, TOP } from './metrics'
+import { gutter, PAGE_WIDTH, pageFrame, PHONE_CRUMBS, shellTop, SIDEBAR, TOP } from './metrics'
 import { ModuleNav } from './ModuleNav'
 import { PageFallback } from './PageFallback'
 
-const SIDEBAR = 256
 // Shazlo One's chrome is navy (design language: "Navy: Shazlo-One shell, sign-in and bulk actions").
 const NAVY_TEXT = 'rgba(255, 252, 227, 0.78)'
 const NAVY_LINE = 'rgba(255, 252, 227, 0.14)'
@@ -137,6 +136,10 @@ function Navigation({ touch, onNavigate }: { touch: boolean; onNavigate?: () => 
             </List>
           </>
         )}
+        <SectionLabel>{copy.yourAccount}</SectionLabel>
+        <List disablePadding sx={{ pb: 1.5 }}>
+          <NavLink {...link} to={paths.changePassword} label={copy.changePassword} icon={KeyRound} active={pathname === paths.changePassword} />
+        </List>
       </Box>
       <Divider sx={{ borderColor: NAVY_LINE }} />
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 2, py: 1.75 }}>
@@ -194,7 +197,7 @@ function Crumbs({ touch }: { touch: boolean }) {
     >
       {trail.map((c, i) =>
         i < trail.length - 1 && 'to' in c && c.to ? (
-          <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2" noWrap sx={touch ? { display: 'flex', alignItems: 'center', minHeight: 44 } : { display: 'block' }}>{c.label}</Link>
+          <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2" noWrap sx={touch ? { display: 'flex', alignItems: 'center', minHeight: 44 } : { display: 'block', ...roomToPress }}>{c.label}</Link>
         ) : (
           <Typography key={c.label} variant="body2" noWrap aria-current={i === trail.length - 1 ? 'page' : undefined} sx={{ fontFamily: fontFamily.display }}>{c.label}</Typography>
         ),
@@ -208,7 +211,7 @@ function Crumbs({ touch }: { touch: boolean }) {
 function TopBar({ module }: { module?: ResolvedModule }) {
   return (
     <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: 5, bgcolor: 'background.paper' }}>
-      <Stack direction="row" sx={{ alignItems: 'center', height: TOP, px: 5, ...(module ? {} : { borderBottom: '1px solid', borderColor: 'divider' }) }}>
+      <Stack direction="row" sx={{ alignItems: 'center', height: TOP, ...gutter, ...(module ? {} : { borderBottom: '1px solid', borderColor: 'divider' }) }}>
         <Crumbs touch={false} />
       </Stack>
       {module && <ModuleNav module={module} phone={false} />}
@@ -237,7 +240,7 @@ function PhoneBar({ module }: { module?: ResolvedModule }) {
             <Logo product={copy.product} height={26} tone="amber" />
           </Link>
         </Stack>
-        <Stack direction="row" sx={{ alignItems: 'center', height: PHONE_CRUMBS, px: { xs: 2, sm: 3 }, bgcolor: 'background.paper', ...(module ? {} : { borderBottom: '1px solid', borderColor: 'divider' }) }}>
+        <Stack direction="row" sx={{ alignItems: 'center', height: PHONE_CRUMBS, ...gutter, bgcolor: 'background.paper', ...(module ? {} : { borderBottom: '1px solid', borderColor: 'divider' }) }}>
           <Crumbs touch />
         </Stack>
         {module && <ModuleNav module={module} phone />}
@@ -328,8 +331,8 @@ export function ShellLayout() {
       {!phone && <Sidebar />}
       <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {phone ? <PhoneBar module={navModule} /> : <TopBar module={navModule} />}
-        <Box component="main" ref={main} id="content" tabIndex={-1} sx={{ flex: 1, minWidth: 0, outline: 'none', ...(inModule ? {} : { px: { xs: 2, sm: 3, md: 5 }, pt: { xs: 3, md: 4 }, pb: 8 }) }}>
-          <Box sx={inModule ? { height: '100%' } : { maxWidth: 1200, mx: 'auto' }}>
+        <Box component="main" ref={main} id="content" tabIndex={-1} sx={{ flex: 1, minWidth: 0, outline: 'none', ...(inModule ? {} : { ...pageFrame, pb: 8 }) }}>
+          <Box sx={inModule ? { height: '100%' } : { maxWidth: PAGE_WIDTH, mx: 'auto' }}>
             {/* Each page's own (a module is one page): with one for all, the page before stays on screen
                 until the next one's code has arrived, and a pressed link looks dead. */}
             <Suspense key={matches.at(-1)!.id} fallback={<PageFallback />}>

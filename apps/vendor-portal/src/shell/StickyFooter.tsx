@@ -23,15 +23,38 @@ function subscribe(onChange: () => void) {
   }
 }
 
-function keyboardInset() {
+export function keyboardInset() {
   const vv = window.visualViewport
   if (!vv) return 0
-  const covered = Math.round(window.innerHeight - vv.height - vv.offsetTop)
-  return covered >= KEYBOARD_MIN ? covered : 0
+  // Zooming in makes the visible part smaller too, and by the same factor its scale larger.
+  const keyboard = window.innerHeight - vv.height * (vv.scale || 1)
+  if (keyboard < KEYBOARD_MIN) return 0
+  // A browser that moved the page up for the keyboard leaves less of its bottom covered: however
+  // little that is, the bar would be under it.
+  return Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
 }
 
 export function useKeyboardInset() {
   return useSyncExternalStore(subscribe, keyboardInset, () => 0)
+}
+
+/**
+ * On a phone, a page shorter than the screen still has its buttons at the bottom, where the thumb is:
+ * everything around the bar grows to the full height and the bar goes to its end. (`position: sticky`
+ * only holds a bar in view; it does not push it down.) `main` is a flex column in every layout.
+ */
+export function RestAtBottom() {
+  const around = ':has([data-sticky-footer])'
+  return (
+    <GlobalStyles
+      styles={{
+        [`main${around}, main ${around}`]: { display: 'flex', flexDirection: 'column', flexGrow: 1 },
+        [`main > ${around}, main ${around} > ${around}`]: { width: '100%' },
+        'main [data-sticky-footer]': { marginTop: 'auto' },
+        'main :has(+ [data-sticky-footer])': { marginBottom: '24px' },
+      }}
+    />
+  )
 }
 
 /*
@@ -87,6 +110,7 @@ export function StickyFooter({ children, label }: { children: ReactNode; label?:
     <>
       {/* The browser scrolls a field reached by Tab clear of the bar, not half under it. */}
       <GlobalStyles styles={{ html: { scrollPaddingBottom: overTabBar ? 160 : 96 } }} />
+      {phone && <RestAtBottom />}
       <Box
         role={label ? 'region' : undefined}
         aria-label={label}
@@ -99,7 +123,7 @@ export function StickyFooter({ children, label }: { children: ReactNode; label?:
           gap: 1.5,
           alignItems: 'center',
           justifyContent: 'flex-end',
-          mt: 3,
+          mt: phone ? undefined : 3,
           // Cancels the shell's space under the page, so the bar rests flush at the end.
           mb: `calc(-1 * ${pageEnd})`,
           mx: `-${gutter}px`,
