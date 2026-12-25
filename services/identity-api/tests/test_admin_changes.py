@@ -16,7 +16,7 @@ import pytest
 from fakeredis import FakeAsyncRedis
 from fastapi import FastAPI
 from shazlo_security.passwords import PasswordService
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from identity_api.app import create_app
@@ -211,6 +211,38 @@ async def test_a_request_waiting_behind_the_change_that_ends_its_admin_is_refuse
     assert [role.name for role in untouched.roles] == ["vendor_reviewer"]
     assert untouched.session_version == 0
     assert await world.row(f"created@{world.domain}") is None
+
+
+async def test_every_change_takes_its_locks_in_one_statement_ordered_by_id(world: World) -> None:
+    """What keeps two changes from waiting for each other. The two tests after this one race
+    real requests, but a wrong order deadlocks only with unlucky ids and timing."""
+    alice = await world.signed_in("alice")
+    target = await world.add("target", "vendor_reviewer")
+    body = {
+        "email": f"created@{world.domain}",
+        "display_name": "Created",
+        "password": NEW_PASSWORD,
+        "roles": ["vendor_reviewer"],
+    }
+    changes: list[Request] = [
+        ("POST", "/v1/admins", body),
+        ("PATCH", f"/v1/admins/{target}", {"roles": ["super_admin"]}),
+        ("PATCH", f"/v1/admins/{target}", {"is_active": False}),
+        ("POST", f"/v1/admins/{target}/reset-password", {"new_password": TEMPORARY_PASSWORD}),
+    ]
+    locking: list[str] = []
+
+    def collect(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if " FOR " in statement.upper().replace("\n", " "):
+            locking.append(" ".join(statement.split()))
+
+    event.listen(world.engine.sync_engine, "before_cursor_execute", collect)
+    for method, path, json in changes:
+        locking.clear()
+        response = await world.http.request(method, path, headers=alice.headers, json=json)
+        assert response.is_success, response.text
+        assert len(locking) == 1, (method, path, locking)
+        assert locking[0].endswith("ORDER BY admins.id FOR UPDATE"), (method, path, locking)
 
 
 async def test_two_super_admins_who_reset_each_other_do_not_deadlock(world: World) -> None:
