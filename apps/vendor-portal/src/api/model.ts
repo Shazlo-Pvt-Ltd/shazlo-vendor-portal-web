@@ -360,9 +360,21 @@ export interface ReviewItem {
   publishing?: boolean
 }
 export interface ReviewPage {
+  /** The items asked for, newest sent first. */
   items: ReviewItem[]
+  /**
+   * Everything sent since the oldest of `items`, whatever became of it: whether a rejection was
+   * answered by sending the product again shows only here. Without thumbnails.
+   */
+  newest: ReviewItem[]
+  /** There are older items like these. */
+  older: boolean
+  /** Only the counts are known so far: the items asked for are still being read. */
+  reading?: true
   counts: { all: number; waiting: number; rejected: number; approved: number }
 }
+/** Which review items: one state, `decided` (sent back or approved), or all of them. */
+export type ReviewFilter = ReviewItem['state'] | 'decided'
 
 // ---- bulk import ---------------------------------------------------------------------------------
 

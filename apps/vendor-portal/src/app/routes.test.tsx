@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { renderPortal, WIDTHS } from '../session/renderPortal'
 import { portalRoutes, redirects, routes, screens, TITLE_SUFFIX } from './routes'
@@ -76,11 +76,22 @@ describe('opening a route', () => {
     ['/', 'Home'],
     ['/products', 'Products'],
     ['/store/details', 'Store details'],
+    // One topic: named after its own heading, not the page above it.
+    ['/store/details/returns', 'Returns'],
     ['/team', 'Team'],
     ['/help', 'Help & support'],
   ])('%s sets the page title "%s"', async (path, title) => {
     renderPortal({ route: path })
     await waitFor(() => expect(document.title).toBe(`${title} · ${TITLE_SUFFIX}`))
+  })
+
+  it('goes back to the name of the page on leaving a store topic', async () => {
+    const { router } = renderPortal({ route: '/store/details' })
+    await waitFor(() => expect(document.title).toBe(`Store details · ${TITLE_SUFFIX}`))
+    await act(() => router.navigate('/store/details/returns'))
+    await waitFor(() => expect(document.title).toBe(`Returns · ${TITLE_SUFFIX}`))
+    await act(() => router.navigate('/store/details'))
+    await waitFor(() => expect(document.title).toBe(`Store details · ${TITLE_SUFFIX}`))
   })
 
   it('sets the sign-in title for a signed-out visitor', async () => {

@@ -1,4 +1,5 @@
-import { PageHeader } from '@shazlo/ui'
+import { Box, Button } from '@mui/material'
+import { Banner, PageHeader } from '@shazlo/ui'
 import { Percent, SlidersHorizontal, Store } from 'lucide-react'
 import type { Schemas } from '../../api/model'
 import { useMe } from '../../api/queries'
@@ -19,11 +20,25 @@ function commissionLine(c: Schemas['Commission'] | undefined): string | undefine
 
 // The phone Store tab (spec §3): Brand page, Store details, Commission. Works at every width.
 export default function StoreHub() {
-  const me = useMe().data
+  const { data: me, isError, isFetching, refetch } = useMe()
   const setup = me?.setup
   return (
     <>
       <PageHeader title={copy.title} subtitle={copy.subtitle} />
+      {/* Without it nothing says "To do", which would read as finished. */}
+      {isError && !me && (
+        <Box sx={{ mb: 3 }}>
+          <Banner
+            tone="error"
+            title={copy.unknown}
+            action={
+              <Button variant="outlined" onClick={() => void refetch()} disabled={isFetching} sx={{ minHeight: 44 }}>
+                {copy.retry}
+              </Button>
+            }
+          />
+        </Box>
+      )}
       <HubList
         label={copy.listLabel}
         rows={[

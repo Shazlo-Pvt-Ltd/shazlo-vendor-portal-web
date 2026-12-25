@@ -124,6 +124,9 @@ export function sizesForType(type: ProductType | null | undefined): readonly str
   return [...LETTER_SIZES, ONE_SIZE]
 }
 
+/** The sizes a chart can have (services/size_charts.py): waist sizes are for bottoms. */
+export const isChartSize = (group: SizeChartGroup, size: string) => group === 'bottoms' || !WAIST_SIZES.includes(size)
+
 export function sizeRank(size: string): number {
   const i = ALL_SIZES.indexOf(size)
   return i === -1 ? ALL_SIZES.length : i

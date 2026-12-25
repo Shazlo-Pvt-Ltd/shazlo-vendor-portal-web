@@ -56,6 +56,24 @@ describe('checking a file before anything is sent', () => {
   })
 })
 
+describe('the hourly limit', () => {
+  const limited = (retryAfter?: number) => fakeDeps({ sign: async () => { throw new ApiError({ status: 429, code: 'rate_limited', message: 'Too many requests', retryAfter }) } }).deps
+  const tried = async (retryAfter?: number) => (await failure(uploadImage(image('a.png', 'image/png', 1000), 'product_image', { signal: signal(), deps: limited(retryAfter) }))) as UploadError
+
+  it.each([
+    [3600, 'You have added many photos in the last hour. Try again in 60 minutes.'],
+    [61, 'You have added many photos in the last hour. Try again in 2 minutes.'],
+    [40, 'You have added many photos in the last hour. Try again in 1 minute.'],
+  ])('says when it takes photos again: %d seconds', async (retryAfter, message) => {
+    const error = await tried(retryAfter)
+    expect(error).toMatchObject({ name: 'UploadError', message, retryable: true, limited: true })
+  })
+
+  it('says to wait a moment when the server does not say how long', async () => {
+    expect(await tried()).toMatchObject({ message: 'Too many uploads at once. Wait a moment and try again.', retryable: true, limited: true })
+  })
+})
+
 describe('uploadImage', () => {
   it('signs, sends with progress, registers, and returns the ready asset', async () => {
     const { deps, calls } = fakeDeps()

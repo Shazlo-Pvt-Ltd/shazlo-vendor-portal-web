@@ -1,7 +1,7 @@
 import { Box, Button, FormHelperText, LinearProgress, Stack, TextField, Typography } from '@mui/material'
 import { brand, emphasis, neutral, radius } from '@shazlo/ui'
 import { ImageIcon, Upload } from 'lucide-react'
-import { memo, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+import { createContext, memo, useContext, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Controller, type Control } from 'react-hook-form'
 import { ApiError, NetworkError } from '../../api/errors'
 import { useUploadImage } from '../../api/queries'
@@ -202,6 +202,9 @@ const IMAGE_TEXT = {
   cover: { label: copy.identity.cover, hint: copy.identity.coverHint, preview: copy.identity.coverPreview, file: copy.identity.coverFile },
 } as const
 
+/** Told of every logo or cover on its way; resolves to whether it arrived. The page waits for them before it is sent. */
+export const ImageUploads = createContext<(upload: Promise<boolean>) => void>(() => {})
+
 // Logo or cover: a preview, what makes a good photo, and a button that opens the file picker.
 // Upload problems (wrong type, too large) show under the field.
 export function ImageField({
@@ -227,6 +230,7 @@ export function ImageField({
   const [progress, setProgress] = useState<number | null>(null)
   // The file that failed on the way, so Try again sends it without picking it again.
   const [retryFile, setRetryFile] = useState<File | null>(null)
+  const track = useContext(ImageUploads)
   const input = useRef<HTMLInputElement>(null)
   const id = useId()
   const labelId = `${id}-label`
@@ -235,16 +239,18 @@ export function ImageField({
   const error = uploadError ?? fieldError
   const verb = value ? copy.identity.replace : copy.identity.upload
 
-  async function send(file: File) {
+  async function send(file: File): Promise<boolean> {
     setUploadError(null)
     setRetryFile(null)
     setProgress(0)
     try {
       const { url } = await upload.mutateAsync({ file, purpose: kind, onProgress: setProgress })
       onChange(url)
+      return true
     } catch (e) {
       setUploadError(e instanceof Error && e.message ? e.message : copy.errors.upload)
       if (canRetry(e)) setRetryFile(file)
+      return false
     } finally {
       setProgress(null)
     }
@@ -254,7 +260,7 @@ export function ImageField({
     const file = event.target.files?.[0]
     // Clear the picker so choosing the same file again still triggers a change.
     if (input.current) input.current.value = ''
-    if (file) void send(file)
+    if (file) track(send(file))
   }
 
   const button: ReactNode = (
@@ -309,7 +315,7 @@ export function ImageField({
         </FormHelperText>
       )}
       {retryFile && !upload.isPending && (
-        <Button variant="outlined" onClick={() => void send(retryFile)} disabled={disabled} sx={{ ...touchTarget, mt: 1 }}>
+        <Button variant="outlined" onClick={() => track(send(retryFile))} disabled={disabled} sx={{ ...touchTarget, mt: 1 }}>
           {copy.identity.tryAgain}
         </Button>
       )}

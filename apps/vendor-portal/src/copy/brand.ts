@@ -78,6 +78,7 @@ export const brandCopy = {
     needsStore: 'Tell us who you sell for in Store details first, then send your brand page.',
     needsStoreLink: 'Open Store details',
     upload: 'The photo did not upload. Try again.',
+    uploadHeld: 'A photo did not upload, so we have not sent your page for review. Try it again, or keep the one you had and send.',
   },
   preview: {
     // Read from Store details (spec §5).

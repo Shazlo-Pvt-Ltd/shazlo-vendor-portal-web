@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { http } from 'msw'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { DEMO_INVITED, DEMO_LOGIN, DEMO_STAFF } from '../../mocks/db'
 import { renderApp, type Viewport } from '../../test/render'
 import { setupMockApi } from '../../test/server'
@@ -145,6 +145,31 @@ describe('Team (owners)', () => {
     await user.click(within(row(DEMO_INVITED)).getByRole('button', { name: `Resend invite to ${DEMO_INVITED}` }))
     expect(await screen.findByRole('alert')).toHaveTextContent('This person has already chosen a password, so there is no invite to resend.')
     await waitFor(() => expect(lists.lists).toBeGreaterThan(before))
+  })
+
+  it('keeps each person busy until their own request ends', async () => {
+    const releases: (() => void)[] = []
+    let resent = 0
+    server.use(
+      http.post('*/v1/vendor/users/:id/resend-invite', async () => {
+        resent += 1
+        await new Promise<void>((resolve) => releases.push(resolve))
+      }),
+    )
+    onTestFinished(() => releases.forEach((release) => release()))
+    const second = 'second@kalkistudio.in'
+    const first = db().users.find((u) => u.email === DEMO_INVITED)!
+    db().users.push({ ...first, id: '0b0f3c1e-1111-4222-8333-444455556666', email: second })
+    const { user } = await open()
+    const button = (email: string) => within(row(email)).getByRole('button', { name: `Resend invite to ${email}` })
+    await user.click(button(DEMO_INVITED))
+    await waitFor(() => expect(resent).toBe(1))
+    await user.click(button(second))
+    await waitFor(() => expect(resent).toBe(2))
+    expect(button(DEMO_INVITED)).toBeDisabled()
+    releases[0]!()
+    await waitFor(() => expect(button(DEMO_INVITED)).toBeEnabled())
+    expect(button(second)).toBeDisabled()
   })
 
   it('turns someone off after a confirmation, and back on', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SubmissionOut } from '../wire'
-import { BRAND_PAGE_TITLE, reviewItemFromSubmission, reviewStateToStatus, submissionFromApi } from './reviews'
+import { BRAND_PAGE_TITLE, reviewItemFromSubmission, reviewStateOf, submissionFromApi } from './reviews'
 
 function submission(overrides: Partial<SubmissionOut> = {}): SubmissionOut {
   return {
@@ -76,11 +76,11 @@ describe('reviewItemFromSubmission', () => {
   })
 })
 
-describe('the review filter', () => {
-  it('asks vendor-api for its own status words', () => {
-    expect(reviewStateToStatus('waiting')).toBe('pending')
-    expect(reviewStateToStatus('rejected')).toBe('rejected')
-    expect(reviewStateToStatus(undefined)).toBe('all')
+describe('the review state', () => {
+  it('is Build 2\'s word for vendor-api\'s status, and none for one it does not show', () => {
+    expect(reviewStateOf({ status: 'pending' })).toBe('waiting')
+    expect(reviewStateOf({ status: 'rejected' })).toBe('rejected')
+    expect(reviewStateOf({ status: 'withdrawn' })).toBeNull()
   })
 })
 

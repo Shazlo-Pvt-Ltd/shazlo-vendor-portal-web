@@ -7,7 +7,7 @@ import type { Schemas } from '../../../api/model'
 import { useSaveSizeChart, useSizeChart, useUploadImage } from '../../../api/queries'
 import { catalogCopy } from '../../../copy/catalog'
 import { productEditorCopy } from '../../../copy/productEditor'
-import { isValidMeasurement, MEASUREMENTS, productTypesInGroup, sizeChartGroupFor, sortSizes, type ProductType, type SizeChartGroup } from '../../../lib/catalog'
+import { isChartSize, isValidMeasurement, MEASUREMENTS, productTypesInGroup, sizeChartGroupFor, sortSizes, type ProductType, type SizeChartGroup } from '../../../lib/catalog'
 import { ImageReadError, prepareImage } from '../../../lib/imageResize'
 import { SafeImage } from '../../../security/SafeImage'
 
@@ -43,7 +43,8 @@ function ChartForm({ group, chart, sizes, readOnly, draft: kept, onDraft }: { gr
   const fixId = useId()
   const prefix = useId()
   const photoInput = useRef<HTMLInputElement>(null)
-  const rows = sortSizes(sizes, (s) => s)
+  // A size chosen before the type changed can still be on the product; the chart has no row for it.
+  const rows = sortSizes(sizes.filter((s) => isChartSize(group, s)), (s) => s)
 
   const edit = (size: string, measurement: string, text: string) => {
     setResult(null)
