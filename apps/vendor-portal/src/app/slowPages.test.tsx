@@ -13,6 +13,14 @@ vi.mock('../screens/brand/BrandEditor', async (original) => {
   await download.done
   return original()
 })
+vi.mock('../screens/auth/SignIn', () => new Promise(() => {}))
+
+it('a signed-out page that is loading is the main part of the page, with margins of its own', async () => {
+  renderPortal({ route: '/login', session: 'signedOut' })
+  const main = await screen.findByRole('main')
+  expect(within(main).getByRole('status', { name: 'Loading' })).toBeInTheDocument()
+  expect(getComputedStyle(main).paddingLeft).toBe('16px')
+})
 
 it('a page whose code is still on its way shows that it is loading, not the page before it', async () => {
   renderPortal({ route: '/help' })

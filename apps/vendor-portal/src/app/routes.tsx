@@ -1,3 +1,4 @@
+import { Box } from '@mui/material'
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, Outlet, useLocation, type RouteObject } from 'react-router'
 import { NotFound } from '../components/NotFound'
@@ -88,6 +89,15 @@ export const screens: Record<string, Screen> = {
   '/payouts': { element: <Payouts />, handle: { back: back.account, fullScreen: true } },
 }
 
+/** Outside the shell nothing else gives a loading page its margins. */
+function SignedOutFallback() {
+  return (
+    <Box component="main" sx={{ maxWidth: 640, mx: 'auto', px: 2, py: { xs: 3, sm: 6 } }}>
+      <PageFallback />
+    </Box>
+  )
+}
+
 // Two addresses of one page, which stays as it is when one becomes the other.
 const samePage: Record<string, string> = { '/products/new': '/products/:id', '/products/import': '/products' }
 
@@ -96,18 +106,19 @@ const samePage: Record<string, string> = { '/products/new': '/products/:id', '/p
  * all pages, React keeps the page before on screen until the next one's code has arrived, and on a slow
  * connection a pressed link looks dead.
  */
-function Page({ title, path, children }: { title: string; path: string; children: ReactNode }) {
+function Page({ title, path, signedOut, children }: { title: string; path: string; signedOut: boolean; children: ReactNode }) {
   useRouteTitle(title)
-  return <Suspense key={samePage[path] ?? path} fallback={<PageFallback />}>{children}</Suspense>
+  return <Suspense key={samePage[path] ?? path} fallback={signedOut ? <SignedOutFallback /> : <PageFallback />}>{children}</Suspense>
 }
 
 function route(portal: PortalRoute): RouteObject {
   const screen = screens[portal.path]!
+  const signedOut = portal.access === 'public' || portal.access === 'open'
   return {
     path: portal.path,
     handle: screen.handle,
     element: (
-      <Page title={portal.title} path={portal.path}>
+      <Page title={portal.title} path={portal.path} signedOut={signedOut}>
         {screen.element}
       </Page>
     ),
