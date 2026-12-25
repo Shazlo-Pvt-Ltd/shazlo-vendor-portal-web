@@ -6,7 +6,7 @@ import { focusRing } from './rows'
 
 const SKELETON_CARDS = 4
 
-// A table's rows as cards, for frames under 900 px: one column on phones, two side by side on
+// A table's rows as cards, for frames too narrow for the table (lib/responsive.ts): one column on phones, two side by side on
 // tablets. Each card is a list item; its link (or button) stretches over the whole card.
 export function CardList({ label, loading, fetching, updatingLabel, children }: { label: string; loading: boolean; fetching: boolean; updatingLabel: string; children: ReactNode }) {
   return (

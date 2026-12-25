@@ -1,3 +1,4 @@
+import { Box } from '@mui/material'
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, Outlet, useLocation, type RouteObject } from 'react-router'
 import { NotFound } from '../components/NotFound'
@@ -88,11 +89,20 @@ export const screens: Record<string, Screen> = {
   '/payouts': { element: <Payouts />, handle: { back: back.account, fullScreen: true } },
 }
 
+/** Outside the shell nothing else gives a loading page its margins. */
+function SignedOutFallback() {
+  return (
+    <Box component="main" sx={{ maxWidth: 640, mx: 'auto', px: 2, py: { xs: 3, sm: 6 } }}>
+      <PageFallback />
+    </Box>
+  )
+}
+
 /** A route's screen with its page title; signed-out pages load inside their own Suspense. */
 function Page({ title, children, ownSuspense }: { title: string; children: ReactNode; ownSuspense: boolean }) {
   useDocumentTitle(title)
   // The signed-in shell has its own Suspense around the page, so its navigation stays on screen.
-  return ownSuspense ? <Suspense fallback={<PageFallback />}>{children}</Suspense> : <>{children}</>
+  return ownSuspense ? <Suspense fallback={<SignedOutFallback />}>{children}</Suspense> : <>{children}</>
 }
 
 function route(portal: PortalRoute): RouteObject {

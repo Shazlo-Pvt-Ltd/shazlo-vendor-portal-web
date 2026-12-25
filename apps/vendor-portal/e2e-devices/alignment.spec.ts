@@ -175,3 +175,21 @@ test.describe('phones', () => {
     expect((await box(link)).height).toBeGreaterThanOrEqual(24)
   })
 })
+
+test('a signed-out page keeps its margins while it loads', async ({ page }) => {
+  // The page's own code, held back; everything it shares with the others has arrived.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/\/assets\/SignIn-[^/]+\.js$/, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto('/login', { waitUntil: 'commit' })
+  const loading = await box(page.getByRole('status', { name: 'Loading' }))
+  const width = page.viewportSize()!.width
+  release()
+  expect(loading.x).toBeGreaterThanOrEqual(16)
+  expect(loading.x + loading.width).toBeLessThanOrEqual(width - 16)
+  expect(loading.y).toBeGreaterThanOrEqual(16)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+})

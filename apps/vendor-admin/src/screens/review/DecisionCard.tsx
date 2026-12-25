@@ -47,7 +47,7 @@ export function DecisionCard({ checklist, approving, onApprove, onSendBack, with
             key={label}
             label={label}
             control={<Checkbox checked={ticked[i]} onChange={(_, on) => toggle(i, on)} />}
-            sx={{ alignItems: 'flex-start', mr: 0, '& .MuiCheckbox-root': { py: 0.75 }, '& .MuiFormControlLabel-label': { pt: '4px' } }}
+            sx={{ alignItems: 'flex-start', mr: 0, '& .MuiCheckbox-root': { py: 0.75 }, '& .MuiFormControlLabel-label': { pt: '8px' } }}
           />
         ))}
       </FormGroup>

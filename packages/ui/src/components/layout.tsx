@@ -67,7 +67,7 @@ export function StatFigure({ label, value, baseline, href, linkComponent }: { la
   const body = (
     <>
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-        <Typography id={id} variant="body2" sx={{ ...emphasis.semibold, color: 'text.primary', flex: 1, minWidth: 0 }}>
+        <Typography id={id} variant="body2" sx={{ ...emphasis.semibold, color: 'text.primary', flex: 1, minWidth: 0, textWrap: 'balance' }}>
           {label}
         </Typography>
         {href && (
@@ -80,7 +80,7 @@ export function StatFigure({ label, value, baseline, href, linkComponent }: { la
         {value}
       </Typography>
       {baseline && (
-        <Typography variant="caption" color="textSecondary">
+        <Typography variant="caption" color="textSecondary" sx={{ textWrap: 'pretty' }}>
           {baseline}
         </Typography>
       )}

@@ -57,9 +57,10 @@ function Gate() {
   }
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Page titles wrap between words, never inside one (the shared header allows any break). */}
-      <Box component="main" sx={{ px: { xs: 2, md: 5 }, pt: { xs: 3, md: 4 }, pb: 8, '& h1': { overflowWrap: 'break-word', hyphens: 'none', minWidth: 0, maxWidth: '100%' } }}>
-        <Box sx={{ maxWidth: 1240, mx: 'auto' }}>
+      {/* The same margins and width as the shell's own pages (apps/shazlo-one/src/shell/metrics.ts).
+          Page titles wrap between words, never inside one (the shared header allows any break). */}
+      <Box component="main" sx={{ px: { xs: 2, sm: 3, md: 5 }, pt: { xs: 3, md: 4 }, pb: 8, '& h1': { overflowWrap: 'break-word', hyphens: 'none', minWidth: 0, maxWidth: '100%' } }}>
+        <Box sx={{ maxWidth: 1200, mx: 'auto' }}>
           <Suspense fallback={<PageFallback />}>
             <Outlet />
           </Suspense>
