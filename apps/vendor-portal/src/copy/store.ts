@@ -194,6 +194,7 @@ export const storeCopy = {
   commission: {
     title: 'Commission',
     notSet: 'Not agreed yet. Propose a rate, or our team will set it with you.',
+    notSetStaff: 'Not agreed yet.',
     proposed: (bps: number) => `You proposed ${formatBps(bps)}. Waiting for Shazlo.`,
     agreed: (bps: number) => `${formatBps(bps)} of each sale.`,
     stillAgreed: (bps: number) => `Your rate stays at ${formatBps(bps)} of each sale until Shazlo agrees a new one.`,

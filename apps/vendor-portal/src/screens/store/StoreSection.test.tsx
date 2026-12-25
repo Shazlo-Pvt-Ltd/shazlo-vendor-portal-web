@@ -24,6 +24,37 @@ async function openSection(section: string, { viewport, prepare }: { viewport?: 
   return view
 }
 
+describe('Delivery areas', () => {
+  it('keeps the keyboard in the list of places as they are taken away', async () => {
+    const { user } = await openSection('delivery', {
+      prepare: () => {
+        store().delivery = { ...store().delivery!, mode: 'own', areas: { all_india: false, places: ['Surat', 'Bhuj', 'Rajkot'] }, delivery_days: '2_3' }
+      },
+    })
+    const remove = (place: string) => screen.getByRole('button', { name: `Remove ${place}` })
+    for (const [place, next] of [['Bhuj', 'Rajkot'], ['Rajkot', 'Surat']] as const) {
+      act(() => remove(place).focus())
+      await user.keyboard('{Enter}')
+      expect(remove(next)).toHaveFocus()
+    }
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('textbox', { name: 'City or PIN code' })).toHaveFocus()
+  })
+
+  it('adds a pasted place without its hidden characters, and only once', async () => {
+    const { user } = await openSection('delivery', {
+      prepare: () => {
+        store().delivery = { ...store().delivery!, mode: 'own', areas: { all_india: false, places: ['Surat'] }, delivery_days: '2_3' }
+      },
+    })
+    await user.click(screen.getByRole('textbox', { name: 'City or PIN code' }))
+    await user.paste('Jaipur\u200b, Surat\u200b')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(store().delivery).toMatchObject({ areas: { all_india: false, places: ['Surat', 'Jaipur'] } }), SLOW)
+  })
+})
+
 type User = Awaited<ReturnType<typeof renderApp>>['user']
 const save = (user: User) => user.click(screen.getByRole('button', { name: 'Save' }))
 const summary = () => screen.getByRole('group', { name: 'Some answers need fixing' })

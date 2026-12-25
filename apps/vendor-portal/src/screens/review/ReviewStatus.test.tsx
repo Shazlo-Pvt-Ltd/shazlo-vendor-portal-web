@@ -164,6 +164,24 @@ describe('V-09 Review status: lists', () => {
     expect(screen.getByRole('tab', { name: 'Sent back 2' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('lists the latest decisions on All when a big import is in front of them', async () => {
+    sendMany(db(), 120)
+    await renderApp({ route: '/review' })
+    const decided = await screen.findByRole('region', { name: 'Recently decided' }, { timeout: 5000 })
+    await waitFor(() => expect(within(decided).getAllByRole('listitem').length).toBeGreaterThan(1))
+    expect(screen.queryByText('No decisions yet')).toBeNull()
+  })
+
+  it('never calls All empty while its items are still being read', async () => {
+    const { user } = await renderApp({ route: '/review?tab=rejected' })
+    await screen.findByRole('region', { name: 'Recently decided' })
+    server.use(http.get('*/v1/vendor/submissions', () => new Promise(() => {})))
+    await user.click(screen.getByRole('tab', { name: 'All 26' }))
+    expect(screen.queryByText('Nothing in review')).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'In review 5' }))
+    expect(screen.queryByText('Nothing in review')).toBeNull()
+  })
+
   it('sends a sent-back brand page to the brand editor', async () => {
     sendBrandPageForReview(db(), 90)
     decide(db(), { brandOf: kalki().id }, { approve: false, reason: 'The cover photo shows another brand’s logo.' })
@@ -312,6 +330,18 @@ describe('V-09 Review status: tabs', () => {
     expect(tabParam(router)).toBeNull()
     expect(screen.getByRole('region', { name: 'In review' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Recently decided' })).toBeInTheDocument()
+  })
+
+  it('shows a tab at once when its items were already read', async () => {
+    const { user } = await renderApp({ route: '/review' })
+    await screen.findByRole('tab', { name: 'Approved 19' })
+    // The network stalls: nothing more is answered.
+    server.use(http.get('*/v1/vendor/submissions', () => new Promise(() => {})))
+
+    await user.click(screen.getByRole('tab', { name: 'Sent back 2' }))
+    expect(within(screen.getByRole('region', { name: 'Recently decided' })).getAllByRole('listitem')).toHaveLength(2)
+    await user.click(screen.getByRole('tab', { name: 'Approved 19' }))
+    expect(within(screen.getByRole('region', { name: 'Recently decided' })).getAllByRole('listitem')).toHaveLength(19)
   })
 
   it('opens on the tab named in the link', async () => {

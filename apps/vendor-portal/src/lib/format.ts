@@ -34,6 +34,9 @@ function daysApart(a: Date, b: Date): number {
   return Math.round((day(b) - day(a)) / 86_400_000)
 }
 
+// The year is left out in the year it is now, in India like every other part of the date.
+const day = (then: Date, now: Date) => (isoDay.format(then).slice(0, 4) === isoDay.format(now).slice(0, 4) ? dayMonth : dayMonthYear).format(then)
+
 export function formatRelative(iso: string, now: Date = new Date()): string {
   const then = new Date(iso)
   const minutes = Math.floor((now.getTime() - then.getTime()) / 60_000)
@@ -42,7 +45,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
   if (minutes < 60) return `${minutes} min ago`
   if (days === 0) return `${Math.floor(minutes / 60)} h ago`
   if (days === 1) return 'Yesterday'
-  return then.getFullYear() === now.getFullYear() ? dayMonth.format(then) : dayMonthYear.format(then)
+  return day(then, now)
 }
 
 // "Today, 11:40" / "Yesterday, 09:12" / "22 Oct", for timelines.
@@ -51,7 +54,7 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
   const days = daysApart(then, now)
   if (days === 0) return `Today, ${clock.format(then)}`
   if (days === 1) return `Yesterday, ${clock.format(then)}`
-  return then.getFullYear() === now.getFullYear() ? dayMonth.format(then) : dayMonthYear.format(then)
+  return day(then, now)
 }
 
 export function payout(pricePaise: number, commissionBps: number): { commission: number; receive: number } {

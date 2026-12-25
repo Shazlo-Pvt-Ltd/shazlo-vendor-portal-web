@@ -49,6 +49,13 @@ export default function ReviewStatus() {
   const tab: TabKey = isTab(requested) ? requested : 'all'
   const [shown, setShown] = useState(STEP)
   const reviews = useReviews(tab === 'all' ? undefined : tab, shown)
+  const counts = reviews.data?.counts
+  const items = reviews.data?.items ?? []
+  const waiting = items.filter((r) => r.state === 'waiting')
+  // On All, a big import in the queue can fill the page: the latest decisions are then read on their own.
+  const behind = tab === 'all' && !reviews.data?.reading && waiting.length === items.length && counts !== undefined && counts.rejected + counts.approved > 0
+  const decidedBefore = useReviews('decided', STEP, behind)
+  const decided = behind ? (decidedBefore.data?.items ?? []) : items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
   const oldest = useSummary().data?.oldest_waiting_hours ?? null
   const id = useId()
   const lastLoginAt = useSession().user?.last_login_at
@@ -59,12 +66,15 @@ export default function ReviewStatus() {
   useEffect(() => () => endVisit(), [])
 
   // Decisions arrive while the page is open: ask every minute (and when the window regains focus).
-  const refetch = useRef(reviews.refetch)
+  const refetch = useRef(() => {})
   useEffect(() => {
-    refetch.current = reviews.refetch
+    refetch.current = () => {
+      void reviews.refetch()
+      if (behind) void decidedBefore.refetch()
+    }
   })
   useEffect(() => {
-    const timer = window.setInterval(() => void refetch.current(), REFRESH_MS)
+    const timer = window.setInterval(() => refetch.current(), REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [])
 
@@ -92,23 +102,18 @@ export default function ReviewStatus() {
     )
   }
 
-  const counts = reviews.data?.counts
   const nothingYet = counts?.all === 0
-  const items = reviews.data?.items ?? []
-  // Another tab's items are still here while this one's are read: never call a tab empty before that.
-  const reading = reviews.isPlaceholderData && !items.some((r) => tab === 'all' || r.state === tab)
-  const waiting = items.filter((r) => r.state === 'waiting')
-  const decided = items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
 
   let panel
-  if (reviews.isPending || reading) panel = <ListsSkeleton />
-  else if (reviews.isError)
+  // Never call a list empty before it was read.
+  if (reviews.isPending || reviews.data?.reading || (behind && decidedBefore.isPending)) panel = <ListsSkeleton />
+  else if (reviews.isError || (behind && decidedBefore.isError))
     panel = (
       <Banner
         tone="error"
         title={copy.error}
         action={
-          <Button variant="outlined" sx={touch} onClick={() => void reviews.refetch()}>
+          <Button variant="outlined" sx={touch} onClick={() => refetch.current()}>
             {copy.retry}
           </Button>
         }
@@ -118,7 +123,7 @@ export default function ReviewStatus() {
     panel = (
       <Stack spacing={{ xs: 2.5, md: 3 }}>
         {tab !== 'rejected' && tab !== 'approved' && <WaitingCard items={waiting} total={counts?.waiting ?? waiting.length} compact={!desktop} />}
-        {tab !== 'waiting' && <DecidedCard items={decided} all={reviews.data.newest} since={since} filter={tab} compact={!desktop} />}
+        {tab !== 'waiting' && <DecidedCard items={decided} all={behind ? (decidedBefore.data?.newest ?? []) : reviews.data.newest} since={since} filter={tab} compact={!desktop} />}
         {(reviews.data.older || (reviews.isPlaceholderData && shown > STEP)) && (
           <Button variant="outlined" onClick={() => setShown((n) => n + STEP)} disabled={reviews.isPlaceholderData} sx={{ ...touch, alignSelf: 'center' }}>
             {reviews.isPlaceholderData ? copy.olderLoading : copy.older}

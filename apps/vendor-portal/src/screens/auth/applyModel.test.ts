@@ -36,6 +36,19 @@ function complete(): ApplyDraft {
   }
 }
 
+describe('what vendor-api would refuse after the last step', () => {
+  it.each(['asha@neelthreads.in.', 'asha..k@gmail.com', 'asha@exämple.in', 'asha @neelthreads.in'])('asks for another email than %s on the page that asks for it', (email) => {
+    const draft = complete()
+    expect(checkStep(2, { ...draft, contact: { ...draft.contact, email } }).email).toMatch(/^Enter /)
+  })
+
+  it('sends text without the hidden characters a paste brings along', () => {
+    const draft = complete()
+    const sent = toApplication({ ...draft, brand: { ...draft.brand, brand_name: 'Neel\u00ad Threads', city: 'Surat\u200b', instagram_or_website: '@neelthreads\u200e' } })
+    expect(sent).toMatchObject({ brand_name: 'Neel Threads', city: 'Surat', instagram_or_website: '@neelthreads' })
+  })
+})
+
 describe('every answer is needed, with real exceptions only', () => {
   it('names every missing answer of every step, in page order', () => {
     const blank = emptyDraft()

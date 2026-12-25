@@ -364,6 +364,25 @@ describe('the brand page', () => {
     expect(brandDraft().content.banner_asset_id).not.toBe(before)
   })
 
+  it('waits for a logo picked while the cover is still on its way too', async () => {
+    const releaseCover = hold('post', '*/v1/vendor/assets/sign')
+    const sent = sends()
+    const { user } = await renderApp({ route: '/brand' })
+    await user.upload(await screen.findByLabelText('Cover image file'), photo('cover.png'))
+    await user.click(submitButton())
+    await screen.findByRole('button', { name: 'Sending for review…' })
+    // The cover's signature is already being waited for; this holds the logo's.
+    const releaseLogo = hold('post', '*/v1/vendor/assets/sign')
+    await user.upload(screen.getByLabelText('Logo file'), photo('logo.png'))
+    releaseCover()
+    await settle(600)
+    expect(sent).toHaveLength(0)
+
+    releaseLogo()
+    expect(await screen.findByText(/^Sent for review\./)).toBeInTheDocument()
+    expect(sent).toHaveLength(1)
+  })
+
   it('sends nothing when the cover did not upload', async () => {
     const sent = sends()
     const { user } = await renderApp({ route: '/brand' })

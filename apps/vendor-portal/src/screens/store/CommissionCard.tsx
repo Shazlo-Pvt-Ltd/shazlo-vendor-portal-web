@@ -6,6 +6,7 @@ import type { Schemas } from '../../api/model'
 import { useProposeCommission } from '../../api/queries'
 import { catalogCopy } from '../../copy/catalog'
 import { storeCopy } from '../../copy/store'
+import { useSession } from '../../session/AuthProvider'
 import { keyboards, TextInput, touch } from './topics/controls'
 import { checkPercent, proposedBps } from './topics/model'
 
@@ -15,6 +16,8 @@ const copy = storeCopy.commission
 // may propose one, and Shazlo approves it or sends it back with a note. The card sits on Store
 // details with id="commission", so /store/details#commission lands on it.
 export function CommissionCard({ commission }: { commission: Schemas['Commission'] | undefined }) {
+  // vendor-api takes a proposal from the owner only.
+  const owner = useSession().role === 'owner'
   const [asking, setAsking] = useState(false)
   const [sent, setSent] = useState(false)
   const statusRef = useRef<HTMLDivElement>(null)
@@ -28,6 +31,12 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
     setAsking(false)
     setSent(true)
   }
+
+  const ownerOnly = (
+    <Typography variant="body2" color="textSecondary">
+      {storeCopy.section.ownerOnly}
+    </Typography>
+  )
 
   let body
   if (!commission) {
@@ -46,7 +55,9 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
           <Typography variant="h3" component="p">
             {copy.agreed(agreed)}
           </Typography>
-          {asking ? (
+          {!owner ? (
+            ownerOnly
+          ) : asking ? (
             <ProposeForm agreed={agreed} onSent={onSent} onCancel={() => setAsking(false)} />
           ) : (
             <Box>
@@ -80,17 +91,23 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
             </Box>
           )}
           {holding}
-          <Typography variant="body2" color="textSecondary">
-            {copy.proposeAgain}
-          </Typography>
-          <ProposeForm agreed={agreed} onSent={onSent} />
+          {owner ? (
+            <>
+              <Typography variant="body2" color="textSecondary">
+                {copy.proposeAgain}
+              </Typography>
+              <ProposeForm agreed={agreed} onSent={onSent} />
+            </>
+          ) : (
+            ownerOnly
+          )}
         </Stack>
       )
     } else {
       body = (
         <Stack spacing={2}>
-          <Typography variant="body1">{copy.notSet}</Typography>
-          <ProposeForm agreed={agreed} onSent={onSent} />
+          <Typography variant="body1">{owner ? copy.notSet : copy.notSetStaff}</Typography>
+          {owner ? <ProposeForm agreed={agreed} onSent={onSent} /> : ownerOnly}
         </Stack>
       )
     }

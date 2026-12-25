@@ -221,6 +221,38 @@ describe('V-07 Product editor', () => {
     expect(button('Send for review again')).toBeInTheDocument()
   })
 
+  it('says why changes to a live product were sent back, also once they are being fixed', { timeout: LONG }, async () => {
+    const db = mockDb()
+    const dupatta = record(db, 'KS-BDN-022')
+    const at = new Date(Date.now() - 3 * 3_600_000).toISOString()
+    dupatta.working = { ...dupatta.live!, id: 'rev-back', version: dupatta.live!.version + 1, state: 'rejected', content: structuredClone(dupatta.live!.content), submitted_at: at, review: { status: 'rejected', reason: 'The new price does not match the tag in the photo.', reason_code: 'other', decided_at: at }, updated_at: at }
+    db.submissions.push({ id: 'sub-back', vendor_id: dupatta.vendor_id, subject: 'product', product_id: dupatta.id, was_live: true, sku: dupatta.sku, title: 'Bandhani Silk Dupatta', version: dupatta.working.version, status: 'rejected', reason: 'The new price does not match the tag in the photo.', submitted_at: at, decided_at: at })
+    const reason = '“The new price does not match the tag in the photo.”'
+    const { user, router } = await renderApp({ route: route('KS-BDN-022') })
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(button('Send changes for review')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Material'), ', handwoven')
+    await waitFor(() => expect(record(db, 'KS-BDN-022').working!.state).toBe('editing'), SAVED)
+    expect(screen.getByText(reason)).toBeInTheDocument()
+
+    await router.navigate('/products')
+    await router.navigate(route('KS-BDN-022'))
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+  })
+
+  it('does not bring up why a product was sent back before it went live', { timeout: LONG }, async () => {
+    const db = mockDb()
+    const dupatta = record(db, 'KS-BDN-022')
+    const long = '2025-01-10T09:00:00Z'
+    db.submissions.push({ id: 'sub-old', vendor_id: dupatta.vendor_id, subject: 'product', product_id: dupatta.id, was_live: false, sku: dupatta.sku, title: 'Bandhani Silk Dupatta', version: 1, status: 'rejected', reason: 'An old reason, long fixed.', submitted_at: long, decided_at: long })
+    dupatta.working = { ...dupatta.live!, id: 'rev-now', version: dupatta.live!.version + 3, state: 'editing', content: structuredClone(dupatta.live!.content), submitted_at: null, review: null }
+    await renderApp({ route: route('KS-BDN-022') })
+    await findPart('About the product')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(screen.queryByText(/An old reason/)).toBeNull()
+  })
+
   it('autosaves a second after typing stops', { timeout: LONG }, async () => {
     const { user, db } = await renderApp({ route: route('KS-AJR-014') })
     const name = await screen.findByLabelText('Name')
@@ -517,7 +549,8 @@ describe('V-07 Product editor', () => {
     expect(within(tryons).getByRole('progressbar', { name: 'Uploading try-on photo 3' })).toBeInTheDocument()
     await user.click(within(tryons).getByLabelText('Cancel try-on photo 3'))
     await waitFor(() => expect(within(tryons).queryByText('Uploading…')).toBeNull())
-    expect(within(tryons).getByLabelText('Add try-on photo 3')).toBeInTheDocument()
+    // The keyboard stays where the photo was.
+    expect(within(tryons).getByLabelText('Add try-on photo 3')).toHaveFocus()
     release()
     // The cancelled photo never reaches the product.
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -745,6 +778,20 @@ describe('V-07 Product editor', () => {
     expect(await within(sizes).findByText('Size chart saved.')).toBeInTheDocument()
     expect(chart().measurements.XL).toEqual({ bust: 101, waist: 87.5, hip: null, length: null })
     expect(chart().measurements.S).toEqual({ bust: 86, waist: 72, hip: 94, length: 112 })
+  })
+
+  it('saves a size chart while the product still has a size its type does not use', { timeout: LONG }, async () => {
+    const db = mockDb()
+    const variants = content(db, 'KS-AJR-014').variants
+    variants.push({ ...variants[0]!, id: 'v-waist', sku: 'KS-AJR-014-30', size: '30' })
+    const { user } = await renderApp({ route: route('KS-AJR-014') })
+    const sizes = await findPart('Sizes and stock')
+    await user.click(button('Size chart (optional)', sizes))
+    await user.type(await within(sizes).findByLabelText('Bust for XL, in cm'), '101')
+    expect(within(sizes).queryByLabelText('Bust for 30, in cm')).toBeNull()
+    await user.click(button('Save size chart', sizes))
+    expect(await within(sizes).findByText('Size chart saved.')).toBeInTheDocument()
+    expect(db.sizeCharts.get(kalki(db))!.dresses!.measurements).not.toHaveProperty('30')
   })
 
   it('has no size chart for product types without one', { timeout: LONG }, async () => {

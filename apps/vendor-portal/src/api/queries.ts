@@ -377,12 +377,14 @@ export function useProduct(id: string | undefined) {
 // the top until it holds `limit` items of the kind asked for: a big import can put hundreds of waiting
 // items in front of the last decision.
 const REVIEW_PAGE = 100
+const isReviewed = (state: ReviewPage['items'][number]['state'], filter: ReviewFilter | undefined) => filter === undefined || state === filter || (filter === 'decided' && state !== 'waiting')
+
 async function reviewPage(qc: QueryClient, filter: ReviewFilter | undefined, limit: number, signal?: AbortSignal): Promise<ReviewPage> {
   const count = async (status: 'pending' | 'rejected' | 'approved') =>
     (await callObject(client().GET('/v1/vendor/submissions', { params: { query: { status, limit: 1 } }, signal }))).total ?? 0
   const wanted = (s: SubmissionOut) => {
     const state = reviewStateOf(s)
-    return state !== null && (filter === undefined || state === filter || (filter === 'decided' && state !== 'waiting'))
+    return state !== null && isReviewed(state, filter)
   }
   const list = async () => {
     const seen = new Map<string, SubmissionOut>()
@@ -416,13 +418,20 @@ async function reviewPage(qc: QueryClient, filter: ReviewFilter | undefined, lim
 }
 
 /** The newest `limit` review items of one kind (all of them without a filter), with the counts of each state. */
-export function useReviews(filter?: ReviewFilter, limit = 50) {
+export function useReviews(filter?: ReviewFilter, limit = 50, enabled = true) {
   const qc = useQueryClient()
   return useQuery<ReviewPage>({
     queryKey: keys.reviews(filter, limit),
     queryFn: ({ signal }) => reviewPage(qc, filter, limit, signal),
-    // The counts and the list stay on screen while another tab, or more of this one, is read.
-    placeholderData: keepPreviousData,
+    enabled,
+    // While more is read the list stays on screen. Another tab shows its part of everything sent when
+    // that was read to the end; else only the counts are its own.
+    placeholderData: (before, query) => {
+      if (before && query?.queryKey[1] === (filter ?? 'all')) return before
+      const all = qc.getQueriesData<ReviewPage>({ queryKey: [...keys.allReviews, 'all'] }).find(([, page]) => page && !page.older)?.[1]
+      if (all) return { ...all, items: all.items.filter((item) => isReviewed(item.state, filter)) }
+      return before && { ...before, items: [], older: false, reading: true }
+    },
   })
 }
 

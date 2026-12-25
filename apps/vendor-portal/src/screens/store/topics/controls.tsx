@@ -1,9 +1,10 @@
 import { Box, Button, Checkbox, FormControlLabel, FormHelperText, FormLabel, IconButton, Link, Radio, RadioGroup, Stack, TextField, Typography } from '@mui/material'
 import { brand, neutral, radius, statusBackground } from '@shazlo/ui'
 import { X } from 'lucide-react'
-import { useId, useState, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { storeCopy as copy } from '../../../copy/store'
 import { srOnly } from '../../../lib/a11y'
+import { visibleLine } from '../../../lib/visibleText'
 import { fieldId } from './model'
 
 // Form controls for the store-details topics (spec §8): labels always visible, "(optional)" in
@@ -236,8 +237,19 @@ export function PlacesField({
   const [announce, setAnnounce] = useState('')
   const c = copy.delivery
 
+  // The button that took a place away goes with it: the keyboard moves to the next one, or the field.
+  const listRef = useRef<HTMLUListElement>(null)
+  const removed = useRef<number | null>(null)
+  useEffect(() => {
+    if (removed.current === null) return
+    const buttons = listRef.current?.querySelectorAll('button') ?? []
+    const next = buttons[Math.min(removed.current, buttons.length - 1)] ?? document.getElementById(fieldId(path))
+    removed.current = null
+    next?.focus()
+  }, [places.length, path])
+
   const add = () => {
-    const fresh = [...new Set(typed.split(',').map((p) => p.trim()))].filter((p) => p && !places.includes(p))
+    const fresh = [...new Set(typed.split(',').map(visibleLine))].filter((p) => p && !places.includes(p))
     onChange([...places, ...fresh], '')
     if (fresh.length) setAnnounce(fresh.join(', '))
   }
@@ -270,8 +282,8 @@ export function PlacesField({
         </Button>
       </Stack>
       {places.length > 0 && (
-        <Box component="ul" id={listId} aria-label={c.placesLabel} sx={{ listStyle: 'none', p: 0, m: 0, mt: 1.5, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-          {places.map((place) => (
+        <Box component="ul" ref={listRef} id={listId} aria-label={c.placesLabel} sx={{ listStyle: 'none', p: 0, m: 0, mt: 1.5, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+          {places.map((place, i) => (
             <Box
               component="li"
               key={place}
@@ -282,7 +294,10 @@ export function PlacesField({
               </Typography>
               <IconButton
                 aria-label={c.removePlace(place)}
-                onClick={() => onChange(places.filter((p) => p !== place), typed)}
+                onClick={() => {
+                  removed.current = i
+                  onChange(places.filter((p) => p !== place), typed)
+                }}
                 sx={{ width: 44, height: 44, color: neutral.inkSecondary }}
               >
                 <X size={16} strokeWidth={1.75} aria-hidden="true" />

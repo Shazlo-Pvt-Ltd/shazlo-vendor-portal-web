@@ -318,7 +318,9 @@ function BrandForm({
   const imagesArrived = async () => {
     if (uploads.current.size === 0) return true
     setHolding(true)
-    const arrived = await Promise.all(uploads.current)
+    const arrived: boolean[] = []
+    // Another can be picked while the first is on its way.
+    while (uploads.current.size > 0) arrived.push(...(await Promise.all(uploads.current)))
     if (!open.current) return false
     setHolding(false)
     if (arrived.every(Boolean)) return true

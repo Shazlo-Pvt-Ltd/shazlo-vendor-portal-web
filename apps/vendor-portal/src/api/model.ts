@@ -369,6 +369,8 @@ export interface ReviewPage {
   newest: ReviewItem[]
   /** There are older items like these. */
   older: boolean
+  /** Only the counts are known so far: the items asked for are still being read. */
+  reading?: true
   counts: { all: number; waiting: number; rejected: number; approved: number }
 }
 /** Which review items: one state, `decided` (sent back or approved), or all of them. */
