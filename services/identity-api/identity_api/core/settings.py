@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from shazlo_security.postgres_url import check_database_tls
 from shazlo_security.rate_limit import RateRule
 
 from identity_api.db.session import POSTGRES_SCHEMES
@@ -49,7 +50,11 @@ class Settings(BaseSettings):
     env: Literal["dev", "test", "prod"]
     log_level: str = "INFO"
 
+    # In prod the URL must verify the server's certificate (`?sslmode=verify-full&sslrootcert=...`).
     database_url: str
+    # The opt-out, for a database on this machine (or its Unix socket) or a private network only: a
+    # URL that names any other host is refused all the same.
+    database_allow_private_without_tls: bool = False
     redis_url: str
 
     # Origins allowed to call the API with credentials (the Shazlo One shell: its dev server on 5192
@@ -206,6 +211,15 @@ class Settings(BaseSettings):
         if not value.startswith(POSTGRES_SCHEMES):
             raise ValueError("must start with " + ", ".join(POSTGRES_SCHEMES))
         return value
+
+    @model_validator(mode="after")
+    def _check_database_tls(self) -> Self:
+        if self.env == "prod":
+            check_database_tls(
+                self.database_url,
+                allow_private_without_tls=self.database_allow_private_without_tls,
+            )
+        return self
 
     @field_validator("redis_url")
     @classmethod

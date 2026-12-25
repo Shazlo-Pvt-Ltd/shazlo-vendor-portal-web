@@ -14,7 +14,7 @@ def dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
-        "database_url": "postgresql://u:p@localhost/db",
+        "database_url": "postgresql://u:p@localhost/db?sslmode=verify-full",  # prod needs the mode
         "redis_url": "redis://localhost:6379/0",
     }
     values.update(overrides)
@@ -303,3 +303,39 @@ def test_reuse_grace_window_bounds_are_inclusive(seconds: int) -> None:
 @pytest.mark.parametrize("ttl", [1, 3600])
 def test_access_token_ttl_bounds_are_inclusive(ttl: int) -> None:
     assert make(access_token_ttl_seconds=ttl).access_token_ttl_seconds == ttl
+
+
+# --- TLS to Postgres ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "query", ["", "?sslmode=prefer", "?sslmode=require", "?sslmode=verify-ca", "?ssl=require"]
+)
+def test_prod_needs_a_database_url_that_verifies_the_server(query: str) -> None:
+    password = "DbPassw0rd"  # apart from the URL, which the secret scan would report
+    url = f"postgresql://u:{password}@db.example.com/db{query}"
+    assert make(database_url=url).database_url == url  # fine for local work
+    with pytest.raises(ValidationError, match="sslmode=verify-full") as refused:
+        make(**PROD, rate_limit_hmac_key="x" * 32, database_url=url)
+    assert password not in str(refused.value)
+    verified = "postgresql://u:p@db.example.com/db?sslmode=verify-full&sslrootcert=/run/ca.pem"
+    assert (
+        make(**PROD, rate_limit_hmac_key="x" * 32, database_url=verified).database_url == verified
+    )
+
+
+def test_the_tls_opt_out_is_explicit_and_only_for_a_private_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_ALLOW_PRIVATE_WITHOUT_TLS", "true")
+    socket = "postgresql://u:p@/db?host=/var/run/postgresql"
+    assert (
+        make(
+            **PROD, rate_limit_hmac_key="x" * 32, database_url=socket
+        ).database_allow_private_without_tls
+        is True
+    )
+    with pytest.raises(ValidationError, match="names another host"):
+        make(
+            **PROD, rate_limit_hmac_key="x" * 32, database_url="postgresql://u:p@db.example.com/db"
+        )

@@ -115,7 +115,8 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 
 | Setting | Default | Notes |
 |---|---|---|
-| `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
+| `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://`. `prod` refuses to start unless it verifies the server: add `?sslmode=verify-full&sslrootcert=<CA file>` |
+| `DATABASE_ALLOW_PRIVATE_WITHOUT_TLS` | `false` | The opt-out in `prod`, for a database reached over a Unix socket, localhost or a private network only (a URL naming any other host is still refused) |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
 | `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
@@ -141,7 +142,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 
 ## Database
 
-Async SQLAlchemy 2 with `asyncpg` for the app; Alembic runs on a sync engine (psycopg 3). `DATABASE_URL` may use `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://`: each side picks its own driver.
+Async SQLAlchemy 2 with `asyncpg` for the app; Alembic runs on a sync engine (psycopg 3). `DATABASE_URL` may use `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://`: each side picks its own driver, and both read `sslmode` and `sslrootcert` from it.
 
 | Table | Notes |
 |---|---|
