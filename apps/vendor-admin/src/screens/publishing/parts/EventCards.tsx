@@ -6,6 +6,7 @@ import { RowChevron } from '../../../components/rows'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative } from '../../../lib/format'
 import { outboxPillOf } from '../../../lib/status'
+import { EventName } from './EventName'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.table
@@ -43,7 +44,7 @@ function EventCard({ event, selected, onSelect }: { event: OutboxEvent; selected
             {event.subject}
           </ButtonBase>
           <Typography variant="mono" component="div" color="textSecondary" sx={{ overflowWrap: 'anywhere' }}>
-            {event.event}
+            <EventName name={event.event} />
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', flexShrink: 0 }}>

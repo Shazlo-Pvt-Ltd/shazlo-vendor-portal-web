@@ -7,6 +7,7 @@ import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative, formatStamp } from '../../../lib/format'
 import { outboxPillOf } from '../../../lib/status'
 import { onePress, useFocusAfter } from '../../../components/press'
+import { EventName } from './EventName'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.details
@@ -175,7 +176,7 @@ export function EventDetails({ event, detail, retrying, retryError, onRetry, onC
       <Box component="dl" sx={{ my: 2 }}>
         <Field label={copy.event}>
           <Typography variant="mono" component="span">
-            {event.event}
+            <EventName name={event.event} />
           </Typography>
         </Field>
         <Field label={copy.vendor}>{event.vendor.name}</Field>

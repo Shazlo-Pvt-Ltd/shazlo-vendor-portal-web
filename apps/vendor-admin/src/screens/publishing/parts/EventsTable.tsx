@@ -8,6 +8,7 @@ import { focusRing, RowChevron } from '../../../components/rows'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative } from '../../../lib/format'
 import { outboxPillOf } from '../../../lib/status'
+import { EventName } from './EventName'
 import { formatUntil } from './when'
 
 const copy = publishingCopy.table
@@ -73,7 +74,7 @@ export function EventsTable({ items, fetching, selectedId, onSelect }: Props) {
         header: copy.event,
         cell: ({ row }) => (
           <Typography variant="mono" component="span" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
-            {row.original.event}
+            <EventName name={row.original.event} />
           </Typography>
         ),
       },
