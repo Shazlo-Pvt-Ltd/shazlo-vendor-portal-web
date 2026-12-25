@@ -10,7 +10,7 @@ import { shellCopy as copy } from '../copy/shell'
 import { formatRelative } from '../lib/format'
 import { reviewPill } from '../lib/status'
 import { decisionLabel, isSuperseded } from '../screens/review/rules'
-import { useSession } from '../session/AuthProvider'
+import { useHeld, useSession } from '../session/AuthProvider'
 import { markNotificationsSeen, notificationsSeenAt } from './memory'
 
 const WEEK = 7 * 24 * 3_600_000
@@ -28,7 +28,7 @@ export function NotificationsMenu() {
   const navigate = useNavigate()
   const { vendor } = useSession()
   const vendorId = vendor?.id
-  const held = vendor?.status === 'pending'
+  const held = useHeld()
   const reviews = useReviews('decided', 20)
   const all = reviews.data?.newest ?? []
   const nothing = reviews.data ? copy.noNotifications : reviews.isError && !reviews.isFetching ? copy.notificationsFailed : copy.notificationsLoading

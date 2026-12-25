@@ -1,6 +1,6 @@
 // Copy for V-04 Overview. One module per screen keeps a later Hindi translation in one place.
 import { formatCount } from '../lib/format'
-import { sellerStatus } from './status'
+import { approvedWord, sellerStatus } from './status'
 
 // Brand page fields in the words sellers see on the form, in the order the form shows them.
 const fieldNames: Record<string, string> = {
@@ -96,6 +96,8 @@ export const overviewCopy = {
     loading: 'Loading product counts',
     error: 'Your product counts did not load. Check your connection and try again.',
     live: { label: 'Live on Shazlo', baseline: 'Visible in the app feed' },
+    // Instead of `live` while the seller's account waits for approval.
+    held: { label: approvedWord(true), baseline: 'Live once your account is approved' },
     pending: { label: sellerStatus.inReview, baseline: 'Usually reviewed within 24 h' },
     sentBack: { label: sellerStatus.needsChanges, baseline: 'Fix and resubmit', baselineNone: 'Nothing to fix' },
     drafts: { label: sellerStatus.drafts, baseline: 'Not submitted yet' },
@@ -118,6 +120,7 @@ export const overviewCopy = {
     loading: 'Loading your brand page',
     error: 'Your brand page details did not load. Check your connection and try again.',
     published: (day: string) => `Published ${day}.`,
+    approvedHeld: (day: string) => `Approved ${day}. It goes live once your account is approved.`,
     notPublished: 'Not published yet. Shoppers see your brand page next to every product.',
     draft: (n: number, fields: string) => `You have a draft with ${n} unpublished change${n === 1 ? '' : 's'} (${fields}).`,
     draftNew: 'You have a draft that is not sent for review yet.',

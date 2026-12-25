@@ -56,6 +56,11 @@ export function AuthProvider({ children, store: provided }: Props) {
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
 }
 
+/** The seller's own account waits for approval, so what our team approved is not live yet. */
+export function useHeld(): boolean {
+  return useSession().vendor?.status === 'pending'
+}
+
 export function useSession(): Session {
   const store = useContext(StoreContext)
   if (store === undefined) {

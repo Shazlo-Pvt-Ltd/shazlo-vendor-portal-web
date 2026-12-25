@@ -8,7 +8,8 @@ const products = (n: number) => `${formatCount(n)} ${n === 1 ? 'product' : 'prod
 
 export const productsCopy = {
   title: 'Products',
-  subtitle: (total: number, live: number) => `${products(total)} · ${formatCount(live)} live in the app`,
+  // `held`: the seller's account waits for approval, so approved products are not in the app yet.
+  subtitle: (total: number, approved: number, held: boolean) => `${products(total)} · ${formatCount(approved)} ${held ? 'approved' : 'live in the app'}`,
   bulkImport: 'Bulk import',
   laptopNote: 'Easier on a laptop',
   addProduct: 'Add product',
@@ -173,6 +174,8 @@ export const productsCopy = {
   },
   emptyTab: {
     approved: { title: 'Nothing is live yet', body: 'Products appear here once our team approves them.' },
+    // Instead of `approved` while the seller's account waits for approval.
+    held: { title: 'Nothing is approved yet', body: 'Products our team approves show up here. They go live once your account is approved.' },
     pending_review: { title: 'Nothing is in review', body: 'Products you send for review wait here until our team decides.' },
     rejected: { title: 'Nothing needs changes', body: 'If our team asks for changes, the product shows up here with the reason.' },
     draft: { title: 'No drafts', body: 'Products you start but have not sent for review are kept here.' },

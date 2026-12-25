@@ -9,7 +9,7 @@ import { paths } from '../../app/paths'
 import { reviewCopy as copy } from '../../copy/review'
 import { srOnly } from '../../lib/a11y'
 import { formatCount } from '../../lib/format'
-import { useSession } from '../../session/AuthProvider'
+import { useHeld, useSession } from '../../session/AuthProvider'
 import { HowReviewWorks } from './HowReviewWorks'
 import { endVisit, previousVisit } from './lastVisit'
 import { DecidedCard, ListsSkeleton, WaitingCard } from './ReviewLists'
@@ -58,10 +58,10 @@ export default function ReviewStatus() {
   const decided = behind ? (decidedBefore.data?.items ?? []) : items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
   const oldest = useSummary().data?.oldest_waiting_hours ?? null
   const id = useId()
-  const { user, vendor } = useSession()
+  const { user } = useSession()
   const lastLoginAt = user?.last_login_at
   // Approved items of a seller whose own application is in review are not in the app yet.
-  const held = vendor?.status === 'pending'
+  const held = useHeld()
 
   // Main's "new since your last visit": decisions after the previous visit in this tab (or, on the
   // first one, after signing in) are marked. Leaving the page records this visit.

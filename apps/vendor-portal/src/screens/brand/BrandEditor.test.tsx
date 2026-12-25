@@ -401,6 +401,15 @@ describe('V-05 Brand page: discard and submit', () => {
     expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull()
   })
 
+  it('does not call an approved page live while the seller’s own application is in review', async () => {
+    kalki().status = 'pending'
+    const live = versions().find((v) => v.state === 'published')!.content
+    versions().find((v) => v.state === 'draft')!.content = { ...live }
+    await openBrandPage()
+    expect(screen.getByText('Approved', { selector: '[data-status="publishing"]' })).toBeInTheDocument()
+    expect(document.querySelector('[data-status="live"]')).toBeNull()
+  })
+
   it('saves the last edit, sends the draft for review and locks the page while it waits', async () => {
     const { user } = await openBrandPage()
     const story = textbox('Story Changed')
