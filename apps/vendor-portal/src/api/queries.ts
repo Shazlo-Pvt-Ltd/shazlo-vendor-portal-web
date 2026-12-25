@@ -787,7 +787,13 @@ export function useBulkProducts() {
           )
           results.push({ id, ok: true })
         } catch (error) {
-          if (!(error instanceof ApiError)) throw error
+          if (!(error instanceof ApiError)) {
+            if (results.length === 0) throw error
+            // The connection went after some had gone: say which, and do not try the rest one by one.
+            const message = error instanceof Error ? error.message : undefined
+            results.push(...ids.slice(results.length).map((left) => ({ id: left, ok: false as const, message })))
+            break
+          }
           const mapped = submitErrors(error) as ApiError
           const title = qc.getQueryData<Product>(keys.product(id))?.title
           const first = Object.values(mapped.fields)[0] ?? mapped.message
@@ -797,7 +803,8 @@ export function useBulkProducts() {
       }
       return { results }
     },
-    onSuccess: () => {
+    // Also after a failure: the server may have acted on a call whose answer was lost.
+    onSettled: () => {
       // Counts first: the list's refetch reads them, and must not reuse the old ones.
       void qc.invalidateQueries({ queryKey: keys.counts })
       void qc.invalidateQueries({ queryKey: keys.allProducts })
