@@ -87,13 +87,23 @@ def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
 
 
+def _inbox(email: str) -> str:
+    """The inbox an address most likely delivers to, for counting invites only: never stored and
+    never sent to. A `+tag` is dropped, and at Gmail the dots too, which it ignores."""
+    local, _, domain = email.strip().lower().rpartition("@")
+    local = local.partition("+")[0] or local
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
+
+
 async def _limit_invites(
     request: Request, limits: Limits, owner: CurrentVendorUser, email: str
 ) -> None:
     # Invites send email, so they are limited per vendor (and fail closed when Redis is down), and
-    # more tightly per address within it, so a vendor cannot flood one inbox. The address is
-    # counted as typed, registered or not. It comes first: a refused repeat costs the vendor none
-    # of its invites to other people.
+    # more tightly per inbox within it, so a vendor cannot flood one person. It is counted
+    # whether or not the address is registered. It comes first: a refused repeat costs the vendor
+    # none of its invites to other people.
     settings = _settings(request)
     vendor = str(owner.vendor.id)
     await limits.check(
@@ -101,7 +111,7 @@ async def _limit_invites(
         [
             Check(
                 "vendor_email",
-                f"{vendor} {email.strip().lower()}",
+                f"{vendor} {_inbox(email)}",
                 settings.rate_limit_staff_invite_email,
             ),
             Check("vendor", vendor, settings.rate_limit_staff_invite_vendor),

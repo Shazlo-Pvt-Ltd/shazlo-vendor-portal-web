@@ -154,7 +154,7 @@ class Settings(BaseSettings):
     rate_limit_forgot_password_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_set_password_ip: Rule = RateRule(limit=20, window_seconds=900)
     rate_limit_staff_invite_vendor: Rule = RateRule(limit=20, window_seconds=3600)
-    # Invites (and resends) from one vendor to one address.
+    # Invites (and resends) from one vendor to one inbox.
     rate_limit_staff_invite_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_refresh_ip: Rule = RateRule(limit=60, window_seconds=60)
     rate_limit_refresh_session: Rule = RateRule(limit=20, window_seconds=60)

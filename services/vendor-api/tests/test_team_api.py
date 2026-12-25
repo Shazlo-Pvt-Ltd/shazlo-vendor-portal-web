@@ -1066,6 +1066,39 @@ async def test_one_address_gets_only_a_few_invites_from_a_vendor(
     assert (await set_password(api, last_link)).status_code == 204
 
 
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        ["victim+1@mail.test", "victim+2@mail.test", "victim@mail.test", "victim+4@mail.test"],
+        [
+            "a.victim@gmail.com",
+            "avictim@gmail.com",
+            "a.vic.tim+x@gmail.com",
+            "avictim@googlemail.com",
+        ],
+    ],
+)
+async def test_spellings_of_one_inbox_share_its_invite_limit(
+    api: Api,
+    account: Account,
+    sender: RecordingSender,
+    session: AsyncSession,
+    spellings: list[str],
+) -> None:
+    access = await access_token(api)
+    statuses = [(await invite(api, access, email)).status_code for email in spellings]
+    assert statuses == [202, 202, 202, 429]
+    # The email still goes to the address as typed.
+    assert [to for to, _, _ in sender.sent] == spellings[:3]
+    pending = await invite_row(session, spellings[0])
+    resend = f"/v1/vendor/users/{pending.id}/resend-invite"
+    assert (await api.http.post(resend, headers=bearer(access))).status_code == 429
+    # Someone else at the same provider is not affected, nor are dots where they matter.
+    domain = spellings[0].partition("@")[2]
+    assert (await invite(api, access, f"other@{domain}")).status_code == 202
+    assert (await invite(api, access, "vic.tim@mail.test")).status_code == 202
+
+
 async def test_a_registered_address_reaches_the_invite_limit_like_any_other(
     api: Api, account: Account, sender: RecordingSender, session: AsyncSession, hasher: Any
 ) -> None:
