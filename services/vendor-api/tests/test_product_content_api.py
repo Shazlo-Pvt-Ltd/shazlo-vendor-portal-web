@@ -1,6 +1,7 @@
 """Build 2's product content (#288, #266): colours, stock, photo angles and order, codes the server
 makes, the version check on the PUT, and everything a submit needs."""
 
+import re
 import uuid
 from typing import Any
 
@@ -8,11 +9,12 @@ import httpx
 import pytest
 from conftest import Tenant, Tenants
 from product_content import NAMED, REQUIRED_ANGLES, complete_store, photos
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_products_api import PATH, approved, bearer, delete, get, refreshed, submit
 
 from vendor_api.db.models import Product, ProductImage, ProductRevision
+from vendor_api.services import products as products_service
 
 # Every product here is added by a vendor that has saved its payout.
 pytestmark = pytest.mark.usefixtures("payouts")
@@ -173,12 +175,12 @@ async def test_the_server_makes_codes_that_stay(tenants: Tenants, session: Async
     assert skus == {"M": f"{code}-M", "One size": f"{code}-OS"}
     ids = {v["size"]: v["id"] for v in product["working"]["variants"]}
 
-    # Removed while in stock, then added again: the same variant and code.
+    # Removed from a draft nobody has sent, then added again: a new variant with the same code.
     without = await saved(tenants, tenants.a, product, variants=[size("One size")])
     assert [v["size"] for v in without["working"]["variants"]] == ["One size"]
     again = await saved(tenants, tenants.a, product, variants=[size("M"), size("L")])
     after = {v["size"]: (v["sku"], v["id"]) for v in again["working"]["variants"]}
-    assert after["M"] == (f"{code}-M", ids["M"])
+    assert after["M"][0] == f"{code}-M" and after["M"][1] != ids["M"]
     assert after["L"][0] == f"{code}-L"
     assert again["sku"] == code
 
@@ -194,6 +196,55 @@ async def test_a_made_code_steps_around_one_already_used(tenants: Tenants) -> No
     assert other["working"]["variants"][0]["sku"] == "ks-1-m"
     updated = await saved(tenants, tenants.a, mine, variants=[size("M")])
     assert updated["working"]["variants"][0]["sku"] == "KS-1-M-2"
+
+
+async def test_a_codes_number_is_found_in_a_few_queries(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    def numbered(numbers: range) -> list[dict[str, Any]]:
+        return [
+            size("M", sku="KS-1-M" + (f"-{n}" if n > 1 else ""), color=f"c{n}") for n in numbers
+        ]
+
+    for start in (1, 101):
+        await made(tenants, tenants.a, variants=numbered(range(start, start + 100)))
+    colours = [f"shade {n}" for n in range(50)]
+    queries: list[str] = []
+
+    def seen(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "FROM product_variants" in statement and "sku_key" in statement:
+            queries.append(statement)
+
+    connection = (await session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", seen)
+    try:
+        product = await made(
+            tenants,
+            tenants.a,
+            sku="KS-1",
+            variants=[size(s, color=c) for c in colours for s in ("M", "L")],
+        )
+    finally:
+        event.remove(connection, "before_cursor_execute", seen)
+    skus = {s: [v["sku"] for v in product["working"]["variants"] if v["size"] == s] for s in "ML"}
+    assert sorted(skus["M"]) == sorted(f"KS-1-M-{n}" for n in range(201, 251))
+    assert sorted(skus["L"]) == sorted(["KS-1-L", *(f"KS-1-L-{n}" for n in range(2, 51))])
+    # A constant number, whatever the vendor uses already (thousands when it is one by one).
+    assert 0 < len(queries) <= 12
+
+
+async def test_a_code_gets_a_random_end_when_the_lookups_find_none_free(
+    tenants: Tenants, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(products_service, "_CODE_LOOKUPS", 1)
+    taken = [size("M", sku=f"KS-1-M{f'-{n}' if n > 1 else ''}", color=str(n)) for n in range(1, 20)]
+    await made(tenants, tenants.a, variants=taken)
+    product = await made(
+        tenants, tenants.a, sku="KS-1", variants=[size("M", color=c) for c in ("Red", "Blue")]
+    )
+    skus = [v["sku"] for v in product["working"]["variants"]]
+    assert len(set(skus)) == 2
+    assert all(re.fullmatch(r"KS-1-M-[0-9A-F]{8}", sku) for sku in skus)
 
 
 async def test_a_long_product_code_still_makes_size_codes_that_fit(tenants: Tenants) -> None:
