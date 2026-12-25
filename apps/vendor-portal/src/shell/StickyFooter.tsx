@@ -23,11 +23,15 @@ function subscribe(onChange: () => void) {
   }
 }
 
-function keyboardInset() {
+export function keyboardInset() {
   const vv = window.visualViewport
   if (!vv) return 0
-  const covered = Math.round(window.innerHeight - vv.height - vv.offsetTop)
-  return covered >= KEYBOARD_MIN ? covered : 0
+  // Zooming in makes the visible part smaller too, and by the same factor its scale larger.
+  const keyboard = window.innerHeight - vv.height * (vv.scale || 1)
+  if (keyboard < KEYBOARD_MIN) return 0
+  // A browser that moved the page up for the keyboard leaves less of its bottom covered: however
+  // little that is, the bar would be under it.
+  return Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
 }
 
 export function useKeyboardInset() {

@@ -121,6 +121,40 @@ test.describe('phones', () => {
     })
   })
 
+  // An arrow that takes room when it appears makes the row narrower, and a row that changes width goes
+  // back to its chosen tab: the arrow goes, the row widens, and so on for ever.
+  test('a row of tabs stays where a swipe leaves it, with every tab in reach', async ({ page }) => {
+    const frame = await at(page, 412, 800, '/vendors')
+    const row = frame.getByRole('tablist')
+    const scroller = row.locator('xpath=..')
+    const end = await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(end).toBeGreaterThan(0)
+    for (const to of [30, Math.round(end / 2), end]) {
+      await scroller.evaluate((el, left) => el.scrollTo({ left, behavior: 'instant' }), to)
+      const seen = await scroller.evaluate(async (el) => {
+        const places = new Set<string>()
+        for (let frames = 0; frames < 45; frames++) {
+          await new Promise(requestAnimationFrame)
+          places.add(`${Math.round(el.scrollLeft)} in ${el.clientWidth}`)
+        }
+        return [...places]
+      })
+      expect.soft(seen, `swiped to ${to}`).toHaveLength(1)
+      expect.soft(Number.parseInt(seen.at(-1)!, 10), `swiped to ${to}`).toBeGreaterThanOrEqual(to - 1)
+    }
+    // Under neither arrow: a chosen tab can be read whole.
+    for (const tab of await row.getByRole('tab').all()) {
+      await tab.click()
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+      await expect
+        .poll(() => tab.evaluate((el) => {
+          const { left, right, top, height } = el.getBoundingClientRect()
+          return [left + 4, right - 4].every((x) => el.contains(document.elementFromPoint(x, top + height / 2)))
+        }), { message: (await tab.textContent()) ?? '' })
+        .toBe(true)
+    }
+  })
+
   test('the vendor filters fill their row, and the sort says all of its name', async ({ page }) => {
     const frame = await at(page, 412, 800, '/vendors')
     const field = (inside: Locator) => inside.locator('xpath=ancestor::*[contains(@class,"MuiInputBase-root")][1]')
