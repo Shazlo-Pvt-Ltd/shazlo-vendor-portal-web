@@ -35,7 +35,9 @@ Python code is also linted by ruff's `S` rules (flake8-bandit) in `services-ci`,
 updates for npm, pip, GitHub Actions, the services' Dockerfiles and `docker-compose.yml`, each after
 a 7-day cooldown. The images in `docker-compose.yml` are pinned by digest beside their tag
 (`postgres:16@sha256:...`), so a tag that moves upstream changes nothing locally or in the compose
-CI jobs until Dependabot's update, which changes both, is reviewed.
+CI jobs until Dependabot's update, which changes both, is reviewed. `services-ci`'s Postgres and
+Redis containers use the same digests; Dependabot does not update those, so copy the new digest into
+`services-ci.yml` on its pull request (a contract test fails until they match).
 
 What each one covers:
 
@@ -44,8 +46,8 @@ What each one covers:
   log injection, partial server-side request forgery, and code injection in workflows).
 - **dependency-review** compares the dependency graph of the PR's base and head, so only what the
   PR adds can fail it. A dependency that is already on `main` never does.
-- **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json` and `backend/package-lock.json`,
-  and each Python project's hash-locked `requirements.txt` (what a service's image installs) and
+- **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json`, `backend/package-lock.json` and
+  the device tests' tools in `.github/requirements/*/package-lock.json`, and each Python project's hash-locked `requirements.txt` (what a service's image installs) and
   `requirements-dev.txt` (what CI installs). An alert names the project by its lock's path.
 - **pip-audit** audits the same Python locks as they are (`--disable-pip`: nothing installed or
   resolved). The locks hold every third-party package and nothing else: the repository's own
