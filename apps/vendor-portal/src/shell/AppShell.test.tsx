@@ -27,11 +27,38 @@ describe('desktop shell (1024 px and wider)', () => {
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull()
   })
 
+  it('has no headings in its navigation: a heading there reads as the title of the page', async () => {
+    renderPortal({ route: '/products', width: LAPTOP })
+    const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
+    expect(within(nav).getByRole('link', { name: 'Products' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).queryAllByRole('heading')).toEqual([])
+  })
+
   it('shows staff every section except Team', async () => {
     renderPortal({ route: '/', width: LAPTOP, session: 'staff' })
     const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
     expect(within(nav).queryByRole('link', { name: /Team/ })).toBeNull()
     expect(within(nav).getByRole('link', { name: /Help & support/ })).toBeInTheDocument()
+  })
+
+  it.each(['owner', 'staff'] as const)('leads to Account, and from there to the password (%s)', async (role) => {
+    const { user, router } = renderPortal({ route: '/', width: LAPTOP, ...(role === 'staff' ? { session: 'staff' as const } : {}) })
+    const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
+    const account = () => within(nav).getByRole('link', { name: 'Account' })
+    expect(account()).not.toHaveAttribute('aria-current')
+    await user.click(account())
+    await screen.findByRole('heading', { level: 1, name: 'Account' })
+    expect(account()).toHaveAttribute('aria-current', 'page')
+    await user.click(within(screen.getByRole('main')).getByRole('link', { name: /^Password/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/account/password'))
+    expect(account()).toHaveAttribute('aria-current', 'page')
+  })
+
+  it.each([['/team', /Team/], ['/payouts', /Payouts/], ['/help', /Help & support/]] as const)('marks only its own row on %s, not Account too', async (route, name) => {
+    renderPortal({ route, width: LAPTOP })
+    const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
+    expect(within(nav).getByRole('link', { name })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByRole('link', { name: 'Account' })).not.toHaveAttribute('aria-current')
   })
 
   it('marks Store details while on any store details page', async () => {

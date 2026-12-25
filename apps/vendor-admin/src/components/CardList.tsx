@@ -63,8 +63,9 @@ export function ListCard({ selected = false, item, children }: { selected?: bool
 }
 
 // On a card's main link or button (with data-stretch): it covers the card, so the whole card is
-// the tap target, and the card shows its keyboard focus.
-export const stretchSx = { '&::after': { content: '""', position: 'absolute', inset: 0, zIndex: 0 }, '&:focus-visible': { outline: 'none' } } as const
+// the tap target, and the card shows its keyboard focus. Static, because MUI's buttons are positioned
+// and would hold the cover to their own size.
+export const stretchSx = { position: 'static', '&::after': { content: '""', position: 'absolute', inset: 0, zIndex: 0 }, '&:focus-visible': { outline: 'none' } } as const
 
 // Anything else a card holds that can be pressed sits above the stretched link.
 export const aboveStretch = { position: 'relative', zIndex: 1 } as const

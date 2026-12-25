@@ -130,7 +130,7 @@ describe('navy sidebar', () => {
       await user.tab()
       expect(link).toHaveFocus()
     }
-    expect(order.map((a) => a.textContent?.replace(/\d+$/, '').replace(/, \d+ .*$/, ''))).toEqual(['Home', 'Catalogue', 'Campaigns', 'Admins & roles'])
+    expect(order.map((a) => a.textContent?.replace(/\d+$/, '').replace(/, \d+ .*$/, ''))).toEqual(['Home', 'Catalogue', 'Campaigns', 'Admins & roles', 'Change password'])
   })
 
   it('hides administration from reviewers and blocks the page', async () => {
@@ -139,6 +139,16 @@ describe('navy sidebar', () => {
     expect(within(nav).queryByRole('link', { name: 'Admins & roles' })).toBeNull()
     expect(screen.getByRole('heading', { name: 'Only super admins can manage admins' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/admins')
+  })
+
+  it.each(['naman', 'priya'] as const)('takes any admin to the password change and back (%s)', async (as) => {
+    const { user, router } = await renderShell({ route: '/', as })
+    await user.click(await within(await screen.findByRole('navigation', { name: 'Shazlo One sections' })).findByRole('link', { name: 'Change password' }))
+    await screen.findByRole('heading', { level: 1, name: 'Change your password' })
+    expect(router.state.location.pathname).toBe('/change-password')
+    await user.click(screen.getByRole('link', { name: 'Back to Home' }))
+    await screen.findByRole('navigation', { name: 'Shazlo One sections' })
+    expect(router.state.location.pathname).toBe('/')
   })
 
   it('signs out', async () => {
@@ -294,7 +304,7 @@ describe('a module that is down', () => {
     await user.click(within(nav).getByRole('link', { name: 'Admins & roles' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Admins & roles' })).toBeInTheDocument()
     await act(() => router.navigate('/change-password'))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Choose your own password' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Change your password' })).toBeInTheDocument()
   })
 
   it('still frames the module under its registry title, and gives up on it after three silent attempts', async () => {

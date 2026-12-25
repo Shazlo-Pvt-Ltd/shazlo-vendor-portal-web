@@ -1,5 +1,5 @@
 import { Box, Card, Checkbox, IconButton, LinearProgress, Link, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
-import { emphasis, neutral } from '@shazlo/ui'
+import { emphasis, neutral, roomToPress } from '@shazlo/ui'
 import { rowSelectionFeature, tableFeatures, useTable, type ColumnDef, type RowSelectionState, type Updater } from '@tanstack/react-table'
 import { MoreHorizontal } from 'lucide-react'
 import { useMemo, type MouseEvent, type ReactNode } from 'react'
@@ -62,7 +62,7 @@ function ProductCell({ product }: { product: Product }) {
           onClick={stop}
           underline="hover"
           title={product.title}
-          sx={{ ...emphasis.semibold, display: 'block', color: neutral.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 340 }}
+          sx={{ ...emphasis.semibold, display: 'block', color: neutral.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 340, ...roomToPress }}
         >
           {product.title}
         </Link>

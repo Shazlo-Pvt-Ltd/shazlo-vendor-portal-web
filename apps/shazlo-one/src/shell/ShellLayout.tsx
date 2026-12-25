@@ -1,6 +1,6 @@
 import { Avatar, Box, Breadcrumbs, Divider, Drawer, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
-import { brand, emphasis, fontFamily, Logo, radius } from '@shazlo/ui'
-import { House, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
+import { brand, emphasis, fontFamily, Logo, radius, roomToPress } from '@shazlo/ui'
+import { House, KeyRound, LogOut, Menu, Users, X, type LucideIcon } from 'lucide-react'
 import { Suspense, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigate } from 'react-router'
 import type { RegistryEntry } from '@shazlo/shell-protocol'
@@ -137,6 +137,10 @@ function Navigation({ touch, onNavigate }: { touch: boolean; onNavigate?: () => 
             </List>
           </>
         )}
+        <SectionLabel>{copy.yourAccount}</SectionLabel>
+        <List disablePadding sx={{ pb: 1.5 }}>
+          <NavLink {...link} to={paths.changePassword} label={copy.changePassword} icon={KeyRound} active={pathname === paths.changePassword} />
+        </List>
       </Box>
       <Divider sx={{ borderColor: NAVY_LINE }} />
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 2, py: 1.75 }}>
@@ -194,7 +198,7 @@ function Crumbs({ touch }: { touch: boolean }) {
     >
       {trail.map((c, i) =>
         i < trail.length - 1 && 'to' in c && c.to ? (
-          <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2" noWrap sx={touch ? { display: 'flex', alignItems: 'center', minHeight: 44 } : { display: 'block' }}>{c.label}</Link>
+          <Link key={c.label} component={RouterLink} to={c.to} underline="hover" color="text.secondary" variant="body2" noWrap sx={touch ? { display: 'flex', alignItems: 'center', minHeight: 44 } : { display: 'block', ...roomToPress }}>{c.label}</Link>
         ) : (
           <Typography key={c.label} variant="body2" noWrap aria-current={i === trail.length - 1 ? 'page' : undefined} sx={{ fontFamily: fontFamily.display }}>{c.label}</Typography>
         ),

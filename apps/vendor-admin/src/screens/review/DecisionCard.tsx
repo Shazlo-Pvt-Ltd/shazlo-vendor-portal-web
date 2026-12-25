@@ -1,5 +1,5 @@
 import { Box, Button, Checkbox, FormControlLabel, FormGroup, Link, Stack, Typography } from '@mui/material'
-import { neutral, SectionCard } from '@shazlo/ui'
+import { neutral, roomToPress, SectionCard } from '@shazlo/ui'
 import { ListChecks } from 'lucide-react'
 import { useId, useState } from 'react'
 import { CardTitle } from '../../components/CardTitle'
@@ -47,7 +47,7 @@ export function DecisionCard({ checklist, approving, onApprove, onSendBack, with
             key={label}
             label={label}
             control={<Checkbox checked={ticked[i]} onChange={(_, on) => toggle(i, on)} />}
-            sx={{ alignItems: 'flex-start', mr: 0, '& .MuiCheckbox-root': { mt: -0.75 }, '& .MuiFormControlLabel-label': { pt: '1px' } }}
+            sx={{ alignItems: 'flex-start', mr: 0, '& .MuiCheckbox-root': { py: 0.75 }, '& .MuiFormControlLabel-label': { pt: '4px' } }}
           />
         ))}
       </FormGroup>
@@ -84,7 +84,7 @@ export function DecisionBar({ checklist, approving, onApprove, onSendBack }: Act
     >
       {!ready && (
         <Typography id={captionId} variant="caption" color="textSecondary" component="p" sx={{ mb: 1, textAlign: 'center' }}>
-          <Link component="button" type="button" onClick={toChecklist} sx={{ typography: 'caption', verticalAlign: 'baseline' }}>
+          <Link component="button" type="button" onClick={toChecklist} sx={{ typography: 'caption', verticalAlign: 'baseline', ...roomToPress }}>
             {copy.checklist.tickAll}
           </Link>
         </Typography>

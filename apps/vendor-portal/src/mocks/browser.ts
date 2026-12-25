@@ -1,3 +1,4 @@
+import './olderBrowsers'
 import { setupWorker } from 'msw/browser'
 import { createDb, type MockDb } from './db'
 import { createHandlers } from './handlers'
