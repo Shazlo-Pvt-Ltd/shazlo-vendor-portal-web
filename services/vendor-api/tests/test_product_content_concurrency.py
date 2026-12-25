@@ -14,7 +14,13 @@ from fakeredis import FakeAsyncRedis
 from import_files import product_csv, product_row
 from product_content import REQUIRED_ANGLES, complete_store
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 from support import SELLER_ROLE
 
@@ -360,3 +366,100 @@ async def test_two_imports_of_one_file_at_once_make_each_product_once(shop: Shop
     assert sorted(r["summary"]["unchanged"] for r in both) == [0, 30]
     count = "SELECT count(*) FROM products WHERE vendor_id = :v"
     assert await shop.scalar(count, v=shop.vendor_id) == 30
+
+
+# --- The database's own freeze (migration 0021), for writes that skip the product's lock -------
+
+EDIT = "UPDATE product_revision_variants SET price_paise = :price WHERE revision_id = :r"
+SUBMIT = "UPDATE product_revisions SET submitted_at = now() WHERE id = :r"
+
+
+@pytest.fixture
+async def draft(shop: Shop) -> uuid.UUID:
+    """The revision of a finished draft, never submitted."""
+    return uuid.UUID((await shop.create())["working"]["id"])
+
+
+@pytest.fixture
+async def two(shop: Shop) -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
+    """Two transactions on the seller app's rights. One that must wait gives up after a second."""
+    async with shop.engine.connect() as one, shop.engine.connect() as other:
+        for connection in (one, other):
+            await connection.execute(text(f"SET ROLE {SELLER_ROLE}"))
+            await connection.execute(text("SET lock_timeout = '1s'"))
+            await connection.commit()
+        yield one, other
+
+
+async def test_a_submit_waits_for_an_open_change_of_the_content(
+    shop: Shop, draft: uuid.UUID, two: tuple[AsyncConnection, AsyncConnection]
+) -> None:
+    editor, sender = two
+    for change in (
+        EDIT.replace(":price", "1"),
+        "UPDATE product_images SET alt_text = 'new' WHERE revision_id = :r",
+        "DELETE FROM product_images WHERE revision_id = :r AND angle = 'worn'",
+    ):
+        await editor.execute(text(change), {"r": draft})
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await sender.execute(text(SUBMIT), {"r": draft})
+        await sender.rollback()
+        await editor.rollback()
+    # Once the change is committed the submit goes through, over the new content.
+    await editor.execute(text(EDIT), {"r": draft, "price": 77_700})
+    await editor.commit()
+    await sender.execute(text(SUBMIT), {"r": draft})
+    await sender.commit()
+    prices = "SELECT price_paise FROM product_revision_variants WHERE revision_id = :r"
+    assert await shop.scalar(prices, r=draft) == 77_700
+
+
+async def test_a_change_that_waited_for_a_submit_is_refused(
+    shop: Shop, draft: uuid.UUID, two: tuple[AsyncConnection, AsyncConnection]
+) -> None:
+    editor, sender = two
+    await sender.execute(text(SUBMIT), {"r": draft})
+    with pytest.raises(DBAPIError, match="lock timeout"):
+        await editor.execute(text(EDIT), {"r": draft, "price": 1})
+    await editor.rollback()
+    await editor.execute(text("SET lock_timeout = '20s'"))
+    waiting = asyncio.create_task(editor.execute(text(EDIT), {"r": draft, "price": 1}))
+    await asyncio.sleep(0.3)
+    assert not waiting.done()
+    await sender.commit()
+    with pytest.raises(DBAPIError, match="of a submitted product revision cannot be changed"):
+        await waiting
+    await editor.rollback()
+
+
+async def test_two_transactions_that_edit_then_submit_one_draft_do_not_deadlock(
+    draft: uuid.UUID, two: tuple[AsyncConnection, AsyncConnection]
+) -> None:
+    # Different rows, so only the revision's lock is between them. A shared one would let both
+    # edit, and then each submit would wait for the other.
+    first, second = two
+    of_one_photo = "UPDATE product_images SET alt_text = 'x' WHERE revision_id = :r AND angle = :a"
+    await second.execute(text("SET lock_timeout = '20s'"))
+    await second.commit()
+    await first.execute(text(of_one_photo), {"r": draft, "a": "front"})
+    waiting = asyncio.create_task(second.execute(text(of_one_photo), {"r": draft, "a": "back"}))
+    await asyncio.sleep(0.3)
+    assert not waiting.done()
+    await first.execute(text(SUBMIT), {"r": draft})
+    await first.commit()
+    with pytest.raises(DBAPIError, match="of a submitted product revision cannot be changed"):
+        await waiting
+    await second.rollback()
+
+
+async def test_an_open_change_of_the_content_does_not_block_what_points_at_the_revision(
+    shop: Shop, draft: uuid.UUID, two: tuple[AsyncConnection, AsyncConnection]
+) -> None:
+    editor, other = two
+    await editor.execute(text(EDIT), {"r": draft, "price": 1})
+    # A foreign key check locks the revision FOR KEY SHARE, as this does.
+    await other.execute(
+        text("SELECT 1 FROM product_revisions WHERE id = :r FOR KEY SHARE"), {"r": draft}
+    )
+    await other.rollback()
+    await editor.rollback()
