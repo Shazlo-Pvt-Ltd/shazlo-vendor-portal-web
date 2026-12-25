@@ -10,16 +10,41 @@ dependencies = [
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.36",
     "alembic>=1.14",
+    # Cloudinary Admin API calls (services/cloudinary.py).
+    "httpx>=0.28",
+    # Bulk product import (services/import_sheet.py). openpyxl uses defusedxml when it is
+    # installed, which refuses XML entity tricks in an uploaded workbook; a test checks it is on.
+    "openpyxl>=3.1",
+    "defusedxml>=0.7",
     # Shared packages from this repository (packages/py-auth, packages/py-security) are
     # deliberately never listed here: the names are not ours on PyPI, so a plain requirement could
-    # install someone else's package. They come from the repository path through a
-    # requirements-shared.txt, added together with the first issue that imports them.
+    # install someone else's package. They come from the repository path through
+    # requirements-shared.txt (and the Dockerfile builds them from the path).
     # Sync driver for Alembic; the app itself uses asyncpg.
     "psycopg[binary]>=3.2",
+    # Events for the central app are validated against the ADR 0003 JSON Schemas before they are
+    # returned (services/central_contract.py); date-time, uuid and uri formats are checked too.
+    "jsonschema>=4.23",
+    "rfc3339-validator>=0.1.4",
+    # jsonschema checks `format: uri` only when this is installed (without it the contract's URL
+    # fields took anything); services/central_contract.py refuses to start if a format is unchecked.
+    "rfc3986-validator>=0.1.1",
 ]
 
 [project.optional-dependencies]
-dev = ["ruff", "mypy", "pytest", "pytest-asyncio>=0.24", "httpx>=0.28"]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=7",
+    "httpx>=0.28",
+    "fakeredis[lua]>=2.41",
+    # Contract tests (tests/test_central_contract.py) read the OpenAPI file.
+    "pyyaml>=6",
+    "types-jsonschema",
+    "types-pyyaml",
+]
 
 [tool.setuptools.packages.find]
 include = ["vendor_api*"]
@@ -37,6 +62,10 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = "asyncpg.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "openpyxl.*"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

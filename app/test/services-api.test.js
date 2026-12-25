@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError } from 'axios'
-import api, { healthCheck, preRegisterAPI } from '../src/services/api'
+import api, { healthCheck } from '../src/services/api'
 
 let adapter
 const originalAdapter = api.defaults.adapter
@@ -31,20 +31,8 @@ describe('Axios API and session interceptors', () => {
     expect(localStorage.getItem('authToken')).toBe(status === 401 ? null : 'session-token')
   })
 
-  it.each([
-    ['health', () => healthCheck(), 'get', '/health'],
-    ['check email', () => preRegisterAPI.checkEmail('a+b@example.test'), 'get', '/preregister/check/a%2Bb%40example.test'],
-    ['confirm', () => preRegisterAPI.confirm('confirmation-123'), 'get', '/preregister/confirm/confirmation-123'],
-    ['stats', () => preRegisterAPI.getStats(), 'get', '/preregister/stats'],
-  ])('unwraps the %s response and uses the expected path', async (_name, call, method, path) => {
-    await expect(call()).resolves.toEqual({ ok: true })
-    expect(adapter.mock.calls[0][0]).toMatchObject({ method, url: path, timeout: 10000 })
-  })
-
-  it('serializes a registration payload through Axios', async () => {
-    const data = { name: 'Asha', email: 'asha@example.test', interests: ['fashion'] }
-    await expect(preRegisterAPI.register(data)).resolves.toEqual({ ok: true })
-    expect(adapter.mock.calls[0][0]).toMatchObject({ method: 'post', url: '/preregister/register' })
-    expect(JSON.parse(adapter.mock.calls[0][0].data)).toEqual(data)
+  it('unwraps the health response and uses the expected path', async () => {
+    await expect(healthCheck()).resolves.toEqual({ ok: true })
+    expect(adapter.mock.calls[0][0]).toMatchObject({ method: 'get', url: '/health', timeout: 10000 })
   })
 })

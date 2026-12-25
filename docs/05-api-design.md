@@ -11,6 +11,8 @@
 
 **Service tags:** every endpoint is tagged **core** (Django, `api.shazlo.store`) or **vendor-admin** (FastAPI, `vendor-api.shazlo.store`). Internal routes are tagged **internal**.
 
+> **Status note (2026-11-19).** What `services/vendor-api` serves today differs from the vendor-admin routes below. There is no `/api` prefix: vendor sign-in and sessions are `/v1/auth/*` (`signup`, `verify-email`, `login`, `refresh`, `logout`, `change-password`, `forgot-password`, `set-password`; `set-password` takes the place of `accept-invite` and the password reset), the portal API is `/v1/vendor/*` and the admin API is `/v1/admin/*`. Admin sign-in is not in vendor-api: admins sign in at identity-api (`/v1/auth/*`, `/v1/me`, `/v1/admins`), and `/v1/admin/*` accepts only identity-api tokens ([ADR 0009](adr/0009-auth-model.md)). The refresh token is an `HttpOnly` cookie, not a body field; the long lists (products, submissions, reviews, vendors, outbox) use `limit` and `offset` and return `total`; errors are `{"error": {"code", "message", "request_id", "details"?}}`. Products are edited with `PUT`, submitted with `POST .../submit` and archived with `DELETE`; images are two calls (`/v1/vendor/assets/sign`, `/v1/vendor/assets`); the bulk import is `POST /v1/vendor/products/import`. For the admin outbox, `GET /v1/admin/outbox`, `GET /v1/admin/outbox/{id}`, `POST /v1/admin/outbox/{id}/retry` and `GET /v1/admin/outbox/stats` exist, and the resync is the command `python -m vendor_api.cli resync`, not an endpoint. Orders, returns, payouts, stock and the public vendor application are not built. The committed reference is [`services/vendor-api/openapi.json`](../services/vendor-api/openapi.json), and [the vendor-api README](../services/vendor-api/README.md#endpoints) lists every endpoint.
+
 ## 1. Surfaces
 
 | Surface | Service | Style | Base | Clients | Status |
@@ -270,7 +272,7 @@ All routes need a **vendor token** (audience `vendor`) and are scoped to the cal
 | `PUT /api/v1/vendor/variants/{variant_id}/stock`; `PATCH /api/v1/vendor/variants/stock` (bulk) | **Set stock** | `on_hand`, `expected_version` (bulk: `[{variant_id, on_hand, expected_version}]`) | Calls core `PUT /internal/v1/inventory/...`; `409 stock_below_reserved` or `version_conflict` come from core; returns `{on_hand, reserved, available, version}` |
 | `POST /api/v1/vendor/products/{id}/images/presign` | Get an upload URL (Cloudinary signed upload in the MVP) | `content_type`, `size_bytes` | `{upload_url, key, headers}`; limits on type and size |
 | `POST /api/v1/vendor/products/{id}/images` | Register an uploaded image | `key`, `angle`, `position` | `201` image |
-| `PATCH /api/v1/vendor/products/{id}/images/order`; `DELETE .../images/{image_id}` | Reorder or remove | positions | `200` |
+| `PATCH /api/v1/vendor/products/{id}/images/order`; `DELETE .../images/{image_id}` | Reorder or remove | positions | `200`. As built, both are part of `PUT .../products/{id}`: the order of `images` is the display order |
 
 ### 5.4 Bulk import
 

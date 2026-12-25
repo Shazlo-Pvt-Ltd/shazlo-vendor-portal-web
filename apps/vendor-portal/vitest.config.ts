@@ -8,8 +8,11 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // Form tests drive MUI through a jsdom DOM; a busy CI runner with coverage on needs more than 5 s.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     restoreMocks: true,
-    // Screens render the full MUI tree; give slow CI machines room.
-    testTimeout: 15_000,
+    unstubGlobals: true,
+    unstubEnvs: true,
   },
 })

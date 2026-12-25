@@ -100,14 +100,14 @@ def refresh_token(response: httpx.Response) -> str:
     for header in response.headers.get_list("set-cookie"):
         cookie: SimpleCookie = SimpleCookie()
         cookie.load(header)
-        if "refresh_token" in cookie:
-            return cookie["refresh_token"].value
+        if "identity_refresh" in cookie:
+            return cookie["identity_refresh"].value
     raise AssertionError("no refresh cookie")
 
 
 async def refresh_with(client: httpx.AsyncClient, token: str) -> httpx.Response:
     client.cookies.clear()
-    return await client.post("/v1/auth/refresh", headers={"Cookie": f"refresh_token={token}"})
+    return await client.post("/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"})
 
 
 @pytest.fixture
@@ -285,6 +285,35 @@ async def test_create_rejects_bad_input(
     assert response.json()["error"]["code"] == code
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"email": "a\x00b@shazlo.test"},
+        {"roles": ["vendor_reviewer\x00"]},
+        {"roles": ["vendor_reviewer", "\x00"]},
+    ],
+    ids=["email", "role", "second-role"],
+)
+async def test_create_refuses_a_nul_that_would_reach_postgres(
+    client: httpx.AsyncClient, boss: dict[str, str], changes: dict[str, Any]
+) -> None:
+    """Postgres cannot compare text with a NUL in it: the lookup failed, a 500."""
+    response = await client.post("/v1/admins", headers=boss, json=new_admin_body(**changes))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_patch_refuses_a_nul_in_the_roles(
+    client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any]
+) -> None:
+    admin = await make_admin()
+    response = await client.patch(
+        f"/v1/admins/{admin.id}", headers=boss, json={"roles": ["super_admin\x00"]}
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 async def test_password_equal_to_email_is_rejected(
     client: httpx.AsyncClient, boss: dict[str, str]
 ) -> None:
@@ -330,12 +359,33 @@ async def test_list_admins_with_pagination(
     assert len(last["items"]) == 1
 
 
-@pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1", "limit=abc"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=0",
+        "limit=101",
+        "offset=-1",
+        "limit=abc",
+        "offset=100001",
+        # Past what Postgres's bigint OFFSET holds: the driver overflowed (500) before.
+        "offset=99999999999999999999",
+    ],
+)
 async def test_list_rejects_bad_paging(
     client: httpx.AsyncClient, boss: dict[str, str], query: str
 ) -> None:
     response = await client.get(f"/v1/admins?{query}", headers=boss)
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("query", ["q=%00", "q=a%00b", "role=%00"])
+async def test_list_refuses_a_nul_in_the_filters(
+    client: httpx.AsyncClient, boss: dict[str, str], query: str
+) -> None:
+    """Postgres cannot take a NUL in text: it failed the query, a 500."""
+    response = await client.get(f"/v1/admins?{query}", headers=boss)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 @pytest.mark.parametrize(
@@ -406,6 +456,115 @@ async def test_patch_name_and_roles(
     assert body["is_active"] is True
 
 
+NAMES_NOBODY_CAN_READ = [
+    "   ",  # stored as "" once trimmed
+    "\u3000\u00a0",  # ideographic and no-break spaces
+    "Eve\u202eresU nimdA",  # a right-to-left override: shows as "EveAdmin User"
+    "Bob\u2066Admin",  # an isolate
+    "Zero\u200bWidth",  # a zero-width space
+    "Bell\x07",
+    "Nul\x00",
+    "Two\nLines",
+    "Line\u2028Separator",
+    "Word\u2060Joiner",  # a zero-width word joiner
+    "Bom\ufeff",  # a byte order mark
+    # Tag characters outside a flag are hidden text.
+    "Ann\U000e0041\U000e0042",
+    "Ann \U000e0067\U000e0062\U000e007f",  # no black flag before them
+    "Ann \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074",  # no cancel tag
+    "Ann \U0001f3f4\U000e007f",  # a cancel tag with nothing to end
+    # A tag after a whole flag.
+    "Ann \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f\U000e0041",
+    # Something is there, but nothing shows: default-ignorable marks, selectors and fillers on
+    # their own, and a soft hyphen or direction mark with no letters around it.
+    "\u034f",  # combining grapheme joiner
+    "\ufe0f",  # variation selector-16
+    "\u17b4\u17b5",  # Khmer inherent vowels
+    "\u180b",  # Mongolian free variation selector
+    "\U000e0100",  # variation selector-17
+    "\u3164\u034f",
+    "\u0301",  # an accent on nothing
+    "\u00ad",
+    "\u200e\u200f",
+    # Something is there, but nothing shows: lone joiners, Hangul fillers, blank braille.
+    "\u200d",
+    "\u200c\u200d ",
+    "\u3164",
+    "\u2800\u2800",
+]
+
+
+@pytest.mark.parametrize("name", NAMES_NOBODY_CAN_READ)
+async def test_create_refuses_names_others_cannot_read(
+    client: httpx.AsyncClient, boss: dict[str, str], name: str
+) -> None:
+    """Every signed-in admin sees display names (`/v1/admins/names`): an empty one, or one that
+    a bidirectional override makes read as someone else's, misleads them."""
+    response = await client.post("/v1/admins", headers=boss, json=new_admin_body(display_name=name))
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "display_name"]
+
+
+@pytest.mark.parametrize("name", NAMES_NOBODY_CAN_READ)
+async def test_patch_refuses_names_others_cannot_read(
+    client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any], name: str
+) -> None:
+    admin = await make_admin()
+    response = await client.patch(
+        f"/v1/admins/{admin.id}", headers=boss, json={"display_name": name}
+    )
+    assert response.status_code == 422
+    assert (await client.get(f"/v1/admins/{admin.id}", headers=boss)).json()[
+        "display_name"
+    ] == "Test Admin"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Priya Mehta",
+        "  Priya Mehta  ",
+        "प्रिया मेहता",
+        "क्\u200dष",  # a zero-width joiner shapes Devanagari
+        "\U0001f469\u200d\U0001f4bb Ops",  # and joins emoji
+        "O'Brien-Smith Jr.",
+        # The flags of England, Scotland and Wales are a black flag, tag characters and a
+        # cancel tag.
+        "Ann \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+        "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f Gareth",
+        "Jean\u00adPierre",  # a soft hyphen shows where the name may break
+        "Dana \u200e\u05d3\u05e0\u05d4",  # a left-to-right mark in a mixed-direction name
+        "\u200f\u05d3\u05e0\u05d4 Cohen",  # and a right-to-left one
+        "\u0639\u0644\u064a \u061c42",  # an Arabic letter mark
+        "❤\ufe0f Ops",  # a variation selector after its base
+        "葛\U000e0100城",  # an ideographic variation sequence
+        "x" * 200,
+    ],
+)
+async def test_names_people_write_are_accepted_and_trimmed(
+    client: httpx.AsyncClient, boss: dict[str, str], name: str
+) -> None:
+    response = await client.post("/v1/admins", headers=boss, json=new_admin_body(display_name=name))
+    assert response.status_code == 201
+    assert response.json()["display_name"] == name.strip()
+
+
+async def test_a_name_is_trimmed_before_its_length_is_checked(
+    client: httpx.AsyncClient, boss: dict[str, str]
+) -> None:
+    padded = "  " + "x" * 200 + "  "
+    response = await client.post(
+        "/v1/admins", headers=boss, json=new_admin_body(display_name=padded)
+    )
+    assert response.status_code == 201
+    too_long = await client.post(
+        "/v1/admins",
+        headers=boss,
+        json=new_admin_body(email="other@shazlo.test", display_name="x" * 201),
+    )
+    assert too_long.status_code == 422
+
+
 async def test_patch_only_changes_what_is_sent(
     client: httpx.AsyncClient, boss: dict[str, str], make_admin: Callable[..., Any]
 ) -> None:
@@ -460,23 +619,23 @@ async def test_deactivating_revokes_every_refresh_family(
 ) -> None:
     admin = await make_admin()
     tokens = [refresh_token(await login(client, REVIEWER)) for _ in range(3)]
-    families = await redis.smembers(f"ra:{admin.id}")
+    families = await redis.smembers(f"identity:ra:{admin.id}")
     assert len(families) == 3
     # The boss signed in too, so their own family must survive.
     boss_id = jwt.decode(
         boss["Authorization"].removeprefix("Bearer "), options={"verify_signature": False}
     )["sub"]
-    boss_families = await redis.smembers(f"ra:{boss_id}")
+    boss_families = await redis.smembers(f"identity:ra:{boss_id}")
     assert len(boss_families) == 1
 
     response = await client.patch(f"/v1/admins/{admin.id}", headers=boss, json={"is_active": False})
     assert response.status_code == 200
 
-    assert await redis.exists(f"ra:{admin.id}") == 0
+    assert await redis.exists(f"identity:ra:{admin.id}") == 0
     for family in families:
-        assert await redis.exists(f"rf:{_text(family)}") == 0
+        assert await redis.exists(f"identity:rf:{_text(family)}") == 0
     for family in boss_families:
-        assert await redis.exists(f"rf:{_text(family)}") == 1
+        assert await redis.exists(f"identity:rf:{_text(family)}") == 1
     for token in tokens:
         refreshed = await refresh_with(client, token)
         assert refreshed.status_code == 401
@@ -523,7 +682,7 @@ async def test_reset_password(
     )
     assert response.status_code == 204
     assert response.content == b""
-    assert await redis.exists(f"ra:{admin.id}") == 0
+    assert await redis.exists(f"identity:ra:{admin.id}") == 0
     assert (await refresh_with(client, token)).status_code == 401
 
     client.cookies.clear()

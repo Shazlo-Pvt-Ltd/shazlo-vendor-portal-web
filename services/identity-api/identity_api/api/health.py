@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import cast
 
@@ -14,6 +15,10 @@ from identity_api.db.session import libpq_url
 logger = logging.getLogger(__name__)
 
 CHECK_TIMEOUT_SECONDS = 2.0
+# How long one run of the checks answers /ready. Probes need no sign-in, and every run opens a
+# new Postgres connection and a new Redis client, so a burst of probes (or anyone with the URL)
+# could use up Postgres's max_connections. A dependency that goes down shows within this time.
+CACHE_SECONDS = 1.0
 
 ReadinessCheck = Callable[[], Awaitable[None]]
 
@@ -26,12 +31,32 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+class Readiness:
+    """Runs the readiness checks for /ready: one run at a time, and a run's answer is reused
+    for CACHE_SECONDS. Probes that arrive during a run wait for it and share its answer."""
+
+    def __init__(
+        self, checks: dict[str, ReadinessCheck], clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._checks = checks
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._statuses: dict[str, str] | None = None
+        self._checked_at = 0.0
+
+    async def statuses(self) -> dict[str, str]:
+        async with self._lock:
+            if self._statuses is None or self._clock() - self._checked_at >= CACHE_SECONDS:
+                runs = (_run(name, check) for name, check in self._checks.items())
+                self._statuses = dict(await asyncio.gather(*runs))
+                self._checked_at = self._clock()
+            return self._statuses
+
+
 @router.get("/ready")
 async def ready(request: Request) -> JSONResponse:
     """Readiness: every dependency answers. 503 if any check fails or times out."""
-    checks = cast(dict[str, ReadinessCheck], request.app.state.readiness_checks)
-    results = await asyncio.gather(*(_run(name, check) for name, check in checks.items()))
-    statuses = dict(results)
+    statuses = await cast(Readiness, request.app.state.readiness).statuses()
     ok = all(status == "ok" for status in statuses.values())
     return JSONResponse(
         {"status": "ok" if ok else "unavailable", "checks": statuses},

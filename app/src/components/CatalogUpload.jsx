@@ -13,9 +13,10 @@ import {
   LinearProgress,
 } from "@mui/material";
 import * as XLSX from "xlsx";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { addProducts } from "../state";
 import axios from "axios";
+import { adminApiUrl } from "../config/adminApi";
 
 // ---- CATEGORY TREE (frontend only) ----
 
@@ -35,6 +36,9 @@ const CATEGORY_TREE = {
     "Outerwear",
   ],
 };
+
+// The backend files each product under the seller's id, a MongoDB ObjectId.
+const OBJECT_ID = /^[a-f\d]{24}$/i;
 
 const getHeaders = (category) => {
   const baseHeaders = [
@@ -97,6 +101,8 @@ export default function CatalogUpload() {
   const [jobId, setJobId] = useState(null);
 
   const dispatch = useDispatch();
+  // The signed-in seller (state.user), stored as _id or id depending on the sign-in.
+  const sellerId = useSelector((state) => state.user?._id ?? state.user?.id);
 
   // ----------------------------
   // Dummy API Calls
@@ -178,6 +184,12 @@ export default function CatalogUpload() {
   const submitBulkUpload = async () => {
     if (!excelFile) {
       alert("Upload Excel first");
+      return;
+    }
+    // Checked before anything is sent: the backend refuses products without a seller, and the
+    // images would already have been uploaded.
+    if (typeof sellerId !== "string" || !OBJECT_ID.test(sellerId)) {
+      alert("Sign in as a seller before uploading a catalog.");
       return;
     }
 
@@ -279,7 +291,7 @@ export default function CatalogUpload() {
         });
 
         const uploadResponse = await axios.post(
-          "http://localhost:5000/api/upload/images",
+          adminApiUrl("/api/upload/images"),
           formData,
           {
             headers: {
@@ -308,8 +320,9 @@ export default function CatalogUpload() {
       });
 
       // Send products to backend
-      await axios.post("http://localhost:5000/api/upload/products", {
+      await axios.post(adminApiUrl("/api/upload/products"), {
         products,
+        sellerId,
       });
 
       const fakeJobId = "JOB-" + Math.floor(Math.random() * 100000);
@@ -328,7 +341,12 @@ export default function CatalogUpload() {
 
   return (
     <Box>
-      <Typography variant="h5" fontWeight="bold" mb={3}>
+      <Typography
+        variant="h5"
+        sx={{
+          fontWeight: "bold",
+          mb: 3
+        }}>
         Catalog Bulk Upload
       </Typography>
 
@@ -336,12 +354,18 @@ export default function CatalogUpload() {
 
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography fontWeight="bold" mb={2}>
+          <Typography
+            sx={{
+              fontWeight: "bold",
+              mb: 2
+            }}>
             Step 1: Select Category
           </Typography>
 
           <Grid container spacing={2}>
-            <Grid item width={150}>
+            <Grid sx={{
+              width: 150
+            }}>
               <FormControl fullWidth variant="outlined">
                 <InputLabel id="gender-label">Men / Women</InputLabel>
 
@@ -361,7 +385,9 @@ export default function CatalogUpload() {
               </FormControl>
             </Grid>
 
-            <Grid item width={150}>
+            <Grid sx={{
+              width: 150
+            }}>
               <FormControl fullWidth disabled={!gender}>
                 <InputLabel>Category</InputLabel>
                 <Select
@@ -395,12 +421,16 @@ export default function CatalogUpload() {
 
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography fontWeight="bold" mb={2}>
+          <Typography
+            sx={{
+              fontWeight: "bold",
+              mb: 2
+            }}>
             Step 2: Upload Filled Template & Images
           </Typography>
 
           <Grid container spacing={2}>
-            <Grid item xs={6}>
+            <Grid size={6}>
               <Button component="label" variant="outlined" fullWidth>
                 Upload Excel
                 <input
@@ -412,13 +442,17 @@ export default function CatalogUpload() {
               </Button>
 
               {excelFile && (
-                <Typography fontSize={13} mt={1}>
+                <Typography
+                  sx={{
+                    fontSize: 13,
+                    mt: 1
+                  }}>
                   {excelFile.name}
                 </Typography>
               )}
             </Grid>
 
-            <Grid item xs={6}>
+            <Grid size={6}>
               <Button component="label" variant="outlined" fullWidth>
                 Upload Images (Multiple)
                 <input
@@ -431,7 +465,11 @@ export default function CatalogUpload() {
               </Button>
 
               {imageFiles.length > 0 && (
-                <Typography fontSize={13} mt={1}>
+                <Typography
+                  sx={{
+                    fontSize: 13,
+                    mt: 1
+                  }}>
                   {imageFiles.length} images selected
                 </Typography>
               )}
@@ -456,15 +494,23 @@ export default function CatalogUpload() {
       {jobId && (
         <Card>
           <CardContent>
-            <Typography fontWeight="bold">
+            <Typography sx={{
+              fontWeight: "bold"
+            }}>
               ✅ Upload Submitted Successfully
             </Typography>
 
-            <Typography fontSize={14} mt={1}>
+            <Typography
+              sx={{
+                fontSize: 14,
+                mt: 1
+              }}>
               Job ID: <strong>{jobId}</strong>
             </Typography>
 
-            <Typography fontSize={14}>
+            <Typography sx={{
+              fontSize: 14
+            }}>
               Status: SUBMITTED (Awaiting Review)
             </Typography>
           </CardContent>

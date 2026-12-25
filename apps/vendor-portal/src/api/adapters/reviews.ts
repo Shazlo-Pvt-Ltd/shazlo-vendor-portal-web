@@ -1,0 +1,64 @@
+/**
+ * Review decisions: vendor-api lists every submission (`/v1/vendor/submissions`) by code and
+ * version; Build 2's Review status page shows review items that link to the product, with a
+ * thumbnail and the reviewer's reason.
+ */
+import type { ReviewItem, Submission, SubmissionStatus } from '../model'
+import type { SubmissionOut } from '../wire'
+import { isoOrNull, oneOf, textOrNull } from './common'
+
+export const BRAND_PAGE_TITLE = 'Brand page'
+
+const STATE: Record<string, ReviewItem['state']> = { pending: 'waiting', rejected: 'rejected', approved: 'approved' }
+
+export interface ReviewContext {
+  /** The submitted products by id: their front photo. */
+  products: ReadonlyMap<string, { thumbnail: string | null }>
+  brandThumbnail: string | null
+}
+
+/** A submission as a review item; null for one Build 2 does not show (withdrawn, or a status it does not know). */
+export function reviewItemFromSubmission(s: SubmissionOut, context: ReviewContext): ReviewItem | null {
+  const state = reviewStateOf(s)
+  if (!state) return null
+  const code = textOrNull(s.sku)
+  const productId = textOrNull(s.product_id)
+  const product = productId ? context.products.get(productId) : undefined
+  const subject: ReviewItem['subject'] =
+    s.subject === 'brand_profile'
+      ? { type: 'brand_page', id: 'brand', title: BRAND_PAGE_TITLE, thumbnail_url: context.brandThumbnail }
+      : { type: 'product', id: productId ?? '', title: textOrNull(s.title) ?? code ?? '', ...(code ? { detail: code } : {}), thumbnail_url: product?.thumbnail ?? null }
+  const decided = isoOrNull(s.decided_at)
+  const reason = textOrNull(s.reason)
+  return {
+    id: String(s.id),
+    subject,
+    // A change to a live product is an edit; for the brand page, any later version is.
+    kind: (s.subject === 'brand_profile' ? Number(s.version) > 1 : s.was_live === true) ? 'edit' : 'new',
+    state,
+    submitted_at: String(s.submitted_at ?? ''),
+    ...(decided && state !== 'waiting' ? { decided_at: decided } : {}),
+    ...(reason && state === 'rejected' ? { reason } : {}),
+  }
+}
+
+/** Build 2's review state of a submission; null for one it does not show. */
+export const reviewStateOf = (s: Pick<SubmissionOut, 'status'>): ReviewItem['state'] | null => STATE[String(s.status)] ?? null
+
+const SUBMISSION_STATUSES = ['pending', 'approved', 'rejected', 'withdrawn'] as const satisfies readonly SubmissionStatus[]
+
+export function submissionFromApi(s: SubmissionOut): Submission {
+  return {
+    id: String(s.id),
+    subject: s.subject === 'brand_profile' ? 'brand_profile' : 'product',
+    code: textOrNull(s.sku),
+    productId: textOrNull(s.product_id),
+    title: textOrNull(s.title),
+    version: Number.isInteger(s.version) ? s.version : 0,
+    // An unknown status is shown as still waiting: nothing has been decided that the portal understands.
+    status: oneOf(SUBMISSION_STATUSES, s.status) ?? 'pending',
+    reason: textOrNull(s.reason),
+    submittedAt: String(s.submitted_at ?? ''),
+    decidedAt: isoOrNull(s.decided_at),
+  }
+}

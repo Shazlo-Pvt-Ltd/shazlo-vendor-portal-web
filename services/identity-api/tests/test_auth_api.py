@@ -1,5 +1,8 @@
+import asyncio
+import gc
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 from http.cookies import Morsel, SimpleCookie
 from typing import Annotated, Any
@@ -10,15 +13,17 @@ import pytest
 from fakeredis import FakeAsyncRedis
 from fastapi import Depends
 from shazlo_security.passwords import PasswordService
-from sqlalchemy.ext.asyncio import AsyncSession
+from shazlo_security.refresh_tokens import hash_token
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from identity_api.api.deps import current_admin
 from identity_api.app import create_app
+from identity_api.core.errors import ApiError
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
 from identity_api.db.models import Admin, Role
-from identity_api.db.session import get_session
-from identity_api.services.refresh_tokens import hash_token
+from identity_api.db.session import create_engine, create_sessionmaker, get_session
 
 ORIGIN = "https://shell.test"
 PASSWORD = "correct horse battery"
@@ -103,8 +108,8 @@ def refresh_cookie(response: httpx.Response) -> Morsel[str] | None:
     for header in response.headers.get_list("set-cookie"):
         cookie: SimpleCookie = SimpleCookie()
         cookie.load(header)
-        if "refresh_token" in cookie:
-            return cookie["refresh_token"]
+        if "identity_refresh" in cookie:
+            return cookie["identity_refresh"]
     return None
 
 
@@ -121,7 +126,7 @@ async def login(client: httpx.AsyncClient, email: str = "reviewer@shazlo.test") 
 
 async def refresh_with(client: httpx.AsyncClient, token: str) -> httpx.Response:
     client.cookies.clear()
-    return await client.post("/v1/auth/refresh", headers={"Cookie": f"refresh_token={token}"})
+    return await client.post("/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"})
 
 
 def bearer(response: httpx.Response) -> dict[str, str]:
@@ -194,9 +199,7 @@ async def test_cookie_flags_follow_settings(
     make_admin: MakeAdmin,
 ) -> None:
     await make_admin()
-    settings = override(
-        api_settings, cookie_secure=False, cookie_samesite="lax", cookie_domain="shazlo.test"
-    )
+    settings = override(api_settings, cookie_secure=False, cookie_samesite="lax")
     app = create_app(settings, readiness_checks={}, redis=redis)
 
     async def test_session() -> AsyncIterator[AsyncSession]:
@@ -210,7 +213,7 @@ async def test_cookie_flags_follow_settings(
     assert cookie is not None
     assert not cookie["secure"]
     assert cookie["samesite"].lower() == "lax"
-    assert cookie["domain"] == "shazlo.test"
+    assert not cookie["domain"]  # host-only: no Domain attribute, so no other host gets it
     assert cookie["httponly"] is True
 
 
@@ -224,6 +227,22 @@ async def test_refresh_token_is_never_in_the_body(
     refreshed = await refresh_with(client, token)
     assert refresh_token(refreshed) not in refreshed.text
     assert "refresh" not in json.dumps(list(refreshed.json())).lower()
+
+
+@pytest.mark.parametrize(
+    "email", ["a\x00b@shazlo.test", "\x00\x00\x00", "reviewer@shazlo.test\x00"]
+)
+async def test_a_nul_in_the_login_email_is_a_422(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, email: str
+) -> None:
+    """Postgres cannot compare text with a NUL in it: the lookup failed, a 500 (and an
+    unhandled-error log line) that anyone could cause without signing in."""
+    await make_admin()
+    response = await client.post("/v1/auth/login", json={"email": email, "password": PASSWORD})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert refresh_cookie(response) is None
+    assert (await login(client)).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -316,8 +335,8 @@ async def test_reusing_a_rotated_token_revokes_the_family(
     first = refresh_token(await login(client))
     second = refresh_token(await refresh_with(client, first))
     # Used a minute ago, so outside the reuse grace window.
-    used_at = float(await redis.get(f"rtu:{hash_token(first)}") or 0)
-    await redis.set(f"rtu:{hash_token(first)}", str(used_at - 60), keepttl=True)
+    used_at = float(await redis.get(f"identity:rtu:{hash_token(first)}") or 0)
+    await redis.set(f"identity:rtu:{hash_token(first)}", str(used_at - 60), keepttl=True)
 
     reuse = await refresh_with(client, first)
     assert reuse.status_code == 401
@@ -349,7 +368,7 @@ async def test_only_the_hash_is_stored_in_redis(
     await make_admin()
     token = refresh_token(await login(client))
     keys = [key.decode() if isinstance(key, bytes) else key async for key in redis.scan_iter("*")]
-    assert f"rt:{hash_token(token)}" in keys
+    assert f"identity:rt:{hash_token(token)}" in keys
     assert all(token not in key for key in keys)
 
 
@@ -374,7 +393,7 @@ async def test_expired_family_cannot_refresh(
 ) -> None:
     await make_admin()
     token = refresh_token(await login(client))
-    family_key = await anext(redis.scan_iter("rf:*"))
+    family_key = await anext(redis.scan_iter("identity:rf:*"))
     # Past the 30 day limit, even though the key has not been evicted yet.
     await redis.hset(family_key, "expires_at", "1000")
     assert (await refresh_with(client, token)).status_code == 401
@@ -418,6 +437,44 @@ async def test_role_changes_apply_on_refresh(
     assert claims["roles"] == ["super_admin"]
 
 
+REFUSALS = 50
+
+
+def traceback_depth(error: BaseException) -> int:
+    depth, entry = 0, error.__traceback__
+    while entry is not None:
+        depth, entry = depth + 1, entry.tb_next
+    return depth
+
+
+def deepest_api_error_traceback() -> int:
+    """The longest traceback that any ApiError still alive holds."""
+    gc.collect()
+    return max(
+        (traceback_depth(obj) for obj in gc.get_objects() if isinstance(obj, ApiError)),
+        default=0,
+    )
+
+
+@pytest.mark.parametrize("cookie", [None, "made-up-token"], ids=["no-cookie", "unknown-token"])
+async def test_refused_refreshes_do_not_pile_up_in_a_traceback(
+    api_settings: Settings, redis: FakeAsyncRedis, cookie: str | None
+) -> None:
+    """Python adds the frames of each raise to the traceback of the object it raises. One error
+    object shared by every refused refresh, which refresh answers itself (so Starlette never
+    clears it), kept the frames of every such request, and the requests and sessions in them,
+    for as long as the process ran. An allowed Origin and no cookie is enough to send one."""
+    app = create_app(api_settings, readiness_checks={}, redis=redis)
+    headers = {"Origin": ORIGIN, **({"Cookie": f"identity_refresh={cookie}"} if cookie else {})}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://identity.test"
+    ) as http:
+        for _ in range(REFUSALS):
+            response = await http.post("/v1/auth/refresh", headers=headers)
+            assert response.json()["error"]["code"] == "invalid_refresh_token"
+    assert deepest_api_error_traceback() < REFUSALS
+
+
 # --- logout --------------------------------------------------------------------------------
 
 
@@ -427,7 +484,7 @@ async def test_logout_revokes_the_family_and_clears_the_cookie(
     await make_admin()
     token = refresh_token(await login(client))
     client.cookies.clear()
-    response = await client.post("/v1/auth/logout", headers={"Cookie": f"refresh_token={token}"})
+    response = await client.post("/v1/auth/logout", headers={"Cookie": f"identity_refresh={token}"})
     assert response.status_code == 204
     cleared = refresh_cookie(response)
     assert cleared is not None
@@ -448,7 +505,7 @@ async def test_logout_ends_only_its_own_family(
     laptop = refresh_token(await login(client))
     phone = refresh_token(await login(client))
     client.cookies.clear()
-    await client.post("/v1/auth/logout", headers={"Cookie": f"refresh_token={laptop}"})
+    await client.post("/v1/auth/logout", headers={"Cookie": f"identity_refresh={laptop}"})
     assert (await refresh_with(client, laptop)).status_code == 401
     assert (await refresh_with(client, phone)).status_code == 200
 
@@ -504,6 +561,121 @@ async def test_change_password_enforces_the_policy(
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "weak_password"
     assert new_password not in response.text
+
+
+RESET_PASSWORD = "a temporary password from the boss"
+
+
+async def test_a_reset_during_a_password_change_is_not_undone(
+    client: httpx.AsyncClient, make_admin: MakeAdmin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The admin changes their password just as a super admin resets it: the change has checked
+    the current password against the row it loaded, and the reset commits while the new
+    password is hashed. The reset's temporary password must survive, still to be changed."""
+    admin = await make_admin()
+    await make_admin("boss@shazlo.test", role="super_admin")
+    admin_headers = bearer(await login(client))
+    boss_headers = bearer(await login(client, "boss@shazlo.test"))
+    hashing, release = asyncio.Event(), asyncio.Event()
+    hash_password = PasswordService.hash
+
+    async def paused(self: PasswordService, password: str) -> str:
+        if password == NEW_PASSWORD:
+            hashing.set()
+            await release.wait()
+        return await hash_password(self, password)
+
+    monkeypatch.setattr(PasswordService, "hash", paused)
+    change = asyncio.create_task(
+        client.post(
+            "/v1/auth/change-password",
+            headers=admin_headers,
+            json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+        )
+    )
+    await asyncio.wait_for(hashing.wait(), 10)
+    reset = await client.post(
+        f"/v1/admins/{admin.id}/reset-password",
+        headers=boss_headers,
+        json={"new_password": RESET_PASSWORD},
+    )
+    assert reset.status_code == 204
+    release.set()
+    changed = await change
+
+    assert changed.status_code == 401
+    assert changed.json()["error"]["code"] == "invalid_credentials"
+    assert refresh_cookie(changed) is None
+    client.cookies.clear()
+    email = "reviewer@shazlo.test"
+    lost = await client.post("/v1/auth/login", json={"email": email, "password": NEW_PASSWORD})
+    assert lost.status_code == 401
+    kept = await client.post("/v1/auth/login", json={"email": email, "password": RESET_PASSWORD})
+    assert kept.status_code == 200
+    assert kept.json()["must_change_password"] is True
+
+
+async def test_a_reset_holding_the_row_lock_wins_over_a_password_change(
+    api_settings: Settings, migrated_db: str, redis: FakeAsyncRedis
+) -> None:
+    """Real Postgres, one connection each, as two requests would have. The reset has updated
+    the row and not committed yet when the change re-reads it, so the change waits for the row
+    lock and then sees the reset. (A re-read without the lock would see the old hash, and the
+    change would overwrite the reset as soon as the reset committed.)"""
+    app = create_app(api_settings, readiness_checks={}, redis=redis)
+    engine = create_engine(migrated_db)
+    sessions = create_sessionmaker(engine)
+    passwords = PasswordService(password_config(api_settings))
+    email = f"race-{uuid.uuid4().hex[:12]}@shazlo.test"
+    try:
+        async with sessions() as setup:
+            admin = Admin(
+                email=email,
+                password_hash=await passwords.hash(PASSWORD),
+                display_name="Race",
+                must_change_password=False,
+                roles=[await setup.get_one(Role, "vendor_reviewer")],
+            )
+            setup.add(admin)
+            await setup.commit()
+        reset_hash = await passwords.hash(RESET_PASSWORD)
+        async with sessions() as changer, sessions() as resetter:
+            loaded = await changer.get_one(Admin, admin.id)  # what current_admin loaded
+            reset = await resetter.get_one(Admin, admin.id)
+            reset.password_hash, reset.must_change_password = reset_hash, True
+            await resetter.flush()  # the row is updated and locked, not committed
+            change = asyncio.create_task(
+                app.state.auth.change_password(changer, loaded, PASSWORD, NEW_PASSWORD)
+            )
+            await wait_for_a_lock_wait(engine, change)
+            await resetter.commit()
+            with pytest.raises(ApiError) as error:
+                await asyncio.wait_for(change, 10)
+        assert error.value.code == "invalid_credentials"
+        async with sessions() as check:
+            row = await check.get_one(Admin, admin.id)
+            assert (row.password_hash, row.must_change_password) == (reset_hash, True)
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(text("DELETE FROM admins WHERE email = :e"), {"e": email})
+        await engine.dispose()
+
+
+async def wait_for_a_lock_wait(engine: AsyncEngine, task: asyncio.Task[Any]) -> None:
+    """Returns once some connection waits for a row lock (the change, behind the reset)."""
+    async with engine.connect() as watcher:
+        for _ in range(200):
+            assert not task.done(), "the change finished without waiting for the reset's lock"
+            waiting = await watcher.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            if waiting:
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError("nothing waited for the reset's row lock")
 
 
 async def test_change_password_needs_an_access_token(client: httpx.AsyncClient) -> None:

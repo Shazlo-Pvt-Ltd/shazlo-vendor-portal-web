@@ -1,8 +1,9 @@
 import { Box, Button, Link, Skeleton, Stack, Typography, useMediaQuery } from '@mui/material'
-import type { Theme } from '@mui/material/styles'
-import { Banner, brand, EmptyState, neutral, SectionCard, StatusPill } from '@shazlo/ui'
+import { alpha, type Theme } from '@mui/material/styles'
+import { Banner, brand, EmptyState, neutral, SectionCard } from '@shazlo/ui'
+import { StatusPill } from '../../components/StatusPill'
 import { Link as RouterLink } from 'react-router'
-import type { Schemas } from '../../api/client'
+import type { Schemas } from '../../api/model'
 import { useReviews } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { ProductThumb } from '../../components/ProductThumb'
@@ -10,19 +11,20 @@ import { overviewCopy } from '../../copy/overview'
 import { formatRelative } from '../../lib/format'
 import { reviewPill } from '../../lib/status'
 import { subjectHref } from '../review/items'
+import { decisionLabel } from '../review/rules'
 
 const copy = overviewCopy.decisions
 const SHOWN = 5
 const rowPadding = { px: { xs: 2, sm: 3 } }
 
 // On phones the pill and time sit under the title, so the text keeps the row's width.
-function DecisionRow({ item, compact }: { item: Schemas['ReviewItem']; compact: boolean }) {
+function DecisionRow({ item, label, compact }: { item: Schemas['ReviewItem']; label?: string; compact: boolean }) {
   const isProduct = item.subject.type === 'product'
   const status = (
     <Stack direction={compact ? 'row' : 'column'} spacing={compact ? 1 : 0.75} sx={{ alignItems: compact ? 'center' : 'flex-end', flexShrink: 0 }}>
-      <StatusPill status={reviewPill(item)} />
+      <StatusPill status={reviewPill(item)} label={label} />
       {item.decided_at && (
-        <Typography variant="caption" color="text.secondary" component="time" dateTime={item.decided_at} sx={{ whiteSpace: 'nowrap' }}>
+        <Typography variant="caption" color="textSecondary" component="time" dateTime={item.decided_at} sx={{ whiteSpace: 'nowrap' }}>
           {formatRelative(item.decided_at)}
         </Typography>
       )}
@@ -39,7 +41,7 @@ function DecisionRow({ item, compact }: { item: Schemas['ReviewItem']; compact: 
         alignItems: 'flex-start',
         py: 1.75,
         borderTop: `1px solid ${neutral.line}`,
-        '@media (hover: hover)': { '&:hover': { bgcolor: 'rgba(255, 237, 163, 0.35)' } },
+        '@media (hover: hover)': { '&:hover': { bgcolor: alpha(brand.cream, 0.35) } },
       }}
     >
       <ProductThumb src={item.subject.thumbnail_url} />
@@ -68,7 +70,7 @@ function DecisionRow({ item, compact }: { item: Schemas['ReviewItem']; compact: 
         )}
         {compact && <Box sx={{ mt: 0.75 }}>{status}</Box>}
         {item.state === 'rejected' && item.reason && (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, maxWidth: '65ch' }}>
+          <Typography variant="body2" color="textSecondary" sx={{ mt: 0.75, maxWidth: '65ch', whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
             {copy.reason(item.reason)}
           </Typography>
         )}
@@ -98,8 +100,13 @@ function RowsSkeleton({ label, rows = 3 }: { label: string; rows?: number }) {
 // The latest few decisions; the full history is on Review status.
 export function RecentDecisions() {
   const compact = !useMediaQuery((t: Theme) => t.breakpoints.up('md'), { noSsr: true })
-  const reviews = useReviews(undefined, 20)
-  const decided = (reviews.data?.items ?? []).filter((r) => r.state !== 'waiting' && r.decided_at).slice(0, SHOWN)
+  const reviews = useReviews('decided', 20)
+  // The list is newest sent first; the newest decisions come first here (main's overview did the same).
+  const all = reviews.data?.newest ?? []
+  const decided = (reviews.data?.items ?? [])
+    .filter((r) => r.decided_at)
+    .sort((a, b) => Date.parse(b.decided_at!) - Date.parse(a.decided_at!))
+    .slice(0, SHOWN)
 
   let body
   if (reviews.isPending) body = <RowsSkeleton label={copy.loading} />
@@ -127,7 +134,7 @@ export function RecentDecisions() {
     body = (
       <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, pb: 1 }}>
         {decided.map((item) => (
-          <DecisionRow key={item.id} item={item} compact={compact} />
+          <DecisionRow key={item.id} item={item} label={decisionLabel(item, all)} compact={compact} />
         ))}
       </Box>
     )

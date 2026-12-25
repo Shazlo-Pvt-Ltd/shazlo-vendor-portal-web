@@ -116,7 +116,7 @@ async def test_reviewer_gets_a_token_for_their_audience(
     assert body["expires_in"] == 300
     assert set(body) == {"access_token", "token_type", "expires_in", "audience"}
     assert response.headers["cache-control"] == "no-store"
-    assert "refresh_token" not in response.headers.get("set-cookie", "")
+    assert "identity_refresh" not in response.headers.get("set-cookie", "")
 
     claims = claims_of(body["access_token"])
     assert claims["aud"] == audience  # a single string, never a list
@@ -303,6 +303,7 @@ def test_audience_roles_come_from_the_environment(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("AUDIENCE_ROLES", json.dumps(AUDIENCE_ROLES))
     parsed = Settings(
         _env_file=None,
+        env="test",
         database_url="postgresql://u:p@localhost/db",
         redis_url="redis://localhost:6379/0",
     )
@@ -322,6 +323,7 @@ def test_invalid_audience_maps_are_rejected(value: dict[str, list[str]]) -> None
     with pytest.raises(ValidationError):
         Settings(
             _env_file=None,
+            env="test",
             database_url="postgresql://u:p@localhost/db",
             redis_url="redis://localhost:6379/0",
             audience_roles=value,

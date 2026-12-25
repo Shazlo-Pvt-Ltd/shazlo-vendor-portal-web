@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Annotated, cast
 from urllib.parse import urlsplit
@@ -19,8 +20,9 @@ from identity_api.api.deps import (
     get_rate_limit_ip,
     get_rate_limits,
 )
-from identity_api.core.errors import ApiError, error_response
+from identity_api.core.errors import ApiError, error_response, error_responses, fixed_error
 from identity_api.core.settings import Settings
+from identity_api.core.validation import DatabaseText
 from identity_api.db.models import Admin
 from identity_api.db.session import get_session
 from identity_api.services.auth import (
@@ -31,11 +33,16 @@ from identity_api.services.auth import (
     AuthSession,
 )
 
-COOKIE_NAME = "refresh_token"
+logger = logging.getLogger(__name__)
+
+COOKIE_NAME = "identity_refresh"
 # The browser sends the cookie to the auth endpoints only.
 COOKIE_PATH = "/v1/auth"
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# How long a successful login exempts its (email, IP) pair from the per-email login counter.
+KNOWN_LOGIN_PAIR_TTL_SECONDS = 30 * 24 * 3600
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Auth = Annotated[AuthService, Depends(get_auth_service)]
@@ -46,7 +53,7 @@ ClientIp = Annotated[str, Depends(get_rate_limit_ip)]
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
+    email: DatabaseText = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
@@ -84,7 +91,9 @@ class TokenResponse(BaseModel):
     audience: str
 
 
-ORIGIN_NOT_ALLOWED = ApiError(403, "origin_not_allowed", "Request origin is not allowed")
+ORIGIN_NOT_ALLOWED = fixed_error(403, "origin_not_allowed", "Request origin is not allowed")
+# Sessions live in Redis: while it is down, a refresh cannot rotate and a logout cannot revoke.
+SESSIONS_UNAVAILABLE = fixed_error(503, "service_unavailable", "Service temporarily unavailable")
 
 
 def _settings(request: Request) -> Settings:
@@ -143,7 +152,6 @@ def _set_cookie(response: Response, settings: Settings, session: AuthSession) ->
         session.refresh.token,
         expires=session.refresh.expires_at,
         path=COOKIE_PATH,
-        domain=settings.cookie_domain,
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
@@ -154,7 +162,6 @@ def _clear_cookie(response: Response, settings: Settings) -> None:
     response.delete_cookie(
         COOKIE_NAME,
         path=COOKIE_PATH,
-        domain=settings.cookie_domain,
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
@@ -174,7 +181,15 @@ def _session_response(
     )
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    responses=error_responses(
+        (401, ("invalid_credentials",)),
+        (422, ("validation_error",)),
+        (429, ("rate_limited",)),
+        (503, ("rate_limiter_unavailable",)),
+    ),
+)
 async def login(
     body: LoginRequest,
     request: Request,
@@ -192,20 +207,41 @@ async def login(
     # past them. The strict one is per (email, IP): failures from one network cannot lock the
     # admin out of another. A successful login clears it, so in the end it counts failures.
     # The loose per-email one is never cleared, so spreading guesses over IPs stays slow.
-    await limits.check(
-        "login",
-        [
-            Check("ip", ip, settings.rate_limit_login_ip),
-            Check("email_ip", email_ip, settings.rate_limit_login_email),
-            Check("email", email, settings.rate_limit_login_email_global),
-        ],
-    )
+    # A pair that logged in before skips the loose per-email counter, so a vendor or admin on
+    # their usual network is never locked out by someone guessing from elsewhere. The checks stop
+    # at the first refusal, so a single attacking IP adds at most its per-pair limit to it.
+    known = await limits.remembers("login", "email_ip", email_ip)
+    checks = [
+        Check("ip", ip, settings.rate_limit_login_ip),
+        Check("email_ip", email_ip, settings.rate_limit_login_email),
+    ]
+    if not known:
+        checks.append(Check("email", email, settings.rate_limit_login_email_global))
+    await limits.check("login", checks)
     session = await auth.login(db, body.email, body.password)
     await limits.reset("login", "email_ip", email_ip)
+    await limits.remember("login", "email_ip", email_ip, KNOWN_LOGIN_PAIR_TTL_SECONDS)
     return _session_response(response, settings, session)
 
 
-@router.post("/refresh", response_model=None, dependencies=CookieOrigin)
+@router.post(
+    "/refresh",
+    response_model=None,
+    dependencies=CookieOrigin,
+    responses={
+        # `response_model=None` (the endpoint can also answer with an error Response), so the
+        # success body is named here for the generated client.
+        200: {"model": SessionResponse, "description": "A new session; the cookie is rotated."},
+        **error_responses(
+            (401, ("invalid_refresh_token",)),
+            (403, ("origin_not_allowed",)),
+            (409, ("refresh_conflict",)),
+            (422, ("validation_error",)),
+            (429, ("rate_limited",)),
+            (503, ("service_unavailable", "rate_limiter_unavailable")),
+        ),
+    },
+)
 async def refresh(
     request: Request,
     response: Response,
@@ -229,30 +265,71 @@ async def refresh(
     try:
         if not token:
             raise INVALID_REFRESH_TOKEN
-        session = await auth.refresh(db, token)
+        try:
+            session = await auth.refresh(db, token)
+        except RedisError as error:
+            _log_sessions_unavailable("refresh", error)
+            raise SESSIONS_UNAVAILABLE from error
     except ApiError as error:
         failure = error_response(request, error.status_code, error.code, error.message)
         no_store(failure)
         # A rejected token is of no further use: have the browser drop it. Not on a conflict:
         # the browser already holds the new cookie the concurrent request set, and clearing it
-        # here would log the user out.
-        if error.code != REFRESH_CONFLICT.code:
+        # here would log the user out. Nor while Redis is down: the token may be good, and the
+        # client retries with it.
+        if error.code not in (REFRESH_CONFLICT.code, SESSIONS_UNAVAILABLE.code):
             _clear_cookie(failure, settings)
         return failure
     return _session_response(response, settings, session)
 
 
-@router.post("/logout", status_code=204, dependencies=CookieOrigin)
+@router.post(
+    "/logout",
+    status_code=204,
+    dependencies=CookieOrigin,
+    responses=error_responses(
+        (403, ("origin_not_allowed",)),
+        (422, ("validation_error",)),
+        (503, ("service_unavailable",)),
+    ),
+)
 async def logout(request: Request, auth: Auth, token: RefreshCookie = None) -> Response:
-    if token:
-        await auth.logout(token)
+    """Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+    ended (it expires on its own): the answer is 503, and the cookie is cleared all the same."""
     response = Response(status_code=204)
+    if token:
+        try:
+            await auth.logout(token)
+        except RedisError as error:
+            _log_sessions_unavailable("logout", error)
+            response = error_response(
+                request,
+                SESSIONS_UNAVAILABLE.status_code,
+                SESSIONS_UNAVAILABLE.code,
+                SESSIONS_UNAVAILABLE.message,
+            )
     no_store(response)
     _clear_cookie(response, _settings(request))
     return response
 
 
-@router.post("/change-password")
+def _log_sessions_unavailable(endpoint: str, error: RedisError) -> None:
+    # No traceback: every refresh hits this while Redis is down.
+    logger.warning(
+        "sessions unavailable", extra={"endpoint": endpoint, "error": type(error).__name__}
+    )
+
+
+@router.post(
+    "/change-password",
+    responses=error_responses(
+        (400, ("invalid_current_password",)),
+        (401, ("unauthorized", "invalid_credentials")),
+        (422, ("weak_password", "validation_error")),
+        (429, ("rate_limited",)),
+        (503, ("rate_limiter_unavailable",)),
+    ),
+)
 async def change_password(
     body: ChangePasswordRequest,
     request: Request,
@@ -280,7 +357,17 @@ async def change_password(
     return _session_response(response, _settings(request), session)
 
 
-@router.post("/token")
+@router.post(
+    "/token",
+    responses=error_responses(
+        (400, ("unknown_audience", "audience_not_exchangeable")),
+        (401, ("unauthorized",)),
+        (403, ("password_change_required", "audience_not_allowed")),
+        (422, ("validation_error",)),
+        (429, ("rate_limited",)),
+        (503, ("rate_limiter_unavailable",)),
+    ),
+)
 async def exchange_token(
     body: TokenRequest,
     request: Request,

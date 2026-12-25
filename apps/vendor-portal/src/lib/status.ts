@@ -1,32 +1,18 @@
 import type { PillStatus } from '@shazlo/ui'
-import type { Schemas } from '../api/client'
+import type { Schemas } from '../api/model'
 
-// API statuses (docs/05: approved, rejected…) shown in seller words (Live, Sent back…).
-export function productPills(p: Pick<Schemas['ProductSummary'], 'status' | 'edit_in_review' | 'publishing'>): PillStatus[] {
-  const base: Record<Schemas['ProductStatus'], PillStatus> = {
-    approved: 'live',
-    pending_review: 'pending',
-    rejected: 'sentBack',
-    draft: 'draft',
-    archived: 'archived',
-  }
-  const pills: PillStatus[] = [p.publishing && p.status === 'approved' ? 'publishing' : base[p.status]]
-  if (p.edit_in_review) pills.push('editInReview')
-  return pills
-}
-
+// Review decisions (docs/05: approved, rejected…) as the pill to show. The pill's word comes from
+// copy/status.ts through components/StatusPill: "In review", "Needs changes", "Live"…
 export function reviewPill(item: Pick<Schemas['ReviewItem'], 'state' | 'kind' | 'publishing'>): PillStatus {
   if (item.state === 'waiting') return item.kind === 'edit' ? 'editInReview' : 'pending'
   if (item.state === 'rejected') return 'sentBack'
   return item.publishing ? 'publishing' : 'live'
 }
 
-// Status tabs on Products (V-06) and the API value each one filters by.
-export const productTabs = [
-  { key: 'all', label: 'All', status: undefined },
-  { key: 'approved', label: 'Live', status: 'approved' },
-  { key: 'pending_review', label: 'Pending review', status: 'pending_review' },
-  { key: 'rejected', label: 'Sent back', status: 'rejected' },
-  { key: 'draft', label: 'Drafts', status: 'draft' },
-  { key: 'archived', label: 'Archived', status: 'archived' },
-] as const satisfies readonly { key: keyof Schemas['StatusCounts']; label: string; status?: Schemas['ProductStatus'] }[]
+// The brand page's review as a pill, the same on Overview and in the brand editor. A page that is
+// already live has its changes in review; a first page is in review. Null when nothing is pending.
+export function brandReviewPill(state: Schemas['BrandPage']['review']['state'], live: boolean): PillStatus | null {
+  if (state === 'waiting') return live ? 'editInReview' : 'pending'
+  if (state === 'rejected') return 'sentBack'
+  return null
+}

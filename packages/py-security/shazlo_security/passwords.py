@@ -2,8 +2,9 @@ import asyncio
 import secrets
 from dataclasses import dataclass
 
-from argon2 import PasswordHasher
+from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
+from argon2.low_level import ARGON2_VERSION
 
 
 class PasswordPolicyError(ValueError):
@@ -29,8 +30,10 @@ def check_password(password: str, *, email: str, min_length: int) -> None:
 
 @dataclass(frozen=True)
 class PasswordConfig:
-    """Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). Raising any of these makes
-    existing hashes rehash on the next successful login."""
+    """Argon2id cost (OWASP baseline: 19 MiB, 2 passes, 1 lane). A stored hash weaker than this
+    (fewer passes or less memory) is rehashed at the next successful login. A stronger one is
+    kept: lowering the cost applies to new passwords only, so a typo cannot weaken stored hashes.
+    Nothing here stops a weak cost; each service's settings set the floor."""
 
     time_cost: int = 2
     memory_cost_kib: int = 19_456
@@ -71,9 +74,26 @@ class PasswordService:
         if stored_hash is None or not matches:
             return PasswordCheck(ok=False)
         new_hash = None
-        if self._hasher.check_needs_rehash(stored_hash):
+        if self._is_weaker(stored_hash):
             new_hash = await self.hash(password)
         return PasswordCheck(ok=True, new_hash=new_hash)
+
+    def _is_weaker(self, password_hash: str) -> bool:
+        """Whether the hash is weaker than the configured cost, so worth rewriting.
+
+        Not argon2-cffi's `check_needs_rehash`: that is true for any difference, so a lowered
+        cost would rewrite every strong hash as a weak one. The lane count is left out: lanes
+        split the same memory and passes over threads and are not a cost of their own.
+        """
+        wanted = self._hasher
+        stored = extract_parameters(password_hash)
+        return (
+            (stored.type, stored.version) != (wanted.type, ARGON2_VERSION)
+            or stored.time_cost < wanted.time_cost
+            or stored.memory_cost < wanted.memory_cost
+            or stored.hash_len < wanted.hash_len
+            or stored.salt_len < wanted.salt_len
+        )
 
     def _verify(self, password_hash: str, password: str) -> bool:
         try:

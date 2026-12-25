@@ -116,6 +116,24 @@ async def test_a_token_that_lists_several_audiences_is_rejected(
         await verifier.verify(sign(aud=[AUDIENCE, "billing-api"]))
 
 
+async def test_a_list_holding_only_this_audience_is_still_rejected(
+    verifier: TokenVerifier, sign: Sign
+) -> None:
+    """PyJWT accepts `["vendor-api"]`; the verifier wants the plain string a single-service
+    token carries, so a token minted for a list of services never passes."""
+    with pytest.raises(InvalidTokenError, match="single"):
+        await verifier.verify(sign(aud=[AUDIENCE]))
+
+
+@pytest.mark.parametrize("value", ["true", 1, "yes", [True]])
+async def test_only_a_real_true_sets_the_pending_password_flag(
+    verifier: TokenVerifier, sign: Sign, value: Any
+) -> None:
+    """A truthy value of another type is not `true`. Reading it loosely would not grant anything
+    (the flag only restricts), but the claim must mean exactly one thing."""
+    assert (await verifier.verify(sign(must_change_password=value))).must_change_password is False
+
+
 async def test_a_token_without_audience_is_rejected(verifier: TokenVerifier, sign: Sign) -> None:
     with pytest.raises(InvalidTokenError):
         await verifier.verify(sign(aud=None))
@@ -176,6 +194,14 @@ async def test_a_tampered_payload_is_rejected(verifier: TokenVerifier, sign: Sig
 # --- Required claims ---------------------------------------------------------------------
 
 
+async def test_a_token_whose_kid_is_not_text_is_rejected(verifier: TokenVerifier) -> None:
+    kids: list[Any] = [1, "", ["key-1"]]
+    for kid in kids:
+        token = raw_token({"alg": "RS256", "typ": "JWT", "kid": kid}, make_claims(), b"x")
+        with pytest.raises(InvalidTokenError, match="(?i)kid|key id"):
+            await verifier.verify(token)
+
+
 @pytest.mark.parametrize("claim", ["sub", "roles", "exp", "iat", "iss", "jti"])
 async def test_missing_claims_are_rejected(verifier: TokenVerifier, sign: Sign, claim: str) -> None:
     with pytest.raises(InvalidTokenError):
@@ -204,3 +230,80 @@ async def test_badly_typed_claims_are_rejected(
 async def test_garbage_is_rejected(verifier: TokenVerifier, token: str) -> None:
     with pytest.raises(InvalidTokenError):
         await verifier.verify(token)
+
+
+# --- Extra claims ------------------------------------------------------------------------
+
+VENDOR_ID = "9b2f1c3e-0d4a-4c1e-8f6a-2b7d5e9a1c30"
+
+
+def requiring(private_keys: dict[str, rsa.RSAPrivateKey], *names: str) -> TokenVerifier:
+    keys = {kid: key.public_key() for kid, key in private_keys.items()}
+    return TokenVerifier(
+        StaticKeySource(keys), issuer=ISSUER, audience=AUDIENCE, required_extra_claims=names
+    )
+
+
+async def test_extra_claims_are_returned(verifier: TokenVerifier, sign: Sign) -> None:
+    claims = await verifier.verify(sign(vendor_id=VENDOR_ID, tier="gold"))
+    assert claims.extra == {"vendor_id": VENDOR_ID, "tier": "gold"}
+
+
+async def test_a_token_without_extra_claims_has_an_empty_extra(
+    verifier: TokenVerifier, sign: Sign
+) -> None:
+    claims = await verifier.verify(sign(must_change_password=True))
+    # Claims the verifier reads itself are never repeated in `extra`.
+    assert claims.extra == {}
+
+
+async def test_extra_is_read_only(verifier: TokenVerifier, sign: Sign) -> None:
+    claims = await verifier.verify(sign(vendor_id=VENDOR_ID))
+    with pytest.raises(TypeError):
+        claims.extra["vendor_id"] = "other"  # type: ignore[index]
+
+
+async def test_a_required_extra_claim_is_returned(
+    private_keys: dict[str, rsa.RSAPrivateKey], sign: Sign
+) -> None:
+    verifier = requiring(private_keys, "vendor_id")
+    assert (await verifier.verify(sign(vendor_id=VENDOR_ID))).extra["vendor_id"] == VENDOR_ID
+
+
+async def test_a_token_without_a_required_extra_claim_is_refused(
+    private_keys: dict[str, rsa.RSAPrivateKey], sign: Sign
+) -> None:
+    verifier = requiring(private_keys, "vendor_id")
+    with pytest.raises(InvalidTokenError, match="vendor_id is required"):
+        await verifier.verify(sign())
+
+
+async def test_a_null_required_extra_claim_is_refused(
+    private_keys: dict[str, rsa.RSAPrivateKey], sign: Sign
+) -> None:
+    # `make_claims` drops None, so build the token with an explicit null.
+    verifier = requiring(private_keys, "vendor_id")
+    token = jwt.encode(
+        make_claims(vendor_id=VENDOR_ID) | {"vendor_id": None},
+        private_keys["key-1"],
+        algorithm="RS256",
+        headers={"kid": "key-1"},
+    )
+    with pytest.raises(InvalidTokenError, match="vendor_id is required"):
+        await verifier.verify(token)
+
+
+async def test_every_required_extra_claim_must_be_present(
+    private_keys: dict[str, rsa.RSAPrivateKey], sign: Sign
+) -> None:
+    verifier = requiring(private_keys, "vendor_id", "tier")
+    with pytest.raises(InvalidTokenError, match="tier is required"):
+        await verifier.verify(sign(vendor_id=VENDOR_ID))
+    assert (await verifier.verify(sign(vendor_id=VENDOR_ID, tier="gold"))).extra["tier"] == "gold"
+
+
+def test_a_claim_the_verifier_reads_cannot_be_listed_as_extra(
+    private_keys: dict[str, rsa.RSAPrivateKey],
+) -> None:
+    with pytest.raises(ValueError, match="roles"):
+        requiring(private_keys, "roles")

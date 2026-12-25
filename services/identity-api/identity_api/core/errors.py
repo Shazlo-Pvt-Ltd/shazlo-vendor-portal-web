@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from shazlo_security.rate_limit import RateLimited, RateLimiterUnavailable
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -34,8 +35,78 @@ def error_response(
     return response
 
 
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str | None = None
+    details: Any = None
+
+
+class ErrorResponse(BaseModel):
+    """The body of every error response."""
+
+    error: ErrorBody
+
+
+# What each error code means to a client, for the OpenAPI document. A code is described once, so
+# two endpoints that can answer it never describe it differently.
+ERROR_CODES: dict[str, str] = {
+    "invalid_credentials": (
+        "The email or the password is wrong, or the admin is deactivated. From change-password: "
+        "another password change, a password reset or a deactivation finished first, so sign "
+        "in again."
+    ),
+    "invalid_refresh_token": "The refresh cookie is missing, expired or already revoked.",
+    "refresh_conflict": (
+        "Another request (usually another tab) used the same refresh cookie a moment ago. "
+        "Nothing is revoked: retry, and the browser sends the cookie that request set."
+    ),
+    "origin_not_allowed": "The Origin of the request is not one of CORS_ALLOWED_ORIGINS.",
+    "invalid_current_password": "The current password is wrong.",
+    "weak_password": "The password breaks the password policy.",
+    "unauthorized": "The access token is missing, invalid, expired, or its admin is deactivated.",
+    "password_change_required": "The admin must change the initial password first.",
+    "forbidden": "The admin's roles do not allow this.",
+    "unknown_audience": "No module backend is registered under this audience.",
+    "audience_not_allowed": "None of the admin's roles allows a token for this audience.",
+    "audience_not_exchangeable": "identity-api tokens come from login and refresh only.",
+    "email_taken": "An admin with this email already exists.",
+    "unknown_role": "A role in the request does not exist.",
+    "admin_not_found": "No admin has this id.",
+    "cannot_deactivate_self": "An admin cannot deactivate their own account.",
+    "last_super_admin": "This would leave no active super_admin.",
+    "validation_error": "The request does not match the schema; `details` lists the problems.",
+    "rate_limited": "Too many requests; wait `Retry-After` seconds.",
+    "rate_limiter_unavailable": (
+        "The rate limiter (Redis) is down and this endpoint fails closed: login and "
+        "change-password always, refresh and token when RATE_LIMIT_FAIL_CLOSED lists them."
+    ),
+    "service_unavailable": (
+        "Redis, where sessions live, is down: the session was neither rotated nor ended. Retry "
+        "shortly. A refresh keeps the cookie; a logout clears it all the same."
+    ),
+}
+
+
+def error_responses(*codes_by_status: tuple[int, tuple[str, ...]]) -> dict[int | str, Any]:
+    """The `responses=` of a route: one entry per status, naming the error codes it can carry.
+
+    `error_responses((401, ("invalid_credentials",)), (422, ("validation_error",)))`
+    """
+    documented: dict[int | str, Any] = {}
+    for status, codes in codes_by_status:
+        lines = [f"`{code}`: {ERROR_CODES[code]}" for code in codes]
+        documented[status] = {"model": ErrorResponse, "description": "\n\n".join(lines)}
+    return documented
+
+
 class ApiError(Exception):
     """An expected failure with its own error code, e.g. `invalid_credentials`."""
+
+    status_code: int
+    code: str
+    message: str
+    headers: dict[str, str] | None
 
     def __init__(
         self,
@@ -49,6 +120,33 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.headers = headers
+
+
+def fixed_error(
+    status_code: int, code: str, message: str, headers: dict[str, str] | None = None
+) -> type[ApiError]:
+    """An error that is always the same, to raise as `raise INVALID_CREDENTIALS`.
+
+    It is an exception type, so every raise makes a new exception. A module-level ApiError
+    instance would be one object shared by every request that raises it, and Python adds the
+    frames of each raise to the traceback of the object raised: where the error is answered
+    locally (refresh) and not by Starlette's handler, which clears it, the traceback grew with
+    every request and kept its frames, requests and sessions alive. Concurrent requests would
+    also set `__traceback__` and `__cause__` on the same object.
+
+    `status_code`, `code` and `message` are readable on the type too (`REFRESH_CONFLICT.code`).
+    """
+
+    class FixedError(ApiError):
+        def __init__(self) -> None:
+            super().__init__(status_code, code, message, dict(headers) if headers else None)
+
+    FixedError.status_code, FixedError.code, FixedError.message = status_code, code, message
+    FixedError.headers = headers
+    # `InvalidCredentialsError` in a traceback or a log line, rather than `FixedError`.
+    name = "".join(part.title() for part in code.split("_")) + "Error"
+    FixedError.__name__ = FixedError.__qualname__ = name
+    return FixedError
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -89,8 +187,11 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Pydantic echoes the rejected `input`: a password that is too long, or the whole body
+        # (passwords included) when a field is missing. Say where and why, never what was sent.
+        details = [{key: value for key, value in e.items() if key != "input"} for e in exc.errors()]
         return error_response(
-            request, 422, "validation_error", "Request validation failed", details=exc.errors()
+            request, 422, "validation_error", "Request validation failed", details=details
         )
 
     @app.exception_handler(Exception)

@@ -11,6 +11,53 @@ const SHADOW_USER_KEY = "shadow_user";
 
 const MotionBox = motion(Box);
 
+// The stored shadow user, or null. A value that does not parse to an object with a user_id (for
+// example "undefined", written after a failed request before this check existed) is removed, so
+// that a new shadow user is asked for instead of every later read failing.
+function storedShadowUser() {
+  try {
+    const user = JSON.parse(localStorage.getItem(SHADOW_USER_KEY));
+    if (user?.user_id) return user;
+  } catch {
+    // Unparsable: treated as missing.
+  }
+  localStorage.removeItem(SHADOW_USER_KEY);
+  return null;
+}
+
+// Asks for a shadow user when there is no usable one. Stores only a real user: an error answer
+// (429, 500) has none, and storing it would stop every later visit from asking again. A failure
+// is logged and leaves nothing stored, so the next visit retries and the feed shows its error.
+async function ensureShadowUser() {
+  if (storedShadowUser()) return;
+  try {
+    const response = await fetch(
+      "https://api.shazlo.store/v1/auth/shadow",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type":
+            "application/json",
+        },
+      }
+    );
+
+    const data =
+      await response.json();
+
+    if (response.ok && data?.user?.user_id) {
+      localStorage.setItem(
+        SHADOW_USER_KEY,
+        JSON.stringify(data.user)
+      );
+    } else {
+      console.error("No shadow user in the answer", response.status);
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 export default function ShadowUserLoader() {
   const [loading, setLoading] = useState(true);
   const [showWelcome, setShowWelcome] =
@@ -25,31 +72,7 @@ const [showSwipePage, setShowSwipePage] =
 
   const initializeShadowUser = async () => {
     try {
-      const existingUser =
-        localStorage.getItem(
-          SHADOW_USER_KEY
-        );
-
-      if (!existingUser) {
-        const response = await fetch(
-          "https://api.shazlo.store/v1/auth/shadow",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-          }
-        );
-
-        const data =
-          await response.json();
-
-        localStorage.setItem(
-          SHADOW_USER_KEY,
-          JSON.stringify(data.user)
-        );
-      }
+      await ensureShadowUser();
 
       await new Promise((r) =>
         setTimeout(r, 4500)

@@ -20,7 +20,7 @@ export function Banner({ tone, title, children, action, onClose, label }: { tone
     <Box
       role={tone === 'warning' || tone === 'error' ? 'alert' : 'status'}
       aria-label={label}
-      sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', bgcolor: bg, borderRadius: `${radius.card}px`, px: { xs: 2, sm: 2.5 }, py: 1.75, color: neutral.ink }}
+      sx={{ display: 'flex', gap: 1.5, alignItems: action && !children ? 'center' : 'flex-start', bgcolor: bg, borderRadius: `${radius.card}px`, px: { xs: 2, sm: 2.5 }, py: 1.75, color: neutral.ink }}
     >
       <Box component="span" sx={{ color: fg, display: 'flex', pt: '2px', flexShrink: 0 }}>
         <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -30,7 +30,7 @@ export function Banner({ tone, title, children, action, onClose, label }: { tone
           {title}
         </Typography>
         {children && (
-          <Typography variant="body2" component="div" color="text.secondary" sx={{ mt: 0.25 }}>
+          <Typography variant="body2" component="div" color="textSecondary" sx={{ mt: 0.25 }}>
             {children}
           </Typography>
         )}
@@ -46,7 +46,8 @@ export function Banner({ tone, title, children, action, onClose, label }: { tone
 }
 
 // Says what will appear here and how to add the first one. Schoolbell only for the tip.
-export function EmptyState({ illustration, title, body, tip, action }: { illustration?: IllustrationName; title: string; body?: ReactNode; tip?: string; action?: ReactNode }) {
+// `level={1}` when it is the whole page (nothing found, not allowed): its title is then the page's h1.
+export function EmptyState({ illustration, title, body, tip, action, level = 2 }: { illustration?: IllustrationName; title: string; body?: ReactNode; tip?: string; action?: ReactNode; level?: 1 | 2 }) {
   return (
     <Stack spacing={1.5} sx={{ alignItems: 'center', textAlign: 'center', py: { xs: 5, sm: 7 }, px: 2 }}>
       {tip && (
@@ -55,11 +56,11 @@ export function EmptyState({ illustration, title, body, tip, action }: { illustr
         </Typography>
       )}
       {illustration && <EmptyIllustration name={illustration} />}
-      <Typography variant="h2" component="h2">
+      <Typography variant="h2" component={level === 1 ? 'h1' : 'h2'}>
         {title}
       </Typography>
       {body && (
-        <Typography variant="body1" color="text.secondary" sx={{ maxWidth: '46ch' }}>
+        <Typography variant="body1" color="textSecondary" sx={{ maxWidth: '46ch' }}>
           {body}
         </Typography>
       )}
@@ -86,7 +87,9 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
         message={message?.text}
         slotProps={{
-          content: { role: 'status', sx: { bgcolor: neutral.ink, color: brand.offWhite, borderRadius: `${radius.control}px`, typography: 'body2' } },
+          // Plain text that wraps, also inside one long word, and keeps its line breaks (a framed module's
+          // toast can be three short lines).
+          content: { role: 'status', sx: { bgcolor: neutral.ink, color: brand.offWhite, borderRadius: `${radius.control}px`, typography: 'body2', '& .MuiSnackbarContent-message': { minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-line' } } },
         }}
         sx={{ bottom: { xs: 'calc(80px + env(safe-area-inset-bottom, 0px))', md: 24 } }}
       />

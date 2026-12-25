@@ -1,45 +1,40 @@
 import { Box, Card, Checkbox, IconButton, LinearProgress, Link, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
-import { alpha } from '@mui/material/styles'
-import { brand, neutral, StatusPill } from '@shazlo/ui'
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type Updater } from '@tanstack/react-table'
+import { emphasis, neutral, roomToPress } from '@shazlo/ui'
+import { rowSelectionFeature, tableFeatures, useTable, type ColumnDef, type RowSelectionState, type Updater } from '@tanstack/react-table'
 import { MoreHorizontal } from 'lucide-react'
 import { useMemo, type MouseEvent, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'
-import type { Schemas } from '../../../api/client'
+import type { Schemas } from '../../../api/model'
 import { paths } from '../../../app/paths'
+import { ColourName } from '../../../components/ColourSwatch'
 import { ProductThumb } from '../../../components/ProductThumb'
 import { productsCopy } from '../../../copy/products'
 import { formatCount, formatINR, formatRelative } from '../../../lib/format'
-import { productPills } from '../../../lib/status'
-import { PAGE_SIZE } from './useListParams'
 import { srOnly } from '../../../lib/a11y'
+import { ProductStatus } from '../status'
+import { PAGE_SIZE } from './useListParams'
 
 const copy = productsCopy.table
 type Product = Schemas['ProductSummary']
+
+// Row selection is the one table feature in use; the server pages, sorts and filters the rows.
+const features = tableFeatures({ rowSelectionFeature })
 
 // Strings, not numbers: sx reads width: 1 as 100%.
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 const stop = (event: MouseEvent) => event.stopPropagation()
 
-// Column layout; widths keep the comfortable 56 px rows from wrapping on a 1200 px page.
-const layout: Record<string, { align?: 'right'; width?: number | string }> = {
+// Column layout; widths keep the comfortable 56 px rows from wrapping on a 1200 px page. The name takes
+// what is left. Beside the sidebar of a small laptop that is not enough to read it, so there the type
+// and then the date go (both are on the product's own page), by the width of the table, not the window.
+const layout: Record<string, { align?: 'right'; width?: number | string; sx?: object }> = {
   select: { width: 52 },
-  category: { width: 120 },
+  category: { width: 120, sx: { '@container (max-width: 999.95px)': { display: 'none' } } },
   price: { align: 'right', width: 116 },
   stock: { align: 'right', width: 76 },
-  status: { width: 196 },
-  updated_at: { width: 112 },
+  status: { width: 196, sx: { '@container (max-width: 759.95px)': { width: 156 } } },
+  updated_at: { width: 112, sx: { '@container (max-width: 879.95px)': { display: 'none' } } },
   actions: { width: 56 },
-}
-
-export function Pills({ product }: { product: Product }) {
-  return (
-    <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
-      {productPills(product).map((status) => (
-        <StatusPill key={status} status={status} />
-      ))}
-    </Stack>
-  )
 }
 
 export function Price({ product, align = 'right' }: { product: Product; align?: 'right' | 'left' }) {
@@ -50,7 +45,7 @@ export function Price({ product, align = 'right' }: { product: Product; align?: 
         {formatINR(price)}
       </Typography>
       {price != null && mrp != null && mrp > price && (
-        <Typography variant="caption" component="div" color="text.secondary" sx={tabular}>
+        <Typography variant="caption" component="div" color="textSecondary" sx={tabular}>
           {copy.mrp(formatINR(mrp))}
         </Typography>
       )}
@@ -69,27 +64,25 @@ function ProductCell({ product }: { product: Product }) {
           onClick={stop}
           underline="hover"
           title={product.title}
-          sx={{ display: 'block', color: neutral.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 340 }}
+          sx={{ ...emphasis.semibold, display: 'block', color: neutral.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 340, ...roomToPress }}
         >
           {product.title}
         </Link>
-        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'baseline', color: 'text.secondary' }}>
-          <Typography variant="mono">{product.sku}</Typography>
-          {product.edit_in_review && (
+        <Typography variant="caption" component="div" color="textSecondary" noWrap>
+          <span>{product.sku}</span>
+          {product.main_colour && (
             <>
-              <Box component="span" aria-hidden="true" sx={{ typography: 'caption' }}>
-                ·
-              </Box>
-              <Typography variant="caption">{copy.editInReview}</Typography>
+              {' · '}
+              <ColourName value={product.main_colour} size={10} />
             </>
           )}
-        </Stack>
+        </Typography>
       </Box>
     </Stack>
   )
 }
 
-function SkeletonRows({ columns }: { columns: number }) {
+function SkeletonRows() {
   return Array.from({ length: PAGE_SIZE }, (_, i) => (
     <TableRow key={i} sx={{ height: 56 }}>
       <TableCell padding="checkbox" />
@@ -102,8 +95,8 @@ function SkeletonRows({ columns }: { columns: number }) {
           </Box>
         </Stack>
       </TableCell>
-      {Array.from({ length: columns - 3 }, (_, c) => (
-        <TableCell key={c}>
+      {(['category', 'price', 'stock', 'status', 'updated_at'] as const).map((column) => (
+        <TableCell key={column} sx={layout[column]!.sx}>
           <Skeleton variant="text" />
         </TableCell>
       ))}
@@ -124,18 +117,18 @@ type Props = {
 }
 
 export function ProductTable({ items, fetching, selection, onSelectionChange, onOpen, onMenu, selectAllId, footer }: Props) {
-  const columns = useMemo<ColumnDef<Product>[]>(
+  const columns = useMemo<ColumnDef<typeof features, Product>[]>(
     () => [
       {
         id: 'select',
         header: ({ table }) => (
           <Checkbox
             checked={table.getIsAllPageRowsSelected()}
-            indeterminate={table.getIsSomePageRowsSelected()}
+            // "Some" includes "all" in Table v9; half-checked means some but not all.
+            indeterminate={table.getIsSomePageRowsSelected() && !table.getIsAllPageRowsSelected()}
             onChange={table.getToggleAllPageRowsSelectedHandler()}
             disabled={table.getRowModel().rows.length === 0}
             slotProps={{ input: { 'aria-label': copy.selectAll, id: selectAllId } as object }}
-            sx={{ '&.MuiCheckbox-indeterminate': { color: brand.brown } }}
           />
         ),
         cell: ({ row }) => (
@@ -151,12 +144,12 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
       { accessorKey: 'category', header: copy.category, cell: ({ row }) => row.original.category || copy.noCategory },
       { id: 'price', header: copy.price, cell: ({ row }) => <Price product={row.original} /> },
       { accessorKey: 'stock', header: copy.stock, cell: ({ row }) => formatCount(row.original.stock) },
-      { id: 'status', header: copy.status, cell: ({ row }) => <Pills product={row.original} /> },
+      { id: 'status', header: copy.status, cell: ({ row }) => <ProductStatus product={row.original} /> },
       {
         accessorKey: 'updated_at',
         header: copy.updated,
         cell: ({ row }) => (
-          <Typography variant="body2" color="text.secondary" component="span" sx={{ whiteSpace: 'nowrap' }}>
+          <Typography variant="body2" color="textSecondary" component="span" sx={{ whiteSpace: 'nowrap' }}>
             {formatRelative(row.original.updated_at)}
           </Typography>
         ),
@@ -174,7 +167,7 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
             }}
             sx={{ color: neutral.inkSecondary }}
           >
-            <MoreHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />
+            <MoreHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
         ),
       },
@@ -183,45 +176,41 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
   )
 
   const data = useMemo(() => items ?? [], [items])
-  // TanStack Table is the picked table engine (docs/ui-plan). Its instance stays inside this
-  // component, so the compiler skipping memoisation here is expected.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
+  // TanStack Table is the picked table engine (docs/ui-plan); its instance stays inside this component.
+  const table = useTable({
+    features,
     data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
     getRowId: (row) => row.id,
     state: { rowSelection: selection },
     enableRowSelection: true,
+    // Each click picks one row; Shift does not select a range.
+    enableRowRangeSelection: false,
     onRowSelectionChange: (updater: Updater<RowSelectionState>) => onSelectionChange(typeof updater === 'function' ? updater(selection) : updater),
-    manualPagination: true,
-    manualSorting: true,
-    manualFiltering: true,
   })
 
   const loading = items === undefined
-  const selectedBg = alpha(brand.cream, 0.55)
 
   return (
-    <Card sx={{ position: 'relative' }}>
+    <Card sx={{ position: 'relative', containerType: 'inline-size' }}>
       <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2, zIndex: 1 }}>
         {fetching && !loading && <LinearProgress aria-label={productsCopy.updating} sx={{ height: 2 }} />}
       </Box>
       <TableContainer>
-        <Table aria-label={copy.label} aria-busy={loading || undefined} sx={{ minWidth: 860, tableLayout: 'fixed' }}>
+        <Table aria-label={copy.label} aria-busy={loading || undefined} sx={{ minWidth: 640, tableLayout: 'fixed' }}>
           <TableHead>
             {table.getHeaderGroups().map((group) => (
               <TableRow key={group.id}>
                 {group.headers.map((header) => {
-                  const { align, width } = layout[header.column.id] ?? {}
+                  const { align, width, sx } = layout[header.column.id] ?? {}
                   return (
                     <TableCell
                       key={header.id}
                       align={align}
                       padding={header.column.id === 'select' ? 'checkbox' : 'normal'}
-                      sx={{ width, typography: 'body2', color: 'text.secondary', py: 1, borderColor: neutral.line }}
+                      sx={{ width, typography: 'subtitle2', color: 'text.secondary', py: 1, borderColor: neutral.line, ...sx }}
                     >
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableCell>
                   )
                 })}
@@ -230,7 +219,7 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
           </TableHead>
           <TableBody>
             {loading ? (
-              <SkeletonRows columns={columns.length} />
+              <SkeletonRows />
             ) : (
               table.getRowModel().rows.map((row) => (
                 <TableRow
@@ -240,22 +229,23 @@ export function ProductTable({ items, fetching, selection, onSelectionChange, on
                   sx={{
                     height: 56,
                     cursor: 'pointer',
-                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: selectedBg },
-                    '@media (hover: hover)': { '&:hover:not(.Mui-selected)': { bgcolor: alpha(brand.cream, 0.25) } },
+                    // Calm (spec §8): a neutral tint for hover and selection, no yellow.
+                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: neutral.placeholder },
+                    '@media (hover: hover)': { '&:hover:not(.Mui-selected)': { bgcolor: neutral.canvas } },
                     '&:last-of-type td': { borderBottom: footer ? undefined : 0 },
                   }}
                 >
-                  {row.getVisibleCells().map((cell) => {
-                    const { align } = layout[cell.column.id] ?? {}
+                  {row.getAllCells().map((cell) => {
+                    const { align, sx } = layout[cell.column.id] ?? {}
                     const id = cell.column.id
                     return (
                       <TableCell
                         key={cell.id}
                         align={align}
                         padding={id === 'select' ? 'checkbox' : id === 'actions' ? 'none' : 'normal'}
-                        sx={{ py: 1, borderColor: neutral.line, ...(align === 'right' ? tabular : null) }}
+                        sx={{ py: 1, borderColor: neutral.line, ...(align === 'right' ? tabular : null), ...sx }}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <table.FlexRender cell={cell} />
                       </TableCell>
                     )
                   })}

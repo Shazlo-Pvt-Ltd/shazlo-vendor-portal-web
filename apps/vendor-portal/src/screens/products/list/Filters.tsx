@@ -2,7 +2,9 @@ import { Box, Button, Drawer, IconButton, InputAdornment, MenuItem, Select, Stac
 import { neutral, radius } from '@shazlo/ui'
 import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
+import { catalogCopy } from '../../../copy/catalog'
 import { productsCopy } from '../../../copy/products'
+import { GENDERS, PRODUCT_TYPES } from '../../../lib/catalog'
 import { activeFilterCount, type ListParams, type ParamKey } from './useListParams'
 
 const copy = productsCopy
@@ -11,8 +13,8 @@ const SEARCH_DELAY_MS = 300
 type Update = (patch: Partial<Record<ParamKey, string | number | undefined>>, options?: { replace?: boolean }) => void
 type Option = { value: string; label: string }
 
-const categoryOptions: Option[] = copy.categories.map((c) => ({ value: c, label: c }))
-const genderOptions: Option[] = copy.genders.map((g) => ({ value: g, label: g }))
+const categoryOptions: Option[] = PRODUCT_TYPES.map((t) => ({ value: t, label: catalogCopy.productTypes[t] }))
+const genderOptions: Option[] = GENDERS.map((g) => ({ value: g, label: catalogCopy.genders[g] }))
 const stockOptions: Option[] = [...copy.stockOptions]
 const sortOptions: Option[] = [...copy.sortOptions]
 
@@ -42,13 +44,15 @@ export function SearchField({ value, onCommit }: { value: string; onCommit: (q: 
       onKeyDown={(event) => {
         if (event.key === 'Enter') onCommit(text.trim())
       }}
-      sx={{ width: { xs: '100%', md: 280 }, flexShrink: 0 }}
+      // On phones as tall as the Filters button beside it. On a small laptop it gives way, so that the
+      // filters and the sort stay on its line.
+      sx={{ width: { xs: '100%', md: 'auto' }, flex: { xs: '0 0 auto', md: '1 1 220px' }, maxWidth: { md: 280 }, '& .MuiInputBase-root': { minHeight: { xs: 44, md: 40 } } }}
       slotProps={{
         htmlInput: { enterKeyHint: 'search', spellCheck: false },
         input: {
           startAdornment: (
             <InputAdornment position="start">
-              <Search size={18} strokeWidth={1.5} aria-hidden="true" />
+              <Search size={18} strokeWidth={1.75} aria-hidden="true" />
             </InputAdornment>
           ),
           endAdornment: text ? (
@@ -62,7 +66,7 @@ export function SearchField({ value, onCommit }: { value: string; onCommit: (q: 
                   onCommit('')
                 }}
               >
-                <X size={16} strokeWidth={1.5} aria-hidden="true" />
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </InputAdornment>
           ) : undefined,
@@ -133,11 +137,13 @@ function SortSelect({ value, onChange }: { value: string; onChange: (value: stri
 
 export function DesktopFilters({ params, update, onSearch }: { params: ListParams; update: Update; onSearch: (q: string) => void }) {
   return (
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minHeight: 56, flexWrap: 'wrap', rowGap: 1.5 }}>
+    // Gaps, not margins: a second line starts at the same edge as the first.
+    <Stack direction="row" useFlexGap spacing={1.5} sx={{ alignItems: 'center', minHeight: 56, flexWrap: 'wrap' }}>
       <SearchField value={params.q} onCommit={onSearch} />
       <FilterSelects params={params} update={update} />
-      <Box sx={{ flex: 1 }} />
-      <SortSelect value={params.sort} onChange={(sort) => update({ sort })} />
+      <Box sx={{ ml: 'auto' }}>
+        <SortSelect value={params.sort} onChange={(sort) => update({ sort })} />
+      </Box>
     </Stack>
   )
 }
@@ -152,7 +158,7 @@ export function MobileFilters({ params, update, onSearch, onClear }: { params: L
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <SearchField value={params.q} onCommit={onSearch} />
       </Box>
-      <Button variant="outlined" onClick={() => setOpen(true)} startIcon={<SlidersHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />} sx={{ minHeight: 44, flexShrink: 0 }}>
+      <Button variant="outlined" onClick={() => setOpen(true)} startIcon={<SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />} sx={{ minHeight: 44, flexShrink: 0 }}>
         {copy.filters.button(active)}
       </Button>
       <Drawer

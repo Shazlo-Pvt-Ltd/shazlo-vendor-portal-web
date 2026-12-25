@@ -3,6 +3,14 @@ from pydantic import ValidationError
 
 from identity_api.core.settings import Settings
 
+PROD = {"env": "prod", "jwt_issuer": "https://identity.shazlo.example"}
+
+
+@pytest.fixture(autouse=True)
+def dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ENV has no default: these tests run as dev unless they say otherwise."""
+    monkeypatch.setenv("ENV", "dev")
+
 
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
@@ -22,10 +30,19 @@ def test_missing_required_settings_fail_fast(monkeypatch: pytest.MonkeyPatch) ->
     assert missing == {"database_url", "redis_url"}
 
 
+def test_env_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deploy that forgets ENV refuses to start instead of running as dev."""
+    monkeypatch.delenv("ENV")
+    with pytest.raises(ValidationError) as exc:
+        make()
+    assert [(e["loc"], e["type"]) for e in exc.value.errors()] == [(("env",), "missing")]
+
+
 def test_defaults() -> None:
     s = make()
     assert s.env == "dev"
-    assert s.cors_allowed_origins == ["http://localhost:5173"]
+    # The Shazlo One shell's dev server and `vite preview`.
+    assert s.cors_allowed_origins == ["http://localhost:5192", "http://localhost:4192"]
     assert s.cookie_secure is True
     assert s.cookie_samesite == "strict"
     assert s.access_token_ttl_seconds == 900
@@ -43,11 +60,10 @@ def test_cors_origins_are_comma_separated(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COOKIE_SECURE", "false")
-    monkeypatch.setenv("ENV", "prod")
-    monkeypatch.setenv("RATE_LIMIT_HMAC_KEY", "x" * 32)
+    monkeypatch.setenv("ENV", "test")
     s = make()
     assert s.cookie_secure is False
-    assert s.env == "prod"
+    assert s.env == "test"
 
 
 @pytest.mark.parametrize(
@@ -82,6 +98,24 @@ def test_invalid_values_are_rejected(overrides: dict[str, object]) -> None:
         make(**overrides)
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"database_url": "mysql://identity:hunter2-db-password@db/identity"},
+        {"redis_url": "http://:hunter2-redis-password@redis:6379/0"},
+        # A model-level check: pydantic's input is then every setting at once.
+        {"rate_limit_hmac_key": "hunter2-short-key"},
+    ],
+    ids=["database-url", "redis-url", "whole-model"],
+)
+def test_a_rejected_setting_is_not_echoed_in_the_error(overrides: dict[str, object]) -> None:
+    """The error is printed when the service fails to start, and a mistyped URL carries its
+    password: the error says which setting and why, never the value."""
+    with pytest.raises(ValidationError) as exc:
+        make(**overrides)
+    assert "hunter2" not in str(exc.value)
+
+
 def test_rate_limit_defaults() -> None:
     s = make()
     assert (s.rate_limit_login_email.limit, s.rate_limit_login_email.window_seconds) == (5, 900)
@@ -111,10 +145,10 @@ def test_rate_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) 
         {"rate_limit_login_ip": "many/60"},
         {"rate_limit_fail_closed": ["logn"]},
         {"trusted_proxies": ["not-a-network"]},
-        {"env": "prod"},  # no RATE_LIMIT_HMAC_KEY
-        {"env": "prod", "rate_limit_hmac_key": ""},
-        {"env": "prod", "rate_limit_hmac_key": "   "},
-        {"env": "prod", "rate_limit_hmac_key": "x" * 31},
+        {**PROD},  # no RATE_LIMIT_HMAC_KEY
+        {**PROD, "rate_limit_hmac_key": ""},
+        {**PROD, "rate_limit_hmac_key": "   "},
+        {**PROD, "rate_limit_hmac_key": "x" * 31},
         {"rate_limit_hmac_key": "short"},  # a short key is refused outside prod too
         {"rate_limit_ipv6_prefix": 0},
         {"rate_limit_ipv6_prefix": 129},
@@ -135,9 +169,114 @@ def test_hmac_key_is_random_outside_prod_and_never_empty() -> None:
 
 
 def test_a_32_character_hmac_key_is_accepted_in_prod() -> None:
-    s = make(env="prod", rate_limit_hmac_key="x" * 32)
+    s = make(**PROD, rate_limit_hmac_key="x" * 32)
     assert s.rate_limit_hmac_key is not None
     assert s.rate_limit_hmac_key.get_secret_value() == "x" * 32
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"cookie_secure": False},
+        {"jwt_issuer": "http://localhost:8001"},  # the default left in place
+        {"jwt_issuer": "https://localhost:8001"},
+        {"jwt_issuer": "https://127.0.0.1"},
+        {"jwt_issuer": "http://identity.shazlo.example"},  # not https
+        {"jwt_issuer": "identity.shazlo.example"},
+        # Below the OWASP Argon2id baseline: new hashes would be weak.
+        {"argon2_memory_cost_kib": 19_455},
+        {"argon2_memory_cost_kib": 1_945},  # a dropped digit
+        {"argon2_time_cost": 1},
+    ],
+)
+def test_unsafe_prod_settings_are_rejected(overrides: dict[str, object]) -> None:
+    values = {**PROD, "rate_limit_hmac_key": "x" * 32, **overrides}
+    with pytest.raises(ValidationError):
+        make(**values)
+
+
+def test_the_same_unsafe_settings_are_fine_outside_prod() -> None:
+    s = make(cookie_secure=False, jwt_issuer="http://localhost:8001")
+    assert s.cookie_secure is False
+    # The tests hash with tiny costs to stay fast.
+    cheap = make(env="test", argon2_memory_cost_kib=8, argon2_time_cost=1)
+    assert (cheap.argon2_memory_cost_kib, cheap.argon2_time_cost) == (8, 1)
+
+
+def test_the_argon2_baseline_and_more_are_accepted_in_prod() -> None:
+    base = {**PROD, "rate_limit_hmac_key": "x" * 32}
+    assert make(**base).argon2_memory_cost_kib == 19_456
+    stronger = make(**base, argon2_memory_cost_kib=65_536, argon2_time_cost=3, argon2_parallelism=4)
+    assert (stronger.argon2_time_cost, stronger.argon2_parallelism) == (3, 4)
+
+
+@pytest.mark.parametrize(
+    ("memory_kib", "time_cost"),
+    [
+        # OWASP's equally strong Argon2id settings: less memory, more passes.
+        (47_104, 1),
+        (19_456, 2),
+        (12_288, 3),
+        (9_216, 4),
+        (7_168, 5),
+        # More of either is stronger still.
+        (65_536, 1),
+        (12_288, 4),
+        (7_168, 10),
+    ],
+)
+def test_every_owasp_argon2_setting_is_accepted_in_prod(memory_kib: int, time_cost: int) -> None:
+    s = make(
+        **PROD,
+        rate_limit_hmac_key="x" * 32,
+        argon2_memory_cost_kib=memory_kib,
+        argon2_time_cost=time_cost,
+    )
+    assert (s.argon2_memory_cost_kib, s.argon2_time_cost) == (memory_kib, time_cost)
+
+
+@pytest.mark.parametrize(
+    ("memory_kib", "time_cost"),
+    [
+        # Just under each OWASP pair.
+        (47_103, 1),
+        (19_455, 2),
+        (12_287, 3),
+        (9_215, 4),
+        (7_167, 5),
+        (7_167, 9),  # passes past five do not stand in for memory
+        (19_456, 1),
+        (8_192, 2),
+        (19, 2),
+        (1_945, 2),  # a dropped digit
+    ],
+)
+def test_argon2_settings_weaker_than_owasp_are_refused_in_prod(
+    memory_kib: int, time_cost: int
+) -> None:
+    with pytest.raises(ValidationError, match="OWASP"):
+        make(
+            **PROD,
+            rate_limit_hmac_key="x" * 32,
+            argon2_memory_cost_kib=memory_kib,
+            argon2_time_cost=time_cost,
+        )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"argon2_time_cost": 0},
+        {"argon2_parallelism": 0},
+        {"argon2_memory_cost_kib": 7},
+        {"argon2_memory_cost_kib": 15, "argon2_parallelism": 2},  # Argon2 needs 8 KiB a lane
+    ],
+)
+def test_argon2_costs_that_cannot_run_are_rejected_in_every_env(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        make(env="test", **overrides)
 
 
 def test_an_empty_hmac_key_outside_prod_counts_as_unset() -> None:

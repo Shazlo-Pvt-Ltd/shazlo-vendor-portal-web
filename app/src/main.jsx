@@ -15,7 +15,9 @@ import {
   PURGE,
   REGISTER,
 } from "redux-persist";
-import storage from "redux-persist/lib/storage";
+// The ES build: Vite 8 gives the CommonJS one (lib/) to redux-persist as a module wrapper, and
+// nothing renders.
+import storage from "redux-persist/es/storage";
 import { PersistGate } from "redux-persist/integration/react";
 
 const persistConfig = { key: "root", storage, version: 1 };

@@ -9,9 +9,27 @@ node_modules/
 # Private signing keys (identity-api `generate-key` writes to .keys/)
 .keys/
 *.pem
+# Other private keys and cloud credentials
+*.key
+id_rsa*
+id_ecdsa*
+id_ed25519*
+*.p12
+*.pfx
+credentials*.json
+serviceAccount*.json
+service-account*.json
+
+# MSW's service worker: served from the installed msw package in demo mode only (demoOnlyWorker.ts)
+**/public/mockServiceWorker.js
+
+# Android packages: the app ships through the App Store and Play Store only (#387)
+*.apk
+*.aab
 
 # Build output
 dist/
+*.tsbuildinfo
 dist-ssr/
 build/
 coverage/
@@ -30,6 +48,10 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+# pytest-cov (`pytest --cov`) data and HTML report
+.coverage
+.coverage.*
+htmlcov/
 
 # Logs
 *.log
@@ -39,3 +61,7 @@ __pycache__/
 !.vscode/extensions.json
 .idea/
 .DS_Store
+
+# Claude Code: per-person settings and agent worktrees
+.claude/settings.local.json
+.claude/worktrees/

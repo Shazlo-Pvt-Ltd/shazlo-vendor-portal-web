@@ -1,20 +1,25 @@
 # shazlo-auth
 
-Verifies identity-api access tokens the same way in every service, so security code is not copied between them (ADR 0009). Used by `services/identity-api` and, later, `vendor-api` and the vendor-admin backend.
+Verifies identity-api access tokens the same way in every service, so security code is not copied between them (ADR 0009). Used by `services/identity-api` and `services/vendor-api` (for its `/v1/admin/*` group, which accepts only identity-api tokens).
 
 ## Install (path dependency)
 
 `shazlo-auth` is not published, and the name is not ours on PyPI. So a service must **not** list `shazlo-auth` in its `pyproject.toml` dependencies: pip could then satisfy it from an index with someone else's package (dependency confusion). Instead, the service puts the path in a `requirements-shared.txt` next to its `pyproject.toml`:
 
 ```text
--e ../../packages/py-auth[fastapi] --config-settings editable_mode=compat
+--config-settings editable_mode=compat -e ../../packages/py-auth[fastapi]
 ```
 
-and installs that first, from the service directory (CI does the same whenever the file exists):
+Keep the option **before** `-e`. Dependabot reads the text after `-e` as the path, so an option after it breaks every Python dependency update; pip accepts either order.
+
+and installs it from its path, after the service's hash-locked third-party packages and without
+dependencies (CI does the same whenever the file exists; the lock already holds this package's
+dependencies):
 
 ```sh
-pip install -r requirements-shared.txt
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps -r requirements-shared.txt
+pip install --no-deps -e .
 ```
 
 `editable_mode=compat` keeps the package visible to mypy. In Docker, build from the repository root and build `packages/py-auth` from its path along with the service (see `services/identity-api/Dockerfile`).
@@ -44,6 +49,23 @@ Create the `JwksClient` once per process, never per request: it holds the cache.
 - **Roles:** `require_role(*roles)` passes an admin who holds any of them. `super_admin` always passes. `get_current_admin` refuses a token that only allows a password change (`must_change_password`).
 - **Errors:** missing or invalid token is `401` with `WWW-Authenticate: Bearer`, a missing role is `403`. Both are plain `HTTPException`s, so the service's own error handlers shape the response.
 
+## Extra claims
+
+A service can put claims of its own into its tokens (vendor-api adds `vendor_id`). `AccessClaims.extra` returns every claim the verifier does not read itself, as a read-only mapping. To refuse a token that lacks one, list it:
+
+```python
+verifier = TokenVerifier(
+    keys,
+    issuer="https://vendor.shazlo.store",
+    audience="vendor-api",
+    required_extra_claims=["vendor_id"],
+)
+claims = await verifier.verify(token)
+claims.extra["vendor_id"]
+```
+
+A token without the claim, or with it set to `null`, raises `InvalidTokenError`. The claims the verifier already reads (`sub`, `roles`, ...) cannot be listed.
+
 ## JWKS client
 
 | Rule | Value |
@@ -69,6 +91,8 @@ A service that holds its keys itself (identity-api) passes `StaticKeySource` ins
 
 ```sh
 cd packages/py-auth
-pip install -e '.[dev]'
+pip install --require-hashes -r requirements-dev.txt && pip install --no-deps -e .
 ruff check . && ruff format --check . && mypy && pytest
 ```
+
+`requirements-dev.txt` pins every third-party package to one version with its hashes; `pyproject.toml` keeps the ranges. The services' locks hold this package's dependencies too, so after changing them run `pip install uv && bash .github/scripts/lock-python.sh` from the repository root, which updates every lock, and commit the result with the change.

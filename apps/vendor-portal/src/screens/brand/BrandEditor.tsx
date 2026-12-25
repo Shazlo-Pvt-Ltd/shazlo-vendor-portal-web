@@ -1,21 +1,28 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Box, Button, Card, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormHelperText, Skeleton, Stack, useMediaQuery } from '@mui/material'
+import { Box, Button, Card, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormHelperText, Link, Skeleton, Stack, Typography, useMediaQuery } from '@mui/material'
 import type { Theme } from '@mui/material/styles'
-import { Banner, PageHeader, radius, SectionCard, shadow, StatusPill, useSnackbar } from '@shazlo/ui'
+import { Banner, PageHeader, radius, SectionCard, shadow } from '@shazlo/ui'
 import { Eye, EyeOff, Send } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { ApiError, type Schemas } from '../../api/client'
+import { Link as RouterLink } from 'react-router'
+import { ApiError } from '../../api/errors'
+import type { Schemas } from '../../api/model'
 import { useBrandPage, useDiscardBrandDraft, useMe, useSaveBrandDraft, useSubmitBrandPage } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
+import { paths } from '../../app/paths'
+import { LeaveDialog } from '../../components/LeaveDialog'
+import { StatusPill } from '../../components/StatusPill'
 import { brandCopy as copy } from '../../copy/brand'
+import { useLeaveGuard } from '../../hooks/useUnsavedChanges'
 import { SaveStatus, useAutosave } from '../../lib/autosave'
-import { BrandPreview } from './BrandPreview'
-import { BrandNameField, ImageInput, SelectInput, TextInput, touchTarget } from './fields'
-import { brandSchema, changedFields, DISPATCH_TIMES, emptyProfile, isEditableField, LIMITS, RETURN_POLICIES, toValues, type BrandValues, type Profile } from './schema'
+import { brandReviewPill } from '../../lib/status'
+import { BrandPreview, PHONE_OUTLINE } from './BrandPreview'
+import { BrandNameField, ImageInput, ImageUploads, TextInput, touchTarget } from './fields'
+import { brandSchema, changedFields, emptyProfile, forSaving, isEditableField, LIMITS, normaliseInstagram, toValues, type BrandValues, type Profile } from './schema'
 
 type Page = Schemas['BrandPage']
-type Outcome = { tone: 'success' | 'error'; title: string }
+type Outcome = { tone: 'success' | 'error'; title: string; link?: { to: string; label: string } }
 
 // The form and a phone preview sit side by side only where both fit (≥ 1200 px with the sidebar);
 // narrower screens get one column with the preview behind a button.
@@ -27,11 +34,10 @@ const columns = {
   gap: { xs: 3, lg: 5 },
   alignItems: 'start',
 } as const
+const SELLER_ADDED = ['logo_url', 'cover_url', 'story', 'instagram', 'website'] as const satisfies readonly (keyof BrandValues)[]
 const pair = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 3 } as const
 
 // Stable props for the memoised inputs.
-const RETURN_OPTIONS = RETURN_POLICIES.map((value) => ({ value, label: copy.returnPolicies[value].label }))
-const DISPATCH_OPTIONS = DISPATCH_TIMES.map((value) => ({ value, label: copy.dispatchTimes[value] }))
 const PLACE_INPUT: InputHTMLAttributes<HTMLInputElement> = { autoComplete: 'address-level2' }
 const HANDLE_INPUT: InputHTMLAttributes<HTMLInputElement> = { autoComplete: 'off', autoCapitalize: 'none', spellCheck: false }
 const URL_INPUT: InputHTMLAttributes<HTMLInputElement> = { inputMode: 'url', autoComplete: 'url', autoCapitalize: 'none', spellCheck: false }
@@ -40,13 +46,26 @@ export default function BrandEditor() {
   useCrumb(copy.crumb)
   const page = useBrandPage()
   const me = useMe()
-  // Discarding swaps the whole form for a fresh one built from the live page.
+  // Discarding swaps the whole form for a fresh one built from the live page, which then says so.
   const [generation, setGeneration] = useState(0)
+  const [discarded, setDiscarded] = useState<string | null>(null)
   const data = page.data
   const brandName = data?.live?.brand_name ?? data?.draft?.brand_name ?? me.data?.vendor.brand_name
 
   if (data && (brandName !== undefined || !me.isPending)) {
-    return <BrandForm key={generation} page={data} brandName={brandName ?? ''} onDiscarded={() => setGeneration((g) => g + 1)} />
+    return (
+      <BrandForm
+        key={generation}
+        page={data}
+        brandName={brandName ?? ''}
+        discarded={discarded}
+        onDismissDiscarded={() => setDiscarded(null)}
+        onDiscarded={(message) => {
+          setDiscarded(message)
+          setGeneration((g) => g + 1)
+        }}
+      />
+    )
   }
   if (page.isError) {
     return (
@@ -109,7 +128,7 @@ function BrandSkeleton() {
         {sideBySide ? (
           <Box>
             <Skeleton variant="text" width={200} />
-            <Skeleton variant="rounded" width={300} height={560} sx={{ mx: 'auto', mt: 2, borderRadius: '28px' }} />
+            <Skeleton variant="rounded" sx={{ ...PHONE_OUTLINE, height: 'auto', mx: 'auto', mt: 2 }} />
           </Box>
         ) : (
           <Skeleton variant="rounded" height={44} />
@@ -128,7 +147,7 @@ function CollapsiblePreview({ draft, live }: { draft: Profile; live: Profile | n
       <Button
         variant="outlined"
         fullWidth
-        startIcon={<Icon size={18} strokeWidth={1.5} aria-hidden="true" />}
+        startIcon={<Icon size={18} strokeWidth={1.75} aria-hidden="true" />}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((o) => !o)}
@@ -179,18 +198,46 @@ function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : copy.genericError
 }
 
-function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: string; onDiscarded: () => void }) {
+/** A refusal of some of the values (422), which the form shows on those fields. */
+const refusedFields = (error: unknown): [keyof BrandValues, string][] =>
+  error instanceof ApiError && error.status === 422 ? (Object.entries(error.fields).filter(([key]) => isEditableField(key)) as [keyof BrandValues, string][]) : []
+
+/** Why sending for review did not work, in words that say what to do. */
+function submitOutcome(error: unknown): Outcome {
+  if (error instanceof ApiError && error.code === 'review_pending') return { tone: 'error', title: copy.errors.reviewPending }
+  // vendor-api needs to know what the brand sells; Build 2 takes it from the store details.
+  if (error instanceof ApiError && error.code === 'profile_incomplete') return { tone: 'error', title: copy.errors.needsStore, link: { to: paths.storeSection('brand'), label: copy.errors.needsStoreLink } }
+  return { tone: 'error', title: messageOf(error) }
+}
+
+function BrandForm({
+  page,
+  brandName,
+  discarded,
+  onDismissDiscarded,
+  onDiscarded,
+}: {
+  page: Page
+  brandName: string
+  discarded: string | null
+  onDismissDiscarded: () => void
+  onDiscarded: (message: string) => void
+}) {
   const sideBySide = useSideBySide()
-  const notify = useSnackbar()
   const { live, review } = page
-  const editable = review.state !== 'waiting'
+  // While a version is in review it stays as sent (main's rule). The seller may start a new draft
+  // beside it, which saves as usual but can only be sent once the review is decided.
+  const waiting = review.state === 'waiting'
+  const [unlocked, setUnlocked] = useState(false)
+  const editable = !waiting || unlocked
 
   const [initial] = useState(() => toValues(page.draft ?? live ?? emptyProfile(brandName)))
-  const { control, handleSubmit, setError, formState } = useForm<BrandValues>({ resolver: zodResolver(brandSchema), defaultValues: initial, mode: 'onChange' })
+  const { control, getValues, handleSubmit, setError, formState } = useForm<BrandValues>({ resolver: zodResolver(brandSchema), defaultValues: initial, mode: 'onChange' })
   const values = useWatch({ control }) as BrandValues
   const valid = brandSchema.safeParse(values).success
   const changed = changedFields(values, live)
-  const hasChanges = live ? changed.size > 0 : page.draft !== null
+  // A first page has something to discard once the seller has added to it (the place comes from sign-up).
+  const hasChanges = live ? changed.size > 0 : SELLER_ADDED.some((key) => Boolean(values[key]))
 
   // Options board pick: the draft saves a second after typing stops; invalid values are never saved.
   const saveDraft = useSaveBrandDraft()
@@ -199,16 +246,36 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
     values,
     enabled: editable && valid,
     savedAt: page.draft_saved_at,
+    // Leaving the page within the second still saves the last edit.
+    flushOnUnmount: true,
+    isInvalid: (error) => refusedFields(error).length > 0,
     save: async (next: BrandValues) => {
       try {
-        await saveDraft.mutateAsync(next)
+        await saveDraft.mutateAsync(forSaving(next))
         failedSave.current = null
       } catch (error) {
         failedSave.current = error
+        // vendor-api refused a value: say so on the field now, not only when sending for review.
+        for (const [key, message] of refusedFields(error)) setError(key, { type: 'server', message })
         throw error
       }
     },
   })
+
+  // Logos and covers on their way. Sending waits for them, and so does leaving.
+  const uploads = useRef(new Set<Promise<boolean>>())
+  const [uploading, setUploading] = useState(0)
+  const track = useCallback((upload: Promise<boolean>) => {
+    uploads.current.add(upload)
+    setUploading(uploads.current.size)
+    void upload.finally(() => {
+      uploads.current.delete(upload)
+      setUploading(uploads.current.size)
+    })
+  }, [])
+
+  // Nothing saves while a field is wrong or the last save failed: ask before the page goes.
+  const guard = useLeaveGuard(editable && (uploading > 0 || (autosave.dirty && (!valid || autosave.state === 'error' || autosave.state === 'invalid'))), editable && autosave.dirty)
 
   // Submitting stays a click: save whatever is still waiting, then send the saved draft.
   const submit = useSubmitBrandPage()
@@ -216,31 +283,62 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
   const outcomeRef = useRef<HTMLDivElement>(null)
 
   const fail = (error: unknown) => {
-    setOutcome({ tone: 'error', title: messageOf(error) })
-    if (!(error instanceof ApiError)) return
-    Object.entries(error.fields)
-      .filter(([key]) => isEditableField(key))
-      .forEach(([key, message], i) => setError(key as keyof BrandValues, { type: 'server', message }, { shouldFocus: i === 0 }))
+    setOutcome(submitOutcome(error))
+    refusedFields(error).forEach(([key, message], i) => setError(key, { type: 'server', message }, { shouldFocus: i === 0 }))
   }
 
+  // Sent once: a second press while the first is on its way (isSubmitting is a render late) does nothing.
+  const sending = useRef(false)
   const sendForReview = async () => {
+    if (sending.current) return
+    sending.current = true
     setOutcome(null)
-    await autosave.flush()
-    if (failedSave.current) return fail(failedSave.current)
     try {
+      // The form's own values: an image that arrived a moment ago may not have been drawn yet.
+      await autosave.flush(getValues())
+      if (failedSave.current) return fail(failedSave.current)
       await submit.mutateAsync()
+      setUnlocked(false)
       setOutcome({ tone: 'success', title: live ? copy.banners.submitted : copy.banners.submittedFirst })
     } catch (error) {
       fail(error)
+    } finally {
+      sending.current = false
     }
   }
-  // Checks the fields first; an invalid form focuses its first problem and sends nothing.
-  const onSubmit = () => handleSubmit(sendForReview)()
-
-  // The submit button disappears once the page is in review, so focus moves to the outcome.
+  // A logo or cover on its way goes along. If it does not arrive, nothing is sent.
+  const [holding, setHolding] = useState(false)
+  const open = useRef(true)
   useEffect(() => {
-    if (outcome?.tone === 'success') outcomeRef.current?.focus()
-  }, [outcome])
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  const imagesArrived = async () => {
+    if (uploads.current.size === 0) return true
+    setHolding(true)
+    const arrived: boolean[] = []
+    // Another can be picked while the first is on its way.
+    while (uploads.current.size > 0) arrived.push(...(await Promise.all(uploads.current)))
+    if (!open.current) return false
+    setHolding(false)
+    if (arrived.every(Boolean)) return true
+    setOutcome({ tone: 'error', title: copy.errors.uploadHeld })
+    return false
+  }
+  // Checks the fields first; an invalid form focuses its first problem and sends nothing.
+  const onSubmit = async () => {
+    if (holding || !(await imagesArrived())) return
+    await handleSubmit(sendForReview)()
+  }
+  const busySending = holding || formState.isSubmitting
+
+  // The submit button disappears once the page is in review, and the discard dialog closes, so
+  // focus moves to what happened.
+  useEffect(() => {
+    if (outcome?.tone === 'success' || discarded) outcomeRef.current?.focus()
+  }, [outcome, discarded])
 
   const discard = useDiscardBrandDraft()
   const [confirming, setConfirming] = useState(false)
@@ -251,8 +349,7 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
     if (valid) await autosave.flush()
     try {
       await discard.mutateAsync()
-      notify(live ? copy.discarded : copy.discardedFirst)
-      onDiscarded()
+      onDiscarded(live ? copy.discarded : copy.discardedFirst)
     } catch (error) {
       setDiscardError(messageOf(error))
     }
@@ -260,7 +357,7 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
 
   const pill =
     review.state === 'waiting' ? (
-      <StatusPill status="pending" />
+      <StatusPill status={brandReviewPill(review.state, live != null) ?? 'pending'} />
     ) : !live ? (
       <StatusPill status="draft" label={copy.pill.notLive} />
     ) : changed.size > 0 ? (
@@ -270,8 +367,22 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
     )
 
   // One flex-gap row of our own: PageHeader's Stack spacing leaves a margin on items that wrap.
-  const actions = editable ? (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 1 }}>
+  const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 1 } as const
+  const actions = !editable ? (
+    <Box sx={row}>
+      <Button variant="outlined" onClick={() => setUnlocked(true)} sx={touchTarget}>
+        {copy.editNewDraft}
+      </Button>
+    </Box>
+  ) : waiting ? (
+    <Box sx={row}>
+      <SaveStatus state={autosave.state} savedAt={autosave.savedAt} />
+      <Typography variant="body2" color="textSecondary">
+        {copy.waitForDecision}
+      </Typography>
+    </Box>
+  ) : (
+    <Box sx={row}>
       <SaveStatus state={autosave.state} savedAt={autosave.savedAt} />
       {hasChanges && (
         <Button
@@ -284,13 +395,20 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
           {copy.discard}
         </Button>
       )}
-      <Button variant="contained" startIcon={<Send size={16} strokeWidth={1.5} aria-hidden="true" />} onClick={() => void onSubmit()} disabled={formState.isSubmitting} sx={touchTarget}>
-        {formState.isSubmitting ? copy.submitting : copy.submit}
+      <Button variant="contained" startIcon={<Send size={18} strokeWidth={1.75} aria-hidden="true" />} onClick={() => void onSubmit()} disabled={busySending} sx={touchTarget}>
+        {busySending ? copy.submitting : copy.submit}
       </Button>
     </Box>
-  ) : undefined
+  )
 
   const banners: ReactNode[] = []
+  if (discarded && !outcome) {
+    banners.push(
+      <Box key="discarded" ref={outcomeRef} tabIndex={-1} sx={{ borderRadius: `${radius.card}px` }}>
+        <Banner tone="success" title={discarded} onClose={onDismissDiscarded} />
+      </Box>,
+    )
+  }
   if (outcome?.tone === 'success') {
     banners.push(
       <Box key="outcome" ref={outcomeRef} tabIndex={-1} sx={{ borderRadius: `${radius.card}px` }}>
@@ -300,17 +418,30 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
   } else if (review.state === 'waiting') {
     banners.push(<Banner key="review" tone="info" title={copy.banners.inReview} />)
   }
-  if (outcome?.tone === 'error') banners.push(<Banner key="outcome" tone="error" title={outcome.title} onClose={() => setOutcome(null)} />)
+  if (outcome?.tone === 'error') {
+    banners.push(
+      <Banner key="outcome" tone="error" title={outcome.title} onClose={() => setOutcome(null)}>
+        {outcome.link && (
+          <Link component={RouterLink} to={outcome.link.to}>
+            {outcome.link.label}
+          </Link>
+        )}
+      </Banner>,
+    )
+  }
   if (review.state === 'rejected') {
     banners.push(
       <Banner key="sent-back" tone="warning" title={copy.banners.sentBack}>
-        {review.reason && <>“{review.reason}” </>}
+        {/* The reviewer's words as written: line breaks kept, markup shown as text. */}
+        {review.reason && <Box component="span" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>“{review.reason}” </Box>}
         {copy.banners.sentBackNext}
       </Banner>,
     )
   }
 
   const locked = !editable
+  const handle = normaliseInstagram(values.instagram)
+  const instagramHint = handle && values.instagram.trim() !== `@${handle}` ? copy.shopping.instagramSaves(handle) : undefined
   return (
     <>
       <PageHeader title={copy.title} status={pill} subtitle={live ? copy.subtitle : copy.subtitleFirst} actions={actions} />
@@ -319,34 +450,43 @@ function BrandForm({ page, brandName, onDiscarded }: { page: Page; brandName: st
         <Stack spacing={3} sx={{ minWidth: 0 }}>
           <SectionCard title={copy.identity.title}>
             <Stack spacing={3}>
-              <ImageInput control={control} name="logo_url" changed={changed.has('logo_url')} disabled={locked} brandName={brandName} />
-              <ImageInput control={control} name="cover_url" changed={changed.has('cover_url')} disabled={locked} brandName={brandName} />
+              <ImageUploads value={track}>
+                <ImageInput control={control} name="logo_url" changed={changed.has('logo_url')} disabled={locked} brandName={brandName} />
+                <ImageInput control={control} name="cover_url" changed={changed.has('cover_url')} disabled={locked} brandName={brandName} />
+              </ImageUploads>
               <Box sx={pair}>
                 <BrandNameField value={initial.brand_name} />
                 <TextInput control={control} name="based_in" label={copy.identity.basedIn} changed={changed.has('based_in')} disabled={locked} htmlInput={PLACE_INPUT} />
               </Box>
-              <TextInput control={control} name="tagline" label={copy.identity.tagline} changed={changed.has('tagline')} disabled={locked} max={LIMITS.tagline} />
               <TextInput control={control} name="story" label={copy.identity.story} changed={changed.has('story')} disabled={locked} max={LIMITS.story} multiline />
             </Stack>
           </SectionCard>
           <SectionCard title={copy.shopping.title}>
-            <Box sx={pair}>
-              <SelectInput control={control} name="return_policy" label={copy.shopping.returnPolicy} options={RETURN_OPTIONS} changed={changed.has('return_policy')} disabled={locked} />
-              <SelectInput control={control} name="dispatch_time" label={copy.shopping.dispatchTime} options={DISPATCH_OPTIONS} changed={changed.has('dispatch_time')} disabled={locked} />
-              <TextInput control={control} name="instagram" label={copy.shopping.instagram} changed={changed.has('instagram')} disabled={locked} htmlInput={HANDLE_INPUT} />
-              <TextInput control={control} name="website" label={copy.shopping.website} changed={changed.has('website')} disabled={locked} htmlInput={URL_INPUT} />
-            </Box>
+            <Stack spacing={3}>
+              <Box sx={pair}>
+                <TextInput control={control} name="instagram" label={copy.shopping.instagram} changed={changed.has('instagram')} disabled={locked} htmlInput={HANDLE_INPUT} hint={instagramHint} />
+                <TextInput control={control} name="website" label={copy.shopping.website} changed={changed.has('website')} disabled={locked} htmlInput={URL_INPUT} />
+              </Box>
+              {/* Returns and delivery are store details now (spec §5); the preview reads them from there. */}
+              <Typography variant="body1" color="textSecondary">
+                {copy.shopping.fromStore}{' '}
+                <Link component={RouterLink} to={paths.storeDetails} sx={{ display: 'inline-block', py: '14px', my: '-14px' }}>
+                  {copy.shopping.fromStoreLink}
+                </Link>
+              </Typography>
+            </Stack>
           </SectionCard>
         </Stack>
         {sideBySide ? (
           <Box sx={{ position: 'sticky', top: 80 }}>
-            <BrandPreview draft={values} live={live} contained />
+            <BrandPreview draft={values} live={live} />
           </Box>
         ) : (
           <CollapsiblePreview draft={values} live={live} />
         )}
       </Box>
       <DiscardDialog open={confirming} firstPage={!live} working={discard.isPending} error={discardError} onCancel={() => setConfirming(false)} onConfirm={() => void confirmDiscard()} />
+      <LeaveDialog open={guard.blocked} onStay={guard.stay} onLeave={guard.leave} />
     </>
   )
 }

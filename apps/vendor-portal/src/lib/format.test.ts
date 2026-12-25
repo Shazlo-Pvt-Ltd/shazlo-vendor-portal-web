@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatCount, formatDate, formatINR, formatRelative, payout } from './format'
+import { formatCount, formatDate, formatINR, formatRelative, formatStamp, payout } from './format'
 
 describe('formatINR', () => {
   it('formats paise as rupees with Indian grouping', () => {
@@ -40,6 +40,12 @@ describe('dates', () => {
     expect(formatRelative('2026-10-30T15:00:00+05:30', now)).toBe('Yesterday')
     expect(formatRelative('2026-10-21T15:00:00+05:30', now)).toBe('21 Oct')
     expect(formatRelative('2025-12-21T15:00:00+05:30', now)).toBe('21 Dec 2025')
+  })
+
+  it('goes by the year in India, whatever the device says', () => {
+    const newYear = new Date('2026-01-01T00:30:00+05:30')
+    expect(formatRelative('2025-12-29T10:00:00+05:30', newYear)).toBe('29 Dec 2025')
+    expect(formatStamp('2025-12-29T10:00:00+05:30', newYear)).toBe('29 Dec 2025')
   })
 })
 

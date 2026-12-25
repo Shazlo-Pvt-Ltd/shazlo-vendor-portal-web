@@ -1,20 +1,29 @@
 import { Box, Button, Stack, Tab, Tabs, useMediaQuery } from '@mui/material'
 import type { Theme } from '@mui/material/styles'
 import { Banner, brand, EmptyState, neutral, PageHeader } from '@shazlo/ui'
-import { useId } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router'
+import type { Schemas } from '../../api/model'
 import { useReviews, useSummary } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { reviewCopy as copy } from '../../copy/review'
+import { srOnly } from '../../lib/a11y'
 import { formatCount } from '../../lib/format'
+import { useSession } from '../../session/AuthProvider'
 import { HowReviewWorks } from './HowReviewWorks'
+import { endVisit, previousVisit } from './lastVisit'
 import { DecidedCard, ListsSkeleton, WaitingCard } from './ReviewLists'
+import { REFRESH_MS, sinceOf, statusChanges } from './rules'
 
 const TABS = ['all', 'waiting', 'rejected', 'approved'] as const
 type TabKey = (typeof TABS)[number]
 const isTab = (value: string | null): value is TabKey => TABS.includes(value as TabKey)
 
 const touch = { minHeight: { xs: 44, md: 36 } }
+/** How many items a tab shows at first, and how many more each time. */
+const STEP = 50
+
+type ReviewState = Schemas['ReviewItem']['state']
 
 function TabLabel({ text, count }: { text: string; count: number | undefined }) {
   return (
@@ -38,11 +47,50 @@ export default function ReviewStatus() {
   const [params, setParams] = useSearchParams()
   const requested = params.get('tab')
   const tab: TabKey = isTab(requested) ? requested : 'all'
-  const reviews = useReviews()
+  const [shown, setShown] = useState(STEP)
+  const reviews = useReviews(tab === 'all' ? undefined : tab, shown)
+  const counts = reviews.data?.counts
+  const items = reviews.data?.items ?? []
+  const waiting = items.filter((r) => r.state === 'waiting')
+  // On All, a big import in the queue can fill the page: the latest decisions are then read on their own.
+  const behind = tab === 'all' && !reviews.data?.reading && waiting.length === items.length && counts !== undefined && counts.rejected + counts.approved > 0
+  const decidedBefore = useReviews('decided', STEP, behind)
+  const decided = behind ? (decidedBefore.data?.items ?? []) : items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
   const oldest = useSummary().data?.oldest_waiting_hours ?? null
   const id = useId()
+  const lastLoginAt = useSession().user?.last_login_at
 
-  const select = (next: TabKey) =>
+  // Main's "new since your last visit": decisions after the previous visit in this tab (or, on the
+  // first one, after signing in) are marked. Leaving the page records this visit.
+  const [since] = useState(() => sinceOf(previousVisit(), lastLoginAt))
+  useEffect(() => () => endVisit(), [])
+
+  // Decisions arrive while the page is open: ask every minute (and when the window regains focus).
+  const refetch = useRef(() => {})
+  useEffect(() => {
+    refetch.current = () => {
+      void reviews.refetch()
+      if (behind) void decidedBefore.refetch()
+    }
+  })
+  useEffect(() => {
+    const timer = window.setInterval(() => refetch.current(), REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  // A decision that arrives while the seller watches is read out, not only redrawn.
+  const seen = useRef(new Map<string, ReviewState>())
+  const [announcement, setAnnouncement] = useState('')
+  useEffect(() => {
+    const now = reviews.data?.newest
+    if (!now) return
+    const changes = statusChanges(seen.current, now)
+    if (changes.length > 0) setAnnouncement(copy.announce.updated(changes.join(' ')))
+    for (const item of now) seen.current.set(item.id, item.state)
+  }, [reviews.data])
+
+  const select = (next: TabKey) => {
+    setShown(STEP)
     setParams(
       (prev) => {
         const p = new URLSearchParams(prev)
@@ -52,22 +100,20 @@ export default function ReviewStatus() {
       },
       { replace: true },
     )
+  }
 
-  const counts = reviews.data?.counts
   const nothingYet = counts?.all === 0
-  const items = reviews.data?.items ?? []
-  const waiting = items.filter((r) => r.state === 'waiting')
-  const decided = items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
 
   let panel
-  if (reviews.isPending) panel = <ListsSkeleton />
-  else if (reviews.isError)
+  // Never call a list empty before it was read.
+  if (reviews.isPending || reviews.data?.reading || (behind && decidedBefore.isPending)) panel = <ListsSkeleton />
+  else if (reviews.isError || (behind && decidedBefore.isError))
     panel = (
       <Banner
         tone="error"
         title={copy.error}
         action={
-          <Button variant="outlined" sx={touch} onClick={() => void reviews.refetch()}>
+          <Button variant="outlined" sx={touch} onClick={() => refetch.current()}>
             {copy.retry}
           </Button>
         }
@@ -77,7 +123,12 @@ export default function ReviewStatus() {
     panel = (
       <Stack spacing={{ xs: 2.5, md: 3 }}>
         {tab !== 'rejected' && tab !== 'approved' && <WaitingCard items={waiting} total={counts?.waiting ?? waiting.length} compact={!desktop} />}
-        {tab !== 'waiting' && <DecidedCard items={decided} filter={tab} compact={!desktop} />}
+        {tab !== 'waiting' && <DecidedCard items={decided} all={behind ? (decidedBefore.data?.newest ?? []) : reviews.data.newest} since={since} filter={tab} compact={!desktop} />}
+        {(reviews.data.older || (reviews.isPlaceholderData && shown > STEP)) && (
+          <Button variant="outlined" onClick={() => setShown((n) => n + STEP)} disabled={reviews.isPlaceholderData} sx={{ ...touch, alignSelf: 'center' }}>
+            {reviews.isPlaceholderData ? copy.olderLoading : copy.older}
+          </Button>
+        )}
       </Stack>
     )
 
@@ -111,8 +162,8 @@ export default function ReviewStatus() {
                   sx={{
                     mb: { xs: 2, md: 2.5 },
                     borderBottom: `1px solid ${neutral.line}`,
-                    // Four tabs fit a 375 px phone; narrower screens can still swipe the row.
-                    '& .MuiTab-root': { color: neutral.inkSecondary, minHeight: 48, minWidth: { xs: 0, sm: 90 }, px: { xs: 1.5, sm: 2 } },
+                    // Four tabs fit a phone, sharing the spare width; the narrowest (320 px) with smaller words.
+                    '& .MuiTab-root': { color: neutral.inkSecondary, minHeight: 48, minWidth: { xs: 0, sm: 90 }, px: { xs: 0.5, sm: 2 }, flexGrow: { xs: 1, sm: 0 }, '@media (max-width: 359.95px)': { px: 0.25, fontSize: '0.75rem' } },
                     '& .MuiTab-root.Mui-selected': { color: neutral.ink },
                     '& .MuiTabs-indicator': { backgroundColor: brand.brown },
                   }}
@@ -132,6 +183,9 @@ export default function ReviewStatus() {
           </Box>
         </Box>
       </Stack>
+      <Box data-testid="review-announcer" role="status" aria-live="polite" sx={srOnly}>
+        {announcement}
+      </Box>
     </>
   )
 }

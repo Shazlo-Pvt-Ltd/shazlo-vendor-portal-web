@@ -38,7 +38,9 @@ def libpq_url(url: str) -> str:
 
 
 def create_engine(database_url: str) -> AsyncEngine:
-    return create_async_engine(async_url(database_url), pool_pre_ping=True)
+    # hide_parameters: a database error's text lists the values bound to the statement (password
+    # hashes, emails), and the unhandled-error handler logs that text.
+    return create_async_engine(async_url(database_url), pool_pre_ping=True, hide_parameters=True)
 
 
 def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

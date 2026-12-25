@@ -1,19 +1,49 @@
 # Dependency updates arrive as PRs that CI tests, instead of CI installing @latest on every run.
+# Every ecosystem waits 7 days after a release before proposing it (cooldown), so a compromised or
+# broken release has time to be noticed and pulled before it reaches a PR.
 version: 2
 updates:
   - package-ecosystem: npm
     directories: ["/", "/app", "/backend"]
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
+      # @vitest/coverage-v8 pins vitest to its own exact version, so separate PRs fail npm ci.
+      # Dependabot uses the first matching group, so this one must stay above npm-minor-and-patch.
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+        update-types: [major, minor, patch]
+      # @vitejs/plugin-react declares the Vite majors it supports as a peer range, so a major of
+      # either one alone fails npm ci. Keep this above npm-minor-and-patch for the same reason.
+      vite:
+        patterns: ["vite", "@vitejs/plugin-react"]
+        update-types: [major, minor, patch]
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # From 8.73, typescript-eslint's typescript-estree declares a TypeScript 7.1 dev or beta build
+      # as a peer (@typescript/native), which clashes with the repo's @typescript/native ^7.0.2: npm ci
+      # then fails on a lockfile without that nightly compiler. Lift this once TypeScript 7.1 is released.
+      - dependency-name: "typescript-eslint"
+        versions: [">=8.73.0"]
+      - dependency-name: "@typescript-eslint/*"
+        versions: [">=8.73.0"]
 
+  # Each Python project's hash-locked requirements.txt / requirements-dev.txt (.github/scripts/
+  # lock-python.sh) is updated pin by pin, with hashes. Dependabot does not re-resolve the other pins,
+  # so a bump that no longer fits them (a library and its exact-pinned core, say) fails services-ci's
+  # install or pip check: then run lock-python.sh on the Dependabot branch and push the result.
+  # .github/requirements (the pip-audit workflow's own lock) is left out on purpose: Dependabot would
+  # recompile its .in with pip-tools for its own Python, dropping the universal markers.
   - package-ecosystem: pip
-    directories: ["/services/identity-api", "/services/vendor-api", "/packages/py-auth", "/packages/py-security"]
+    directories: ["/services/identity-api", "/services/vendor-api", "/services/central-stub", "/packages/py-auth", "/packages/py-security"]
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       pip-minor-and-patch:
@@ -23,3 +53,45 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      # CodeQL refuses to analyze when init and analyze come from different releases, so its
+      # actions (init, analyze, upload-sarif) move together in one PR.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
+
+  # The services' base images. The Python version is chosen together with services-ci's
+  # python-version and ruff's target-version, so a new Python minor is a deliberate change, not
+  # a Dependabot PR that moves only the Dockerfiles.
+  - package-ecosystem: docker
+    directories: ["/services/identity-api", "/services/vendor-api", "/services/central-stub"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      docker:
+        patterns: ["*"]
+
+  # docker-compose.yml (local development and services-ci's compose job). A Postgres or Redis
+  # major changes the on-disk format of the local volumes, so majors are upgraded by hand.
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-compose:
+        patterns: ["*"]

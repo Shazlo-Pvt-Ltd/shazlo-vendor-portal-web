@@ -1,12 +1,12 @@
 // Copy for V-04 Overview. One module per screen keeps a later Hindi translation in one place.
 import { formatCount } from '../lib/format'
+import { sellerStatus } from './status'
 
 // Brand page fields in the words sellers see on the form, in the order the form shows them.
 const fieldNames: Record<string, string> = {
   cover_url: 'cover image',
   logo_url: 'logo',
   story: 'story',
-  tagline: 'tagline',
   based_in: 'location',
   return_policy: 'return policy',
   dispatch_time: 'dispatch time',
@@ -26,6 +26,59 @@ export function changedFieldList(fields: string[]): string {
 
 export const overviewCopy = {
   title: 'Overview',
+
+  // Home on phones (spec §4): one next step, the setup tasks, what needs changes, quiet counts.
+  home: {
+    title: 'Home',
+    next: {
+      title: 'What to do next',
+      loading: 'Loading your next step',
+      error: 'Your next step did not load. Check your connection and try again.',
+      store_details: {
+        title: 'Finish your store details',
+        body: 'Pickup address, payouts and returns. We need them before your products can go for review.',
+        action: 'Finish store details',
+      },
+      brand_page: {
+        title: 'Set up your brand page',
+        body: 'Shoppers see it next to every product: your logo, cover photo and story.',
+        action: 'Set up brand page',
+      },
+      first_product: {
+        title: 'Add your first product',
+        body: 'Photos, sizes and price. Our team checks it, usually within a day, and then it goes live.',
+        action: 'Add product',
+      },
+      add_product: {
+        title: 'Add a product',
+        body: 'New products are usually checked within a day.',
+        action: 'Add product',
+      },
+    },
+    tasks: {
+      title: 'Set up your shop',
+      progress: (done: number, total: number) => `${done} of ${total} done`,
+      done: 'Done',
+      todo: 'To do',
+      labels: { store_details: 'Store details', brand_page: 'Brand page', first_product: 'First product' },
+    },
+    changes: {
+      title: sellerStatus.needsChanges,
+      loading: 'Loading what needs changes',
+      error: 'Items that need changes did not load. Check your connection and try again.',
+      fix: 'Fix this',
+      fixLabel: (title: string) => `Fix this: ${title}`,
+      brandPage: 'Brand page',
+      seeAll: (n: number) => `See all ${formatCount(n)}`,
+    },
+    counts: {
+      title: 'Your products',
+      loading: 'Loading product counts',
+      rows: { approved: sellerStatus.live, pending_review: sellerStatus.inReview, draft: sellerStatus.drafts },
+    },
+    seeAllDecisions: 'See all review decisions',
+  },
+
   subtitle: (brandName: string, approvedOn: string | null) => (approvedOn ? `${brandName} · approved seller since ${approvedOn}` : brandName),
   bulkImport: 'Bulk import',
   addProduct: 'Add product',
@@ -43,9 +96,9 @@ export const overviewCopy = {
     loading: 'Loading product counts',
     error: 'Your product counts did not load. Check your connection and try again.',
     live: { label: 'Live on Shazlo', baseline: 'Visible in the app feed' },
-    pending: { label: 'Pending review', baseline: 'Usually reviewed within 24 h' },
-    sentBack: { label: 'Sent back', baseline: 'Needs your changes', baselineNone: 'Nothing to fix' },
-    drafts: { label: 'Drafts', baseline: 'Not submitted yet' },
+    pending: { label: sellerStatus.inReview, baseline: 'Usually reviewed within 24 h' },
+    sentBack: { label: sellerStatus.needsChanges, baseline: 'Fix and resubmit', baselineNone: 'Nothing to fix' },
+    drafts: { label: sellerStatus.drafts, baseline: 'Not submitted yet' },
   },
 
   decisions: {

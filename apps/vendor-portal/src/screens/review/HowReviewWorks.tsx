@@ -1,5 +1,5 @@
 import { Box, Typography } from '@mui/material'
-import { brand, fontFamily, radius, SectionCard } from '@shazlo/ui'
+import { brand, radius, SectionCard } from '@shazlo/ui'
 import { Check } from 'lucide-react'
 import { reviewCopy } from '../../copy/review'
 
@@ -12,14 +12,14 @@ export function HowReviewWorks() {
       <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0 }}>
         {copy.steps.map((step, i) => (
           <Box component="li" key={step.title} sx={{ display: 'flex', gap: 1.5, py: 1 }}>
-            <Typography component="span" sx={{ fontFamily: fontFamily.display, fontSize: '1.125rem', lineHeight: 1.3, color: brand.brown, width: 16, flexShrink: 0, fontVariantNumeric: 'lining-nums' }}>
+            <Typography component="span" variant="h2" sx={{ fontWeight: 400, fontSize: '1.125rem', lineHeight: 1.3, letterSpacing: 0, color: brand.brown, width: 16, flexShrink: 0, fontVariantNumeric: 'lining-nums' }}>
               {i + 1}
             </Typography>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="h3" component="h3">
                 {step.title}
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+              <Typography variant="body2" color="textSecondary" sx={{ mt: 0.25 }}>
                 {step.body}
               </Typography>
             </Box>
@@ -34,7 +34,7 @@ export function HowReviewWorks() {
           {copy.checks.map((check) => (
             <Box component="li" key={check} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', py: 0.5 }}>
               <Box component="span" sx={{ color: brand.brown, display: 'flex', pt: '2px', flexShrink: 0 }}>
-                <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                <Check size={16} strokeWidth={1.75} aria-hidden="true" />
               </Box>
               <Typography variant="body2">{check}</Typography>
             </Box>

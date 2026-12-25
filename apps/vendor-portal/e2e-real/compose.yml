@@ -1,0 +1,10 @@
+# For the browser tests' throwaway stack only, on top of docker-compose.yml: every test signs up and
+# signs in its own sellers from one address, so the per-IP limits are raised. The limits per email
+# and every other check stay as they are.
+services:
+  vendor-api:
+    environment:
+      RATE_LIMIT_SIGNUP_IP: 500/3600
+      RATE_LIMIT_LOGIN_IP: 500/60
+      RATE_LIMIT_VERIFY_EMAIL_IP: 500/60
+      RATE_LIMIT_REFRESH_IP: 500/60

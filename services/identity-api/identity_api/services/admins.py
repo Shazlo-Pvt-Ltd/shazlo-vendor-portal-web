@@ -2,21 +2,23 @@ import uuid
 from dataclasses import dataclass
 
 from shazlo_security.passwords import PasswordPolicyError, PasswordService, check_password
+from shazlo_security.refresh_tokens import RefreshTokenStore
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity_api.core.errors import ApiError
+from identity_api.core.errors import ApiError, fixed_error
 from identity_api.core.settings import Settings
 from identity_api.db.models import SUPER_ADMIN, Admin, Role
-from identity_api.services.refresh_tokens import RefreshTokenStore
 
-ADMIN_NOT_FOUND = ApiError(404, "admin_not_found", "Admin not found")
-EMAIL_TAKEN = ApiError(409, "email_taken", "An admin with this email already exists")
-LAST_SUPER_ADMIN = ApiError(
+ADMIN_NOT_FOUND = fixed_error(404, "admin_not_found", "Admin not found")
+EMAIL_TAKEN = fixed_error(409, "email_taken", "An admin with this email already exists")
+LAST_SUPER_ADMIN = fixed_error(
     409, "last_super_admin", "The last active super_admin cannot be deactivated or lose the role"
 )
-CANNOT_DEACTIVATE_SELF = ApiError(409, "cannot_deactivate_self", "You cannot deactivate yourself")
+CANNOT_DEACTIVATE_SELF = fixed_error(
+    409, "cannot_deactivate_self", "You cannot deactivate yourself"
+)
 # The unique constraint on admins.email (named by the metadata naming convention).
 EMAIL_UNIQUE_CONSTRAINT = "uq_admins_email"
 
@@ -52,8 +54,12 @@ def _escape_like(value: str) -> str:
 class AdminService:
     """Admin management (super_admin only; the routes enforce that). Commits its own changes.
 
-    Role changes reach tokens when the next one is issued (within 15 minutes). Deactivating an
-    admin or resetting their password also ends every refresh family, so they cannot renew.
+    Role changes reach tokens when the next one is issued (within 15 minutes); identity-api
+    itself reads roles from the database. Deactivating an admin or resetting their password ends
+    every refresh family, so they cannot renew, and every identity-api access token issued
+    before. Both follow from moving `session_version` on, which is committed with the change, so
+    they hold even if Redis fails afterwards; `revoke_all` then clears the families out of
+    Redis. Tokens already exchanged for another service live out their 5 minutes.
     """
 
     def __init__(
@@ -155,9 +161,12 @@ class AdminService:
         # cannot each leave "one other" and together leave none.
         await self._lock_super_admins(db)
         admin = await self.get_admin(db, admin_id)
-        # The lock may have waited for another change: decide on the rows as they are now.
-        await db.refresh(admin)
+        # The lock may have waited for another change: decide on the rows as they are now. The
+        # admin's own row is locked too, so a deactivation moves `session_version` on from its
+        # latest value.
+        await db.refresh(admin, with_for_update=True)
         deactivating = is_active is False and admin.is_active
+        reactivating = is_active is True and not admin.is_active
         if deactivating and admin.id == actor_id:
             raise CANNOT_DEACTIVATE_SELF
         loses_super_admin = role_rows is not None and SUPER_ADMIN not in {
@@ -177,8 +186,17 @@ class AdminService:
             admin.roles = role_rows
         if is_active is not None:
             admin.is_active = is_active
-        await db.commit()
         if deactivating:
+            # Ends their sessions for good: reactivating later does not revive them.
+            admin.session_version += 1
+        if reactivating:
+            # Also clears any family still in Redis, which matters for one left by a deactivation
+            # from before `session_version` existed. Nobody is reactivated while that fails.
+            await self._refresh_tokens.revoke_all(admin.id)
+        await db.commit()
+        # Also when they were inactive already, so that repeating a deactivation whose families
+        # could not be cleared out of Redis finishes the job.
+        if is_active is False:
             await self._refresh_tokens.revoke_all(admin.id)
         return admin
 
@@ -188,8 +206,12 @@ class AdminService:
         """Sets a temporary password. The admin must change it at the next sign-in."""
         admin = await self.get_admin(db, admin_id)
         self._check_password(new_password, admin.email)
-        admin.password_hash = await self._passwords.hash(new_password)
+        new_hash = await self._passwords.hash(new_password)
+        # Locked, so a concurrent change or reset cannot move the version from the same value.
+        await db.refresh(admin, ["session_version"], with_for_update=True)
+        admin.password_hash = new_hash
         admin.must_change_password = True
+        admin.session_version += 1
         await db.commit()
         await self._refresh_tokens.revoke_all(admin.id)
         return admin

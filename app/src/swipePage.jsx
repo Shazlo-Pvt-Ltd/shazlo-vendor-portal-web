@@ -23,6 +23,8 @@ export default function SwipePage() {
     new FeedQueue(5)
   );
   const [loading, setLoading] = useState(true);
+  // The first cards could not be loaded (no shadow user, or the request failed).
+  const [loadError, setLoadError] = useState(false);
   const animatedIdsRef = useRef(new Set());
   const swipeCountRef = useRef(0);
   const servedIdsRef = useRef(new Set());
@@ -41,6 +43,7 @@ const loadInitialCards = async (
 ) => {
     try {
         setLoading(true);
+        setLoadError(false);
 
         // Reset everything
         servedIdsRef.current.clear();
@@ -65,6 +68,10 @@ const loadInitialCards = async (
 
         setBatchVersion(v => v + 1);
 
+    } catch (err) {
+        // Say so instead of showing the loading message forever.
+        console.error(err);
+        setLoadError(true);
     } finally {
         setLoading(false);
     }
@@ -261,6 +268,7 @@ useEffect(() => {
       gap: 3,
     }}
   >
+    {!loadError && (
     <MotionBox
       animate={{
         y: [0, -18, 0],
@@ -288,8 +296,10 @@ useEffect(() => {
   }}
 />
     </MotionBox>
+    )}
 
     <Typography
+      role={loadError ? "alert" : undefined}
       sx={{
         color: "white",
         fontSize: "1.2rem",
@@ -298,7 +308,9 @@ useEffect(() => {
         textAlign: "center",
       }}
     >
-      Curating your next favourite styles...
+      {loadError
+        ? "We couldn't load your styles. Refresh the page to try again."
+        : "Curating your next favourite styles..."}
     </Typography>
 
   </Box>

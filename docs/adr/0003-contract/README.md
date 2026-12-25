@@ -1,12 +1,14 @@
-# Central-app publishing contract (draft v0.1)
+# Central-app publishing contract (draft v0.2)
 
 Companion to [ADR 0003](../0003-central-app-publishing-contract.md). This is what `vendor-api` (the **producer**) sends and what the central app (the **receiver**, `shazlo-server`) must implement.
+
+Status (2026-11-19): `vendor-api` produces exactly this (the outbox, the worker and the nightly reconciliation) and [`services/central-stub`](../../../services/central-stub/README.md) receives it, and both are tested against the schemas and examples here. The contract stays a draft until the central-app team has confirmed the answers in the ADR (section 7 below).
 
 Machine-readable parts: [`openapi.yaml`](openapi.yaml), [`schemas/`](schemas), [`examples/`](examples).
 
 ## 1. Scope
 
-Only **approved** content leaves `vendor-api`. Four kinds of fact are published:
+Only **approved** content leaves `vendor-api`. Five event types, about three kinds of fact (a brand page, a product, a vendor's status), are published:
 
 | Event type | Aggregate | Meaning |
 | --- | --- | --- |
@@ -34,25 +36,58 @@ Every event carries the **full current state** of its aggregate, not a delta. Th
 | --- | --- |
 | `X-Shazlo-Key-Id` | Which shared secret signed the request (for example `k1`). Supports rotation |
 | `X-Shazlo-Timestamp` | Unix time in seconds when the request was signed |
-| `X-Shazlo-Signature` | `v1=` followed by the lowercase hex of `HMAC_SHA256(secret, timestamp + "." + raw_body)` |
-| `Idempotency-Key` | The `event_id` from the body |
+| `X-Shazlo-Signature` | `v2=` followed by the lowercase hex of `HMAC_SHA256(secret, signing_string)` (below) |
+| `Idempotency-Key` | The `event_id` from the body (events only) |
+
+Every request carries the three `X-Shazlo-*` headers, including `GET /internal/v1/versions`, whose body is empty.
 
 ### Signing (producer)
 
-1. Serialise the event to JSON **once**. These exact bytes are both signed and sent.
-2. `signing_string = timestamp + "." + body_bytes` (the timestamp as decimal digits, a single dot, then the body).
-3. `signature = "v1=" + hex(HMAC_SHA256(secret_for_key_id, signing_string))`.
+1. Serialise the event to JSON **once**. These exact bytes are both signed and sent. A `GET` has an empty body.
+2. `signing_string = "v2" LF timestamp LF method LF target LF body_bytes`, where `LF` is one newline byte (`0x0A`):
+   - `timestamp`: the same decimal digits as in `X-Shazlo-Timestamp`;
+   - `method`: in upper case (`POST`, `GET`);
+   - `target`: the canonical path and query (below).
+3. `signature = "v2=" + hex(HMAC_SHA256(secret_for_key_id, signing_string))`.
+
+#### Canonical path and query
+
+Start from the path and query **as they are on the request line**, percent-encoding included.
+
+1. The path is used as it is: no decoding, no re-encoding, no removing of `.`, `..`, `//` or a trailing `/`. It is the whole path, including any prefix in `CENTRAL_API_URL`.
+2. If there is no query, or it is empty, `target` is the path alone, with no `?`.
+3. Otherwise split the query on `&` only. Keep every piece as it is, including empty ones and those without `=`.
+4. Sort the pieces by name (the bytes before the first `=`, or the whole piece), comparing bytes. The sort is **stable**: pieces with the same name keep the order they were sent in.
+5. `target = path + "?" + pieces joined with "&"`.
+
+So parameters with different names may arrive in any order, and any other change (another value, another encoding, a parameter added, removed or repeated) breaks the signature. A method, path or query containing a newline is refused, which is why the fields cannot run into each other.
+
+A receiver behind a proxy must verify the path and query the producer sent. A proxy that strips a prefix or re-encodes the URL makes every request fail with `bad_signature`.
+
+#### What is not signed
+
+The host and the headers, including `X-Shazlo-Key-Id` and `Idempotency-Key`. Each environment has its own secret, so a request cannot be moved between environments, and `Idempotency-Key` must equal the signed `event_id`.
 
 ### Verification (receiver)
 
 1. Look up the secret for `X-Shazlo-Key-Id`. Unknown key: `401`.
 2. Reject if `abs(now - timestamp)` is more than **60 seconds** (`401`, `stale_timestamp`).
-3. Recompute the signature over the **raw bytes as received** (never over re-serialised JSON) and compare with a **constant-time** comparison. Mismatch: `401`, `bad_signature`.
+3. Recompute the signature from the method, the path and query, and the **raw bytes as received** (never over re-serialised JSON) and compare with a **constant-time** comparison. Mismatch: `401`, `bad_signature`.
 4. Only then parse the JSON, validate it against the schema (`422` on failure), and apply the rules in section 5.
+
+### Migration from v1
+
+`v1=` is `HMAC_SHA256(secret, timestamp + "." + raw_body)`. It does **not** cover the method, path or query. Producers send only `v2=`, never both (a `v1=` signature on the wire is what an attacker would want).
+
+1. The receiver accepts `v2=`, and `v1=` as well. This must be deployed **before** a producer that sends `v2=`: a v1-only receiver answers `401` and the producer pauses publishing (no event is lost).
+2. Every producer instance moves to `v2=`.
+3. When the receiver has seen no accepted `v1=` request for a day (so it should log each one), it stops accepting `v1=` and answers `401`, `malformed_signature`. v1 is then removed from this contract.
+
+**While `v1=` is accepted**, the headers of a captured v1 request are still good for 60 seconds on any method, path and query with the same body; a captured v1 `GET` therefore reads any page of any aggregate type. A captured `v2=` signature cannot be turned into a `v1=` one, because no v2 signing string is a v1 signing string (those start with a digit).
 
 ### Replay protection
 
-A captured request is useless after about a minute (timestamp window). Inside that window a replay is harmless, because the receiver de-duplicates on `event_id` (section 5). The receiver keeps `event_id` values for at least **30 days**.
+A captured request is useless after about a minute (timestamp window). Inside that window it can only be repeated as it was: a repeated event changes nothing, because the receiver de-duplicates on `event_id` (section 5), and a repeated `GET` returns the same page as the store is at that moment. The receiver keeps `event_id` values for at least **30 days**.
 
 ### Key rotation
 
@@ -69,8 +104,8 @@ timestamp:      1792750800
 body (371 bytes, exactly):
 {"event_id":"d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35","type":"brand_profile.unpublished","version":4,"occurred_at":"2026-10-24T08:00:00Z","producer":"vendor-api","aggregate":{"type":"brand_profile","id":"3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10"},"payload":{"vendor_id":"3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10","reason":"vendor_suspended","unpublished_at":"2026-10-24T08:00:00Z"}}
 
-signing string: "1792750800." + body
-signature:      v1=634f5e1066ac490d1e347ddf886c874a5083ec5f01b38c706c069e3056470785
+signing string: "v2\n1792750800\nPOST\n/internal/v1/events\n" + body
+signature:      v2=2b5e7c6277d7aecbd8f30ea647db492a922b5b7106641f541799f01fad3487e2
 ```
 
 The request:
@@ -80,8 +115,23 @@ POST /internal/v1/events HTTP/1.1
 Content-Type: application/json
 X-Shazlo-Key-Id: k1
 X-Shazlo-Timestamp: 1792750800
-X-Shazlo-Signature: v1=634f5e1066ac490d1e347ddf886c874a5083ec5f01b38c706c069e3056470785
+X-Shazlo-Signature: v2=2b5e7c6277d7aecbd8f30ea647db492a922b5b7106641f541799f01fad3487e2
 Idempotency-Key: d2c8a7b1-3e5f-4092-8b4c-6f9e1d8b2c35
+```
+
+A `GET`, with the parameters sent out of order (same secret and timestamp, empty body):
+
+```
+request:        GET /internal/v1/versions?limit=500&cursor=3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10&aggregate_type=product
+signing string: "v2\n1792750800\nGET\n/internal/v1/versions?aggregate_type=product&cursor=3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10&limit=500\n"
+signature:      v2=ce74a01896768d4b8905349772d44329f692724e82b07d323a46bc149dc83999
+```
+
+For the migration only, the v1 signature of the same event body:
+
+```
+signing string: "1792750800." + body
+signature (v1): v1=634f5e1066ac490d1e347ddf886c874a5083ec5f01b38c706c069e3056470785
 ```
 
 ## 3. Envelope
@@ -165,16 +215,18 @@ The producer sends events of **one aggregate one at a time, in version order**. 
 | Status | Meaning | Producer action |
 | --- | --- | --- |
 | `200` | `accepted`, `duplicate` or `stale` | Mark sent |
-| `400`, `401`, `409`, `413`, `422` | Permanent problem | Mark `dead` immediately and alert. After 5 consecutive `401` responses the producer pauses publishing (probably a key problem) |
+| `400`, `409`, `413`, `422` | Permanent problem | Mark `dead` immediately and alert |
+| `401` | The key is wrong, which says nothing about the event | Keep the event (pending, no attempt used up). After 5 consecutive `401` responses the producer pauses publishing and alerts, and tries one event now and then |
 | `408`, `429`, `5xx`, network error or timeout | Temporary | Retry with backoff |
+| Anything else (`403`, `404`, a redirect...) | Misconfiguration | Retry with backoff |
 
-`429` honours `Retry-After`. The producer's request timeout is 10 seconds.
+`429` honours `Retry-After`. The producer's request timeout is 10 seconds for each step and 30 seconds for the whole request, and it follows no redirects.
 
 ### Retries and the dead letter
 Delays after a failed attempt: 30 seconds, 2 minutes, 10 minutes, 1 hour, 6 hours, 12 hours, 24 hours, each with plus or minus 20% random jitter. After the 8th failed attempt (about two days) the event becomes `dead`: it stops retrying, raises an alert, and appears in the admin review screen with a **Retry** button. A dead event does not block later versions of the same aggregate, because those carry the full state.
 
 ### Reconciliation
-Every night `vendor-api` calls `GET /internal/v1/versions?aggregate_type=...` (paged) and compares it with what it has published. For any aggregate where the receiver holds a lower version, or none, `vendor-api` re-sends the current state as a new event with a new `event_id`. An operator can trigger the same job at any time.
+Every night `vendor-api` calls `GET /internal/v1/versions?aggregate_type=...` (paged) and compares it with what it has published. For any aggregate where the receiver holds a lower version, or none, `vendor-api` re-sends the current state as a new event with a new `event_id`. An operator can also re-send the current state of one vendor, one product or everything at any time (the `resync` command), without asking the receiver.
 
 ## 6. Field mapping from the legacy models
 

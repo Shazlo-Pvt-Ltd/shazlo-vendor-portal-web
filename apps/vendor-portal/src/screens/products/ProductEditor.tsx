@@ -1,20 +1,38 @@
-import { Button, useMediaQuery } from '@mui/material'
-import type { Theme } from '@mui/material/styles'
+import { Button } from '@mui/material'
 import { Banner, EmptyState, PageHeader } from '@shazlo/ui'
 import { useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router'
-import { ApiError } from '../../api/client'
+import { ApiError } from '../../api/errors'
 import { useProduct } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
+import { useDocumentTitle } from '../../app/title'
 import { paths } from '../../app/paths'
 import { productEditorCopy as copy } from '../../copy/productEditor'
+import { useNavMode } from '../../shell/layout'
 import { Editor } from './editor/Editor'
 import { EditorSkeleton } from './editor/EditorSkeleton'
+
+function NoSuchProduct() {
+  useDocumentTitle(copy.notFound.title)
+  return (
+    <EmptyState
+      level={1}
+      illustration="box"
+      title={copy.notFound.title}
+      body={copy.notFound.body}
+      action={
+        <Button variant="contained" component={RouterLink} to={paths.products}>
+          {copy.notFound.back}
+        </Button>
+      }
+    />
+  )
+}
 
 // V-07 Product editor, for /products/new and /products/:id.
 export default function ProductEditor() {
   const { id } = useParams()
-  const twoColumn = useMediaQuery((t: Theme) => t.breakpoints.up('lg'))
+  const twoColumn = useNavMode() === 'desktop'
 
   // A new product moves from /products/new to /products/:id once its first save creates it. That
   // editor keeps its key ("adopted"), so the seller keeps typing in the same form; opening
@@ -31,26 +49,19 @@ export default function ProductEditor() {
   // On /products/new the route already names the crumb "New product".
   useCrumb(id && product ? product.title || copy.untitled : null)
   const refetch = () => void query.refetch()
+  // "Load the latest" after the product changed elsewhere: read it again and start the form afresh.
+  const [round, setRound] = useState(0)
+  const reload = () => void query.refetch().then(() => setRound((n) => n + 1))
 
   if (id === undefined || id === session.adopted) {
-    return <Editor key={`new-${session.n}`} product={(id && product) || null} onCreated={(created) => setSession((s) => ({ ...s, adopted: created }))} onStale={refetch} />
+    return <Editor key={`new-${session.n}-${round}`} product={(id && product) || null} onCreated={(created) => setSession((s) => ({ ...s, adopted: created }))} onStale={refetch} onReload={reload} />
   }
   if (query.isPending) return <EditorSkeleton twoColumn={twoColumn} />
-  if (query.isError) {
-    if (query.error instanceof ApiError && query.error.status === 404) {
-      return (
-        <EmptyState
-          illustration="box"
-          title={copy.notFound.title}
-          body={copy.notFound.body}
-          action={
-            <Button variant="contained" component={RouterLink} to={paths.products}>
-              {copy.notFound.back}
-            </Button>
-          }
-        />
-      )
-    }
+  // Another vendor's product, or none, is a 404; an address that is not a product id is vendor-api's 422.
+  const notFound = query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 422)
+  // Reading it again (the window regained focus, say) can fail: the form on screen stays, with what was typed.
+  if (query.isError && (!product || notFound)) {
+    if (notFound) return <NoSuchProduct />
     return (
       <>
         <PageHeader title={copy.productTitle} />
@@ -60,5 +71,5 @@ export default function ProductEditor() {
       </>
     )
   }
-  return <Editor key={id} product={product!} onStale={refetch} />
+  return <Editor key={`${id}-${round}`} product={product!} onStale={refetch} onReload={reload} />
 }
