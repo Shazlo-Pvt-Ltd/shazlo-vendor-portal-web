@@ -1,6 +1,6 @@
-"""A vendor's change of status against a seller's request and against a reconciliation or resync:
-real connections and commits, as in production. Whoever is first, a suspension goes through and its
-withdrawal is the last word on every product.
+"""A vendor's change of status, or a review decision, against a seller's request and against a
+reconciliation or resync: real connections and commits, as in production. Whoever is first, a
+suspension goes through and its withdrawal is the last word on every product.
 """
 
 import asyncio
@@ -139,6 +139,36 @@ async def test_a_sellers_request_cannot_stop_a_suspension(
     assert await last_event(shop, live) == "product.unpublished"
 
 
+class LateFanOut(OutboxWriter):
+    """The seller archives after the fan-out read what is shown, and before it writes."""
+
+    def __init__(self, seller: Callable[[], Awaitable[httpx.Response]]) -> None:
+        super().__init__(True)
+        self._seller = seller
+        self.request: asyncio.Task[httpx.Response] | None = None
+
+    async def _latest_per_aggregate(
+        self, db: AsyncSession, vendor_id: uuid.UUID
+    ) -> list[tuple[str, uuid.UUID, int, str, str | None]]:
+        rows = await super()._latest_per_aggregate(db, vendor_id)
+        self.request = asyncio.ensure_future(self._seller())
+        await asyncio.wait([self.request], timeout=HEAD_START)
+        return rows
+
+
+async def test_an_archive_after_the_fan_out_looked_waits_for_the_suspension(
+    shop: Shop, live: str
+) -> None:
+    writer = LateFanOut(lambda: archive(shop, live))
+
+    await change(shop, VendorAction.SUSPEND, writer)
+
+    assert writer.request is not None
+    assert (await writer.request).status_code == 204
+    assert await status_of(shop) == "suspended"
+    assert await last_event(shop, live) == "product.unpublished"
+
+
 # --- Against a reconciliation or resync ----------------------------------------------------------
 
 
@@ -212,3 +242,49 @@ async def test_a_resync_does_not_show_a_product_archived_meanwhile(shop: Shop, l
     # The first try is thrown away, and the second finds nothing to send.
     assert (report.total, report.conflicts) == (0, 0)
     assert await last_event(shop, live) is None
+
+
+class HalfWritten(OutboxWriter):
+    """An admin decides when the job holds the product's row and has not written its event yet."""
+
+    def __init__(self, decide: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(True)
+        self._decide = decide
+        self.decision: asyncio.Task[None] | None = None
+
+    async def _write(
+        self, db: AsyncSession, events: Sequence[BuiltEvent], *, context: dict[str, str]
+    ) -> None:
+        if self.decision is None:
+            self.decision = asyncio.ensure_future(self._decide())
+            await asyncio.wait([self.decision], timeout=0.3)
+        await super()._write(db, events, context=context)
+
+
+async def test_a_decision_and_a_resync_do_not_deadlock(shop: Shop, live: str) -> None:
+    assert (await shop.put(live, **shop.body(title="Edited"))).status_code == 200
+    assert (await shop.submit(live)).status_code == 200
+    await delivered(shop)
+    waiting = "FROM reviews r JOIN product_revisions p ON p.id = r.product_revision_id "
+    waiting += "WHERE r.vendor_id = :v AND r.status = 'pending'"
+    review = await shop.scalar(f"SELECT r.id {waiting}", v=shop.vendor_id)
+    version = await shop.scalar(f"SELECT p.version {waiting}", v=shop.vendor_id)
+
+    async def approve() -> None:
+        decisions = ReviewDecisionService(hooks=[OutboxWriter(True).on_decision])
+        async with sessions(shop, ADMIN_ROLE)() as db:
+            await decisions.approve(db, review, ADMIN_ID, version)
+
+    writer = HalfWritten(approve)
+    job = Reconciler(sessions(shop, WORKER_ROLE), writer, None, pause=0)
+    report = await job.resync(Scope(product_id=uuid.UUID(live)))
+
+    assert writer.decision is not None
+    await writer.decision
+    assert (report.total, report.conflicts) == (1, 0)
+    title = await shop.scalar(
+        "SELECT payload #>> '{title}' FROM outbox_events WHERE aggregate_id = CAST(:p AS uuid) "
+        "ORDER BY version DESC LIMIT 1",
+        p=live,
+    )
+    assert title == "Edited"  # the approved edit is the last word

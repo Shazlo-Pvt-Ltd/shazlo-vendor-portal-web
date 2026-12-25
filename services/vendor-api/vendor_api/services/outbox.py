@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,21 +66,6 @@ FANOUT_CHUNK = 200
 # Why an aggregate was unpublished because of its vendor. A vendor is only approved again if what
 # was hidden for one of these reasons, and is still published here, can be shown again.
 VENDOR_REASONS = ("vendor_suspended", "rejected_after_publish")
-
-
-async def lock_publishing(db: AsyncSession, vendor_ids: Sequence[uuid.UUID]) -> None:
-    """Held until the transaction ends: one vendor's change of status and a reconciliation or
-    resync of anything of that vendor run one after the other. The vendor's row cannot do this:
-    the worker may not lock it, and a change of status leaves it open to foreign keys (see
-    `VendorAccountService._locked`). Taken in one order, so two callers cannot deadlock."""
-    await db.execute(
-        text(
-            "SELECT pg_advisory_xact_lock(key) FROM (SELECT DISTINCT "
-            "hashtextextended('vendor-publishing:' || id, 0) AS key "
-            "FROM unnest(CAST(:ids AS text[])) AS id ORDER BY key) AS keys"
-        ),
-        {"ids": [str(vendor_id) for vendor_id in vendor_ids]},
-    )
 
 
 def outbox_row(event: BuiltEvent) -> OutboxEvent:

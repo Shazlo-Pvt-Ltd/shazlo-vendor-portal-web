@@ -245,13 +245,34 @@ async def test_an_applicant_is_not_approved_before_the_owner_proved_the_email(
     assert approved.json()["owner_email_verified"] is True
 
 
+async def test_a_rejection_does_not_get_an_applicant_past_the_email_rule(
+    tenants: Tenants, session: AsyncSession, emails: RecordingSender
+) -> None:
+    vendor = await applicant(session, "indigo")
+    owner = await owner_of(session, vendor)
+    rejected = await call(tenants, "POST", f"/{vendor}/reject", {"reason": "Not their own work."})
+    assert rejected.status_code == 200
+    emails.sent.clear()
+
+    refused = await call(tenants, "POST", f"/{vendor}/approve", {})
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "owner_email_unverified"
+    assert emails.sent == []
+    await session.execute(
+        update(VendorUser).where(VendorUser.id == owner).values(email_verified_at=T0)
+    )
+    await session.commit()
+    assert (await call(tenants, "POST", f"/{vendor}/approve", {})).status_code == 200
+
+
 @pytest.mark.parametrize(
     ("status", "owner", "verified"),
     [
         ("pending", "invited", False),
         ("pending", None, None),
         ("suspended", "active", False),
-        ("rejected", "active", False),
+        ("rejected", "invited", False),
     ],
 )
 async def test_who_can_be_approved_without_a_proven_email(

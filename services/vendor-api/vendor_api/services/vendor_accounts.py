@@ -33,8 +33,10 @@ writes such an event, so it needs no status of its own, and signing in is unaffe
 
 **An unverified email.** An application whose owner signed up but has not verified the login email
 is not approved (`409 owner_email_unverified`): the address shown may be somebody else's. An owner
-who was invited, or none (a vendor brought over from before), does not stop it, and neither does
-bringing back a suspended or rejected vendor. Every vendor carries `owner_email_verified`.
+who was invited, or none (a vendor brought over from before), does not stop it. A rejected
+applicant is still one, so an appeal follows the same rule (the link in the email works for them
+too); a suspended vendor was approved before and is not asked. Every vendor carries
+`owner_email_verified`.
 
 **Approving** may set the agreed commission in the same transaction, so a vendor does not go live
 without one; the agreement's reference is kept in that commission change's audit detail.
@@ -76,7 +78,8 @@ from vendor_api.services.commission import CommissionService, set_rate
 from vendor_api.services.commission import state_condition as commission_state_condition
 from vendor_api.services.email import EmailTemplate, OutgoingEmail
 from vendor_api.services.indian_formats import is_valid_gstin
-from vendor_api.services.outbox import OutboxWriter, lock_publishing
+from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.publishing_lock import lock_publishing
 
 logger = logging.getLogger("vendor_api.vendor_accounts")
 
@@ -562,7 +565,7 @@ class VendorAccountService:
                     "invalid_status_transition",
                     f"This vendor is {vendor.status}. You can {action.value} only {rule.only_for}",
                 )
-            if action is VendorAction.APPROVE and vendor.status == VendorStatus.PENDING:
+            if action is VendorAction.APPROVE and vendor.status != VendorStatus.SUSPENDED:
                 await self._require_proven_email(db, vendor.id)
             email_sent = (terms.owner_email or "").strip().lower() if terms else ""
             if email_sent and email_sent != vendor.email:

@@ -31,7 +31,8 @@ under the vendor row's lock, so a suspension racing an approval either happens f
 or happens after it (and hides what was published).
 
 All decisions of one vendor are serialised (its row is locked), so two reviewers working on the
-same vendor cannot interleave the two updates of an approval.
+same vendor cannot interleave the two updates of an approval. A reconciliation or resync of that
+vendor waits for a decision, and a decision for it (`services/publishing_lock.py`).
 
 **Hooks.** `add_hook(hook)` registers a coroutine that runs inside the transaction, after the
 changes and the audit event and before the commit, with the `Decision` that was made. This is where
@@ -66,6 +67,7 @@ from vendor_api.db.models import (
     Vendor,
     VendorStatus,
 )
+from vendor_api.services.publishing_lock import lock_publishing
 from vendor_api.services.review_queue import REVIEW_NOT_FOUND
 
 Clock = Callable[[], datetime]
@@ -221,10 +223,16 @@ class ReviewDecisionService:
                 raise REVIEW_NOT_FOUND
             if only is not None and review.subject != only:
                 raise ApiError(409, "not_a_product_review", "Only products are approved together")
-            # Always review first, then vendor: the same order everywhere, so no deadlock.
+            # Always review first, then vendor, then what is reviewed: the same order everywhere,
+            # so no deadlock. The vendor stays open to foreign keys and the publishing lock comes
+            # before the product or page: a reconciliation or resync holds a product while it
+            # writes an event of the vendor.
             vendor_status = await db.scalar(
-                select(Vendor.status).where(Vendor.id == review.vendor_id).with_for_update()
+                select(Vendor.status)
+                .where(Vendor.id == review.vendor_id)
+                .with_for_update(key_share=True)
             )
+            await lock_publishing(db, [review.vendor_id])
             if review.status != ReviewStatus.PENDING:
                 raise ApiError(
                     409, "review_already_decided", f"This review is already {review.status}"

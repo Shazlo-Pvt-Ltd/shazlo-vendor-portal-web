@@ -64,9 +64,11 @@ VERSIONS_PAGE = 500
 MAX_VERSION_PAGES = 20_000
 # A page of 500 versions is about 60 KB: anything past this is not one.
 MAX_VERSIONS_BYTES = 4 * 1024 * 1024
-# The highest version believed. Our next event goes above what the central app holds, and versions
-# are 32-bit integers in the database: a held version near that limit would leave the aggregate no
-# next version, and so nothing could suspend, archive or approve it any more.
+# Versions are 32-bit integers in the contract and in the database.
+MAX_VERSION = 2**31 - 1
+# The highest version believed, unless we sent it ourselves (`reconciliation.py`). Our next event
+# goes above what the central app holds: a held version near the 32-bit limit would leave the
+# aggregate no next version, and so nothing could suspend, archive or approve it any more.
 MAX_HELD_VERSION = 1_000_000_000
 
 # The central app answers within 10 seconds (ADR 0003): no single step of a request (connecting,
@@ -256,7 +258,7 @@ class _Signed(httpx.Auth):
 
 def _held(version: object, state: object) -> tuple[int, str] | None:
     """A held version and state as the contract has them, or None if either is not."""
-    if type(version) is not int or not 1 <= version <= MAX_HELD_VERSION:
+    if type(version) is not int or not 1 <= version <= MAX_VERSION:
         return None
     return (version, str(state)) if state in ("published", "unpublished") else None
 

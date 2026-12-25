@@ -16,7 +16,9 @@ holds (`GET /internal/v1/versions`) for each aggregate type and compares it with
 | unpublished | nothing, or it unpublished | nothing |
 
 An aggregate the central app reports with a version or state outside the contract is left alone and
-logged as an error: one bad row neither stops the run nor sets our own versions.
+logged as an error: one bad row neither stops the run nor sets our own versions. So is one with a
+version above `MAX_HELD_VERSION`, unless we sent an event at least that high ourselves: a bad answer
+just below the limit takes our own versions past it, and the aggregate must stay repairable.
 
 An aggregate with an event still `pending` or `sending` is skipped: it is on its way, and the
 comparison would only say that the central app is behind. So a second run, once the first one's
@@ -37,10 +39,10 @@ between them, and the run stops while more than `reconcile_max_pending` events w
 at a time (an advisory lock).
 
 **Races.** A chunk works from what it read. It holds the publishing lock of its vendors
-(`outbox.lock_publishing`), so a vendor's status does not change under it, and it reads its
-aggregates again after writing and before the commit: if one was archived or approved meanwhile, or
-the version was taken, nothing of the chunk is saved and it is tried once more. A repair therefore
-never lands on top of a withdrawal it did not see.
+(`publishing_lock.py`), so neither a vendor's status changes nor a review is decided under it, and
+it reads its aggregates again after writing and before the commit: if one was archived meanwhile,
+or the version was taken, nothing of the chunk is saved and it is tried once more. A repair
+therefore never lands on top of a withdrawal it did not see.
 
 A resync cannot work that way: it re-sends every aggregate it is asked to, so a second run would
 start over from the same first chunks and a catalog larger than the limit would never be finished.
@@ -85,8 +87,9 @@ from vendor_api.services.central_events import (
     product_unpublished,
     vendor_status_changed,
 )
-from vendor_api.services.outbox import OutboxWriter, lock_publishing
-from vendor_api.services.publisher import Clock, Sessions
+from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.publisher import MAX_HELD_VERSION, Clock, Sessions
+from vendor_api.services.publishing_lock import lock_publishing
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +247,7 @@ class Reconciler:
                 for kind in AGGREGATE_TYPES:
                     answer = await self._central.versions(kind)
                     held = {key: Held(*value) for key, value in answer.items() if value is not None}
+                    held = await self._believable(kind, held)
                     # Not the same as "not held", which would send them again.
                     unusable = answer.keys() - held.keys()
                     if unusable:
@@ -275,6 +279,26 @@ class Reconciler:
                 break
         logger.info("resync finished", extra=_summary(report))
         return report
+
+    async def _believable(self, kind: str, held: dict[uuid.UUID, Held]) -> dict[uuid.UUID, Held]:
+        """`held` without the versions above `MAX_HELD_VERSION` that we never reached ourselves."""
+        if all(theirs.version <= MAX_HELD_VERSION for theirs in held.values()):
+            return held
+        async with self._sessions() as db:
+            rows = await db.execute(
+                select(OutboxEvent.aggregate_id, func.max(OutboxEvent.version))
+                .where(
+                    OutboxEvent.aggregate_type == kind,
+                    OutboxEvent.version > MAX_HELD_VERSION,
+                )
+                .group_by(OutboxEvent.aggregate_id)
+            )
+            sent = dict(rows.tuples().all())
+        return {
+            key: theirs
+            for key, theirs in held.items()
+            if theirs.version <= max(MAX_HELD_VERSION, sent.get(key, 0))
+        }
 
     def _require_events(self) -> None:
         if not self._writer.enabled:

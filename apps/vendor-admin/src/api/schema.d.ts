@@ -402,8 +402,8 @@ export interface paths {
          * @description Approves a pending, rejected or suspended vendor, and tells it by email. With
          *     `commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`
          *     for one that is already approved, or not in `expected_status`; `409 owner_email_unverified` for
-         *     an applicant who signed up and has not verified the login email; `422` for an `owner_email`
-         *     other than the one the vendor signed up with.
+         *     an applicant (a rejected one too) who signed up and has not verified the login email; `422` for
+         *     an `owner_email` other than the one the vendor signed up with.
          */
         post: operations["approve_vendor_v1_admin_vendors__vendor_id__approve_post"];
         delete?: never;

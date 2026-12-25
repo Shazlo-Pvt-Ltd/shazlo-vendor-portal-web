@@ -646,7 +646,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         if (body.expected_status === 'pending' && !pending) return refuse()
         if (body.expected_status === 'suspended' && v.status !== 'suspended') return refuse()
         if (v.status === 'approved') return refuse()
-        if (pending && !v.email_verified) return fail(409, 'owner_email_unverified', 'The owner has not verified their email yet. Approve them once they have')
+        if (v.status !== 'suspended' && !v.email_verified) return fail(409, 'owner_email_unverified', 'The owner has not verified their email yet. Approve them once they have')
         if (body.commission_bps !== undefined) {
           const problem = rateProblem(body.commission_bps)
           if (problem) return problem
