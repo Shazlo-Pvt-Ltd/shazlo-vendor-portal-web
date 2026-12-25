@@ -64,7 +64,9 @@ test.describe('laptops and tablets', () => {
     const search = await box(page.getByLabel('Search').first())
     const sort = await box(page.getByRole('combobox', { name: 'Sort' }))
     expect(Math.abs(search.y + search.height / 2 - sort.y - sort.height / 2)).toBeLessThanOrEqual(6)
-    expect(search.width).toBeGreaterThanOrEqual(220)
+    // The whole field, not the text box between its icon and its edge.
+    const field = await box(page.getByLabel('Search').first().locator('xpath=ancestor::*[contains(@class,"MuiInputBase-root")][1]'))
+    expect(field.width).toBeGreaterThanOrEqual(220)
   })
 
   test('the invite button is level with its field', async ({ page }) => {
