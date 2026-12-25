@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import http from 'node:http'
 import net from 'node:net'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -125,21 +126,24 @@ afterAll(async () => {
 })
 
 describe('production HTTP application', () => {
+  // Starts the real server.js; the child sends the address it listens on.
+  const bootServer = (env = {}) => spawn(process.execPath, ['--input-type=module', '-e', `
+    import app from './app.js';
+    const listen = app.listen;
+    app.listen = function (...args) {
+      const server = listen.apply(this, args);
+      server.once('listening', () => process.send(server.address()));
+      return server;
+    };
+    await import('./server.js');
+  `], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)),
+    env: { ...process.env, MONGODB_URI: mongo.getUri('bootstrap_tests'), PORT: '0', TRUST_PROXY: '', LEGACY_ADMIN_ENABLED: '', CORS_ORIGIN: '', RENDER: '', ...env },
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  })
+
   it('boots the actual server entry point against an owned database and serves health', async () => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', `
-      import app from './app.js';
-      const listen = app.listen;
-      app.listen = function (...args) {
-        const server = listen.apply(this, args);
-        server.once('listening', () => process.send({ port: server.address().port }));
-        return server;
-      };
-      await import('./server.js');
-    `], {
-      cwd: fileURLToPath(new URL('../', import.meta.url)),
-      env: { ...process.env, MONGODB_URI: mongo.getUri('bootstrap_tests'), PORT: '0', TRUST_PROXY: '', LEGACY_ADMIN_ENABLED: '' },
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    })
+    const child = bootServer()
     try {
       const [address] = await once(child, 'message', { signal: AbortSignal.timeout(10_000) })
       const response = await fetch(`http://127.0.0.1:${address.port}/api/health`, { signal: AbortSignal.timeout(5000) })
@@ -163,6 +167,23 @@ describe('production HTTP application', () => {
     }
   })
 
+  it('listens on this machine only while the unauthenticated admin routes are on, and on every interface otherwise', async () => {
+    const addressWith = async (env) => {
+      const child = bootServer(env)
+      try {
+        const [address] = await once(child, 'message', { signal: AbortSignal.timeout(10_000) })
+        return address.address
+      } finally {
+        if (child.exitCode === null) {
+          child.kill()
+          await once(child, 'exit')
+        }
+      }
+    }
+    expect(await addressWith(LEGACY)).toBe('127.0.0.1')
+    expect(await addressWith({})).toMatch(/^(::|0\.0\.0\.0)$/)
+  })
+
   // Starts server.js in a scratch directory holding only the given .env, collects stderr, and
   // waits for the process to exit.
   async function startServer({ dotenv, env = {} }) {
@@ -170,7 +191,7 @@ describe('production HTTP application', () => {
     await writeFile(path.join(directory, '.env'), dotenv)
     const serverModule = new URL('../server.js', import.meta.url).href
     // dotenv never overrides a variable that is already set, even to "", so leave these out.
-    const { TRUST_PROXY, RENDER, MONGODB_URI, CORS_ORIGIN, LEGACY_ADMIN_ENABLED, ...inherited } = process.env
+    const { TRUST_PROXY, RENDER, MONGODB_URI, CORS_ORIGIN, LEGACY_ADMIN_ENABLED, NODE_ENV, ...inherited } = process.env
     const child = spawn(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(serverModule)})`], {
       cwd: directory, env: { ...inherited, ...env }, stdio: ['ignore', 'ignore', 'pipe'],
     })
@@ -208,6 +229,41 @@ describe('production HTTP application', () => {
     expect(code).not.toBe(0)
     expect(stderr).toMatch(/TRUST_PROXY is not set/)
     expect(stderr).not.toMatch(/injected env|\.env/)
+  })
+
+  it.each([
+    ['on Render', { RENDER: 'true', TRUST_PROXY: '2' }],
+    ['with NODE_ENV=production', { NODE_ENV: 'production' }],
+  ])('refuses to start %s with the unauthenticated admin routes on', async (_where, env) => {
+    const { code, stderr } = await startServer({
+      dotenv: `LEGACY_ADMIN_ENABLED=true\nCORS_ORIGIN=http://localhost:5173\nMONGODB_URI=${mongo.getUri('dotenv_tests')}\n`, env,
+    })
+    expect(code).not.toBe(0)
+    expect(stderr).toMatch(/LEGACY_ADMIN_ENABLED=true is for local development/)
+  })
+
+  it.each([
+    ['on Render, unset', { RENDER: 'true', TRUST_PROXY: '2' }, /CORS_ORIGIN is not set/],
+    ['on Render, listing nothing', { RENDER: 'true', TRUST_PROXY: '2', CORS_ORIGIN: ' , ' }, /CORS_ORIGIN lists no origins/],
+    ['with NODE_ENV=production, unset', { NODE_ENV: 'production' }, /CORS_ORIGIN is not set/],
+  ])('refuses to start a deployed server that would answer every website (%s)', async (_where, env, message) => {
+    const { code, stderr } = await startServer({ dotenv: `MONGODB_URI=${mongo.getUri('dotenv_tests')}\n`, env })
+    expect(code).not.toBe(0)
+    expect(stderr).toMatch(message)
+  })
+
+  it('starts a deployed server that lists its origins', async () => {
+    const child = bootServer({ RENDER: 'true', TRUST_PROXY: '2', NODE_ENV: 'production', CORS_ORIGIN: 'https://shazlo.store' })
+    try {
+      const [address] = await once(child, 'message', { signal: AbortSignal.timeout(10_000) })
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/health`, { headers: { Origin: 'https://shazlo.store' }, signal: AbortSignal.timeout(5000) })
+      expect(response.headers.get('access-control-allow-origin')).toBe('https://shazlo.store')
+    } finally {
+      if (child.exitCode === null) {
+        child.kill()
+        await once(child, 'exit')
+      }
+    }
   })
 
   it('serves health through the actual middleware stack', async () => {
@@ -440,11 +496,14 @@ describe('request size limits', () => {
   })
 })
 
+// The same answer for a new address and a repeated one: a different one tells a stranger who signed up.
+const ON_THE_WAITLIST = { message: 'You are on the waitlist' }
+
 describe('waitlist persistence and duplicates', () => {
   it('persists normalized user fields and timestamps', async () => {
     const response = await post('/api/waitlist/add', { ...waitlistInput(), name: ' Asha ', email: 'ASHA@example.test', city: ' Delhi ' })
     expect(response.status).toBe(201)
-    expect(json(response)).toMatchObject({ alreadyAdded: false })
+    expect(json(response)).toEqual(ON_THE_WAITLIST)
     const saved = await WaitlistUser.findOne().lean()
     expect(saved).toMatchObject({ name: 'Asha', email: 'asha@example.test', city: 'Delhi', gender: 'Female' })
     expect(saved.createdAt).toBeInstanceOf(Date)
@@ -459,11 +518,12 @@ describe('waitlist persistence and duplicates', () => {
     expect(await WaitlistUser.countDocuments()).toBe(0)
   })
 
-  it('makes repeated registration idempotent without overwriting the original name', async () => {
-    expect((await post('/api/waitlist/add', waitlistInput())).status).toBe(201)
+  it('makes repeated registration idempotent, answers it like a new one and keeps the original name', async () => {
+    const first = await post('/api/waitlist/add', waitlistInput())
+    expect(first.status).toBe(201)
     const response = await post('/api/waitlist/add', { ...waitlistInput(), name: 'Other' })
-    expect(response.status).toBe(200)
-    expect(json(response)).toEqual({ message: 'Email already added', alreadyAdded: true })
+    expect(response.status).toBe(first.status)
+    expect(response.text).toBe(first.text)
     expect(await WaitlistUser.countDocuments()).toBe(1)
     expect((await WaitlistUser.findOne().lean()).name).toBe('Asha')
   })
@@ -477,13 +537,13 @@ describe('waitlist persistence and duplicates', () => {
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
-  it('answers the loser of a sign-up race as already added, not as a server error', async () => {
+  it('answers the loser of a sign-up race like the winner, not as a server error', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     // Both requests pass the duplicate check before either is stored: the unique index decides.
     vi.spyOn(WaitlistUser, 'findOne').mockResolvedValue(null)
     const responses = await Promise.all([post('/api/waitlist/add', waitlistInput()), post('/api/waitlist/add', waitlistInput())])
-    expect(responses.map((response) => response.status).sort()).toEqual([200, 201])
-    expect(json(responses.find((response) => response.status === 200))).toEqual({ message: 'Email already added', alreadyAdded: true })
+    expect(responses.map((response) => response.status)).toEqual([201, 201])
+    expect(responses.map(json)).toEqual([ON_THE_WAITLIST, ON_THE_WAITLIST])
     expect(logged).not.toHaveBeenCalled()
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
@@ -491,8 +551,7 @@ describe('waitlist persistence and duplicates', () => {
   it('never answers 500 to the same sign-up sent several times at once', async () => {
     const statuses = await Promise.all(Array.from({ length: 8 }, () =>
       post('/api/waitlist/add', waitlistInput()).then((response) => response.status)))
-    expect(statuses.filter((status) => status === 201)).toHaveLength(1)
-    expect(statuses.filter((status) => status === 200)).toHaveLength(7)
+    expect(statuses).toEqual(Array(8).fill(201))
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
@@ -958,8 +1017,8 @@ describe('NoSQL injection (CodeQL js/sql-injection)', () => {
   it('treats a differently cased or padded address as the same waitlist entry', async () => {
     expect((await post('/api/waitlist/add', waitlistInput())).status).toBe(201)
     const response = await post('/api/waitlist/add', { ...waitlistInput(), email: '  ASHA@Example.test ' })
-    expect(response.status).toBe(200)
-    expect(json(response)).toMatchObject({ alreadyAdded: true })
+    expect(response.status).toBe(201)
+    expect(json(response)).toEqual(ON_THE_WAITLIST)
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 })
@@ -1199,7 +1258,7 @@ describe('odd bodies on the public forms', () => {
   it('keeps one waitlist entry when the same address arrives at once written differently', async () => {
     const statuses = await Promise.all(['asha@example.test', ' ASHA@example.test', 'Asha@Example.Test '].map((email) =>
       post('/api/waitlist/add', { ...waitlistInput(), email }).then((response) => response.status)))
-    expect(statuses.sort()).toEqual([200, 200, 201])
+    expect(statuses).toEqual([201, 201, 201])
     expect(await WaitlistUser.countDocuments()).toBe(1)
   })
 
@@ -1295,6 +1354,28 @@ describe('unauthenticated legacy routes are off by default (#264)', () => {
     })
   })
 
+  it.each([
+    [{ RENDER: 'true' }],
+    [{ RENDER: 'true', NODE_ENV: 'development' }],
+    [{ NODE_ENV: 'production' }],
+    [{ NODE_ENV: ' Production ' }],
+  ])('refuses to mount them on a deployed service (%j)', (env) => {
+    expect(() => createApp({ env: { ...LEGACY, ...env } })).toThrow(/LEGACY_ADMIN_ENABLED=true is for local development/)
+    expect(() => createApp({ env: { ...env, CORS_ORIGIN: 'https://shazlo.store' } })).not.toThrow()
+  })
+
+  it.each([
+    'https://shazlo.store', 'http://192.168.1.20:5173', 'http://localhost.evil.example', 'http://127.0.0.1.evil.example',
+    'http://evillocalhost', 'http://[2001:db8::1]:5173', 'http://0.0.0.0:5173',
+  ])('refuses to mount them for the origin %s, which is not on this machine', (origin) => {
+    expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'true', CORS_ORIGIN: `http://localhost:5173,${origin}` } }))
+      .toThrow(`CORS_ORIGIN contains "${origin}"`)
+  })
+
+  it.each(['http://localhost:5173', 'https://crm.LOCALHOST', 'http://127.0.0.1:5173', 'http://127.8.9.10', 'http://[::1]:5173'])('mounts them for %s', (origin) => {
+    expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'true', CORS_ORIGIN: origin } })).not.toThrow()
+  })
+
   it('still allows every origin on the public routes alone while CORS_ORIGIN is unset', () => {
     expect(() => createApp({ env: { LEGACY_ADMIN_ENABLED: 'false' } })).not.toThrow()
   })
@@ -1346,6 +1427,51 @@ describe('legacy admin and upload routes refuse requests from other sites', () =
     expect((await legacyRequest(`/api/admin/products/${product.id}/approve`, { method: 'PUT', headers: { Origin: 'http://localhost:5173' } })).status).toBe(200)
     expect((await legacyRequest('/api/admin/sellers')).status).toBe(200)
   })
+
+  // fetch cannot set Host. No Origin is sent, as on a page's request to its own origin.
+  const withHost = async (port, headers, path = '/api/admin/sellers', method = 'GET') => {
+    const outgoing = http.request({ host: '127.0.0.1', port, path, method, headers, setHost: false })
+    outgoing.end()
+    const [response] = await once(outgoing, 'response')
+    response.setEncoding('utf8')
+    let text = ''
+    for await (const chunk of response) text += chunk
+    return { status: response.statusCode, text }
+  }
+
+  it.each(['evil.example', 'evil.example:5000', 'localhost.evil.example', '127.0.0.1.evil.example', '192.168.1.20:5000', 'localhost:80@evil.example', '[2001:db8::1]:5000', ''])(
+    'refuses a request that names another host: %j', async (host) => {
+      await Brand.create(brandInput())
+      const { port } = legacyServer.address()
+      const list = await withHost(port, { Host: host })
+      expect(list.status).toBe(403)
+      expect(JSON.parse(list.text)).toEqual({ message: 'The legacy admin routes answer this machine only' })
+      expect((await withHost(port, { Host: host }, '/API/Upload/images', 'POST')).status).toBe(403)
+    })
+
+  it.each(['localhost:5000', 'LOCALHOST', 'api.localhost:5000', '127.0.0.1:5000', '[::1]:5000'])('serves a request to this machine by the name %s', async (host) => {
+    expect((await withHost(legacyServer.address().port, { Host: host })).status).toBe(200)
+  })
+
+  it('reads the real Host and peer, not what forwarding headers say, with a trusted proxy', async () => {
+    await withServer(createApp({ env: { ...LEGACY, TRUST_PROXY: '1' } }), async (base) => {
+      const port = new URL(base).port
+      const forwarded = { 'X-Forwarded-Host': 'localhost', 'X-Forwarded-For': '127.0.0.1' }
+      expect((await withHost(port, { Host: 'evil.example', ...forwarded })).status).toBe(403)
+      expect((await withHost(port, { Host: 'localhost' })).status).toBe(200)
+    })
+  })
+
+  it.each([['192.168.1.20', 403], ['::ffff:192.168.1.20', 403], ['fe80::1', 403], ['::1', 200], ['::ffff:127.0.0.1', 200]])(
+    'answers a peer at %s with %i', async (address, status) => {
+      const instance = http.createServer(legacyApp)
+      instance.on('connection', (socket) => Object.defineProperty(socket, 'remoteAddress', { value: address }))
+      await withServer(instance, async (base) => {
+        expect((await withHost(new URL(base).port, { Host: 'localhost', 'X-Forwarded-For': '127.0.0.1' })).status).toBe(status)
+        // The public routes are open to every address.
+        expect((await request('/api/health', { base })).status).toBe(200)
+      })
+    })
 
   // The legacy app picks the admin portal and the seller screens by subdomain (app/src/App.jsx).
   it.each(['http://crm.localhost:5173', 'http://seller.localhost:5173'])(
