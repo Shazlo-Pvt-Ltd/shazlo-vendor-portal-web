@@ -57,6 +57,7 @@ export const adminsCopy = {
   },
   roles: {
     title: 'Roles',
+    failed: 'Roles did not load',
     members: (n: number) => `${n} active ${plural(n, 'person', 'people')}`,
     loading: 'Loading roles',
   },

@@ -373,4 +373,6 @@ export const vendorDetailCopy = {
   notFound: { title: 'We could not find that vendor', body: 'The link may be old, or the vendor was removed.', back: 'Back to Vendors' },
   error: { title: 'We could not load this vendor', retry: 'Try again' },
   notFoundTitle: 'Vendor not found',
+  // The page's name until the vendor's own is known.
+  pageTitle: 'Vendor',
 } as const

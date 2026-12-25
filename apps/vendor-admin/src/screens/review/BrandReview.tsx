@@ -116,7 +116,7 @@ function Review({ id }: { id: string }) {
   const data = review.data
   const notFound = review.error instanceof ApiError && review.error.status === 404
   const vendor = data?.vendor.name ?? ''
-  useModuleTitle(data ? copy.title(vendor) : notFound ? copy.notFoundTitle : null)
+  useModuleTitle(data ? copy.title(vendor) : notFound ? copy.notFoundTitle : copy.pageTitle)
 
   const seller = data ? submitterOf(data.history, vendor) : ''
   const decision = useDecision({
@@ -131,7 +131,8 @@ function Review({ id }: { id: string }) {
 
   if (review.isPending) return <ReviewSkeleton />
   if (notFound) return <NotFound title={copy.notFound} body={copy.notFoundBody} />
-  if (review.isError || !data) return <LoadError onRetry={() => void review.refetch()} />
+  // Reading it again can fail (after a decision, say): what is on screen stays.
+  if (!data) return <LoadError onRetry={() => void review.refetch()} />
 
   const decided = decision.outcome?.decision ?? decidedOf(data.status)
   const kind = queuePill({ kind: 'brand_page', change: data.live ? 'edit' : 'new', resubmission: 0 })

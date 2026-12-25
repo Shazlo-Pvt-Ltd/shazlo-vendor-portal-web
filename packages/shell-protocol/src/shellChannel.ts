@@ -81,12 +81,16 @@ export function createShellChannel(options: ShellChannelOptions): ShellChannel {
 
   let version: number | undefined
   let disposed = false
+  // The last `navigate` this load of the module was sent.
+  let asked: string | undefined
 
-  const send = <T extends string, P>(type: T, payload: P, replyTo?: string): boolean => {
-    if (disposed || version === undefined) return false
+  /** Posts the message and gives its id, or undefined when it was not sent. */
+  const post = <T extends string, P>(type: T, payload: P, replyTo?: string): string | undefined => {
+    if (disposed || version === undefined) return undefined
     const message = createEnvelope(type, payload, { version, newId, now }, replyTo)
-    return postExact(options.iframe.contentWindow, message, origin)
+    return postExact(options.iframe.contentWindow, message, origin) ? message.id : undefined
   }
+  const send = <T extends string, P>(type: T, payload: P, replyTo?: string): boolean => post(type, payload, replyTo) !== undefined
 
   /** `version_unsupported` has to be sent before any version is agreed, so it uses the shell's own highest. */
   const sendUnsupported = (replyTo: string): void => {
@@ -141,12 +145,16 @@ export function createShellChannel(options: ShellChannelOptions): ShellChannel {
       }
       // A module that reloads sends `ready` again: the handshake is idempotent.
       version = common
+      asked = undefined
       guarded(options.onReady, { ...info, version: common })
       return
     }
     if (version === undefined) return drop('before_ready', message.type)
     switch (message.type) {
       case 'title':
+        // Sent before the module heard where the shell moved it: that page is no longer wanted. A module
+        // built before titles carried `replyTo` is heard as it always was.
+        if (asked !== undefined && message.replyTo !== undefined && message.replyTo !== asked) return drop('stale_title', 'title')
         return guarded(options.onTitle, message.payload, meta)
       case 'token:request':
         return guarded(options.onTokenRequest, message.payload, meta)
@@ -180,7 +188,10 @@ export function createShellChannel(options: ShellChannelOptions): ShellChannel {
         logger('invalid_payload', { type: 'navigate' })
         return false
       }
-      return send('navigate', checked)
+      const id = post('navigate', checked)
+      if (id === undefined) return false
+      asked = id
+      return true
     },
     sendError(code, message) {
       const checked = payloadChecks.shellError({ code, message })

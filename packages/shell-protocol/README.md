@@ -59,7 +59,7 @@ Map, Set, buffer or Blob (JSON writes those as `{}`, so their size could not be 
 | Type | Payload | Notes |
 | --- | --- | --- |
 | `ready` | `{ module, supportedVersions, moduleVersion }` | On every page load, first. The shell reads it whatever its `v`, to answer `version_unsupported` |
-| `title` | `{ path, title }` | `path` as for `navigate`; `title` is plain text, at most 200 characters, one line, and text that looks like an HTML tag is refused |
+| `title` | `{ path, title }` | `path` as for `navigate`; `title` is plain text, at most 200 characters, one line, and text that looks like an HTML tag is refused. `replyTo` is the last `navigate` the module has handled (or else the `auth` that opened it): the shell drops a title from before its newest `navigate`, or the two would swap pages for ever. The client sets it; a title without one is heard as before |
 | `token:request` | `{ reason: "expired" \| "unauthorized" }` | At most once every 30 seconds (the client enforces it) |
 | `logout` | `{ reason? }` | |
 | `toast` | `{ level, message, durationMs? }` | `level` is `info`, `success`, `warning` or `error`. `message` is plain text, **at most 280 characters**, and text that looks like an HTML tag is refused. `durationMs` is 0 to 60 000 |
