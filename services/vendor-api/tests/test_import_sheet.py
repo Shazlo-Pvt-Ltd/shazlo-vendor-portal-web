@@ -32,6 +32,7 @@ from import_files import (
     xlsx_bytes,
 )
 from openpyxl.chart import BarChart, Reference
+from openpyxl.xml.constants import REL_NS
 
 from vendor_api.core.errors import ApiError
 from vendor_api.services import import_sheet
@@ -483,6 +484,27 @@ def test_the_first_worksheet_is_read_past_a_chart_sheet() -> None:
     out = io.BytesIO()
     book.save(out)
     assert read(out.getvalue()).rows[0].cells["sku"].value == "KURTA-001"
+
+
+@pytest.mark.parametrize(
+    "relationship",
+    [
+        f'Type="worksheet" Target="{"a/" * 90_000}"',
+        f'Type="{"a" * 180_000}chartsheet" Target="worksheets/sheet1.xml"',
+    ],
+    ids=["target", "type"],
+)
+def test_many_sheets_with_one_long_relationship_are_refused_at_once(relationship: str) -> None:
+    # It was worked through again for every sheet: 4 KB took 15 seconds.
+    data = _edited(
+        xlsx_bytes([good_row()]),
+        "xl/_rels/workbook.xml.rels",
+        b"<Relationship ",
+        f'<Relationship Id="a" {relationship}/><Relationship '.encode(),
+    )
+    sheets = f'<sheets xmlns:r="{REL_NS}">{"<sheet r:id='a'/>" * 55_000}'
+    data = _edited(data, "xl/workbook.xml", b"<sheets>", sheets.encode())
+    assert "no sheets" in quickly_refused(data).message
 
 
 def test_defined_names_are_never_interpreted() -> None:

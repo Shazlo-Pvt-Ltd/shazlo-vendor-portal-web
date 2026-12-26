@@ -113,6 +113,9 @@ MAX_TAG_BYTES = 512 * 1024
 # Excel allows 255 characters and some 250 formats; copied workbooks gather more.
 MAX_FORMAT_CHARS = 255
 MAX_FORMATS = 5_000
+# How many of the workbook's sheets are looked at to find the first one with cells (chart sheets may
+# come before it). Each one's address is resolved again, and may be MAX_ATTRIBUTE_CHARS long.
+MAX_SHEETS = 250
 SCAN_CHUNK_BYTES = 64 * 1024
 # Parts of a workbook that have no place in a product list: macros, links to other files and
 # embedded objects can run code or fetch things. A workbook that has one is refused.
@@ -393,7 +396,7 @@ def _first_worksheet(archive: zipfile.ZipFile, workbook_name: str) -> tuple[str 
             from_1904 = element.get("date1904", "0") not in ("", "0", "f", "false")
         elif _local_name(element) == "sheets":
             sheets = list(element)
-    for sheet in sheets:
+    for sheet in sheets[:MAX_SHEETS]:
         rel_id = sheet.get(f"{{{REL_NS}}}id")
         if not rel_id:
             continue
