@@ -18,8 +18,8 @@ No grants change: the columns are on tables each app already has rights on, and 
 seller login cannot approve). `products.version` still never goes down (0004).
 
 The downgrade cannot keep what the old schema has no place for: colours, stock and slots are
-dropped; unfinished drafts get a category and gender and lose their unpriced sizes; photos past
-the tenth are removed, from submitted revisions too.
+dropped; unfinished drafts get a category and gender; unpriced sizes and photos past the tenth are
+removed, from submitted revisions too.
 """
 
 from collections.abc import Sequence
@@ -120,11 +120,11 @@ def downgrade() -> None:
     op.execute("ALTER TABLE product_images DISABLE TRIGGER product_images_protect_submitted")
     op.execute("DELETE FROM product_images WHERE position > 10")
     op.execute("ALTER TABLE product_images ENABLE TRIGGER product_images_protect_submitted")
-    op.execute("DELETE FROM product_revision_variants WHERE price_paise IS NULL")
     op.execute(
         "ALTER TABLE product_revision_variants "
         "DISABLE TRIGGER product_revision_variants_protect_submitted"
     )
+    op.execute("DELETE FROM product_revision_variants WHERE price_paise IS NULL")
     op.execute(
         "UPDATE product_revision_variants SET mrp_paise = price_paise WHERE mrp_paise IS NULL"
     )
