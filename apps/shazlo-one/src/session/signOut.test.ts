@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/http'
 import { createTurns, SIGN_OUT_PENDING_KEY, TurnTimeoutError } from './signOut'
-import { CHANGE_TIMEOUT_MS, PAGE_LOAD_WAIT_MS, RENEWAL_TURN_MS, SIGN_OUT_TIMEOUT_MS } from './store'
+import { CHANGE_TIMEOUT_MS, PAGE_LOAD_WAIT_MS, RENEWAL_TURN_MS, SIGN_IN_WAIT_MS, SIGN_OUT_TIMEOUT_MS } from './store'
 import { apiError, fakeChannels, fakeLocks, makeStore, sessionBody } from './testing'
 
 const offline = () => new ApiError(0, 'network_error', 'offline')
@@ -374,33 +374,42 @@ describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) =>
   beforeEach(order)
 
   /**
-   * A browser's cookie jar and a server that has committed a password change but not answered it yet. A
-   * refresh with the old cookie is refused, and that answer, which clears the cookie by name, comes last.
+   * A browser's cookie jar and a server that commits a password change (`change`) at once and answers it
+   * later (`answer`). A refresh with the old cookie is refused, and that answer, which clears the cookie by
+   * name, comes last.
    */
-  async function committed() {
+  function slowChange() {
     const jar = { cookie: 'first' as string | null, sent: [] as Array<string | null> }
     let valid = 'first'
     let answer = () => {}
     const answered = new Promise<void>((resolve) => { answer = resolve })
-    service.refresh = async () => {
+    service.refresh = async (signal?: AbortSignal) => {
       const cookie = jar.cookie
       jar.sent.push(cookie)
       if (cookie === valid) return sessionBody({ token: valid })
       await answered
       await tick()
+      if (signal?.aborted) throw offline()
       jar.cookie = null
       throw apiError(401, 'invalid_refresh_token')
     }
-    const [tab, other] = [openTab(), openTab()]
-    await tab.start()
-    await other.start()
-    const taken = tab.replaceSessionWith(async () => {
+    const change = async () => {
       valid = 'changed'
       await answered
       jar.cookie = 'changed'
       return sessionBody({ token: 'changed' })
-    })
-    await vi.waitFor(() => expect(valid).toBe('changed'))
+    }
+    return { jar, change, answer, isCommitted: () => valid === 'changed' }
+  }
+
+  /** Two tabs, the first with a password change the server has committed but not answered yet. */
+  async function committed() {
+    const { jar, change, answer, isCommitted } = slowChange()
+    const [tab, other] = [openTab(), openTab()]
+    await tab.start()
+    await other.start()
+    const taken = tab.replaceSessionWith(change)
+    await vi.waitFor(() => expect(isCommitted()).toBe(true))
     jar.sent = []
     return { jar, tab, other, taken, answer }
   }
@@ -431,6 +440,42 @@ describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) =>
     expect(await renewing).toBe(true)
     expect(jar).toEqual({ cookie: 'changed', sent: ['changed'] })
     expect(other.accessToken()).toBe('changed')
+  })
+
+  it('behind more requests than it waits for is put off, not sent with the old cookie', async () => {
+    vi.useFakeTimers()
+    const { jar, change, answer, isCommitted } = slowChange()
+    const tab = openTab()
+    await tab.start()
+    jar.sent = []
+    const first = expect(tab.replaceSessionWith(() => new Promise<never>(() => {}))).rejects.toThrow()
+    const taken = tab.replaceSessionWith(change)
+    const renewing = tab.renew()
+    await vi.advanceTimersByTimeAsync(SIGN_IN_WAIT_MS)
+    await first
+    expect(isCommitted()).toBe(true)
+    expect(jar.sent).toEqual([])
+    expect(await renewing).toBe(false)
+    expect(tab.get().status).toBe('signed_in')
+    answer()
+    expect(await taken).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(jar).toEqual({ cookie: 'changed', sent: [] })
+  })
+
+  it.runIf(name === 'with Web Locks')('of a page that did not wait for it is given up, so its refusal cannot clear the new cookie', async () => {
+    const { jar, taken, answer } = await committed()
+    vi.useFakeTimers()
+    const loaded = openTab()
+    const loading = loaded.start()
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    expect(jar.sent).toEqual(['first'])
+    answer()
+    expect(await taken).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    await loading
+    expect(jar).toEqual({ cookie: 'changed', sent: ['first', 'changed'] })
+    expect(loaded.accessToken()).toBe('changed')
   })
 
   it('a change whose access token is refused renews between two turns, not from within its own', async () => {

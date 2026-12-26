@@ -1,7 +1,7 @@
 import { ApiError } from '../api/http'
 import type { components } from '../api/identity'
 import { clearSensitiveState } from '../security/sensitiveState'
-import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, type Turn } from './signOut'
+import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, TurnTimeoutError, type Turn } from './signOut'
 
 type SessionResponse = components['schemas']['SessionResponse']
 type TokenResponse = components['schemas']['TokenResponse']
@@ -79,8 +79,8 @@ export const SESSION_CHANNEL = 'shazlo-one-session'
 
 /** How long a sign-out waits for the server, and for a session request under way before it. */
 export const SIGN_OUT_TIMEOUT_MS = 5000
-/** How long a sign-in, a password change or a renewal waits for the request before it, here or in another tab. */
-const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
+/** How long a sign-in, a password change or a renewal waits for the requests before it, here or in another tab. The first two then go ahead; a renewal is put off. */
+export const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
 /** How long a renewal in a tab without a session (a page load) waits: it has none to lose, and someone is looking at the page. */
 export const PAGE_LOAD_WAIT_MS = 2000
 /** How long a sign-in or a password change may take. Shorter than the others wait, so the next in turn does not go ahead of its answer. */
@@ -135,9 +135,9 @@ export function isTokenResponse(value: unknown): value is TokenResponse {
 
 const badAnswer = () => new ApiError(502, 'bad_session_response', 'The server sent an answer Shazlo One cannot read. Try again in a moment.')
 
-/** identity-api could not be reached or is failing (offline, 408, 429, 5xx, or a 409 that persisted): the cookie may still be good. */
+/** identity-api could not be reached or is failing (offline, 408, 429, 5xx, or a 409 that persisted), or the renewal could not get its turn: the cookie may still be good. */
 function isOutage(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500)
+  return error instanceof TurnTimeoutError || (error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500))
 }
 
 const sameRoles = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((role, i) => role === b[i])
@@ -478,8 +478,9 @@ export class SessionStore {
    * The refresh, in turn with the calls that start or end a session: one sent with the old cookie just
    * after a password change would be refused, and the refusal clears the cookie, which is the new
    * session's by then. Renewals in several tabs do not wait for each other, and nothing waits longer than
-   * {@link RENEWAL_TURN_MS} for one. Sent again when a new session in another tab gave it up. Undefined when
-   * the session ended or a newer one started here meanwhile.
+   * {@link RENEWAL_TURN_MS} for one. When its own wait runs out it is not sent (it throws), except by a
+   * tab without a session, which goes ahead. A new session in another tab gives up one that is out of
+   * turn, and it is then sent again. Undefined when the session ended or a newer one started here meanwhile.
    */
   private async refreshInTurn(stale: () => boolean): Promise<SessionResponse | undefined> {
     const run = async (turn: Turn) => {
@@ -489,7 +490,8 @@ export class SessionStore {
       return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal), call.signal)
     }
     while (!stale()) {
-      const session = await this.inTurn(run, { waitMs: this.token === null ? PAGE_LOAD_WAIT_MS : SIGN_IN_WAIT_MS, late: 'run', shared: true, holdMs: RENEWAL_TURN_MS })
+      const wait = this.token === null ? { waitMs: PAGE_LOAD_WAIT_MS, late: 'run' as const } : { waitMs: SIGN_IN_WAIT_MS, late: 'throw' as const }
+      const session = await this.inTurn(run, { ...wait, shared: true, holdMs: RENEWAL_TURN_MS })
       if (session !== undefined) return session
     }
     return undefined
