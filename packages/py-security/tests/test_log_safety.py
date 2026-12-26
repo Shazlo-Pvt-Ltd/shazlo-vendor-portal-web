@@ -206,6 +206,34 @@ def test_a_repr_that_escapes_the_value_is_recognised(
     assert VALUE not in format_exception(error)
 
 
+def test_a_short_message_below_does_not_withhold_unrelated_ones() -> None:
+    failed = driver_error()
+    failed.__cause__ = ExceptionGroup("two", [KeyError(0), ValueError("Error")])
+    others = [ConnectionResetError(104, "reset by peer"), RuntimeError("central answered 500")]
+    text = format_exception(ExceptionGroup("three", [failed, *others]))
+    assert "ConnectionResetError: [Errno 104] reset by peer" in text
+    assert "RuntimeError: central answered 500" in text
+
+
+@pytest.mark.parametrize("message", ["no vendor Asha", "could not save: ValueError('Asha')"])
+def test_a_short_message_repeated_as_a_word_is_withheld(message: str) -> None:
+    failed = driver_error()
+    failed.__cause__ = ValueError("Asha")
+    error = RuntimeError(message)
+    error.__cause__ = failed
+    assert "Asha" not in format_exception(error)
+
+
+def test_a_line_of_the_statement_does_not_withhold_unrelated_messages() -> None:
+    statement = "[SQL: SELECT x[1] FROM (\nvendors\n)\n]"
+    failed = PostgresLikeError(f"no number: {VALUE}\n{statement}\nmore about it")
+    error = RuntimeError("could not save vendors (id 5)")
+    error.__cause__ = failed
+    assert "RuntimeError: could not save vendors (id 5)" in format_exception(error)
+    error.add_note("more about it")  # what follows the statement still counts
+    assert "RuntimeError: message withheld" in format_exception(error)
+
+
 def test_an_error_whose_text_cannot_be_made_is_still_logged() -> None:
     class BrokenError(Exception):
         def __str__(self) -> str:

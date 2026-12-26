@@ -22,6 +22,8 @@ _ESCAPE = re.compile(
     r"\\(?:(?P<code>x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[0-9a-f]|10)[0-9a-f]{4})|(?P<char>.))",
     re.DOTALL,
 )
+# From this length, a repeated line counts wherever it is; a shorter one only as whole words.
+_LONG = 8
 _CAUSE = "The above exception was the direct cause of the following exception:"
 _CONTEXT = "During handling of the above exception, another exception occurred:"
 
@@ -76,12 +78,27 @@ def _reachable(errors: list[BaseException]) -> dict[int, BaseException]:
     return found
 
 
+def _name(error: BaseException) -> str:
+    kind = type(error)
+    module = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
+    return f"{module}{kind.__qualname__}"
+
+
+def _without_statement(text: str) -> str:
+    """SQLAlchemy adds the statement to its message. It holds placeholders, not values, and its
+    lines (")", "vendors") would match in any message."""
+    before, _, rest = text.partition("\n[SQL: ")
+    end = re.search(r"\]$", rest, re.MULTILINE)
+    return before + rest[end.end() :] if end else text
+
+
 def _lines(error: BaseException) -> set[str]:
     try:
         text = str(error)
     except Exception:  # noqa: BLE001  # as Python's own traceback: a broken __str__ is no failure
         return set()
-    return {line.strip() for line in text.splitlines()} - {""}
+    lines = {line.strip() for line in _without_statement(text).splitlines()}
+    return {line for line in lines if re.search(r"\w", line)}
 
 
 def _unescaped(escape: re.Match[str]) -> str:
@@ -101,7 +118,13 @@ def _readings(text: str) -> list[str]:
 
 
 def _repeats(text: str, quoted: set[str]) -> bool:
-    return any(line in reading for reading in _readings(text) for line in quoted)
+    return any(
+        line in reading
+        # "0" or "id" turns up inside other words and numbers.
+        and (len(line) >= _LONG or re.search(rf"(?<!\w){re.escape(line)}(?!\w)", reading))
+        for reading in _readings(text)
+        for line in quoted
+    )
 
 
 def _withheld(error: BaseException) -> set[int]:
@@ -112,7 +135,8 @@ def _withheld(error: BaseException) -> set[int]:
     quoted = {line for found in quoting.values() for line in _lines(found)}
     withheld = set(quoting)
     for key, found in every.items():
-        if _repeats("".join(traceback.format_exception_only(found)), quoted):
+        text = "".join(traceback.format_exception_only(found)).removeprefix(_name(found))
+        if _repeats(text, quoted):
             withheld.add(key)
     return withheld
 
@@ -122,9 +146,7 @@ def _describe(error: BaseException, withheld: set[int]) -> str:
         return f"{describe_database_error(error)}\n"
     if id(error) not in withheld:
         return "".join(traceback.format_exception_only(error))
-    kind = type(error)
-    module = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
-    return f"{module}{kind.__qualname__}: message withheld\n"
+    return f"{_name(error)}: message withheld\n"
 
 
 def _format_one(error: BaseException, seen: set[int], withheld: set[int]) -> str:
