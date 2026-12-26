@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from alembic.script import ScriptDirectory
+from psycopg import Error as PostgresError
 from psycopg import sql
 from shazlo_security.keys import KeyConfigError, new_kid, write_new_key
 from shazlo_security.passwords import PasswordService
@@ -330,6 +331,24 @@ def _check_migrated(cursor: Any) -> None:
         )
 
 
+def _password_verifier(raw: Any, user: str, password: str) -> str:
+    """The SCRAM verifier Postgres stores for this password. Sent in its place: a statement's text
+    can end up in the server's log (any that fails does) or its statistics."""
+    verifier: bytes = raw.driver_connection.pgconn.encrypt_password(
+        password.encode(), user.encode(), b"scram-sha-256"
+    )
+    return verifier.decode()
+
+
+def _set_login(cursor: Any, user: str, statement: sql.Composed) -> None:
+    try:
+        cursor.execute(statement)
+    except PostgresError as error:
+        # The server's reason only: never the statement, which holds the verifier.
+        reason = error.diag.message_primary or type(error).__name__
+        raise CommandError(f"Postgres refused to set up {user}: {reason}") from None
+
+
 def _db_logins(only: list[App]) -> list[str]:
     """Creates (or updates the password of) each app's login, a member of its app's group role
     only. Run as the owner of the tables, after `alembic upgrade head`. Passwords come from the
@@ -337,12 +356,14 @@ def _db_logins(only: list[App]) -> list[str]:
     wanted = [LOGINS[app] for app in only]
     users: dict[str, str] = {}
     problems: list[str] = []
+    # Unset counts as production: the go-live command passes no ENV.
+    local = os.environ.get("ENV") in ("dev", "test")
     for login in wanted:
         user = os.environ.get(login.user_env) or login.default_user
         password = os.environ.get(login.password_env, "")
         if not LOGIN_NAME.match(user):
             problems.append(f"{login.user_env} must be lowercase letters, digits and _ ({user!r})")
-        problems += password_problems(login.password_env, password)
+        problems += password_problems(login.password_env, password, local=local)
         users[login.app] = user
     if len(set(users.values())) < len(users):
         problems.append("each app needs its own login name")
@@ -362,7 +383,7 @@ def _db_logins(only: list[App]) -> list[str]:
                 raise CommandError(f"run db-logins as the owner of the tables, not as {owner}")
             for login in wanted:
                 user = users[login.app]
-                password = os.environ[login.password_env]
+                verifier = _password_verifier(raw, user, os.environ[login.password_env])
                 cursor.execute(
                     "SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls "
                     "OR rolreplication FROM pg_roles WHERE rolname = %s",
@@ -370,11 +391,13 @@ def _db_logins(only: list[App]) -> list[str]:
                 )
                 found = cursor.fetchone()
                 if found is None:
-                    cursor.execute(
+                    _set_login(
+                        cursor,
+                        user,
                         sql.SQL(
                             "CREATE ROLE {} WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE "
                             "NOREPLICATION NOBYPASSRLS PASSWORD {}"
-                        ).format(sql.Identifier(user), sql.Literal(password))
+                        ).format(sql.Identifier(user), sql.Literal(verifier)),
                     )
                     verb = "Created"
                 elif found[0]:
@@ -383,10 +406,12 @@ def _db_logins(only: list[App]) -> list[str]:
                         "create role or database, replication or bypass RLS); fix or drop it first"
                     )
                 else:
-                    cursor.execute(
+                    _set_login(
+                        cursor,
+                        user,
                         sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(
-                            sql.Identifier(user), sql.Literal(password)
-                        )
+                            sql.Identifier(user), sql.Literal(verifier)
+                        ),
                     )
                     verb = "Updated the password of"
                 # One group, its own: never the owner's or another app's.

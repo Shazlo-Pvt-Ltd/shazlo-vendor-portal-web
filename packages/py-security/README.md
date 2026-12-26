@@ -1,6 +1,6 @@
 # shazlo-security
 
-Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, refresh-token sessions, the signing key ring and token issuer, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
+Security code that identity-api and vendor-api share instead of copying (ADR 0010): password hashing, rate limiting, client-IP detection, the check on a production database URL, reading the refresh cookie, refresh-token sessions, the signing key ring and token issuer, request body limits, response headers, log redaction, settings checks, and (for ADR 0003) request signing, which `central-stub` also uses. Import name: `shazlo_security`. It imports nothing from a service (a test fails if it does): a service passes in its configuration and maps the exceptions raised here to its own HTTP errors.
 
 ## Install (path dependency)
 
@@ -24,7 +24,11 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 
 - `PasswordConfig(time_cost, memory_cost_kib, parallelism)`: Argon2id cost. Defaults are the OWASP baseline; raising them rehashes on the next successful login.
 - `PasswordService(config)`: `hash`, and `verify_login(stored_hash | None, password)` which returns `PasswordCheck(ok, new_hash)`. An unknown account still pays for a full verification. The CPU-heavy calls run in a thread.
-- `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128.
+- `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128. Besides the length it refuses the email address, a common password (`common_passwords.txt`, about 5,300 entries of 12 characters or more, matched in any letter case and without symbols at either end, and read once at import), one with no letter or digit (of any script) or fewer than 4 different characters (letter case aside), and one that is only a very common word, the email's local part or Shazlo's name with digits or symbols, however it is separated; a longer phrase that contains such a word is fine. Call it when a password is set, never at login. The list is package data: a new data file must be named in `pyproject.toml`, or the wheel in the service images lacks it. Its source and license are at the top of the file.
+
+## Cookies (`shazlo_security.cookies`)
+
+`read_cookie(header_lines, name)` returns the value of the cookie with exactly that name, or `None` if it is missing or was sent with two different values. Use it, not Starlette's `request.cookies`, for a `__Host-` cookie: Starlette trims non-ASCII whitespace that browsers count as part of the name, and so would accept a cookie that another host set.
 
 ## Rate limiting (`shazlo_security.rate_limit`)
 
@@ -52,7 +56,7 @@ Redis key layout, each key starting with the prefix (for example `identity:`):
 | `<prefix>rt:<hash>` | the family a token belongs to; lives as long as the token |
 | `<prefix>rtu:<hash>` | when the token was used (Unix seconds), written once by the rotation |
 
-Cookie names are the service's business, and must differ per service: identity-api uses `identity_refresh`, vendor-api `vendor_refresh`.
+Cookie names are the service's business, and must differ per service: identity-api uses `__Host-identity_refresh`, vendor-api `__Host-vendor_refresh` (without the prefix when `COOKIE_SECURE=false`; [ADR 0009](../../docs/adr/0009-auth-model.md)).
 
 ## Keys and tokens (`shazlo_security.keys`, `shazlo_security.tokens`)
 
@@ -62,6 +66,25 @@ Cookie names are the service's business, and must differ per service: identity-a
 ## Client IP (`shazlo_security.client_ip`)
 
 `client_ip(peer, forwarded_for, trusted_networks)` believes `X-Forwarded-For` only when the TCP peer is a trusted proxy, reading it from the right. `rate_limit_subject(ip, ipv6_prefix)` counts IPv6 clients per network. `parse_networks(cidrs)` builds the trusted list.
+
+## Requests and answers (`shazlo_security.asgi`)
+
+Plain ASGI middleware for a service's apps:
+
+- `BodyLimitMiddleware(limits=..., default=64 KiB)` refuses a request body that is too large (`413 content_too_large`) or takes too long to arrive (`408 request_timeout`, 30 seconds) on **every** path, before anything parses it or checks a token. `limits` names the paths that need more; `None` is for a route that streams its body under a limit of its own, and its entry names the method too (`"POST /files"`), so no other method on that path is exempt (only the time is limited, to 120 seconds). An answer sent before the whole body is in closes the connection, after reading and dropping what still arrives for at most 5 seconds. Add it first, so it runs inside CORS and the request ID.
+- `SecurityHeadersMiddleware(production=...)` adds `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` and, in production, `Strict-Transport-Security` to every answer. An answer sent outside the middleware (an unhandled error's) takes them from `security_headers(production=...)`.
+
+## Logs (`shazlo_security.log_safety`)
+
+`format_exception(error)` is the traceback for a log line, with causes and group members, but without the messages of database errors, which can quote a whole row: those are logged as their type, SQLSTATE, table, column and constraint. An error that a database error came from (a driver's codec quotes the value it cannot encode), or whose message or notes repeat a line of the message or notes of either, is logged as its type and stack only. A line shorter than 8 characters counts only as whole words, and the SQL statement in SQLAlchemy's message does not count. A message that repeats just part of such a line is not recognised, so never build one from a database error.
+
+## Settings (`shazlo_security.settings_checks`)
+
+`exact_origins`, `public_https_origins` and `check_proxy_networks`: what both services ask of `CORS_ALLOWED_ORIGINS` and `TRUSTED_PROXIES`.
+
+## Database URL (`shazlo_security.postgres_url`)
+
+`check_database_tls(url, allow_private_without_tls=...)` raises `DatabaseTlsError` unless the URL (or `PGSSLMODE`) says `sslmode=verify-full`. With the opt-out it also accepts a URL whose every host is a Unix socket, localhost, a private address or a private network's own name. Both services call it when `ENV=prod`. The message never repeats the URL.
 
 ## Tests
 

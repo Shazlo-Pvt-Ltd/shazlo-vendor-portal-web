@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -7,7 +9,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from shazlo_auth import InvalidTokenError
 from shazlo_security.client_ip import Network, client_ip, rate_limit_subject
-from shazlo_security.rate_limit import RateLimitGuard
+from shazlo_security.rate_limit import Check, RateLimiterUnavailable, RateLimitGuard, RateRule
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +19,8 @@ from vendor_api.db.models import Vendor, VendorUser, VendorUserRole
 from vendor_api.db.session import get_session
 from vendor_api.services.auth import AuthService, user_may_sign_in, vendor_may_sign_in
 from vendor_api.services.tokens import VendorClaims, VendorTokens
+
+logger = logging.getLogger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -97,14 +101,21 @@ async def current_vendor_user(
 
     Both come from the database on every request, so disabling a user or suspending a vendor
     takes effect at once, not when the 15-minute token expires, and a role change applies
-    immediately. A token whose `vendor_id` is not the user's vendor is refused.
+    immediately. A token whose `vendor_id` is not the user's vendor is refused, and so is one
+    issued before the user's sessions last ended (a new password, disabled, enabled again): its
+    `session_version` is not the user's any more.
     """
     user = await db.scalar(
         select(VendorUser)
         .where(VendorUser.id == claims.user_id)
         .execution_options(populate_existing=True)
     )
-    if user is None or not user_may_sign_in(user) or user.vendor_id != claims.vendor_id:
+    if (
+        user is None
+        or not user_may_sign_in(user)
+        or user.vendor_id != claims.vendor_id
+        or user.session_version != claims.session_version
+    ):
         raise UNAUTHORIZED
     vendor = await db.scalar(
         select(Vendor).where(Vendor.id == user.vendor_id).execution_options(populate_existing=True)
@@ -153,3 +164,46 @@ def require_vendor_role(*roles: VendorUserRole) -> Callable[..., Awaitable[Curre
         return current
 
     return dependency
+
+
+# A save waits this long for its limit's answer. After that Redis counts as down.
+WRITE_LIMIT_SECONDS = 0.5
+
+
+async def _limit_writes(
+    request: Request, limits: RateLimitGuard, claims: VendorClaims, endpoint: str, rule: RateRule
+) -> None:
+    """Counted per user and `session_version`, as the signed token names them: the limits below
+    are route dependencies, which run first, so no database connection is held while Redis
+    answers. Nothing has checked yet that the token still counts, so a wider count would let an
+    ended token (a disabled member's, or one from before a password change) use it up and lock
+    others, or the user themselves, out of saving."""
+    subject = f"{claims.user_id}:{claims.session_version}"
+    try:
+        async with asyncio.timeout(WRITE_LIMIT_SECONDS):
+            await limits.check(endpoint, [Check("user", subject, rule)])
+    except TimeoutError as error:
+        settings = cast(Settings, request.app.state.settings)
+        if endpoint in settings.rate_limit_fail_closed:
+            raise RateLimiterUnavailable(endpoint) from error
+        logger.warning("rate limiter too slow, allowing", extra={"endpoint": endpoint})
+
+
+async def limit_product_writes(
+    request: Request,
+    limits: Limits,
+    claims: Annotated[VendorClaims, Depends(current_access_claims)],
+) -> None:
+    """Counts a user's change to products (`429 rate_limited` over the limit)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_product_write_vendor
+    await _limit_writes(request, limits, claims, "product_write", rule)
+
+
+async def limit_store_writes(
+    request: Request,
+    limits: Limits,
+    claims: Annotated[VendorClaims, Depends(current_access_claims)],
+) -> None:
+    """Counts a user's change to store details or size charts (`429 rate_limited`)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_store_write_vendor
+    await _limit_writes(request, limits, claims, "store_write", rule)

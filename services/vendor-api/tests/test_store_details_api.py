@@ -7,6 +7,7 @@ Payout numbers are sealed in the database and only ever leave the API masked.
 A refused request rolls the shared test session back, so tests commit what they set up first.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -16,6 +17,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import PASSWORD, RecordingSender, record_emails, set_vendor_status
 
+from vendor_api.core.settings import Settings
 from vendor_api.db.models import StoreDetails, VendorChangeEvent
 from vendor_api.services.email import EmailTemplate, render
 
@@ -570,3 +572,29 @@ async def test_ifsc_lookup_is_rate_limited_per_ip(tenants: Tenants) -> None:
     ]
     assert statuses[:-1] == [200] * rule.limit
     assert statuses[-1] == 429
+
+
+async def test_store_details_and_size_charts_share_a_limit_per_user(
+    tenants: Tenants, override: Callable[..., Settings]
+) -> None:
+    tenants.api.app.state.settings = override(
+        tenants.api.app.state.settings, rate_limit_store_write_vendor="2/60"
+    )
+
+    async def send(path: str, body: dict[str, Any], token: str) -> httpx.Response:
+        return await tenants.api.http.put(
+            f"/v1/vendor/{path}", json=body, headers={"Authorization": f"Bearer {token}"}
+        )
+
+    mine, theirs = tenants.a.owner_token, tenants.b.owner_token
+    payment = {"cash": True, "upi": False}
+    chart: dict[str, Any] = {"measurements": {}, "photo_asset_id": None}
+    assert (await send("store-details/payment", payment, mine)).status_code == 200
+    assert (await send("size-charts/tops", chart, mine)).status_code == 200
+    for limited in (
+        await send("store-details/payment", payment, mine),
+        await send("size-charts/tops", chart, mine),
+    ):
+        assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) > 0
+    assert (await send("store-details/payment", payment, theirs)).status_code == 200

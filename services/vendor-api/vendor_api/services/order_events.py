@@ -31,6 +31,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vendor_api.core.errors import MAX_DETAILS
 from vendor_api.db.models import (
     InboxEvent,
     OrderStatus,
@@ -233,7 +234,7 @@ def parse(body: bytes) -> Event:
         # Where and what kind only: pydantic's messages and inputs can repeat what was sent.
         details = [
             {"loc": list(found["loc"]), "type": found["type"]}
-            for found in error.errors(include_url=False, include_input=False)
+            for found in error.errors(include_url=False, include_input=False)[:MAX_DETAILS]
         ]
         raise EventRejected("validation_error", details) from None
 

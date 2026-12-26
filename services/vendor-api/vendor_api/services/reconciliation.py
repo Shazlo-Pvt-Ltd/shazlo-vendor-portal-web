@@ -15,6 +15,11 @@ holds (`GET /internal/v1/versions`) for each aggregate type and compares it with
 | unpublished | it published | an `unpublished` event |
 | unpublished | nothing, or it unpublished | nothing |
 
+An aggregate the central app reports with a version or state outside the contract is left alone and
+logged as an error: one bad row neither stops the run nor sets our own versions. So is one with a
+version above `MAX_HELD_VERSION`, unless we sent an event at least that high ourselves: a bad answer
+just below the limit takes our own versions past it, and the aggregate must stay repairable.
+
 An aggregate with an event still `pending` or `sending` is skipped: it is on its way, and the
 comparison would only say that the central app is behind. So a second run, once the first one's
 events are delivered, writes nothing, and a second run before then writes nothing either.
@@ -33,6 +38,12 @@ between them, and the run stops while more than `reconcile_max_pending` events w
 (the next run carries on, because what was not repaired is still behind). Only one worker reconciles
 at a time (an advisory lock).
 
+**Races.** A chunk works from what it read. It holds the publishing lock of its vendors
+(`publishing_lock.py`), so neither a vendor's status changes nor a review is decided under it, and
+it reads its aggregates again after writing and before the commit: if one was archived meanwhile,
+or the version was taken, nothing of the chunk is saved and it is tried once more. A repair
+therefore never lands on top of a withdrawal it did not see.
+
 A resync cannot work that way: it re-sends every aggregate it is asked to, so a second run would
 start over from the same first chunks and a catalog larger than the limit would never be finished.
 It therefore **waits** for the outbox to drain (`wait_for_backlog`) and gives up only when the
@@ -49,6 +60,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any, Protocol
 
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError
@@ -76,7 +88,8 @@ from vendor_api.services.central_events import (
     vendor_status_changed,
 )
 from vendor_api.services.outbox import OutboxWriter
-from vendor_api.services.publisher import Clock, Sessions
+from vendor_api.services.publisher import MAX_HELD_VERSION, Clock, Sessions
+from vendor_api.services.publishing_lock import lock_publishing
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +97,8 @@ PUBLISHED = "published"
 UNPUBLISHED = "unpublished"
 AGGREGATE_TYPES = ("vendor", "brand_profile", "product")
 CHUNK = 200
+CHUNK_ATTEMPTS = 2  # how often a chunk that lost a race is tried
+DEADLOCK = "40P01"
 PAUSE_SECONDS = 1.0
 # A resync waiting for a full outbox to drain: how often it looks, and how long without the backlog
 # shrinking it takes to mean that no worker is delivering.
@@ -94,9 +109,10 @@ LOCK_KEY = 0x5A4C_0186
 
 
 class VersionSource(Protocol):
-    """What the central app holds: aggregate id to (version, state). `CentralClient` is one."""
+    """What the central app holds: aggregate id to (version, state), or to None for one whose
+    version or state is unusable. `CentralClient` is one."""
 
-    async def versions(self, aggregate_type: str) -> dict[uuid.UUID, tuple[int, str]]: ...
+    async def versions(self, aggregate_type: str) -> dict[uuid.UUID, tuple[int, str] | None]: ...
 
 
 @dataclass(frozen=True)
@@ -120,6 +136,9 @@ class Facts:
     last_state: str | None  # published or unpublished, as of that event
     in_flight: bool  # an event of it is still pending or sending
     reason: str  # why it is unpublished, for an `unpublished` event
+    # What the event would show: the vendor's status and the live content. Another value later
+    # means that an event built from these facts is out of date.
+    basis: tuple[object, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -136,7 +155,8 @@ class Report:
     written: Counter[str] = field(default_factory=Counter)  # by aggregate type
     in_flight: int = 0  # skipped: an event is on its way
     unbuildable: int = 0  # skipped: its state cannot be made into a valid event
-    conflicts: int = 0  # a chunk lost a race with an approval; the next run repairs it
+    unusable: int = 0  # skipped: the central app reported it with an impossible version or state
+    conflicts: int = 0  # a chunk lost a race with a change twice; the next run repairs it
     stopped_for_backlog: bool = False
     another_run_active: bool = False
 
@@ -225,11 +245,23 @@ class Reconciler:
                 return report
             try:
                 for kind in AGGREGATE_TYPES:
-                    held = {
-                        key: Held(version, state)
-                        for key, (version, state) in (await self._central.versions(kind)).items()
-                    }
-                    ids = sorted(set(held) | set(await self._wanted_ids(kind)))
+                    answer = await self._central.versions(kind)
+                    held = {key: Held(*value) for key, value in answer.items() if value is not None}
+                    held = await self._believable(kind, held)
+                    # Not the same as "not held", which would send them again.
+                    unusable = answer.keys() - held.keys()
+                    if unusable:
+                        report.unusable += len(unusable)
+                        logger.error(
+                            "the central app reported unusable versions; these are left alone",
+                            extra={
+                                "alert": True,
+                                "aggregate_type": kind,
+                                "count": len(unusable),
+                                "aggregates": [str(key) for key in sorted(unusable)[:10]],
+                            },
+                        )
+                    ids = sorted((set(held) | set(await self._wanted_ids(kind))) - unusable)
                     if not await self._repair(kind, ids, held, report):
                         break
             finally:
@@ -247,6 +279,26 @@ class Reconciler:
                 break
         logger.info("resync finished", extra=_summary(report))
         return report
+
+    async def _believable(self, kind: str, held: dict[uuid.UUID, Held]) -> dict[uuid.UUID, Held]:
+        """`held` without the versions above `MAX_HELD_VERSION` that we never reached ourselves."""
+        if all(theirs.version <= MAX_HELD_VERSION for theirs in held.values()):
+            return held
+        async with self._sessions() as db:
+            rows = await db.execute(
+                select(OutboxEvent.aggregate_id, func.max(OutboxEvent.version))
+                .where(
+                    OutboxEvent.aggregate_type == kind,
+                    OutboxEvent.version > MAX_HELD_VERSION,
+                )
+                .group_by(OutboxEvent.aggregate_id)
+            )
+            sent = dict(rows.tuples().all())
+        return {
+            key: theirs
+            for key, theirs in held.items()
+            if theirs.version <= max(MAX_HELD_VERSION, sent.get(key, 0))
+        }
 
     def _require_events(self) -> None:
         if not self._writer.enabled:
@@ -283,9 +335,26 @@ class Reconciler:
         held: dict[uuid.UUID, Held] | None,
         report: Report,
     ) -> None:
+        part = Report()
+        for _ in range(CHUNK_ATTEMPTS):
+            part = await self._try_chunk(kind, ids, held)
+            if not part.conflicts:
+                break
+        report.written.update(part.written)
+        report.in_flight += part.in_flight
+        report.unbuildable += part.unbuildable
+        report.conflicts += part.conflicts
+
+    async def _try_chunk(
+        self, kind: str, ids: list[uuid.UUID], held: dict[uuid.UUID, Held] | None
+    ) -> Report:
+        """One transaction. `conflicts` says how many events a lost race kept from being saved."""
+        report = Report()
         now = self._clock()
         async with self._sessions() as db:
+            await lock_publishing(db, await self._vendor_ids(db, kind, ids))
             events: list[BuiltEvent] = []
+            used: dict[uuid.UUID, tuple[object, ...]] = {}
             for facts in await self._facts(db, kind, ids):
                 theirs = held.get(facts.aggregate_id) if held is not None else None
                 version = decide(facts, theirs, reconcile=held is not None)
@@ -294,6 +363,7 @@ class Reconciler:
                     continue
                 try:
                     events.append(await self._build(db, facts, version, theirs, now))
+                    used[facts.aggregate_id] = facts.basis
                 except (EventBuildError, InvalidEvent) as error:
                     report.unbuildable += 1
                     logger.warning(
@@ -302,17 +372,33 @@ class Reconciler:
                     )
             try:
                 await self._writer.write_many(db, events, {"aggregate_type": kind})
-                await db.commit()
+                # Writing waited for whoever was changing one of these. A change that did not take
+                # the version (ours was higher, or it wrote no event) shows only here.
+                now_true = {f.aggregate_id: f.basis for f in await self._facts(db, kind, [*used])}
+                if now_true == used:
+                    await db.commit()
+                    report.written[kind] += len(events)
+                    return report
             except ApiError as error:
-                # An approval took the version first: this chunk is repaired by the next run.
+                # Another change took the version first.
                 # The job drops the error itself, for months on end: an error object raised again
                 # would otherwise keep the frames of every run in its traceback.
                 error.__traceback__ = None
-                await db.rollback()
-                report.conflicts += len(events)
-                logger.warning("a chunk lost a race with a change", extra={"aggregate_type": kind})
-                return
-            report.written[kind] += len(events)
+            except DBAPIError as error:
+                if getattr(error.orig, "sqlstate", None) != DEADLOCK:
+                    raise
+            await db.rollback()
+            report.conflicts = len(events)
+            logger.warning("a chunk lost a race with a change", extra={"aggregate_type": kind})
+            return report
+
+    @staticmethod
+    async def _vendor_ids(db: AsyncSession, kind: str, ids: list[uuid.UUID]) -> list[uuid.UUID]:
+        if kind != "product":
+            return ids  # a page and a status have their vendor's id
+        return list(
+            await db.scalars(select(Product.vendor_id).where(Product.id.in_(ids)).distinct())
+        )
 
     async def _has_room(self) -> bool:
         """Whether the outbox has room for another chunk. A resync waits for it to drain; a
@@ -398,7 +484,8 @@ class Reconciler:
         if not ids:
             return []
         outbox = await self._outbox_state(db, kind, ids)
-        found: list[tuple[uuid.UUID, uuid.UUID, str, int, str]] = []  # id, vendor, wanted, own, why
+        # id, vendor, wanted, own, why, basis
+        found: list[tuple[uuid.UUID, uuid.UUID, str, int, str, tuple[object, ...]]] = []
         if kind == "product":
             rows = await db.execute(
                 select(
@@ -422,7 +509,8 @@ class Reconciler:
                     why = "archived"
                 else:
                     why = _vendor_reason(vendor_status) or "back_in_review"
-                found.append((pid, vendor_id, PUBLISHED if live_now else UNPUBLISHED, version, why))
+                wanted = PUBLISHED if live_now else UNPUBLISHED
+                found.append((pid, vendor_id, wanted, version, why, (vendor_status, status, live)))
         elif kind == "brand_profile":
             versions = dict(
                 (
@@ -448,6 +536,7 @@ class Reconciler:
                         PUBLISHED if shown else UNPUBLISHED,
                         versions.get(vendor_id, 1),
                         why,
+                        (vendor_status, versions.get(vendor_id)),
                     )
                 )
         else:
@@ -468,9 +557,10 @@ class Reconciler:
                 if vendor_status not in REPORTED_STATUSES:
                     continue  # a pending vendor is not reported
                 wanted = PUBLISHED if vendor_status == VendorStatus.APPROVED else UNPUBLISHED
-                found.append((vendor_id, vendor_id, wanted, max(counts.get(vendor_id, 1), 1), ""))
+                own = max(counts.get(vendor_id, 1), 1)
+                found.append((vendor_id, vendor_id, wanted, own, "", (vendor_status,)))
         facts = []
-        for aggregate_id, vendor_id, wanted, own, why in found:
+        for aggregate_id, vendor_id, wanted, own, why, basis in found:
             last_version, last_state, in_flight = outbox.get(aggregate_id, (None, None, False))
             facts.append(
                 Facts(
@@ -483,6 +573,7 @@ class Reconciler:
                     last_state,
                     in_flight,
                     why,
+                    basis,
                 )
             )
         return facts
@@ -596,6 +687,7 @@ def _summary(report: Report) -> dict[str, Any]:
         "written": dict(report.written),
         "in_flight": report.in_flight,
         "unbuildable": report.unbuildable,
+        "unusable": report.unusable,
         "conflicts": report.conflicts,
         "stopped_for_backlog": report.stopped_for_backlog,
     }

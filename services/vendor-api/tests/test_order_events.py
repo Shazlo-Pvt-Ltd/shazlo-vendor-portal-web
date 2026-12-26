@@ -24,6 +24,7 @@ from order_events_support import (
     make_receiver,
     tables,
 )
+from shazlo_security.asgi import security_headers
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -123,6 +124,18 @@ async def test_a_body_over_the_limit_is_refused(receiver: Receiver) -> None:
     assert (await receiver.post(body, headers(body))).status_code == 413
 
 
+async def test_every_answer_carries_the_security_headers(receiver: Receiver) -> None:
+    large = b" " * (256 * 1024 + 1)
+    for response in (
+        await receiver.send(example("order-placed")),
+        await receiver.post(b"{}", {}),
+        await receiver.post(large, headers(large)),
+        await receiver.http.get("/nowhere"),
+    ):
+        for name, value in security_headers(production=False).items():
+            assert response.headers.get_list(name) == [value], (response.status_code, name)
+
+
 def test_the_public_apps_have_no_receiver(
     settings: Settings, override: Callable[..., Settings]
 ) -> None:
@@ -159,6 +172,7 @@ def test_a_short_or_published_secret_is_refused(
         override(
             settings,
             env="prod",
+            database_url="postgresql://user:pw@db.test:5432/vendor?sslmode=verify-full",
             jwt_issuer="https://vendor-api.test",
             email_backend="smtp",
             smtp_host="smtp.test",

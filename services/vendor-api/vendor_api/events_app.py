@@ -12,12 +12,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from shazlo_security.asgi import BodyLimitMiddleware, SecurityHeadersMiddleware
 
 from vendor_api import __version__
 from vendor_api.api import health, internal_events
 from vendor_api.core.errors import register_exception_handlers
 from vendor_api.core.logging import configure_logging
-from vendor_api.core.middleware import BodyLimitMiddleware, RequestIdMiddleware
+from vendor_api.core.middleware import RequestIdMiddleware
 from vendor_api.core.settings import Settings, get_settings
 from vendor_api.db.session import create_engine, create_sessionmaker
 from vendor_api.services.email import EmailService, build_sender
@@ -65,6 +66,7 @@ def create_events_app(
 
     app.add_middleware(BodyLimitMiddleware, limits={"/internal/v1/events": EVENT_MAX_BYTES})
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, production=settings.env == "prod")
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(internal_events.router)

@@ -92,6 +92,62 @@ describe('container images are pinned by digest (Scorecard: containerImage)', ()
   })
 })
 
+// The base image's setuid programs are the usual next step for whoever gets code running in a
+// container. The step must come last: a package installed after it could bring one back.
+describe('the final image has no setuid or setgid program', () => {
+  it.each(dockerfiles)('%s', (path) => {
+    const lines = shellLines(read(path)).filter((line) => /^[A-Z]+\s/.test(line))
+    const final = lines.slice(lines.findLastIndex((line) => line.startsWith('FROM ')))
+    const user = final.indexOf('USER app')
+    expect(user).toBeGreaterThan(0)
+    expect(final[user - 1]).toBe('RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +')
+    expect(final.slice(user + 1).filter((line) => /^(USER|RUN|COPY|ADD)\s/.test(line))).toEqual([])
+  })
+})
+
+// The services' containers and their compose twins move together: Dependabot updates docker-compose.yml
+// only, and this test then asks for the same digest in the workflow.
+describe('service containers in the workflows are the ones in docker-compose.yml', () => {
+  const images = (text) => [...text.matchAll(/^\s+(?:-\s+)?image:\s*["']?([^\s"'#]+)/gm)].map(([, image]) => image)
+  const compose = images(read('docker-compose.yml'))
+
+  it.each(workflows.map((name) => `.github/workflows/${name}`))('%s', (path) => {
+    for (const image of images(read(path))) {
+      expect(image).toMatch(/@sha256:[0-9a-f]{64}$/)
+      expect(compose, `${image} is not in docker-compose.yml`).toContain(image)
+    }
+  })
+
+  it('services-ci still has both', () => {
+    expect(images(read('.github/workflows/services-ci.yml')).map((image) => image.split(':')[0]).sort()).toEqual(['postgres', 'redis'])
+  })
+})
+
+describe('npm installs come from a lockfile', () => {
+  const tools = readdirSync(resolve(root, '.github/requirements'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `.github/requirements/${entry.name}`)
+
+  it.each(workflows.map((name) => `.github/workflows/${name}`))('%s installs with npm ci only', (path) => {
+    for (const line of shellLines(read(path)).filter((text) => !/^\s*#/.test(text))) {
+      expect(line).not.toMatch(/\bnpm\s+(?:install|i|add|exec)\b|\bnpx\s+(?:--yes|-y)\b|\bnpx\s+\S+@\d|\bdriver install\b/)
+    }
+  })
+
+  it.each(tools)('%s is locked, with hashes from the npm registry', (path) => {
+    const manifest = JSON.parse(read(`${path}/package.json`))
+    const lock = JSON.parse(read(`${path}/package-lock.json`))
+    expect(lock.packages[''].devDependencies).toEqual(manifest.devDependencies)
+    for (const version of Object.values(manifest.devDependencies)) expect(version).toMatch(/^\d+\.\d+\.\d+$/)
+    for (const [name, entry] of Object.entries(lock.packages)) {
+      // A bundled package is inside its parent's tarball, which has a hash of its own.
+      if (name === '' || entry.inBundle) continue
+      expect(entry.integrity, name).toMatch(/^sha512-/)
+      expect(entry.resolved, name).toMatch(/^https:\/\/registry\.npmjs\.org\//)
+    }
+  })
+})
+
 describe('the Python locks (.github/scripts/lock-python.sh)', () => {
   const locks = pythonProjects.flatMap(({ dir, service }) => [`${dir}/requirements-dev.txt`, ...(service ? [`${dir}/requirements.txt`] : [])])
   const requirements = (text) => text.replace(/\\\r?\n\s*/g, ' ').split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'))

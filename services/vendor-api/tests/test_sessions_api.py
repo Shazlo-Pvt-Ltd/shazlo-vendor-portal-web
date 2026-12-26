@@ -30,7 +30,7 @@ from support import (
 )
 
 from vendor_api.api import auth as auth_api
-from vendor_api.api.auth import COOKIE_NAME
+from vendor_api.api.auth import HOST_COOKIE_NAME
 from vendor_api.core.security import REFRESH_KEY_PREFIX, password_config, token_issuer
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import VendorStatus, VendorUserRole
@@ -118,11 +118,14 @@ async def test_the_refresh_token_is_only_in_the_cookie(api: Api, account: Accoun
     assert token not in response.text
     cookie = cookie_of(response)
     assert cookie is not None
-    morsel = cookie[COOKIE_NAME]
+    morsel = cookie[HOST_COOKIE_NAME]
     assert morsel["httponly"] is True
     assert morsel["secure"] is True
     assert morsel["samesite"].lower() == "strict"
-    assert morsel["path"] == "/v1/auth"
+    # What browsers require of a `__Host-` name, or they drop the cookie.
+    assert HOST_COOKIE_NAME.startswith("__Host-")
+    assert morsel["path"] == "/"
+    assert morsel["domain"] == ""
     assert morsel["expires"]
 
 
@@ -421,7 +424,7 @@ async def test_logout_needs_an_allowed_origin(api: Api, account: Account) -> Non
     api.http.cookies.clear()
     response = await api.http.post(
         "/v1/auth/logout",
-        headers={"Cookie": f"{COOKIE_NAME}={token}", "Origin": "https://evil.test"},
+        headers={"Cookie": f"{HOST_COOKIE_NAME}={token}", "Origin": "https://evil.test"},
     )
     assert response.status_code == 403
     assert (await api.refresh(token)).status_code == 200  # the session was not ended
@@ -563,6 +566,30 @@ async def test_a_disabled_users_token_stops_working_at_once(
     assert (await api.me(token)).status_code == 401
 
 
+async def test_a_password_change_ends_the_access_tokens_issued_before(
+    api: Api, account: Account
+) -> None:
+    old = (await api.login()).json()["access_token"]
+    changed = await api.change_password(old)
+    assert changed.status_code == 200
+    for method, path, body in (
+        ("GET", "/v1/vendor/me", None),
+        ("POST", "/v1/vendor/users", {"email": "ravi@atelier.test"}),
+    ):
+        refused = await api.http.request(
+            method, path, json=body, headers={"Authorization": f"Bearer {old}"}
+        )
+        assert refused.status_code == 401, path
+        assert refused.json()["error"]["code"] == "unauthorized"
+    assert (await api.change_password(old, NEW_PASSWORD, PASSWORD)).status_code == 401
+    # The one the change returned, and those of a later login or refresh, work.
+    assert (await api.me(changed.json()["access_token"])).status_code == 200
+    login = await api.login(password=NEW_PASSWORD)
+    assert (await api.me(login.json()["access_token"])).status_code == 200
+    refreshed = await api.refresh(token_of(login))
+    assert (await api.me(refreshed.json()["access_token"])).status_code == 200
+
+
 async def test_a_suspended_vendors_token_stops_working_at_once(
     api: Api, account: Account, session: AsyncSession
 ) -> None:
@@ -618,7 +645,7 @@ async def test_the_cookie_and_the_redis_keys_are_the_vendors_own(
 ) -> None:
     response = await api.login()
     token = token_of(response)
-    assert COOKIE_NAME == "vendor_refresh"
+    assert HOST_COOKIE_NAME == "__Host-vendor_refresh"
     assert [h for h in response.headers.get_list("set-cookie") if "identity_refresh" in h] == []
 
     keys = await redis_keys(api.redis)

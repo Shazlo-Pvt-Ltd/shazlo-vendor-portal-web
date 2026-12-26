@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import httpx
 import pytest
 from factories import saved_vendor
@@ -32,6 +33,7 @@ from shazlo_security.signing import (
     sign_v2,
 )
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 from support import WORKER_ROLE, as_role
@@ -1005,6 +1007,10 @@ def test_a_failure_prints_one_line_with_a_reason(
     assert worker_module.cli() == 1
     assert capsys.readouterr().err == "worker failed: NotImplementedError\n"
     assert describe(ValueError("no way")) == "ValueError: no way"
+    # A database error's message can quote a row.
+    failed = IntegrityError("INSERT", {}, asyncpg.UniqueViolationError("(email)=(a@b.test)"))
+    assert "a@b.test" not in describe(failed)
+    assert "sqlstate=23505" in describe(failed)
 
 
 def test_a_bad_setting_stops_the_worker_without_printing_the_value(tmp_path: Path) -> None:

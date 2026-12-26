@@ -11,6 +11,7 @@ import sys
 from datetime import time
 from types import FrameType
 
+from shazlo_security.log_safety import describe_database_error, is_database_error
 from shazlo_security.signing import RequestSigner, SigningKey
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -107,7 +108,10 @@ async def main() -> None:
 
 
 def describe(error: BaseException) -> str:
-    """What to print for a failure: the type, and the message when there is one."""
+    """What to print for a failure: the type, and the message when there is one. A database
+    error's message can quote a row, so only its code and names are printed."""
+    if is_database_error(error):
+        return describe_database_error(error)
     message = str(error).strip()
     return f"{type(error).__name__}: {message}" if message else type(error).__name__
 

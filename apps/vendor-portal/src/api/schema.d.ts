@@ -137,7 +137,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Logout */
+        /**
+         * Logout
+         * @description Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+         *     ended (it expires on its own): the answer is 503, and the cookie is cleared all the same.
+         */
         post: operations["logout_v1_auth_logout_post"];
         delete?: never;
         options?: never;
@@ -196,7 +200,9 @@ export interface paths {
          * @description Accepts an invite or a reset link with a new password.
          *
          *     It activates an invited user, marks the email verified (the link proved it), spends the
-         *     token and ends every session of the user. A token that is unknown, used or expired is one
+         *     token and ends every session of the user. A reset by an owner whose email was never verified
+         *     also clears the store details given at sign-up, payout included: they are `missing` again. A
+         *     token that is unknown, used or expired is one
          *     generic `400 invalid_token`. It does not sign the user in: they log in with the new password.
          */
         post: operations["set_password_v1_auth_set_password_post"];
@@ -245,7 +251,12 @@ export interface paths {
         put?: never;
         /**
          * Verify Email
-         * @description Spends a verification token. An unknown, used or expired one is one generic 400.
+         * @description Verifies the email with the emailed token and the password chosen at sign-up, so opening a
+         *     link cannot activate an account someone else made with the address.
+         *
+         *     A wrong password, and a token that is unknown, used or expired, are one generic
+         *     `400 invalid_token`; a wrong password does not spend the token. Someone who forgot the password
+         *     uses forgot-password, which also verifies the email.
          */
         post: operations["verify_email_v1_auth_verify_email_post"];
         delete?: never;
@@ -491,10 +502,13 @@ export interface paths {
          * Import Products
          * @description Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
          *     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-         *     or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
-         *     the server makes the codes. Download the template for the columns. Imported products are
-         *     drafts without photos. A product whose name is already used is left as it is (`unchanged`),
-         *     so uploading the same file again creates nothing new. Limited per vendor.
+         *     or `422`, and a file that has not arrived within 110 seconds is `408 upload_timeout`. One row
+         *     is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the
+         *     codes. Download the template for the columns. Imported products are drafts without photos. A
+         *     product whose name is already used is left as it is (`unchanged`), so uploading the same file
+         *     again creates nothing new. Imports of one vendor are saved one after the other; one that has
+         *     waited a minute for its turn is `409 import_in_progress` (nothing was imported). Limited per
+         *     vendor.
          *     `409 payout_required`, in every mode, until the owner has saved the payout details.
          */
         post: operations["import_products_v1_vendor_products_import_post"];
@@ -2159,6 +2173,8 @@ export interface components {
         };
         /** VerifyEmailRequest */
         VerifyEmailRequest: {
+            /** Password */
+            password: string;
             /** Token */
             token: string;
         };
@@ -2337,9 +2353,7 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: {
-                vendor_refresh?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -2350,14 +2364,12 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
+            /** @description `service_unavailable`: Redis, where sessions live, is down, so the session could not be ended. The cookie is cleared all the same. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+                content?: never;
             };
         };
     };
@@ -2366,9 +2378,7 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: {
-                vendor_refresh?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -2381,14 +2391,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description `service_unavailable`: Redis, where sessions live, is down. The cookie is kept: retry shortly. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+                content?: never;
             };
         };
     };

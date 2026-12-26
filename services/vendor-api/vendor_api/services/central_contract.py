@@ -7,6 +7,7 @@ the Docker image copies them to a directory named by `CONTRACT_DIR`.
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,12 @@ _CHECKOUT_CONTRACT = Path(__file__).resolve().parents[4] / "docs" / "adr" / "000
 ENVELOPE = "envelope"
 # The contract's limit on a request body (a bigger one is refused with 413).
 MAX_BODY_BYTES = 256 * 1024
+# The schema's own pattern for a brand page's website (test_central_contract.py keeps them equal):
+# https://, then a domain name, then the end, a path, a query or a fragment.
+WEBSITE_URL = re.compile(
+    r"^https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:[A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,58}[A-Za-z0-9])(?:[/?#]|$)"
+)
 
 
 class InvalidEvent(Exception):
@@ -48,6 +55,12 @@ def is_contract_url(value: str) -> bool:
     return value.startswith("https://") and Draft202012Validator.FORMAT_CHECKER.conforms(
         value, "uri"
     )
+
+
+def is_website_url(value: str) -> bool:
+    """What the contract takes as a brand page's website, which shoppers see and open: a contract
+    URL whose host is a domain name, with no user name, password, port or IP address."""
+    return is_contract_url(value) and WEBSITE_URL.search(value) is not None
 
 
 def contract_dir() -> Path:

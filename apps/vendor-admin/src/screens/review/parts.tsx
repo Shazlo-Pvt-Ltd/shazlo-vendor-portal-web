@@ -141,7 +141,7 @@ export function HistoryCard({ history }: { history: History }) {
   )
 }
 
-type OutcomeProps = { decided: Decided | null; decision: { outcome: Outcome | null; conflict: boolean }; history: History; next: M.ReviewRef | null; seller: string; where: 'product' | 'brand page' }
+type OutcomeProps = { decided: Decided | null; held: boolean; decision: { outcome: Outcome | null; conflict: boolean }; history: History; next: M.ReviewRef | null; seller: string; where: 'product' | 'brand page' }
 
 // What became of the decision, at the top of the page. On a phone the buttons are at the bottom of a
 // long page, so the answer to a refused decision is brought into view; the shell reports one that worked.
@@ -168,10 +168,11 @@ export function DecisionResult({ decision, ...props }: Omit<OutcomeProps, 'decis
 }
 
 // The page's state after a decision: the reviewer's own outcome, or who decided before them.
-function OutcomeBanner({ decided, decision, history, next, seller, where }: OutcomeProps) {
+function OutcomeBanner({ decided, held, decision, history, next, seller, where }: OutcomeProps) {
   const { outcome, conflict } = decision
   if (outcome) {
-    return <DecidedBanner tone="success" title={outcome.decision === 'approved' ? copy.decided.approved : copy.decided.sentBack(seller, where)} next={outcome.next} />
+    const approved = held ? copy.decided.approvedHeld : copy.decided.approved
+    return <DecidedBanner tone="success" title={outcome.decision === 'approved' ? approved : copy.decided.sentBack(seller, where)} next={outcome.next} />
   }
   if (decided) {
     const previous = lastDecision(history)

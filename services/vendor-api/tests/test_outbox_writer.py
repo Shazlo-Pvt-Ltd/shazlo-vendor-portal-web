@@ -18,7 +18,7 @@ from review_builders import (
     profile_review,
     submitted_product,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import ADMIN_ID
 
@@ -29,6 +29,7 @@ from vendor_api.db.models import (
     ProductVariant,
     Review,
     ReviewEvent,
+    Vendor,
 )
 from vendor_api.services.central_contract import contract
 from vendor_api.services.central_events import iso
@@ -36,6 +37,13 @@ from vendor_api.services.outbox import CANNOT_PUBLISH, OUTBOX_CONFLICT, OutboxWr
 from vendor_api.services.review_decisions import Decision, ReviewDecisionService
 
 QUEUE = "/v1/admin/reviews"
+
+
+@pytest.fixture(autouse=True)
+async def approved_vendors(tenants: Tenants, session: AsyncSession) -> None:
+    """An approval is only published for an approved vendor (see test_unpublish_events.py)."""
+    await session.execute(update(Vendor).values(status="approved"))
+    await session.commit()
 
 
 def bearer(token: str) -> dict[str, str]:

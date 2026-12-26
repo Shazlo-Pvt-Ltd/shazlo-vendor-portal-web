@@ -1,9 +1,12 @@
 import hashlib
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -15,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import RecordingSender
 
+from vendor_api.api import auth as auth_routes
 from vendor_api.app import create_seller_app
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
@@ -25,7 +29,7 @@ from vendor_api.db.models import (
     VendorUser,
     VendorUserStatus,
 )
-from vendor_api.db.session import get_session
+from vendor_api.db.session import get_session, get_session_factory
 from vendor_api.services.email import (
     ConsoleEmailSender,
     EmailService,
@@ -60,8 +64,10 @@ class Api:
     async def signup(self, **changes: Any) -> httpx.Response:
         return await self.http.post("/v1/auth/signup", json={**SIGNUP, **changes})
 
-    async def verify(self, token: str) -> httpx.Response:
-        return await self.http.post("/v1/auth/verify-email", json={"token": token})
+    async def verify(self, token: str, password: str = PASSWORD) -> httpx.Response:
+        return await self.http.post(
+            "/v1/auth/verify-email", json={"token": token, "password": password}
+        )
 
     async def resend(self, email: str) -> httpx.Response:
         return await self.http.post("/v1/auth/resend-verification", json={"email": email})
@@ -86,6 +92,7 @@ async def api(api_settings: Settings, session: AsyncSession) -> AsyncIterator[Ap
         yield session  # rolled back after the test, so tests share no rows
 
     app.dependency_overrides[get_session] = test_session
+    app.dependency_overrides[get_session_factory] = lambda: asynccontextmanager(test_session)
     # A crash inside the app becomes a 500 response, as it would behind a real server.
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="https://vendors.test") as http:
@@ -333,8 +340,110 @@ async def test_the_password_is_hashed_for_a_registered_email_too(
     assert calls == ["hash", "hash"]
 
 
+@pytest.mark.parametrize("outcome", ["new", "registered", "refused_by_the_database"])
+async def test_signup_answers_no_sooner_than_the_floor_and_waits_without_a_connection(
+    api: Api, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """The slower save of a new address stays hidden, and a wait must not drain the pool."""
+    if outcome == "registered":
+        await api.signup()
+    elif outcome == "refused_by_the_database":
+
+        async def refuse(*args: Any, **kwargs: Any) -> Any:
+            raise DBAPIError("INSERT", {}, ValueError("refused"))
+
+        monkeypatch.setattr(SignupService, "_create", refuse)
+    events: list[str | float] = []
+    real_rollback = AsyncSession.rollback
+
+    async def rollback(self: AsyncSession) -> None:
+        events.append("released")
+        await real_rollback(self)
+
+    async def sleep(seconds: float) -> None:
+        events.append(seconds)
+
+    monkeypatch.setattr(AsyncSession, "rollback", rollback)
+    monkeypatch.setattr(auth_routes, "asyncio", SimpleNamespace(sleep=sleep))
+    api.app.state.settings = api.app.state.settings.model_copy(
+        update={"signup_min_response_ms": 5000}
+    )
+    assert (await api.signup()).status_code == 202
+    waits = [n for n, event in enumerate(events) if isinstance(event, float)]
+    assert len(waits) == 1
+    assert events[waits[0] - 1] == "released"
+    assert 3 < float(events[waits[0]]) <= 5  # what is left of the floor, not all of it again
+
+
+async def test_the_floor_is_a_real_wait(api: Api) -> None:
+    api.app.state.settings = api.app.state.settings.model_copy(
+        update={"signup_min_response_ms": 300}
+    )
+    started = time.monotonic()
+    assert (await api.signup()).status_code == 202
+    assert time.monotonic() - started >= 0.3
+
+
+@pytest.mark.parametrize("path", ["resend-verification", "forgot-password"])
+async def test_an_address_is_looked_up_only_after_the_answer_has_gone_out(
+    api: Api, session: AsyncSession, path: str
+) -> None:
+    """So the response time cannot say whether the address has an account."""
+    await api.signup()
+    events: list[str] = []
+
+    @asynccontextmanager
+    async def watched() -> AsyncIterator[AsyncSession]:
+        events.append("database")
+        yield session
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        async def watched_send(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                events.append("answered")
+
+        await api.app(scope, receive, watched_send)
+
+    async def no_request_session() -> AsyncIterator[AsyncSession]:
+        raise AssertionError("the request itself must not use the database")
+        yield session
+
+    api.app.dependency_overrides[get_session] = no_request_session
+    api.app.dependency_overrides[get_session_factory] = lambda: watched
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://vendors.test") as http:
+        for email in (EMAIL, "nobody@nowhere.test"):
+            events.clear()
+            assert (await http.post(f"/v1/auth/{path}", json={"email": email})).status_code == 202
+            assert events == ["answered", "database"]
+    assert len(api.sender.sent) == 2  # the sign-up's and one for the registered address
+
+
+@pytest.mark.parametrize("path", ["resend-verification", "forgot-password"])
+async def test_a_failure_after_the_answer_is_logged_without_the_address(
+    api: Api, caplog: pytest.LogCaptureFixture, path: str
+) -> None:
+    @asynccontextmanager
+    async def down() -> AsyncIterator[AsyncSession]:
+        raise ConnectionError(f"no database for {EMAIL}")
+        yield
+
+    api.app.dependency_overrides[get_session_factory] = lambda: down
+    root = logging.getLogger()
+    if caplog.handler not in root.handlers:
+        root.addHandler(caplog.handler)
+    with caplog.at_level(logging.ERROR):
+        response = await api.http.post(f"/v1/auth/{path}", json={"email": EMAIL})
+    assert response.status_code == 202
+    (record,) = [r for r in caplog.records if r.getMessage() == "email not prepared"]
+    assert record.__dict__["error"] == "ConnectionError"
+    assert EMAIL not in json.dumps(record.__dict__, default=str)
+
+
 @pytest.mark.parametrize(
-    "password", ["short", "elevenchars", EMAIL, EMAIL.upper(), "   " + EMAIL + "   "]
+    "password",
+    ["short", "elevenchars", "password1234", EMAIL, EMAIL.upper(), "   " + EMAIL + "   "],
 )
 async def test_a_weak_password_is_refused(api: Api, session: AsyncSession, password: str) -> None:
     response = await api.signup(password=password)
@@ -356,7 +465,7 @@ async def test_a_password_is_used_exactly_as_typed(api: Api, session: AsyncSessi
 
 
 async def test_the_password_policy_is_the_shared_one(api: Api) -> None:
-    long_enough = await api.signup(password="x" * 12, email="long@enough.test")
+    long_enough = await api.signup(password="loom-and-dye", email="long@enough.test")
     assert long_enough.status_code == 202
     too_long = await api.signup(password="x" * 129, email="too@long.test")
     assert too_long.status_code == 422
@@ -500,6 +609,65 @@ async def test_a_token_verifies_the_email_once(api: Api, session: AsyncSession) 
     second = await api.verify(token)
     assert second.status_code == 400
     assert second.json()["error"]["code"] == "invalid_token"
+
+
+async def test_the_link_alone_does_not_activate_an_account_someone_else_made(
+    api: Api, session: AsyncSession
+) -> None:
+    """Anyone can sign up with another person's address. That person holds the emailed link but not
+    the password, so opening it must not activate the account; the person who signed up can."""
+    await api.signup()
+    (token,) = api.sender.tokens()
+    unknown = await api.verify("never-issued-token")
+
+    without_password = await api.http.post("/v1/auth/verify-email", json={"token": token})
+    assert without_password.status_code == 422
+    wrong = await api.verify(token, "not the sign-up password")
+    assert wrong.status_code == 400
+    # The answer does not say which of the two was wrong.
+    assert body_without_request_id(wrong) == body_without_request_id(unknown)
+    (owner,) = await rows(session, VendorUser)
+    assert owner.email_verified_at is None
+
+    assert (await api.verify(token)).status_code == 204  # a wrong password did not spend it
+
+
+async def test_every_verification_costs_one_password_check(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.signup()
+    (token,) = api.sender.tokens()
+    passwords = api.app.state.passwords
+    real = passwords.verify_login
+    checked: list[bool] = []
+
+    async def counting(stored: str | None, password: str) -> Any:
+        checked.append(stored is not None)
+        return await real(stored, password)
+
+    monkeypatch.setattr(passwords, "verify_login", counting)
+    await api.verify("never-issued-token")
+    await api.verify(token, "not the sign-up password")
+    await api.verify(token)
+    assert checked == [False, True, True]
+
+
+async def test_a_verification_that_a_reset_overtook_is_refused(
+    api: Api, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The password is checked before the user is locked; a new one saved in between counts."""
+    await api.signup()
+    (token,) = api.sender.tokens()
+    passwords = api.app.state.passwords
+    real = passwords.verify_login
+
+    async def reset_meanwhile(stored: str | None, password: str) -> Any:
+        check = await real(stored, password)
+        await session.execute(update(VendorUser).values(password_hash="another"))  # noqa: S106
+        return check
+
+    monkeypatch.setattr(passwords, "verify_login", reset_meanwhile)
+    assert (await api.verify(token)).status_code == 400
 
 
 async def test_verifying_does_not_approve_the_vendor(api: Api, session: AsyncSession) -> None:

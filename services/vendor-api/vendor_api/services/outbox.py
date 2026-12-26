@@ -8,6 +8,8 @@ revision that just went live) and inserts one `outbox_events` row. So:
 - an approval and its event are saved together or not at all: if anything here fails, the hook
   raises, the decision service rolls the transaction back and the approval did not happen;
 - a rejection writes nothing (nothing was published or changed for the central app);
+- an approval for a vendor that is not approved yet writes nothing either: its content may be
+  approved ahead of it, and `republish_vendor` sends it when the vendor is approved;
 - the event's `version` is the aggregate's version: `Product.version` (which every change to
   the product raises), or for a brand page the profile's own version, raised past the
   page's last event when a suspension or reinstatement has already used it. Two approvals therefore
@@ -28,7 +30,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError
-from vendor_api.db.models import OutboxEvent, Product, ReviewAction, Vendor
+from vendor_api.db.models import (
+    BrandProfile,
+    BrandProfileState,
+    OutboxEvent,
+    Product,
+    ProductStatus,
+    ReviewAction,
+    Vendor,
+    VendorStatus,
+)
 from vendor_api.services.central_contract import InvalidEvent
 from vendor_api.services.central_events import (
     BuiltEvent,
@@ -52,8 +63,8 @@ OUTBOX_CONFLICT = "outbox_conflict"
 # How many aggregates one chunk of a fan-out loads, builds and inserts before it flushes and lets
 # go of them. The whole fan-out is still one transaction, so it is all or nothing.
 FANOUT_CHUNK = 200
-# Why an aggregate was unpublished because of its vendor. A vendor that is approved again shows
-# again exactly the aggregates whose latest event is an unpublish for one of these reasons.
+# Why an aggregate was unpublished because of its vendor. A vendor is only approved again if what
+# was hidden for one of these reasons, and is still published here, can be shown again.
 VENDOR_REASONS = ("vendor_suspended", "rejected_after_publish")
 
 
@@ -92,7 +103,16 @@ class OutboxWriter:
                 extra={"review_id": str(decision.review.id)},
             )
             return
+        # Built even when it is not written: content that cannot be published is not approved.
         event = await self._build(db, decision)
+        # The decision holds the vendor's lock, so the status cannot change before the commit.
+        status = await db.scalar(select(Vendor.status).where(Vendor.id == event.vendor_id))
+        if status != VendorStatus.APPROVED:
+            logger.info(
+                "approval written without an outbox event: the vendor is not approved yet",
+                extra={"review_id": str(decision.review.id), "event_type": event.event_type},
+            )
+            return
         # Read before the insert: after a failed flush the session cannot load anything.
         review_id = str(decision.review.id)
         await self._write(db, [event], context={"review_id": review_id})
@@ -182,6 +202,42 @@ class OutboxWriter:
             for kind, aggregate, version, event_type, reason in rows.tuples()
         ]
 
+    @staticmethod
+    async def _lock_live_products(db: AsyncSession, vendor_id: uuid.UUID) -> None:
+        """Before a fan-out reads which events exist. Archiving a product locks its row and then
+        writes its event: it either finished, and the fan-out sees that event, or it waits. In id
+        order; the caller already holds the vendor's row."""
+        await db.execute(
+            select(Product.id)
+            .where(Product.vendor_id == vendor_id, Product.live_revision_id.is_not(None))
+            .order_by(Product.id)
+            .with_for_update(key_share=True)
+        )
+
+    @staticmethod
+    async def _published_here(
+        db: AsyncSession, vendor_id: uuid.UUID
+    ) -> list[tuple[str, uuid.UUID, int]]:
+        """What an approved vendor shows: its published page and its live products that are not
+        archived, each with its own version."""
+        page = await db.scalar(
+            select(BrandProfile.version).where(
+                BrandProfile.vendor_id == vendor_id,
+                BrandProfile.state == BrandProfileState.PUBLISHED,
+            )
+        )
+        products = await db.execute(
+            select(Product.id, Product.version)
+            .where(
+                Product.vendor_id == vendor_id,
+                Product.live_revision_id.is_not(None),
+                Product.status == ProductStatus.APPROVED,
+            )
+            .order_by(Product.id)
+        )
+        found = [("brand_profile", vendor_id, int(page))] if page is not None else []
+        return found + [("product", product, int(own)) for product, own in products.tuples()]
+
     # --- Things that stop being shown --------------------------------------------------------
 
     async def product_archived(self, db: AsyncSession, product: Product, at: datetime) -> None:
@@ -261,6 +317,7 @@ class OutboxWriter:
                 extra={"vendor_id": str(vendor_id)},
             )
             return 0
+        await self._lock_live_products(db, vendor_id)
         shown = [
             row
             for row in await self._latest_per_aggregate(db, vendor_id)
@@ -307,31 +364,46 @@ class OutboxWriter:
         return written
 
     async def republish_vendor(self, db: AsyncSession, vendor_id: uuid.UUID, at: datetime) -> int:
-        """Shows again exactly what its vendor's suspension (or rejection) hid: a `published`
-        event, at the next version, for each page or product whose latest event is an unpublish for
-        a vendor reason. What was withdrawn or archived for another reason stays hidden, and what
-        was never published is not published now. Chunked like `unpublish_vendor`; each event
-        carries the aggregate's full current state."""
+        """Shows what a vendor that was just approved has published: a `published` event for its
+        page and each live product that the central app does not show now. That is what the vendor's
+        suspension (or rejection) hid, at the next version, and what was approved while the vendor
+        was still pending, at its own version. What was archived or never approved stays hidden,
+        and what is shown already gets nothing, unless a newer version was approved meanwhile.
+        Chunked like `unpublish_vendor`; each event carries the aggregate's full current state.
+
+        Something the suspension hid that cannot be built refuses the reinstatement (409). Something
+        that was not shown before cannot hold up an approval: it is logged and left out, and the
+        nightly reconciliation tries it again."""
         if not self._enabled:
             logger.warning(
                 "vendor change written without outbox events: publishing is off",
                 extra={"vendor_id": str(vendor_id)},
             )
             return 0
-        hidden = [
-            row
-            for row in await self._latest_per_aggregate(db, vendor_id)
-            if row[3].endswith(".unpublished") and row[4] in VENDOR_REASONS
-        ]
+        await self._lock_live_products(db, vendor_id)
+        latest = {
+            (kind, aggregate): (last, event_type, reason)
+            for kind, aggregate, last, event_type, reason in await self._latest_per_aggregate(
+                db, vendor_id
+            )
+        }
+        # Kind, aggregate, the event's version, and whether the vendor's status is what hid it.
+        hidden: list[tuple[str, uuid.UUID, int, bool]] = []
+        for kind, aggregate_id, own in await self._published_here(db, vendor_id):
+            last, event_type, reason = latest.get((kind, aggregate_id), (0, "", None))
+            if event_type.endswith(".published") and own <= last:
+                continue
+            by_vendor = event_type.endswith(".unpublished") and reason in VENDOR_REASONS
+            hidden.append((kind, aggregate_id, last + 1 if last else own, by_vendor))
         written = 0
         for start in range(0, len(hidden), FANOUT_CHUNK):
             events: list[BuiltEvent] = []
-            for kind, aggregate_id, last_version, _, _ in hidden[start : start + FANOUT_CHUNK]:
+            for kind, aggregate_id, version, by_vendor in hidden[start : start + FANOUT_CHUNK]:
                 try:
                     if kind == "brand_profile":
                         brand = await load_brand_snapshot(db, vendor_id)
                         events.append(
-                            brand_profile_published(brand, version=last_version + 1, occurred_at=at)
+                            brand_profile_published(brand, version=version, occurred_at=at)
                         )
                     else:
                         product = await load_product_snapshot(db, aggregate_id)
@@ -339,17 +411,23 @@ class OutboxWriter:
                             product_published(
                                 product,
                                 published_at=at,
-                                version=last_version + 1,
+                                version=version,
                                 occurred_at=at,
                             )
                         )
                 except (EventBuildError, InvalidEvent) as error:
-                    raise self._unpublishable_aggregate(kind, aggregate_id, str(error)) from error
-            await self._raise_product_versions(db, events)
-            await self._write(db, events, context={"vendor_id": str(vendor_id)})
+                    if by_vendor:
+                        raise self._unpublishable_aggregate(
+                            kind, aggregate_id, str(error)
+                        ) from error
+                    logger.warning(
+                        "left out of a vendor's approval: it cannot be published",
+                        extra={"aggregate": str(aggregate_id), "reason": str(error)},
+                    )
+            await self.write_many(db, events, {"vendor_id": str(vendor_id)})
             written += len(events)
         logger.info(
-            "vendor aggregates published again",
+            "vendor aggregates published",
             extra={"vendor_id": str(vendor_id), "events": written},
         )
         return written

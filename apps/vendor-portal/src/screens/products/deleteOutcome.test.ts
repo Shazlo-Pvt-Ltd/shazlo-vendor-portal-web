@@ -56,6 +56,11 @@ describe('the confirmation words', () => {
     expect(deleteText(name, 'archived', 'rejected').body).not.toMatch(/leaves the app/)
   })
 
+  it('does not say it leaves the app while the account waits for approval: it was never there', () => {
+    expect(deleteText(name, 'archived', 'approved', true).body).not.toMatch(/leaves the app/)
+    expect(bulkDeleteText([{ status: 'approved' }], true).body).not.toMatch(/live|leave the app/i)
+  })
+
   it('never promises a restore vendor-api cannot do, and never says SKU', () => {
     for (const outcome of ['removed', 'archived', 'blocked', 'unknown'] as const) {
       const { title, body } = deleteText(name, outcome, 'draft')

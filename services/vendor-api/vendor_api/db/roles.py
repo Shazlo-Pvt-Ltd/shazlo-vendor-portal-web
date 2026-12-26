@@ -27,6 +27,15 @@ GROUP_ROLES: dict[App, str] = {
 
 MIN_PASSWORD_LENGTH = 16
 LOGIN_NAME = re.compile(r"^[a-z][a-z0-9_]{2,62}$")
+# The example passwords in .env.example, which anyone can read: for local work only.
+PUBLISHED_PASSWORDS = frozenset(
+    {
+        "change-me-seller-login",
+        "change-me-admin-login",
+        "change-me-worker-login",
+        "change-me-receiver-login",
+    }
+)
 URL_SAFE_PASSWORD = re.compile(r"^[A-Za-z0-9._~-]+$")
 
 
@@ -114,9 +123,10 @@ def group_problems(app: App, groups: set[str]) -> list[str]:
     return problems
 
 
-def password_problems(env_name: str, password: str) -> list[str]:
+def password_problems(env_name: str, password: str, *, local: bool = False) -> list[str]:
     """A login password goes into a `DATABASE_URL`, so it must survive being part of a URL:
-    letters, digits and `-._~` only (`openssl rand -hex 24` or `secrets.token_urlsafe(24)`)."""
+    letters, digits and `-._~` only (`openssl rand -hex 24` or `secrets.token_urlsafe(24)`).
+    The repository's example passwords are refused unless the database is a `local` one."""
     problems = []
     if len(password) < MIN_PASSWORD_LENGTH:
         problems.append(f"set {env_name} to at least {MIN_PASSWORD_LENGTH} characters")
@@ -124,5 +134,10 @@ def password_problems(env_name: str, password: str) -> list[str]:
         problems.append(
             f"{env_name} may only hold letters, digits and - . _ ~ (it goes into a DATABASE_URL, "
             "where characters like @ / : ? # % break the URL)"
+        )
+    elif password in PUBLISHED_PASSWORDS and not local:
+        problems.append(
+            f"{env_name} is the example password from .env.example: choose another (`openssl rand "
+            "-hex 24`), or set ENV=dev for a local database"
         )
     return problems

@@ -44,6 +44,23 @@ describe('docker-compose.yml', () => {
     expect(images.filter((image) => !/^[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/.test(image))).toEqual([])
   })
 
+  it('runs every service built here without capabilities, new rights or a writable filesystem', () => {
+    const hardened = /^x-hardened: &hardened\n((?: {2}.*\n)+)/m.exec(compose)?.[1] ?? ''
+    expect(hardened).toMatch(/^ {2}cap_drop: \[ALL\]$/m)
+    expect(hardened).toMatch(/^ {2}security_opt: \["no-new-privileges:true"\]$/m)
+    expect(hardened).toMatch(/^ {2}read_only: true$/m)
+    expect(hardened).toMatch(/^ {2}tmpfs: \["\/tmp:/m)
+    const services = compose.slice(compose.indexOf('\nservices:\n')).split(/\n(?= {2}[a-z][a-z-]*:\n)/).slice(1)
+    const built = services.filter((service) => /^ {4}build:$/m.test(service))
+    expect(built).toHaveLength(7)
+    for (const service of built) {
+      const name = service.trim().split(':')[0]
+      expect({ name, hardened: /^ {4}<<: \*hardened$/m.test(service) }).toEqual({ name, hardened: true })
+      // A key set beside the merge replaces the shared one.
+      expect(service, name).not.toMatch(/^ {4}(cap_add|cap_drop|security_opt|read_only|tmpfs|privileged|user):/m)
+    }
+  })
+
   it('refuses to start Postgres until a password is set', () => {
     expect(compose).toContain('${POSTGRES_PASSWORD:?')
   })

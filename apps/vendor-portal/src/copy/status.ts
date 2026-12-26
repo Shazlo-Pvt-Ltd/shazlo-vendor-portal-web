@@ -21,7 +21,12 @@ export const sellerStatus = {
 // the pill on a rejection the seller has already answered, say what happened, not how things stand.
 export const decisionWords = { approved: 'Approved', rejected: 'Sent back' } as const
 
-// A product's status: the list, the editor and the filters.
+// The word for what our team approved: live, unless the seller's own account still waits for
+// approval (`held`). Shoppers see nothing of it until then, so it is only approved.
+export const approvedWord = (held: boolean) => (held ? decisionWords.approved : sellerStatus.live)
+
+// A product's status: the list, the editor and the filters. While the account waits for approval,
+// `approved` reads approvedWord(true) instead.
 export const productStatusWords = {
   draft: sellerStatus.draft,
   pending_review: sellerStatus.inReview,

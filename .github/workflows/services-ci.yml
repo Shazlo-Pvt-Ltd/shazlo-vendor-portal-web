@@ -27,9 +27,11 @@ jobs:
     defaults:
       run:
         working-directory: ${{ startsWith(matrix.service, 'py-') && format('packages/{0}', matrix.service) || format('services/{0}', matrix.service) }}
+    # The same images as docker-compose.yml, digest for digest: Dependabot updates that file, and
+    # its PR needs the same change here (test/contracts/pinned-dependencies.test.js compares them).
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
           POSTGRES_USER: shazlo
           POSTGRES_PASSWORD: shazlo
@@ -43,7 +45,7 @@ jobs:
           --health-retries 10
       # The end-to-end tests of identity-api and vendor-api need a real Redis (the packages use fakeredis). They empty database 1, never 0.
       redis:
-        image: redis:7
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
         ports:
           - 6379:6379
         options: >-
@@ -320,6 +322,21 @@ jobs:
       # contract schemas, and rejects an unsigned request.
       - run: docker compose --profile central build central-stub
       - run: docker compose --profile central up -d --wait central-stub
+      # As root, so find can read every directory; a file it prints is a way to gain rights.
+      - name: The images hold no setuid or setgid program, and the containers cannot gain rights
+        run: |
+          for service in identity-api vendor-api central-stub; do
+            found=$(docker compose --profile full run --rm --no-deps -T --user root --cap-add DAC_READ_SEARCH \
+              "$service" find / -xdev -type f -perm /6000)
+            test -z "$found" || { echo "::error::$service holds: $found"; exit 1; }
+            docker compose --profile full exec -T "$service" python -c "
+          import os, pathlib
+          status = dict(line.split(':', 1) for line in pathlib.Path('/proc/1/status').read_text().splitlines())
+          assert status['NoNewPrivs'].strip() == '1', 'NoNewPrivs'
+          assert int(status['CapBnd'], 16) == 0, 'CapBnd'
+          assert os.statvfs('/').f_flag & os.ST_RDONLY, 'the filesystem is writable'
+          "
+          done
       - name: central-stub is up and enforces the signature
         run: |
           curl -fsS localhost:8003/health

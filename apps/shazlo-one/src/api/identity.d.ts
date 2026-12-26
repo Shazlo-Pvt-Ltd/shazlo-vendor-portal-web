@@ -567,7 +567,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -622,8 +622,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `request_timeout`: The request body took more than 30 seconds to arrive. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description `email_taken`: An admin with this email already exists. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `content_too_large`: The request body is larger than 64 KiB. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -636,7 +654,7 @@ export interface operations {
              *
              *     `unknown_role`: A role in the request does not exist.
              *
-             *     `validation_error`: The request does not match the schema; `details` lists the problems.
+             *     `validation_error`: The request does not match the schema; `details` lists the problems (the first 500).
              */
             422: {
                 headers: {
@@ -687,7 +705,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -749,7 +767,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -815,6 +833,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `request_timeout`: The request body took more than 30 seconds to arrive. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /**
              * @description `cannot_deactivate_self`: An admin cannot deactivate their own account.
              *
@@ -828,10 +855,19 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `content_too_large`: The request body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /**
              * @description `unknown_role`: A role in the request does not exist.
              *
-             *     `validation_error`: The request does not match the schema; `details` lists the problems.
+             *     `validation_error`: The request does not match the schema; `details` lists the problems (the first 500).
              */
             422: {
                 headers: {
@@ -896,10 +932,37 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `request_timeout`: The request body took more than 30 seconds to arrive. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `cannot_reset_self`: An admin cannot reset their own password; change-password asks for the current one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `content_too_large`: The request body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /**
              * @description `weak_password`: The password breaks the password policy.
              *
-             *     `validation_error`: The request does not match the schema; `details` lists the problems.
+             *     `validation_error`: The request does not match the schema; `details` lists the problems (the first 500).
              */
             422: {
                 headers: {
@@ -955,10 +1018,28 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `request_timeout`: The request body took more than 30 seconds to arrive. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `content_too_large`: The request body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /**
              * @description `weak_password`: The password breaks the password policy.
              *
-             *     `validation_error`: The request does not match the schema; `details` lists the problems.
+             *     `validation_error`: The request does not match the schema; `details` lists the problems (the first 500).
              */
             422: {
                 headers: {
@@ -1019,7 +1100,25 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `request_timeout`: The request body took more than 30 seconds to arrive. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `content_too_large`: The request body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1053,9 +1152,7 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: {
-                identity_refresh?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -1075,7 +1172,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1100,9 +1197,7 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: {
-                identity_refresh?: string | null;
-            };
+            cookie?: never;
         };
         requestBody?: never;
         responses: {
@@ -1142,7 +1237,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1232,7 +1327,25 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `validation_error`: The request does not match the schema; `details` lists the problems. */
+            /** @description `request_timeout`: The request body took more than 30 seconds to arrive. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `content_too_large`: The request body is larger than 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `validation_error`: The request does not match the schema; `details` lists the problems (the first 500). */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -1,18 +1,28 @@
 import base64
-import ipaddress
 import json
 import re
 import secrets
 from functools import lru_cache
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from shazlo_auth.jwks import check_jwks_url
+from shazlo_security.passwords import MAX_PASSWORD_LENGTH
+from shazlo_security.postgres_url import check_database_tls
 from shazlo_security.rate_limit import RateRule
+from shazlo_security.settings_checks import check_proxy_networks, exact_origins
 from shazlo_security.signing import check_key_id
 
+from vendor_api.db.roles import PUBLISHED_PASSWORDS
 from vendor_api.db.session import POSTGRES_SCHEMES
 from vendor_api.services.payout_cipher import parse_keys
 
@@ -31,12 +41,16 @@ RATE_LIMITED_ENDPOINTS = frozenset(
         "asset_sign",
         "asset_register",
         "bulk_import",
+        "product_write",
+        "store_write",
         "ifsc_lookup",
         "commission_proposal",
     }
 )
 # HMAC-SHA256 keys shorter than this are guessable enough to reverse the hashed emails in Redis.
 MIN_HMAC_KEY_LENGTH = 32
+# The shortest password production may allow.
+PROD_PASSWORD_MIN_LENGTH = 12
 # A Cloudinary folder path: lower-case segments, so one environment's files never land in another's.
 FOLDER_PATH = re.compile(r"^[a-z0-9_-]+(/[a-z0-9_-]+)*$")
 # Hosts a production JWT_ISSUER must not name.
@@ -85,7 +99,11 @@ class Settings(BaseSettings):
     env: Literal["dev", "test", "prod"]
     log_level: str = "INFO"
 
+    # In prod the URL must verify the server's certificate (`?sslmode=verify-full&sslrootcert=...`).
     database_url: str
+    # The opt-out, for a database on this machine (or its Unix socket) or a private network only: a
+    # URL that names any other host is refused all the same.
+    database_allow_private_without_tls: bool = False
     redis_url: str
 
     # Origins allowed to call the seller app with credentials (the vendor portal).
@@ -122,7 +140,8 @@ class Settings(BaseSettings):
     argon2_memory_cost_kib: int = 19_456
     argon2_time_cost: int = 2
     argon2_parallelism: int = 1
-    password_min_length: int = 12
+    # Prod refuses less than the default: a dropped digit would allow one-character passwords.
+    password_min_length: int = Field(default=12, ge=1, le=MAX_PASSWORD_LENGTH)
 
     # Admin tokens come from identity-api (ADR 0009), verified through its JWKS. Only the admin
     # app (`/v1/admin/*`) reads these, and it refuses to start without them (ADR 0011); the
@@ -148,11 +167,15 @@ class Settings(BaseSettings):
     rate_limit_resend_verification_ip: Rule = RateRule(limit=10, window_seconds=3600)
     rate_limit_resend_verification_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_verify_email_ip: Rule = RateRule(limit=20, window_seconds=60)
+    # Tries for one user (or one unknown token): verifying checks the sign-up password.
+    rate_limit_verify_email_user: Rule = RateRule(limit=5, window_seconds=900)
     # Used by the password-reset and invite endpoints (issue #83).
     rate_limit_forgot_password_ip: Rule = RateRule(limit=10, window_seconds=3600)
     rate_limit_forgot_password_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_set_password_ip: Rule = RateRule(limit=20, window_seconds=900)
     rate_limit_staff_invite_vendor: Rule = RateRule(limit=20, window_seconds=3600)
+    # Invites (and resends) from one vendor to one inbox.
+    rate_limit_staff_invite_email: Rule = RateRule(limit=3, window_seconds=3600)
     rate_limit_refresh_ip: Rule = RateRule(limit=60, window_seconds=60)
     rate_limit_refresh_session: Rule = RateRule(limit=20, window_seconds=60)
     rate_limit_change_password_user: Rule = RateRule(limit=5, window_seconds=900)
@@ -170,19 +193,30 @@ class Settings(BaseSettings):
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
+    # Saving products (create, edit, submit, delete) and store details or size charts. Counted per
+    # user, whatever the names say (they are kept for deployments that set them): it is counted
+    # before the token's user is read, so a disabled member's old token must spend no one else's
+    # allowance. A new `session_version` (a password change) starts a new count, so an ended token
+    # cannot spend its own user's either. Far above what a person editing sends (the portal saves a
+    # second after typing stops), it only stops a runaway client from filling the database. Keep the
+    # windows short: the portal holds a refused product save until `Retry-After` and sends it again.
+    # Not fail-closed by default, so a Redis outage never stops a seller from saving.
+    rate_limit_product_write_vendor: Rule = RateRule(limit=300, window_seconds=60)
+    rate_limit_store_write_vendor: Rule = RateRule(limit=60, window_seconds=60)
     # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
     rate_limit_ifsc_lookup_ip: Rule = RateRule(limit=60, window_seconds=60)
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
     rate_limit_commission_proposal_vendor: Rule = RateRule(limit=10, window_seconds=3600)
     # What happens when Redis is down. Endpoints listed here answer 503 (fail closed): the ones
-    # that check a password (login, change_password) so guessing stays limited, and the ones that
-    # send email (signup, resend_verification, forgot_password, staff_invite) so an outage cannot
-    # be used to flood an inbox. The others skip the limit and log a warning (fail open):
-    # refresh (signed-in vendors keep working), verify_email and set_password (they need a 256-bit
-    # token, which cannot be guessed at any rate).
+    # that check a password (login, verify_email, change_password) so guessing stays limited, and
+    # the ones that send email (signup, resend_verification, forgot_password, staff_invite) so an
+    # outage cannot be used to flood an inbox. The others skip the limit and log a warning (fail
+    # open): refresh (signed-in vendors keep working) and set_password (it needs a 256-bit token,
+    # which cannot be guessed at any rate).
     rate_limit_fail_closed: Annotated[list[str], NoDecode] = [
         "login",
         "signup",
+        "verify_email",
         "resend_verification",
         "forgot_password",
         "change_password",
@@ -213,6 +247,11 @@ class Settings(BaseSettings):
 
     # How long an email-verification link works (24 hours).
     email_verification_ttl_minutes: int = Field(default=24 * 60, ge=5, le=7 * 24 * 60)
+
+    # Sign-up answers no sooner than this after the request arrived, so its response time does not
+    # show whether the address already had an account (a new one takes longer to save). Keep it
+    # above the slowest usual sign-up. 0 turns it off (the tests).
+    signup_min_response_ms: int = Field(default=500, ge=0, le=5000)
 
     # Transactional email (signup verification, invites, password reset). The code depends on a
     # small interface; the provider is this setting. `console` sends nothing (it logs the link
@@ -304,10 +343,7 @@ class Settings(BaseSettings):
     @field_validator("cors_allowed_origins")
     @classmethod
     def _check_origins(cls, value: list[str]) -> list[str]:
-        # A wildcard cannot be combined with credentials, so it is never what is meant.
-        if "*" in value:
-            raise ValueError("a wildcard origin is not allowed: credentials are enabled")
-        return value
+        return exact_origins(value)
 
     @field_validator("admin_cors_allowed_origins")
     @classmethod
@@ -327,6 +363,20 @@ class Settings(BaseSettings):
         if not value.startswith(POSTGRES_SCHEMES):
             raise ValueError("must start with " + ", ".join(POSTGRES_SCHEMES))
         return value
+
+    @model_validator(mode="after")
+    def _check_database_tls(self) -> Self:
+        if self.env == "prod":
+            check_database_tls(
+                self.database_url,
+                allow_private_without_tls=self.database_allow_private_without_tls,
+            )
+            if unquote(urlsplit(self.database_url).password or "") in PUBLISHED_PASSWORDS:
+                raise ValueError(
+                    "DATABASE_URL has a development password from the repository: run db-logins "
+                    "with a password of your own"
+                )
+        return self
 
     @field_validator("redis_url")
     @classmethod
@@ -354,9 +404,15 @@ class Settings(BaseSettings):
 
     @field_validator("trusted_proxies")
     @classmethod
-    def _check_trusted_proxies(cls, value: list[str]) -> list[str]:
-        for network in value:
-            ipaddress.ip_network(network)  # raises ValueError on a bad CIDR
+    def _check_trusted_proxies(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        check_proxy_networks(value, production=info.data.get("env") == "prod")
+        return value
+
+    @field_validator("password_min_length")
+    @classmethod
+    def _check_password_min_length(cls, value: int, info: ValidationInfo) -> int:
+        if info.data.get("env") == "prod" and value < PROD_PASSWORD_MIN_LENGTH:
+            raise ValueError(f"must be at least {PROD_PASSWORD_MIN_LENGTH} in prod")
         return value
 
     @field_validator("rate_limit_ipv6_prefix")

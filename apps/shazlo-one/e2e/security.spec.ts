@@ -2,7 +2,7 @@ import { expect, test, type Page, type Request } from '@playwright/test'
 import { E2E, VENDORS } from './support/env'
 import { CONTROL_PAGE, framingPage, startEvilSite, type EvilSite } from './support/evil'
 import { createAdmin } from './support/identity'
-import { moduleFrame, moduleIframe, moduleQueueAnswer, openReviewQueue, SIGN_IN_HEADING, sendModuleToast, signInFirstTime } from './support/shell'
+import { moduleFrame, moduleIframe, openReviewQueue, SIGN_IN_HEADING, sendModuleToast, signInFirstTime } from './support/shell'
 
 const FORGED_TOAST = 'A forged toast.'
 const FORGED_TITLE = 'Forged title'
@@ -66,7 +66,7 @@ async function expectFramingRefused(page: Page, target: string): Promise<void> {
 }
 
 test.describe('security, in the browser', () => {
-  test('the shell ignores messages from another origin and from a window that is not the module', async ({ page, context, request }) => {
+  test('the shell ignores messages from a window that is not the module, and a page that opens it keeps no handle', async ({ page, context, request }) => {
     const admin = await createAdmin(request, 'forged', ['super_admin'])
     await signInFirstTime(page, admin)
     await openReviewQueue(page)
@@ -83,8 +83,10 @@ test.describe('security, in the browser', () => {
     expect(await page.title()).toBe(titleBefore)
     await expect(moduleIframe(page)).toHaveCount(1)
 
-    // 2. From a real page on another origin that opens the shell and posts to it. The refresh cookie is
-    //    the context's, so the opened shell is signed in and frames the module.
+    // 2. A real page on another origin opens the shell. The refresh cookie is the context's, so the opened
+    //    shell is signed in and frames the module, but its Cross-Origin-Opener-Policy leaves the opener a
+    //    closed window: nothing to post to, to count frames in or to send elsewhere. (Which messages the
+    //    shell takes from a window that can reach it: part 1, and packages/shell-protocol's tests.)
     const site = await startEvilSite()
     site.page('/', '<!doctype html><title>evil</title>')
     const evil = await context.newPage()
@@ -95,22 +97,14 @@ test.describe('security, in the browser', () => {
         ;(window as unknown as { victim: Window | null }).victim = window.open(url)
       }, `${E2E.shellUrl}${VENDORS.basePath}/queue`),
     ])
-    const popupReady = moduleQueueAnswer(popup)
     await expect(moduleFrame(popup).getByRole('heading', { level: 1, name: 'Review queue' })).toBeVisible()
-    await popupReady
-    const popupTitle = await popup.title()
-    await watchForForgeries(popup)
-    await evil.evaluate((messages) => {
-      const victim = (window as unknown as { victim: Window }).victim
-      messages.forEach((message) => victim.postMessage(message, '*'))
-    }, FORGED)
-    await sendModuleToast(popup)
-
-    // The forged `logout` would have signed the admin out, the forged `toast` would have shown, the forged `title` would have stuck.
-    expect(await forgeriesSeen(popup)).toEqual([])
-    expect(await popup.title()).toBe(popupTitle)
-    expect(popup.url()).not.toContain('forged')
-    await expect(moduleIframe(popup)).toHaveCount(1)
+    expect(await popup.evaluate(() => window.opener)).toBeNull()
+    await expect
+      .poll(() => evil.evaluate(() => {
+        const { victim } = window as unknown as { victim: Window }
+        return { closed: victim.closed, frames: victim.length }
+      }))
+      .toEqual({ closed: true, frames: 0 })
     await expect(popup.getByRole('heading', { level: 1, name: SIGN_IN_HEADING })).toHaveCount(0)
     await popup.close()
     await evil.close()

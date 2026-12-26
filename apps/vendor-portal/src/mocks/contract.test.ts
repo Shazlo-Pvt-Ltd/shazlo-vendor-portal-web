@@ -148,8 +148,9 @@ describe('the mock API against the contract', () => {
     expect((await send('post', '/v1/auth/signup', { body: { ...signup, city: '' } })).status).toBe(422)
     ok((await send('post', '/v1/auth/signup', { body: signup })).status)
     const verify = db.emails.find((e) => e.kind === 'verify')!.token!
-    ok((await send('post', '/v1/auth/verify-email', { body: { token: verify } })).status)
-    expect((await send('post', '/v1/auth/verify-email', { body: { token: verify } })).status).toBe(400)
+    expect((await send('post', '/v1/auth/verify-email', { body: { token: verify, password: 'not-the-password' } })).status).toBe(400)
+    ok((await send('post', '/v1/auth/verify-email', { body: { token: verify, password: signup.password } })).status)
+    expect((await send('post', '/v1/auth/verify-email', { body: { token: verify, password: signup.password } })).status).toBe(400)
     ok((await send('post', '/v1/auth/resend-verification', { body: { email: 'asha@neelthreads.in' } })).status)
     ok((await send('post', '/v1/auth/forgot-password', { body: { email: DEMO_STAFF.email } })).status)
     const reset = db.emails.find((e) => e.kind === 'reset')!.token!
@@ -223,6 +224,7 @@ describe('the mock API against the contract', () => {
     const { id: _id, version: _v, state: _s, logo_url: _l, banner_url: _b, submitted_at: _sa, published_at: _p, review: _r, updated_at: _u, in_review_version: _i, ...content } = draft.body
     ok((await send('put', '/v1/vendor/brand-profile', { body: { ...content, logo_asset_id: logoAsset.body.id, tagline: 'Indigo, always.' } })).status)
     expect((await send('put', '/v1/vendor/brand-profile', { body: { ...content, website_url: 'http://not-https' } })).status).toBe(422)
+    expect((await send('put', '/v1/vendor/brand-profile', { body: { ...content, website_url: 'https://shop.example@other.example/' } })).status).toBe(422)
     ok((await send('post', '/v1/vendor/brand-profile/submit')).status)
     await send('get', '/v1/vendor/brand-profile')
     expect((await send('post', '/v1/vendor/brand-profile/submit')).status).toBe(409)
