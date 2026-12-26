@@ -3466,7 +3466,7 @@
     },
     "/v1/admin/me": {
       "get": {
-        "description": "The admin behind the token: the id and the roles in it. Nothing is looked up, because\nadmins live in identity-api; this is the first admin endpoint and a check for Phase 3.",
+        "description": "The admin behind the token: the id and the roles in it. Nothing is looked up, because\nadmins live in identity-api.\n\nNo screen calls this: it is for CI, runbooks and operators, to check that an identity-api\ntoken is accepted here and that the seller app does not serve the admin routes.",
         "operationId": "me_v1_admin_me_get",
         "responses": {
           "200": {
@@ -3696,7 +3696,7 @@
     },
     "/v1/admin/outbox/stats": {
       "get": {
-        "description": "How many events are `pending`, `sending` and `dead`, and how long the oldest due one has\nwaited (also on `/ready`, for monitoring).",
+        "description": "How many events are `pending`, `sending` and `dead`, and how long the oldest due one has\nwaited (also on `/ready`, for monitoring).\n\nNo screen calls this (the outbox list carries its own `counts`): it is for operators and\nmonitoring holding an admin token (docs/runbooks/central-publishing.md).",
         "operationId": "get_stats_v1_admin_outbox_stats_get",
         "responses": {
           "200": {
@@ -4015,7 +4015,7 @@
     },
     "/v1/admin/reviews": {
       "get": {
-        "description": "The queue: what vendors have submitted, filterable and paged. Pending reviews come oldest\nfirst, so the one that has waited longest is on top; other statuses come newest first.",
+        "description": "The queue: what vendors have submitted, filterable and paged. Pending reviews come oldest\nfirst, so the one that has waited longest is on top; other statuses come newest first.\n\nNo screen calls this (Shazlo One reads `/v1/admin/queue`): it is for the CI end-to-end job\nand for operators following the runbooks, who find the review to approve with it.",
         "operationId": "list_reviews_v1_admin_reviews_get",
         "parameters": [
           {
@@ -4637,7 +4637,7 @@
     },
     "/v1/admin/vendors/{vendor_id}/commission": {
       "get": {
-        "description": "A brand's commission. `404` for an unknown vendor.",
+        "description": "A brand's commission. `404` for an unknown vendor.\n\nNo screen calls this (the vendor list and detail carry `commission`): it is for API clients\nthat need one brand's commission alone, such as Shazlo One's end-to-end tests.",
         "operationId": "get_vendor_commission_v1_admin_vendors__vendor_id__commission_get",
         "parameters": [
           {

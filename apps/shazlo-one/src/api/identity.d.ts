@@ -112,7 +112,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Admin */
+        /**
+         * Get Admin
+         * @description One admin account.
+         *
+         *     No screen calls this (Admins & roles reads the list): it is for API clients run by a super
+         *     admin, and it is the address in the `Location` header of `POST /v1/admins`.
+         */
         get: operations["get_admin_v1_admins__admin_id__get"];
         put?: never;
         post?: never;
@@ -247,6 +253,9 @@ export interface paths {
         /**
          * Me
          * @description The signed-in admin. Profile fields only: no password hash, no tokens.
+         *
+         *     No screen calls this (sign-in and refresh already return the profile): it is for API clients
+         *     and operators holding an access token, to see which account and roles it stands for now.
          */
         get: operations["me_v1_me_get"];
         put?: never;
@@ -442,7 +451,10 @@ export interface components {
          * @description Only the fields that are sent change.
          */
         UpdateAdminRequest: {
-            /** Display Name */
+            /**
+             * Display Name
+             * @description No screen sends this yet: it is for a super admin calling the API, to correct an admin's name after the invitation.
+             */
             display_name?: string | null;
             /** Is Active */
             is_active?: boolean | null;
