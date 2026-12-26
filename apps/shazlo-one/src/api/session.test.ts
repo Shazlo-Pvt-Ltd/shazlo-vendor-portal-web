@@ -1,5 +1,5 @@
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_ADMIN } from '../mocks/identity'
 import { IDENTITY_URL } from '../test/render'
 import { resetMocks, server } from '../test/server'
@@ -23,6 +23,16 @@ describe('session restore and renewal', () => {
     expect(fresh.session.get()).toMatchObject({ status: 'signed_in', admin: { email: DEMO_ADMIN.email } })
     context.session.close()
     fresh.session.close()
+  })
+
+  it('asks the browser to finish the refresh though the page goes: its answer carries the only cookie that still works', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => fetched.mockRestore())
+    const { context } = await signedIn()
+    fetched.mockClear()
+    expect(await context.session.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true])
+    context.session.close()
   })
 
   it('renews a 401 once, shared by parallel calls', async () => {

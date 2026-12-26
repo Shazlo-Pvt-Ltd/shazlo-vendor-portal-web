@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
@@ -657,6 +657,16 @@ describe('too many product saves', () => {
     })
     expect(secondSaves).toHaveLength(2)
     expect(warns()).toBe(false)
+  })
+})
+
+describe('the refresh', () => {
+  it('a refresh is finished by the browser though the page goes: its answer carries the only cookie that still works', async () => {
+    await signedIn()
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => fetched.mockRestore())
+    expect(await store!.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true])
   })
 })
 

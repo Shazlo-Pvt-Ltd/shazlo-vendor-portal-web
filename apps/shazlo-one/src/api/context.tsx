@@ -41,7 +41,9 @@ export function createAppContext({ identityUrl, channel }: { identityUrl: string
   })
   const session: SessionStore = new SessionStore({
     // Not through the client's 401 renewal: that calls renew() again, which would wait on itself.
-    refresh: (signal) => identity.call((c) => c.POST('/v1/auth/refresh', { signal }), { renew: false }),
+    // `keepalive`: a reload while it runs must not drop the answer. The server has replaced the cookie by
+    // then, and the next page would send the used one, which ends the session.
+    refresh: (signal) => identity.call((c) => c.POST('/v1/auth/refresh', { signal, keepalive: true }), { renew: false }),
     exchange: (audience, accessToken) => identity.call((c) => c.POST('/v1/auth/token', { body: { audience }, headers: { Authorization: `Bearer ${accessToken}` } }), { renew: false }),
     logout: (signal) => identity.call((c) => c.POST('/v1/auth/logout', { signal }), { renew: false }),
     // Everything cached for the last admin (queries, and mutations with what they sent) goes.
