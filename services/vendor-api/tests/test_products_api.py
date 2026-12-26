@@ -944,6 +944,20 @@ async def test_a_disabled_members_token_does_not_stop_the_owner_from_saving(
     assert (await create(tenants, tenants.a)).status_code == 201
 
 
+async def test_a_token_ended_by_a_password_change_does_not_stop_its_user_from_saving(
+    tenants: Tenants, override: Callable[..., Settings]
+) -> None:
+    tenants.api.app.state.settings = override(
+        tenants.api.app.state.settings, rate_limit_product_write_vendor="2/60"
+    )
+    changed = await tenants.api.change_password(tenants.a.owner_token)
+    assert changed.status_code == 200
+    old = [await create(tenants, tenants.a) for _ in range(3)]
+    assert [response.status_code for response in old] == [401, 401, 429]
+    new_token = changed.json()["access_token"]
+    assert (await create(tenants, tenants.a, token=new_token)).status_code == 201
+
+
 async def test_products_are_saved_while_the_rate_limiter_is_down(tenants: Tenants) -> None:
     server = FakeServer()
     server.connected = False

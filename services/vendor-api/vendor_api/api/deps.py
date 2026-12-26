@@ -173,13 +173,15 @@ WRITE_LIMIT_SECONDS = 0.5
 async def _limit_writes(
     request: Request, limits: RateLimitGuard, claims: VendorClaims, endpoint: str, rule: RateRule
 ) -> None:
-    """Counted per user, as the signed token names them: the limits below are route dependencies,
-    which run first, so no database connection is held while Redis answers. Nothing has checked
-    yet that the token still counts, so one count for the whole vendor would let a disabled
-    member's old token use it up and lock the owner out of saving."""
+    """Counted per user and `session_version`, as the signed token names them: the limits below
+    are route dependencies, which run first, so no database connection is held while Redis
+    answers. Nothing has checked yet that the token still counts, so a wider count would let an
+    ended token (a disabled member's, or one from before a password change) use it up and lock
+    others, or the user themselves, out of saving."""
+    subject = f"{claims.user_id}:{claims.session_version}"
     try:
         async with asyncio.timeout(WRITE_LIMIT_SECONDS):
-            await limits.check(endpoint, [Check("user", str(claims.user_id), rule)])
+            await limits.check(endpoint, [Check("user", subject, rule)])
     except TimeoutError as error:
         settings = cast(Settings, request.app.state.settings)
         if endpoint in settings.rate_limit_fail_closed:
