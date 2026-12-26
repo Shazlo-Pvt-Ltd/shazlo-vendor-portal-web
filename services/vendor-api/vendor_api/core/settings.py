@@ -273,6 +273,11 @@ class Settings(BaseSettings):
     # at least 32 characters, never in the repository (docs/runbooks/central-api-key-rotation.md).
     central_signing_key_id: str | None = None
     central_signing_secret: SecretStr | None = None
+    # Commands to Core (design section 8.2): stock and order changes. All three or none; without
+    # them a command answers 503. Same rules as the CENTRAL_* settings.
+    core_api_url: str | None = None
+    core_signing_key_id: str | None = None
+    core_signing_secret: SecretStr | None = None
     # Reconciliation (ADR 0003, section 6): once a day the worker compares what the central app
     # holds with what vendor-api has published and re-sends the current state of what is behind.
     # `reconcile_at` is the time of day in UTC (HH:MM); the run stops writing while more than
@@ -436,32 +441,36 @@ class Settings(BaseSettings):
             )
         return value
 
-    @model_validator(mode="after")
-    def _check_central(self) -> Self:
+    def _check_signed_peer(
+        self,
+        prefix: str,
+        url: str | None,
+        url_name: str,
+        key_id: str | None,
+        secret: SecretStr | None,
+    ) -> tuple[str | None, str | None, SecretStr | None]:
+        """The address, key id and secret of a service we send signed requests to."""
         # `CENTRAL_API_URL=` copied from .env.example means "not set".
-        url = (self.central_api_url or "").strip().rstrip("/") or None
-        key_id = (self.central_signing_key_id or "").strip() or None
-        secret = self.central_signing_secret
+        url = (url or "").strip().rstrip("/") or None
+        key_id = (key_id or "").strip() or None
         if secret is not None and not secret.get_secret_value().strip():
             secret = None
-        self.central_api_url, self.central_signing_key_id = url, key_id
-        self.central_signing_secret = secret
         if key_id is not None:
             try:
                 check_key_id(key_id)
             except ValueError as error:
-                raise ValueError(f"CENTRAL_SIGNING_KEY_ID: {error}") from None
+                raise ValueError(f"{prefix}_SIGNING_KEY_ID: {error}") from None
         if url is not None:
             parts = urlsplit(url)
             if parts.scheme not in {"http", "https"} or not parts.hostname:
-                raise ValueError("CENTRAL_API_URL must be an http(s) URL")
+                raise ValueError(f"{url_name} must be an http(s) URL")
             if parts.scheme != "https" and self.env != "dev":
-                raise ValueError("CENTRAL_API_URL must be https outside dev")
+                raise ValueError(f"{url_name} must be https outside dev")
             if parts.query or parts.fragment or parts.username or parts.password:
-                raise ValueError("CENTRAL_API_URL must not hold credentials, a query or a fragment")
+                raise ValueError(f"{url_name} must not hold credentials, a query or a fragment")
         if secret is not None and len(secret.get_secret_value()) < MIN_HMAC_KEY_LENGTH:
             raise ValueError(
-                f"CENTRAL_SIGNING_SECRET must be at least {MIN_HMAC_KEY_LENGTH} characters"
+                f"{prefix}_SIGNING_SECRET must be at least {MIN_HMAC_KEY_LENGTH} characters"
             )
         if (
             self.env == "prod"
@@ -469,9 +478,39 @@ class Settings(BaseSettings):
             and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS
         ):
             raise ValueError(
-                "CENTRAL_SIGNING_SECRET is a development or test secret from the repository: "
+                f"{prefix}_SIGNING_SECRET is a development or test secret from the repository: "
                 "generate one for prod (docs/runbooks/central-api-key-rotation.md)"
             )
+        return url, key_id, secret
+
+    @model_validator(mode="after")
+    def _check_core(self) -> Self:
+        url, key_id, secret = self._check_signed_peer(
+            "CORE",
+            self.core_api_url,
+            "CORE_API_URL",
+            self.core_signing_key_id,
+            self.core_signing_secret,
+        )
+        self.core_api_url, self.core_signing_key_id = url, key_id
+        self.core_signing_secret = secret
+        if len({url is None, key_id is None, secret is None}) != 1:
+            raise ValueError(
+                "CORE_API_URL, CORE_SIGNING_KEY_ID and CORE_SIGNING_SECRET go together"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_central(self) -> Self:
+        url, key_id, secret = self._check_signed_peer(
+            "CENTRAL",
+            self.central_api_url,
+            "CENTRAL_API_URL",
+            self.central_signing_key_id,
+            self.central_signing_secret,
+        )
+        self.central_api_url, self.central_signing_key_id = url, key_id
+        self.central_signing_secret = secret
         if self.central_publishing_enabled and not self.outbox_events_enabled:
             raise ValueError("CENTRAL_PUBLISHING_ENABLED needs OUTBOX_EVENTS_ENABLED")
         if self.central_publishing_enabled and (url is None or key_id is None or secret is None):

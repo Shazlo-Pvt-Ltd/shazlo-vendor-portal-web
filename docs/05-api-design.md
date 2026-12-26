@@ -371,6 +371,8 @@ The receiver rejects a timestamp more than 60 seconds old or a bad signature wit
 
 Every command carries an `Idempotency-Key` where repeating would matter (refund, stock bulk). Repeating a state change on an order that is already in that state returns the order with `200`. Timeouts: 3 seconds; on timeout vendor-admin returns `service_unavailable` to the portal and changes nothing.
 
+*As built in vendor-api (#456):* commands are signed like the events ([ADR 0003](adr/0003-central-app-publishing-contract.md) section 2: `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp`, `X-Shazlo-Signature: v2=`), not with `X-Timestamp`/`X-Signature` of 8.1, which leave the path unsigned (#382). Core has to verify this form. `X-Service`, `X-Request-Id`, `X-Actor` and `Idempotency-Key` are sent but not signed. The 3 seconds cover all retries of one command.
+
 ### 8.3 Event delivery
 
 Both services expose `POST /internal/v1/events` (same signing). Body is the envelope `{event_id, type, version, occurred_at, producer, payload}`. Response `200 {status}` where status is `accepted`, `duplicate` or `stale`. Any `5xx` or timeout makes the sender retry from its outbox with backoff (1 minute, 5 minutes, 30 minutes, 2 hours, 12 hours), then mark the row `failed` and alert.
