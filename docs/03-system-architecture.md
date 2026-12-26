@@ -23,7 +23,7 @@ Shazlo has **four clients** and **two backend services**:
 | Copies it keeps | Published products (`catalog_items`) | Orders (`vendor_orders`) |
 | Database | `shazlo_core` (Postgres with pgvector) | `shazlo_vendor` (Postgres) |
 | Tokens | Its own, audience `core` | Its own, audience `vendor` |
-| Repo | `shaz` (`backend/`) | Portal repo (`backend/`) |
+| Repo | Core repo (`backend/`) | Portal repo (`backend/`) |
 
 > **The boundary rule `[Decided]`.** Money, stock and order state are changed **only by Core**. The vendor-admin service never takes a payment, never changes a stock count and never owns an order; when a vendor or admin acts on an order or on stock, it sends a signed command to Core.
 

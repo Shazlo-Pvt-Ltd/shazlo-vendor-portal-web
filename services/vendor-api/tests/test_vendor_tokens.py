@@ -82,7 +82,9 @@ def sign(ring: KeyRing, claims: dict[str, Any], kid: str | None = None) -> str:
 
 
 def test_the_token_has_the_agreed_claims_and_header(tokens: VendorTokens) -> None:
-    issued = tokens.issue(user_id=USER_ID, vendor_id=VENDOR_ID, role=VendorUserRole.OWNER)
+    issued = tokens.issue(
+        user_id=USER_ID, vendor_id=VENDOR_ID, role=VendorUserRole.OWNER, session_version=3
+    )
     assert jwt.get_unverified_header(issued.token) == {
         "alg": "RS256",
         "typ": "JWT",
@@ -95,6 +97,7 @@ def test_the_token_has_the_agreed_claims_and_header(tokens: VendorTokens) -> Non
         "aud": "vendor-api",
         "vendor_id": str(VENDOR_ID),
         "roles": ["owner"],
+        "session_version": 3,
         "iat": claims["iat"],
         "exp": claims["iat"] + 15 * 60,
         "jti": issued.jti,
@@ -139,6 +142,14 @@ async def test_an_issued_token_verifies(tokens: VendorTokens, role: VendorUserRo
     assert claims.role is role
     assert claims.jti == issued.jti
     assert claims.expires_at == issued.expires_at
+
+
+async def test_the_session_version_comes_back_and_counts_as_0_when_missing(
+    ring: KeyRing, tokens: VendorTokens
+) -> None:
+    assert (await tokens.verify(sign(ring, vendor_claims(session_version=7)))).session_version == 7
+    # A token from before the claim existed.
+    assert (await tokens.verify(sign(ring, vendor_claims()))).session_version == 0
 
 
 async def test_an_expired_token_is_rejected(
@@ -229,6 +240,10 @@ async def test_missing_claims_are_rejected(ring: KeyRing, tokens: VendorTokens, 
         {"roles": ["vendor_reviewer"]},
         {"roles": "owner"},
         {"sub": "not-a-uuid"},
+        {"session_version": None},
+        {"session_version": False},
+        {"session_version": 0.0},
+        {"session_version": "0"},
     ],
     ids=str,
 )

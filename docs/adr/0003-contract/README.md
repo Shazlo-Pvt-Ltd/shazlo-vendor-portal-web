@@ -161,7 +161,8 @@ Money is always an **integer number of paise** (1 INR = 100 paise). Times are RF
 | `brand_name` | string | yes | |
 | `tagline` | string | no | At most 160 characters |
 | `about` | string | no | At most 4000 characters |
-| `logo_url`, `banner_url`, `website_url` | HTTPS URL | no | |
+| `logo_url`, `banner_url` | HTTPS URL | no | |
+| `website_url` | HTTPS URL | no | A domain name straight after `https://` (punycode for letters outside a-z): no user name, password, port or IP address |
 | `instagram_handle` | string | no | Without `@` |
 | `categories` | string[] | yes | At least one, unique |
 | `price_range` | `{ min_paise, max_paise }` | yes | `max_paise` is at least `min_paise` |

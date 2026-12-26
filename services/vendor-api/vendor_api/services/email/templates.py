@@ -167,8 +167,10 @@ def render(
         subject = "Verify your email address for Shazlo"
         paragraphs = [
             "Confirm this email address to finish creating your Shazlo vendor account.",
+            "The page asks for the password you chose when you signed up. "
             f"The link works once and expires in {expires}.",
-            "If you did not sign up, you can ignore this email.",
+            "If you did not sign up, ignore this email: the account stays unconfirmed and "
+            "nobody can sign in to it.",
         ]
         action = "Verify email address"
     elif template is EmailTemplate.STAFF_INVITE:

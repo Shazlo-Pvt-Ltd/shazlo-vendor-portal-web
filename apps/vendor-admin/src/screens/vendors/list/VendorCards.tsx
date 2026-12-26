@@ -11,7 +11,7 @@ import { sellsText, vendorsCopy } from '../../../copy/vendors'
 import { formatCount, formatDate } from '../../../lib/format'
 import { vendorPillOf } from '../../../lib/status'
 import { CommissionValue } from './CommissionValue'
-import { BrandAvatar, isApplication } from './VendorTable'
+import { BrandAvatar, emailUnproven, isApplication } from './VendorTable'
 
 const copy = vendorsCopy.table
 type Vendor = M.VendorSummary
@@ -47,6 +47,11 @@ function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLE
           <Typography variant="caption" component="div" color="textSecondary">
             {vendor.city}
           </Typography>
+          {emailUnproven(vendor) && (
+            <Typography variant="caption" component="div" color="textSecondary">
+              {copy.emailUnverified}
+            </Typography>
+          )}
         </Box>
         {!isApplication(vendor) && (
           <IconButton

@@ -155,6 +155,6 @@ Open items that affect personas are collected in `open-questions.md` (language: 
 ## 8. Source notes
 
 - Meeting transcript: target customers, launch city, commission, delivery, vendor portal scope, and the priority order.
-- Website (`D:\shazlosite\Shazlo`): the partnership types, the Partner tab, the Creator Programme, the `/partner` form (price range slider default ₹2,500 to ₹5,000), the "Request Deck" action.
+- Website: the partnership types, the Partner tab, the Creator Programme, the `/partner` form (price range slider default ₹2,500 to ₹5,000), the "Request Deck" action.
 - Current app: guest start (`/auth/shadow`), closets, swipe gestures, the commented-out cart and profile tabs.
 - `architecture.md`: which service each persona uses, separate logins, how orders flow between the two services.

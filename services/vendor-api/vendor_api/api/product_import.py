@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from typing import Annotated, Literal, cast
 
@@ -7,18 +8,25 @@ from shazlo_security.rate_limit import Check
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.common import no_store
-from vendor_api.api.deps import CurrentVendorUser, Limits, current_vendor_user
+from vendor_api.api.deps import (
+    CurrentVendorUser,
+    Limits,
+    current_access_claims,
+    current_vendor_user,
+)
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.session import get_session
 from vendor_api.services.import_template import csv_template, xlsx_template
 from vendor_api.services.product_import import ImportMode, ImportReport, ProductImportService
 from vendor_api.services.store_details import require_payout
+from vendor_api.services.tokens import VendorClaims
 
 router = APIRouter(prefix="/vendor/products/import", tags=["products-import"])
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Current = Annotated[CurrentVendorUser, Depends(current_vendor_user)]
+Claims = Annotated[VendorClaims, Depends(current_access_claims)]
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # What a browser or a tool may call a spreadsheet or a CSV. The bytes decide the format (an .xlsx
@@ -35,6 +43,13 @@ ACCEPTED_TYPES = frozenset(
 )
 
 
+# The whole body must arrive within this many seconds: enough for the largest file on a slow phone
+# connection, and no upload stays open for ever. Under the 120 that BodyLimitMiddleware gives a
+# streamed body, counted from before this route starts, and that the portal waits: this route's own
+# answer comes first.
+READ_SECONDS = 110.0
+
+
 def get_imports(request: Request) -> ProductImportService:
     return cast(ProductImportService, request.app.state.product_import)
 
@@ -44,7 +59,8 @@ Imports = Annotated[ProductImportService, Depends(get_imports)]
 
 async def read_body(request: Request, limit: int) -> bytes:
     """The request body, refused as soon as it is over `limit` bytes (the declared length is
-    checked first; a body that does not declare one is cut off while it streams in)."""
+    checked first; a body that does not declare one is cut off while it streams in), and `408`
+    when it has not all arrived within READ_SECONDS."""
     too_large = ApiError(
         413, "file_too_large", f"The file is larger than {limit // 1024} KB. Split it in parts"
     )
@@ -53,11 +69,19 @@ async def read_body(request: Request, limit: int) -> bytes:
         raise too_large
     chunks: list[bytes] = []
     total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            raise too_large
-        chunks.append(chunk)
+    try:
+        async with asyncio.timeout(READ_SECONDS):
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > limit:
+                    raise too_large
+                chunks.append(chunk)
+    except TimeoutError as error:
+        raise ApiError(
+            408,
+            "upload_timeout",
+            "The file took too long to arrive. Check your connection and try again",
+        ) from error
     return b"".join(chunks)
 
 
@@ -206,6 +230,7 @@ async def import_products(
     imports: Imports,
     limits: Limits,
     current: Current,
+    claims: Claims,
     mode: Annotated[
         ImportMode,
         Query(
@@ -216,13 +241,20 @@ async def import_products(
 ) -> ImportReportOut:
     """Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-    or `422`. One row is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`);
-    the server makes the codes. Download the template for the columns. Imported products are
-    drafts without photos. A product whose name is already used is left as it is (`unchanged`),
-    so uploading the same file again creates nothing new. Limited per vendor.
+    or `422`, and a file that has not arrived within 110 seconds is `408 upload_timeout`. One row
+    is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the
+    codes. Download the template for the columns. Imported products are drafts without photos. A
+    product whose name is already used is left as it is (`unchanged`), so uploading the same file
+    again creates nothing new. Imports of one vendor are saved one after the other; one that has
+    waited a minute for its turn is `409 import_in_progress` (nothing was imported). Limited per
+    vendor.
     `409 payout_required`, in every mode, until the owner has saved the payout details."""
     no_store(response)
     await require_payout(db, current.vendor.id)
+    # The checks above opened a transaction. End it, so no database connection is held while Redis
+    # answers and the file arrives, for as long as the client likes. A commit, not a rollback: it
+    # leaves the loaded user and vendor readable (expire_on_commit=False), and nothing was written.
+    await db.commit()
     settings = cast(Settings, request.app.state.settings)
     await limits.check(
         "bulk_import",
@@ -234,7 +266,15 @@ async def import_products(
             415, "unsupported_file_type", "Send a .xlsx or .csv file as the request body"
         )
     data = await read_body(request, settings.import_max_bytes)
-    report = await imports.run(db, current.vendor, current.user.id, data, mode)
+    # Either may be disabled while the file arrives or the import waits for its turn.
+    report = await imports.run(
+        db,
+        current.vendor,
+        current.user.id,
+        data,
+        mode,
+        confirm_access=lambda: current_vendor_user(claims, db),
+    )
     return report_out(report)
 
 

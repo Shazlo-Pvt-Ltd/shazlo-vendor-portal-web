@@ -13,8 +13,9 @@ from shazlo_security.tokens import TokenIssuer
 from vendor_api.core.settings import Settings
 
 # Every Redis key of the refresh-token store starts with this (`vendor:rf:`, `vendor:rt:`, ...) and
-# the refresh cookie is `vendor_refresh` (api/auth.py): identity-api uses `identity:` and
-# `identity_refresh`, so the two never collide on a shared Redis or parent domain (ADR 0010).
+# the refresh cookie is `vendor_refresh` (`__Host-vendor_refresh` over https; api/auth.py):
+# identity-api uses `identity:` and `identity_refresh`, so the two never collide on a shared Redis
+# or parent domain (ADR 0010).
 REFRESH_KEY_PREFIX = "vendor:"
 # The rate limiter's keys start with this (`vendor:rl:<endpoint>:<scope>:<hash>`).
 RATE_LIMIT_KEY_PREFIX = "vendor:rl:"

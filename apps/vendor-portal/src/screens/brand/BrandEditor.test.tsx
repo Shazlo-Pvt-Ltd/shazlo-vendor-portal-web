@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http } from 'msw'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEMO_STAFF, nextId, type BrandContent, type MockDb } from '../../mocks/db'
 import { decide } from '../../mocks/handlers'
 import { renderApp, type Viewport } from '../../test/render'
@@ -401,6 +401,15 @@ describe('V-05 Brand page: discard and submit', () => {
     expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull()
   })
 
+  it('does not call an approved page live while the seller’s own application is in review', async () => {
+    kalki().status = 'pending'
+    const live = versions().find((v) => v.state === 'published')!.content
+    versions().find((v) => v.state === 'draft')!.content = { ...live }
+    await openBrandPage()
+    expect(screen.getByText('Approved', { selector: '[data-status="publishing"]' })).toBeInTheDocument()
+    expect(document.querySelector('[data-status="live"]')).toBeNull()
+  })
+
   it('saves the last edit, sends the draft for review and locks the page while it waits', async () => {
     const { user } = await openBrandPage()
     const story = textbox('Story Changed')
@@ -544,6 +553,49 @@ describe('V-05 Brand page: discard and submit', () => {
 })
 
 describe('V-05 Brand page: logo and cover', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['Logo file', 'logo_asset_id', 'image/png', 'image/png'],
+    ['Cover image file', 'banner_asset_id', 'image/png', 'image/jpeg'],
+    ['Logo file', 'logo_asset_id', 'image/jpeg', 'image/jpeg'],
+    ['Cover image file', 'banner_asset_id', 'image/jpeg', 'image/jpeg'],
+  ] as const)('%s (%s, %s): sends the picture drawn again, never the picked file', async (label, field, picked, sentType) => {
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 800, height: 600, close: () => {} }))
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext = () => ({ fillRect: () => {}, drawImage: () => {} })
+      convertToBlob = async ({ type }: { type: string }) => new Blob(['drawn again'], { type })
+    })
+    const sent: File[] = []
+    const send = XMLHttpRequest.prototype.send
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest, body) {
+      if (body instanceof FormData) sent.push(body.get('file') as File)
+      send.call(this, body)
+    })
+    const { user } = await openBrandPage()
+    const before = draftOf()[field]
+    const file = new File(['picked, with where it was taken'], 'photo', { type: picked })
+    await user.upload(screen.getByLabelText(label), file)
+    await waitFor(() => expect(draftOf()[field]).not.toBe(before), AUTOSAVE_WAIT)
+    expect(sent.map((f) => [f.type, f.size])).toEqual([[sentType, 'drawn again'.length]])
+  }, SLOW)
+
+  it('says when a photo cannot be opened on this device, and sends nothing', async () => {
+    vi.stubGlobal('createImageBitmap', async () => { throw new Error('cannot decode') })
+    vi.stubGlobal('OffscreenCanvas', class {})
+    await openBrandPage()
+    const user = userEvent.setup({ applyAccept: false })
+    const before = db().assets.size
+    await user.upload(screen.getByLabelText('Logo file'), new File(['x'], 'logo.heic', { type: 'image/heic' }))
+    const logo = screen.getByRole('group', { name: /^Logo/ })
+    expect(await within(logo).findByText(/could not open this photo/)).toBeInTheDocument()
+    expect(within(logo).queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(db().assets.size).toBe(before)
+  })
+
   it('uploads a new cover with its progress, and saves it to the draft', async () => {
     const { user } = await openBrandPage()
     const before = draftOf().banner_asset_id

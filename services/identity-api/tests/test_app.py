@@ -276,7 +276,8 @@ def test_unhandled_error_is_hidden_but_traceable(settings: Settings) -> None:
 
 def test_docs_served_outside_prod_only(settings: Settings) -> None:
     assert make_client(settings).get("/docs").status_code == 200
-    prod = make_client(settings.model_copy(update={"env": "prod"}))
+    origins = ["https://one.shazlo.example"]
+    prod = make_client(settings.model_copy(update={"env": "prod", "cors_allowed_origins": origins}))
     assert prod.get("/docs").status_code == 404
     assert prod.get("/openapi.json").status_code == 404
 

@@ -109,6 +109,20 @@ describe('A-07 Brand page review: an edit to a live page', () => {
 })
 
 describe('A-07 Brand page review: a first page', () => {
+  it('does not say an approved page is publishing while its vendor waits for approval', async () => {
+    const { user, db, shell } = renderModule({ route: `/review/brand/${brandReviewId(VENDOR_IDS.morpankh)}` })
+    db.vendors.find((v) => v.id === VENDOR_IDS.morpankh)!.status = 'under_review'
+    await screen.findByRole('heading', { level: 1, name: 'Mor Pankh Clothing · brand page' }, { timeout: 10_000 })
+    const events = db.outbox.length
+    for (const name of CHECKS) await user.click(screen.getByRole('checkbox', { name }))
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(await screen.findByText('Approved. It goes to the app once the vendor is approved.')).toBeInTheDocument()
+    expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Approved the Mor Pankh Clothing brand page. It goes to the app once the vendor is approved.' })
+    expect(db.brands.find((b) => b.vendorId === VENDOR_IDS.morpankh)!.status).toBe('approved')
+    expect(db.outbox).toHaveLength(events)
+  })
+
   it('shows only the draft, says it is not live yet, and has no changes list', async () => {
     await open(VENDOR_IDS.morpankh, 'Mor Pankh Clothing · brand page')
     expect(screen.getByText('First brand page')).toBeInTheDocument()

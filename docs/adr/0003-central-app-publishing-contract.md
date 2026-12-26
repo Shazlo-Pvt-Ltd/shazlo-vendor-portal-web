@@ -30,9 +30,9 @@ Five event types:
 
 | Type | When |
 | --- | --- |
-| `brand_profile.published` | An admin approves a brand page version |
+| `brand_profile.published` | An admin approves a brand page version of an approved vendor, or the vendor of an approved one |
 | `brand_profile.unpublished` | A brand page is withdrawn, or the vendor is suspended or rejected |
-| `product.published` | An admin approves a product (or a pending revision of one) |
+| `product.published` | An admin approves a product (or a pending revision of one) of an approved vendor, or the vendor of an approved one |
 | `product.unpublished` | A product is withdrawn, archived, sent back to review, or the vendor is suspended |
 | `vendor.status_changed` | A vendor is approved, rejected or suspended |
 

@@ -27,7 +27,7 @@ Do not build the target infrastructure (GraphQL, Redis feed queues, a worker, ob
 
 | Capability | MVP build | Where | Target equivalent | Register IDs closed |
 | --- | --- | --- | --- | --- |
-| Safe access | Token login for the app; token on every route except a public list; guest-only upgrade; admin-only sensitive routes; `DEBUG` off; no password logging | Core: `api/views/user_views.py`, `settings.py`, `urls.py`, app `shared` client | `auth` module | SEC-01 to SEC-06, SEC-08, SEC-09, SEC-11, SEC-12 |
+| Safe access | Token login for the app; token on every route except a public list; guest-only upgrade; admin-only sensitive routes; production settings | Core: `api/views/user_views.py`, `settings.py`, `urls.py`, app `shared` client | `auth` module | SEC-01 to SEC-06, SEC-08, SEC-09, SEC-11, SEC-12 |
 | Vendor application | Website form posts to the vendor-admin API; vendor row `applied` | Vendor-admin `vendors` | Same | CAT-04 (seller login fix) |
 | Vendor portal and admin | React portal (pages in section 5); SQLAdmin data screens; admin order pages | Portal repo `frontend/`, `backend/` | Ops screens | n/a |
 | Product listing and publishing | Product form with variants, 3 or more photos, fabric, return policy; submit; admin review; publish event to Core; embedding in Core | Vendor-admin `catalog`; Core `catalog` | Same with pgvector | CAT-01 (`price_value`), AI-08 |
@@ -73,16 +73,16 @@ Migration safety: each change is a separate migration; data migrations are repea
 
 The full design is `05-api-design.md`; this section is the MVP subset on **Core** (REST under `/v1`).
 
-**Changed routes (token required, `user_id` no longer trusted)**
+**Changed routes (the token identifies the user)**
 
 | Route | Change |
 | --- | --- |
 | `POST /v1/auth/shadow` | Returns `{access, refresh, user}`; rate limited |
-| `POST /v1/auth/signup` | Requires the guest's bearer token; refuses non-guests; clears the guest flag |
-| `POST /v1/auth/login`, `POST /v1/auth/google-login` | Return tokens; no password logging |
+| `POST /v1/auth/signup` | With the guest's bearer token; clears the guest flag |
+| `POST /v1/auth/login`, `POST /v1/auth/google-login` | Return tokens |
 | `POST /v1/auth/refresh`, `POST /v1/auth/logout` | New |
-| `POST /v1/auth/delete` | Token required; deletes or anonymises; emits `customer.deleted` |
-| `POST /v1/items/getinitial` | Body no longer carries `userid`, `preference_vector` or `exclude_ids`; returns the 7 plus 3 slate without embeddings |
+| `POST /v1/auth/delete` | Deletes or anonymises; emits `customer.deleted` |
+| `POST /v1/items/getinitial` | No vectors in the body; returns the 7 plus 3 slate without embeddings |
 | `POST /v1/user/swipes` | Body: `item_id`, `action`, `dwell_ms`, `client_event_id`; no vectors; learning happens on the server |
 | Closets, cart, address routes | Token identifies the user; closet writes check membership |
 
@@ -97,7 +97,7 @@ The full design is `05-api-design.md`; this section is the MVP subset on **Core*
 | `POST /v1/webhooks/razorpay` | Payment webhook | Inactive while the switch is off |
 | `POST /internal/v1/...` | Commands and events from the vendor-admin service | Not public; signed; `05` section 8 |
 
-**Locked or removed:** `order/all`, `items/create`, `items/find_dups` (move to management commands or admin), `order`, `razorpay-checkout/`, `verify-payment/`, `order-db/` (replaced by the new order route and the webhook), and the image proxy (`items/getimage`) is hardened (allow-list, timeout, cache headers) or bypassed for Cloudinary images.
+**Locked or removed:** maintenance routes move to management commands or admin, the old order and payment routes are replaced by the new order route and the webhook, and the image proxy is hardened (allow-list, timeout, cache headers) or bypassed for Cloudinary images.
 
 **Vendor-admin routes** (vendor, admin, vendor application, internal receiver) are new and listed in `05` sections 4 to 6 and 8.
 
@@ -154,10 +154,10 @@ Stock: **reserved at order placement** (atomic, in Core), committed on ship, rel
 
 ## 8. Hosting and release `[MVP]`
 
-- A Dockerfile per service (one in each repo) and a production `docker compose` in `shaz/infra` for the single small VM: Caddy, core, vendor, Postgres with two databases; Cloudflare in front; each repo's CI pushes its image and redeploys its own service. Staging is a second Compose project with its own databases. Nightly `pg_dump` of both databases to object storage with a weekly restore test (`architecture.md` section 9).
+- A Dockerfile per service (one in each repo) and a production `docker compose` in the core repository's `infra/` for the single small VM: Caddy, core, vendor, Postgres with two databases; Cloudflare in front; each repo's CI pushes its image and redeploys its own service. Staging is a second Compose project with its own databases. Nightly `pg_dump` of both databases to object storage with a weekly restore test (`architecture.md` section 9).
 - Cloudflare: admin restricted by Access; docs and schema hidden in production; a cache rule for any image proxy that remains.
 - Secrets in the host's environment settings; rotate anything that was committed; `.env.example` added. Razorpay and its webhook secret exist only in Core's settings.
-- Android release: bump `versionCode` above 19 (and `versionName`); upload to Play **internal testing**, test, then a **staged rollout**; the upload keystore must be handed over (see the handover steps in the earlier plan).
+- Android release: bump `versionCode` above 19 (and `versionName`); upload to Play **internal testing**, test, then a **staged rollout**.
 - Backend and app are released together because request bodies change; the old app version loses access once the token requirement is on, so the Play rollout is staged and a minimum-version check comes from `/v1/public/config`.
 
 ## 9. App and website changes `[MVP]`
@@ -193,7 +193,7 @@ Feature freeze: Tuesday Oct 27. Cut order if behind: payments switch, CSV import
 
 ## 12. Definition of done (Oct 30)
 
-- [ ] No route works without a token (except the public list); the security fixes are in; no secrets in git; passwords not logged.
+- [ ] No route works without a token (except the public list); the security fixes are in; no secrets in git.
 - [ ] A vendor can apply from the website, an admin approves, and the vendor logs in to the portal.
 - [ ] A vendor can add a product with variants and 3 or more photos, set stock, and submit it; an admin approves it; it appears in the feed.
 - [ ] Swiping changes later feeds (a test with two different test users gives different slates).
@@ -215,6 +215,5 @@ Feature freeze: Tuesday Oct 27. Cut order if behind: payments switch, CSV import
 | Token requirement locks out old app versions | Staged rollout; minimum-version check; release backend and app together |
 | WhatsApp automation is not approved in time | Email plus ops click-to-chat as the MVP path |
 | Admin order pages take longer than planned | Ops use a short script or the internal API for the first vendors; SQLAdmin for data screens |
-| No upload keystore for Play | Handover this week; Play App Signing key reset as the fallback |
 | Embedding service slow or down | Scheduled retry; products remain approved but hidden until embedded |
 | Single VM | Backups, tested restore, alerts, rebuild runbook |

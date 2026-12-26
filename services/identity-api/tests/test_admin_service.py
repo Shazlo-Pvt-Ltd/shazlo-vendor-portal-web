@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -13,8 +14,8 @@ from identity_api.api.admins import CreateAdminRequest
 from identity_api.core.errors import ApiError
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
-from identity_api.db.models import Admin, Role
-from identity_api.services.admins import AdminService, violated_constraint
+from identity_api.db.models import SUPER_ADMIN, Admin, Role
+from identity_api.services.admins import Actor, AdminService, violated_constraint
 
 
 class DriverError(Exception):
@@ -33,6 +34,9 @@ def integrity_error(constraint_name: str | None) -> IntegrityError:
     return IntegrityError("INSERT INTO admins ...", {}, orig)
 
 
+ACTOR = Actor(uuid.uuid4(), 0)
+
+
 class FailingCommitSession:
     """Just enough of AsyncSession for `create_admin` to reach a commit that fails."""
 
@@ -40,8 +44,14 @@ class FailingCommitSession:
         self._error = error
         self.rolled_back = False
 
-    async def scalars(self, _statement: Any) -> list[Role]:
+    async def scalars(self, statement: Any) -> list[Role] | list[Admin]:
+        if statement.column_descriptions[0]["entity"] is Admin:  # the acting admin
+            role = Role(name=SUPER_ADMIN, description="")
+            return [Admin(id=ACTOR.id, is_active=True, session_version=0, roles=[role])]
         return [Role(name="vendor_reviewer", description="")]
+
+    async def execute(self, _statement: Any) -> None:
+        pass  # the row locks
 
     async def scalar(self, _statement: Any) -> None:
         return None  # no admin with this email yet: the race happens after this check
@@ -65,6 +75,7 @@ def service(settings: Settings, override: Callable[..., Settings]) -> AdminServi
 async def create(service: AdminService, db: FailingCommitSession) -> Admin:
     return await service.create_admin(
         cast(AsyncSession, db),
+        actor=ACTOR,
         email="new@shazlo.test",
         display_name="New Admin",
         password="an initial password",

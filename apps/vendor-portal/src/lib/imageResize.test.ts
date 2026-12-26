@@ -15,18 +15,20 @@ const photo = (bytes: number[], name: string, type: string) => new NodeFile([new
 function fakeTools({ width, height, canWrite = ['image/jpeg', 'image/webp'], decodeFails = false }: { width: number; height: number; canWrite?: string[]; decodeFails?: boolean }) {
   const close = vi.fn()
   const encoded: { size: { width: number; height: number }; type: string; quality: number }[] = []
+  const seeThrough: boolean[] = []
   const tools: ImageTools = {
     decode: async () => {
       if (decodeFails) throw new Error('cannot decode')
       return { width, height, source: {} as CanvasImageSource, close } satisfies Decoded
     },
-    encode: async (_image, size, type, quality) => {
+    encode: async (_image, size, type, quality, keeps) => {
+      seeThrough.push(keeps)
       encoded.push({ size, type, quality })
       // Like canvas.toBlob: a type it cannot write comes back as PNG.
       return new NodeFile([new Uint8Array([1, 2, 3])], 'x', { type: canWrite.includes(type) ? type : 'image/png' }) as unknown as Blob
     },
   }
-  return { tools, encoded, close }
+  return { tools, encoded, seeThrough, close }
 }
 
 describe('sniffImage', () => {
@@ -78,11 +80,19 @@ describe('prepareImage', () => {
     expect(close).toHaveBeenCalled()
   })
 
-  it('sends a JPEG that is already small as it is', async () => {
-    const { tools, encoded } = fakeTools({ width: 1600, height: 2000 })
-    const file = photo(JPEG, 'front.jpg', 'image/jpeg')
-    expect(await prepareImage(file, { tools })).toBe(file)
-    expect(encoded).toEqual([])
+  it.each([
+    ['JPEG', JPEG, 'front.jpg', 'image/jpeg'],
+    ['WebP', WEBP, 'front.webp', 'image/webp'],
+  ])('draws a %s that is already small again, at its own size and in high quality, so nothing written beside the picture is sent', async (_name, bytes, name, type) => {
+    const { tools, encoded, close } = fakeTools({ width: 1600, height: 2000 })
+    const file = photo(bytes, name, type)
+    const out = await prepareImage(file, { tools })
+    expect(encoded).toEqual([{ size: { width: 1600, height: 2000, scaled: false }, type, quality: 0.92 }])
+    expect(out.name).toBe(name)
+    expect(out.type).toBe(type)
+    expect(out).not.toBe(file)
+    expect(out.size).not.toBe(file.size)
+    expect(close).toHaveBeenCalled()
   })
 
   it('converts an iPhone photo renamed to .jpg by what its bytes are, not its name', async () => {
@@ -123,6 +133,31 @@ describe('prepareImage', () => {
     expect(noWebp.encoded.map((e) => e.type)).toEqual(['image/webp', 'image/jpeg'])
     expect(out.type).toBe('image/jpeg')
     expect(out.name).toBe('worn.jpg')
+  })
+
+  it('keeps the transparency of a logo: a PNG is drawn again as a PNG, a WebP as a WebP, or as a PNG where the browser cannot write WebP', async () => {
+    const png = fakeTools({ width: 800, height: 800 })
+    const file = photo(PNG, 'logo.png', 'image/png')
+    const out = await prepareImage(file, { tools: png.tools, keepTransparency: true })
+    expect(png.encoded.map((e) => e.type)).toEqual(['image/png'])
+    expect(png.seeThrough).toEqual([true])
+    expect(out).not.toBe(file)
+    expect(out.size).not.toBe(file.size)
+    expect([out.type, out.name]).toEqual(['image/png', 'logo.png'])
+
+    const webp = fakeTools({ width: 800, height: 800 })
+    expect((await prepareImage(photo(WEBP, 'logo.webp', 'image/webp'), { tools: webp.tools, keepTransparency: true })).type).toBe('image/webp')
+    expect(webp.seeThrough).toEqual([true])
+
+    const noWebp = fakeTools({ width: 800, height: 800, canWrite: ['image/jpeg'] })
+    const fallback = await prepareImage(photo(WEBP, 'logo.webp', 'image/webp'), { tools: noWebp.tools, keepTransparency: true })
+    expect([fallback.type, fallback.name]).toEqual(['image/png', 'logo.png'])
+
+    // A JPEG has none to keep; and without the option a photo goes on white as before.
+    const jpeg = fakeTools({ width: 800, height: 800 })
+    expect((await prepareImage(photo(JPEG, 'logo.jpg', 'image/jpeg'), { tools: jpeg.tools, keepTransparency: true })).type).toBe('image/jpeg')
+    await prepareImage(photo(WEBP, 'front.webp', 'image/webp'), { tools: jpeg.tools })
+    expect(jpeg.seeThrough).toEqual([false, false])
   })
 
   it('uses the given size and quality', async () => {

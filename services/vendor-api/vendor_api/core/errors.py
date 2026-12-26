@@ -6,12 +6,17 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from shazlo_security.asgi import security_headers
 from shazlo_security.rate_limit import RateLimited, RateLimiterUnavailable
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from vendor_api.core.middleware import REQUEST_ID_HEADER
 
 logger = logging.getLogger("vendor_api.errors")
+
+# The problems a validation error lists at most. Each unknown field is one, so without a cap a
+# small body gets a reply many times its size. A form never has this many.
+MAX_DETAILS = 500
 
 
 def error_response(
@@ -163,7 +168,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Pydantic echoes the rejected `input`; for a model-level check that is the whole body,
         # passwords included. Say where and why, never what was sent.
-        details = [{key: value for key, value in e.items() if key != "input"} for e in exc.errors()]
+        errors = exc.errors()[:MAX_DETAILS]
+        details = [{key: value for key, value in e.items() if key != "input"} for e in errors]
         return error_response(
             request, 422, "validation_error", "Request validation failed", details=details
         )
@@ -171,4 +177,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
         logger.error("unhandled exception", exc_info=exc)
-        return error_response(request, 500, "internal_error", "Internal server error")
+        # Answered outside every middleware, so the headers they add are set here.
+        headers = security_headers(production=request.app.state.settings.env == "prod")
+        return error_response(
+            request, 500, "internal_error", "Internal server error", headers=headers
+        )

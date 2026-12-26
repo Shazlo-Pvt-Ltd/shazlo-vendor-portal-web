@@ -79,6 +79,7 @@ describe('sizes', () => {
     expect(parseSizesStock('Free size:7')).toEqual({ ok: true, sizes: [{ size: 'One size', stock: 7 }] })
     expect(parseSizesStock('')).toMatchObject({ ok: false, problem: 'empty' })
     expect(parseSizesStock('M 6')).toEqual({ ok: false, problem: 'format', value: 'M 6' })
+    expect(parseSizesStock('One   size  :  2; M \n  6')).toEqual({ ok: false, problem: 'format', value: 'M 6' })
     expect(parseSizesStock('S:4, Kids 8:2')).toEqual({ ok: false, problem: 'size', value: 'Kids 8' })
     expect(parseSizesStock('S:4, s:2')).toEqual({ ok: false, problem: 'duplicate', value: 'S' })
   })

@@ -177,6 +177,14 @@ describe('Phone layout', { timeout: 40_000 }, () => {
     expect(await screen.findByRole('dialog', { name: 'Change the commission for Indigo Loom' })).toHaveClass('MuiDialog-paperFullScreen')
   })
 
+  it('offers to approve, not publish, in that bar while the vendor waits for approval', async () => {
+    const { db } = renderModule({ route: `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}` })
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.status = 'applied'
+    await screen.findByRole('heading', { level: 1, name: 'Ajrakh Block-Print Kurta' }, { timeout: 10_000 })
+    const bar = screen.getByRole('region', { name: 'Decision' })
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Tick every check to approve', 'Approve', 'Send back'])
+  })
+
   it('keeps the review decision in a bar at the bottom of a product review', async () => {
     const { user } = renderModule({ route: `/review/product/${productReviewId(PRODUCT_IDS.ajrakh)}` })
     await screen.findByRole('heading', { level: 1, name: 'Ajrakh Block-Print Kurta' }, { timeout: 10_000 })

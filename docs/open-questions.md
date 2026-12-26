@@ -53,9 +53,9 @@ Owners are roles, to be assigned in the next meeting. "Needed by" is relative to
 
 | ID | Question | Proposed default | Needed by |
 | --- | --- | --- | --- |
-| Q21 | Which repository is canonical, and when do the repos move into a new GitHub Organisation? | **Decided:** `MauryaSamanta/shaz` is the mobile app repo and also holds the core backend (`backend/`); the vendor portal frontend, the FastAPI vendor-admin backend and the service contracts live in a second repo (name in Q33); the website stays in `naby001/Shazlo`; the GitHub Organisation comes later | Oct 20 |
-| Q22 | Who gets write access (the person pushing the scaffold has none on `MauryaSamanta/shaz` yet)? | Send Git ids to the owner as agreed in the meeting | Oct 19 |
-| Q23 | Who holds the Android upload key, and is Play App Signing on? | Hand the keystore to the team's password manager; confirm in Play Console | Oct 21 |
+| Q21 | Which repository is canonical, and when do the repos move into a new GitHub Organisation? | **Decided:** the mobile app's repo also holds the core backend (`backend/`); the vendor portal frontend, the FastAPI vendor-admin backend and the service contracts live in a second repo (name in Q33); the website stays in `naby001/Shazlo`; the GitHub Organisation comes later | Oct 20 |
+| Q22 | Who gets write access to the core repository? | Send Git ids to the owner as agreed in the meeting | Oct 19 |
+| Q23 | Android release signing | To settle with the owner, not in this public repository | Oct 21 |
 | Q24 | What are the Apple team id and the iOS bundle id (needed for universal links)? | Owner of the Apple developer account supplies them | Oct 23 |
 | Q25 | Website blog approach | Markdown with pre-rendering (`07` section 6) | After launch |
 
@@ -71,7 +71,7 @@ Owners are roles, to be assigned in the next meeting. "Needed by" is relative to
 
 ## Still waiting for information only the team has
 
-Q5 (launch pincodes), Q7 (pilot vendors and the agreement), Q8 (GST and invoices), Q9 (Coins), Q10 (categories and fabrics), Q12 (languages and age limit), Q17 (share links), Q18 (embedding service fallback), Q20 (retention and grievance officer), Q22 (write access), Q23 (Android upload key), Q24 (Apple ids), Q25 (blog). Their proposed defaults above stay in force until answered.
+Q5 (launch pincodes), Q7 (pilot vendors and the agreement), Q8 (GST and invoices), Q9 (Coins), Q10 (categories and fabrics), Q12 (languages and age limit), Q17 (share links), Q18 (embedding service fallback), Q20 (retention and grievance officer), Q22 (write access), Q24 (Apple ids), Q25 (blog). Their proposed defaults above stay in force until answered.
 
 ## Commerce and money (v1.0, from the 2026-10-20 review)
 

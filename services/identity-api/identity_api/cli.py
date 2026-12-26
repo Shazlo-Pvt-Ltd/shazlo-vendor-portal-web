@@ -14,11 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from identity_api.core.logging import configure_logging
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings, get_settings
 from identity_api.db.models import SUPER_ADMIN, VENDOR_REVIEWER, Admin, Role
 from identity_api.db.session import create_engine, create_sessionmaker
 from identity_api.openapi import OPENAPI_PATH, build_openapi
+from identity_api.services.admins import audit
 
 logger = logging.getLogger("identity_api.cli")
 
@@ -76,6 +78,7 @@ async def seed_admin(
     )
     session.add(admin)
     await session.commit()
+    audit("admin_created", None, admin, roles_after=[SUPER_ADMIN])
     return True
 
 
@@ -91,6 +94,7 @@ def _read_credentials() -> tuple[str, str]:
 
 
 async def _run_seed(settings: Settings) -> None:
+    configure_logging(settings.log_level)  # prints the audit line
     email, password = _read_credentials()
     display_name = os.environ.get("SEED_ADMIN_NAME", "").strip() or "Super Admin"
     engine = create_engine(settings.database_url)

@@ -331,6 +331,11 @@ describe('signing out', () => {
   })
 })
 
+/** Lets a renewal send its request: it takes its turn first. */
+const sent = async () => {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve()
+}
+
 describe('a sign-out while a renewal is under way', () => {
   type Body = ReturnType<typeof sessionBody>
 
@@ -347,6 +352,7 @@ describe('a sign-out while a renewal is under way', () => {
     const { store } = makeStore({ refresh })
     await store.start()
     const renewing = store.renew()
+    await sent()
     await store.logout()
     answer(sessionBody({ token: 'too-late' }))
     expect(await renewing).toBe(false)
@@ -393,6 +399,7 @@ describe('a sign-out while a renewal is under way', () => {
     const b = makeStore({ channel: channels(), refresh }).store
     await Promise.all([a.start(), b.start()])
     const renewing = b.renew()
+    await sent()
     await a.logout()
     answer(sessionBody({ token: 'too-late' }))
     await renewing
@@ -415,6 +422,7 @@ describe('a sign-out while a renewal is under way', () => {
     const { store } = makeStore({ refresh })
     await store.start()
     const renewing = store.renew()
+    await sent()
     await store.logout()
     fail(apiError(401, 'invalid_refresh_token'))
     await renewing
@@ -439,6 +447,7 @@ describe('a sign-out while a renewal is under way', () => {
     const b = makeStore({ channel: channels(), refresh }).store
     await Promise.all([a.start(), b.start()])
     const renewing = b.renew()
+    await sent()
     await a.logout()
     a.signIn(sessionBody({ token: 'a-again' }))
     // The new refresh waits for the old one, so the two never race for the cookie.
@@ -469,6 +478,7 @@ describe('a sign-out while a renewal is under way', () => {
     const b = makeStore({ channel: channels(), refresh }).store
     await Promise.all([a.start(), b.start()])
     const renewing = b.renew()
+    await sent()
     await a.logout()
     a.signIn(sessionBody({ token: 'a-again' }))
     await a.logout()

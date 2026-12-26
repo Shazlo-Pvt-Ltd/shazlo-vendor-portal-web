@@ -42,18 +42,22 @@ export function isSuperseded(item: Item, items: readonly Item[]): boolean {
 
 /**
  * The pill's word when the status word would be wrong: a rejection the seller has already answered
- * was "Sent back", but no longer "Needs changes". Undefined keeps the status word.
+ * was "Sent back", but no longer "Needs changes", and what is approved is not live while the account
+ * itself waits for approval (`held`). Undefined keeps the status word.
  */
-export function decisionLabel(item: Item, items: readonly Item[]): string | undefined {
+export function decisionLabel(item: Item, items: readonly Item[], held = false): string | undefined {
+  if (item.state === 'approved' && held) return decisionWords.approved
   return item.state === 'rejected' && isSuperseded(item, items) ? decisionWords.rejected : undefined
 }
 
 /** The items whose state changed since the last answer, as sentences for a screen reader. */
-export function statusChanges(before: ReadonlyMap<string, Item['state']>, items: readonly Item[]): string[] {
+export function statusChanges(before: ReadonlyMap<string, Item['state']>, items: readonly Item[], held = false): string[] {
   const changes: string[] = []
   for (const item of items) {
     const previous = before.get(item.id)
-    if (previous !== undefined && previous !== item.state) changes.push(reviewCopy.announce.change(item.subject.title, reviewCopy.announce.states[item.state]))
+    if (previous === undefined || previous === item.state) continue
+    const word = item.state === 'approved' && held ? reviewCopy.announce.approvedHeld : reviewCopy.announce.states[item.state]
+    changes.push(reviewCopy.announce.change(item.subject.title, word))
   }
   return changes
 }

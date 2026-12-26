@@ -24,7 +24,7 @@ const ICONS = [Store, ClipboardCheck, KeyRound]
 
 // A-01 · navy brand panel beside the form (Shazlo One's chrome colour).
 export default function SignIn() {
-  const { signIn, reason } = useSession()
+  const { signIn, reason, signOutUnconfirmed } = useSession()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [show, setShow] = useState(false)
@@ -80,6 +80,7 @@ export default function SignIn() {
           <Box component="form" noValidate onSubmit={onSubmit}>
             <Stack spacing={2.5}>
               {reason === 'expired' && !failure && <Banner tone="info" title={copy.expired} />}
+              {signOutUnconfirmed && !failure && <Banner tone="warning" title={copy.signOutUnconfirmed} />}
               {failure && <Banner tone="error" title={failure} />}
               <TextField label={copy.email} type="email" autoComplete="username" {...fieldProps(register('email'), formState.errors.email)} />
               <TextField

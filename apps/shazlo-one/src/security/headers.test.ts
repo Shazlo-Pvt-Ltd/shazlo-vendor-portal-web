@@ -63,6 +63,12 @@ describe('the Content-Security-Policy', () => {
     expect(directives(contentSecurityPolicy({ ...production, mockWorker: true }))['worker-src']).toEqual(["'self'"])
   })
 
+  it('leaves a page that opened it no handle, in every mode', () => {
+    for (const mode of ['production', 'preview', 'development'] as const) {
+      expect(securityHeaders({ ...production, mode })['Cross-Origin-Opener-Policy']).toBe('same-origin')
+    }
+  })
+
   it('upgrades requests and sends HSTS in production only', () => {
     expect(contentSecurityPolicy(production)).toMatch(/upgrade-insecure-requests$/)
     expect(contentSecurityPolicy({ ...production, mode: 'preview' })).not.toMatch(/upgrade-insecure-requests/)

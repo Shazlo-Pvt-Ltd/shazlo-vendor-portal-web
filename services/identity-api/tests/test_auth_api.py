@@ -108,8 +108,8 @@ def refresh_cookie(response: httpx.Response) -> Morsel[str] | None:
     for header in response.headers.get_list("set-cookie"):
         cookie: SimpleCookie = SimpleCookie()
         cookie.load(header)
-        if "identity_refresh" in cookie:
-            return cookie["identity_refresh"]
+        if "__Host-identity_refresh" in cookie:
+            return cookie["__Host-identity_refresh"]
     return None
 
 
@@ -126,7 +126,9 @@ async def login(client: httpx.AsyncClient, email: str = "reviewer@shazlo.test") 
 
 async def refresh_with(client: httpx.AsyncClient, token: str) -> httpx.Response:
     client.cookies.clear()
-    return await client.post("/v1/auth/refresh", headers={"Cookie": f"identity_refresh={token}"})
+    return await client.post(
+        "/v1/auth/refresh", headers={"Cookie": f"__Host-identity_refresh={token}"}
+    )
 
 
 def bearer(response: httpx.Response) -> dict[str, str]:
@@ -187,7 +189,10 @@ async def test_refresh_cookie_attributes(client: httpx.AsyncClient, make_admin: 
     assert cookie["httponly"] is True
     assert cookie["secure"] is True
     assert cookie["samesite"].lower() == "strict"
-    assert cookie["path"] == "/v1/auth"
+    # What browsers require of a `__Host-` name, or they drop the cookie.
+    assert cookie.key == "__Host-identity_refresh"
+    assert cookie["path"] == "/"
+    assert cookie["domain"] == ""
     assert cookie["expires"]
 
 
@@ -209,8 +214,11 @@ async def test_cookie_flags_follow_settings(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://identity.test"
     ) as http:
-        cookie = refresh_cookie(await login(http))
-    assert cookie is not None
+        response = await login(http)
+    (header,) = response.headers.get_list("set-cookie")
+    # Local http: without Secure, browsers refuse the `__Host-` prefix.
+    cookie = SimpleCookie(header)["identity_refresh"]
+    assert cookie["path"] == "/v1/auth"
     assert not cookie["secure"]
     assert cookie["samesite"].lower() == "lax"
     assert not cookie["domain"]  # host-only: no Domain attribute, so no other host gets it
@@ -380,7 +388,8 @@ async def test_refresh_without_a_cookie_fails_and_clears_it(client: httpx.AsyncC
     cleared = refresh_cookie(response)
     assert cleared is not None
     assert cleared.value == ""
-    assert cleared["path"] == "/v1/auth"
+    assert cleared["path"] == "/"
+    assert cleared["secure"] is True
     assert cleared["max-age"] == "0"
 
 
@@ -465,7 +474,10 @@ async def test_refused_refreshes_do_not_pile_up_in_a_traceback(
     clears it), kept the frames of every such request, and the requests and sessions in them,
     for as long as the process ran. An allowed Origin and no cookie is enough to send one."""
     app = create_app(api_settings, readiness_checks={}, redis=redis)
-    headers = {"Origin": ORIGIN, **({"Cookie": f"identity_refresh={cookie}"} if cookie else {})}
+    headers = {
+        "Origin": ORIGIN,
+        **({"Cookie": f"__Host-identity_refresh={cookie}"} if cookie else {}),
+    }
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://identity.test"
     ) as http:
@@ -484,7 +496,9 @@ async def test_logout_revokes_the_family_and_clears_the_cookie(
     await make_admin()
     token = refresh_token(await login(client))
     client.cookies.clear()
-    response = await client.post("/v1/auth/logout", headers={"Cookie": f"identity_refresh={token}"})
+    response = await client.post(
+        "/v1/auth/logout", headers={"Cookie": f"__Host-identity_refresh={token}"}
+    )
     assert response.status_code == 204
     cleared = refresh_cookie(response)
     assert cleared is not None
@@ -505,7 +519,7 @@ async def test_logout_ends_only_its_own_family(
     laptop = refresh_token(await login(client))
     phone = refresh_token(await login(client))
     client.cookies.clear()
-    await client.post("/v1/auth/logout", headers={"Cookie": f"identity_refresh={laptop}"})
+    await client.post("/v1/auth/logout", headers={"Cookie": f"__Host-identity_refresh={laptop}"})
     assert (await refresh_with(client, laptop)).status_code == 401
     assert (await refresh_with(client, phone)).status_code == 200
 
@@ -547,7 +561,9 @@ async def test_change_password_needs_the_current_password(
 
 
 @pytest.mark.parametrize(
-    "new_password", ["short", PASSWORD, "reviewer@shazlo.test"], ids=["short", "same", "email"]
+    "new_password",
+    ["short", PASSWORD, "reviewer@shazlo.test", "password1234"],
+    ids=["short", "same", "email", "common"],
 )
 async def test_change_password_enforces_the_policy(
     client: httpx.AsyncClient, make_admin: MakeAdmin, new_password: str

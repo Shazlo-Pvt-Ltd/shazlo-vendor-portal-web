@@ -60,8 +60,9 @@ still written and queue up, so turning it on later sends everything.
 | `pending` | large and growing, with the age above: delivery is not keeping up |
 
 The worker logs (JSON) carry `event_id`, `event_type`, `version` and `attempt`, never a body or a
-secret. `"alert": true` marks the two lines to page on: **an event is dead** and **publishing
-paused**.
+secret. `"alert": true` marks the lines to page on: **an event is dead**, **publishing paused**, and
+**unusable versions**: the nightly job was told a version or state outside the contract, and left
+those aggregates alone. Ask the central app's team what it holds for them.
 
 ## A dead event: read it, retry it
 

@@ -1,3 +1,7 @@
+import asyncio
+import json
+import uuid
+
 import pytest
 from shazlo_security.passwords import PasswordService
 from sqlalchemy import delete, func, select
@@ -8,6 +12,7 @@ from identity_api.cli import SeedError, seed_admin
 from identity_api.core.security import password_config
 from identity_api.core.settings import Settings
 from identity_api.db.models import SUPER_ADMIN, VENDOR_REVIEWER, Admin, Role
+from identity_api.db.session import create_engine, create_sessionmaker
 
 EMAIL = "Root@Example.com"
 PASSWORD = "correct horse battery"
@@ -107,3 +112,49 @@ def test_cli_weak_password_is_refused_without_echoing_it(
     assert cli.main(["seed"]) == 1
     output = capsys.readouterr()
     assert "weakpw" not in output.out + output.err
+
+
+def test_cli_seed_prints_one_audit_line_for_the_admin_it_creates(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    settings: Settings,
+    migrated_db: str,
+) -> None:
+    email = f"{uuid.uuid4().hex}@example.com"
+    quiet = {"database_url": migrated_db, "log_level": "WARNING", "argon2_memory_cost_kib": 8}
+    monkeypatch.setenv("SEED_ADMIN_EMAIL", email)
+    monkeypatch.setenv("SEED_ADMIN_PASSWORD", PASSWORD)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings.model_copy(update=quiet))
+
+    async def take_row() -> str:
+        """The ID of the admin, whose row the command committed: deleted again here."""
+        engine = create_engine(migrated_db)
+        try:
+            async with create_sessionmaker(engine)() as db:
+                gone = await db.scalar(
+                    delete(Admin).where(Admin.email == email).returning(Admin.id)
+                )
+                await db.commit()
+                return str(gone)
+        finally:
+            await engine.dispose()
+
+    try:
+        assert cli.main(["seed"]) == 0
+        first = capsys.readouterr().out
+        assert cli.main(["seed"]) == 0
+        second = capsys.readouterr().out
+    finally:
+        admin_id = asyncio.run(take_row())
+
+    [line] = [json.loads(text) for text in first.splitlines() if text.startswith("{")]
+    assert line["logger"] == "identity_api.audit"
+    assert (line["action"], line["actor_id"], line["target_id"], line["roles_after"]) == (
+        "admin_created",
+        None,
+        admin_id,
+        [SUPER_ADMIN],
+    )
+    assert email not in json.dumps(line)
+    assert "already exists" in second
+    assert "{" not in second
