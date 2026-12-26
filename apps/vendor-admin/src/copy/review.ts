@@ -26,6 +26,8 @@ export const reviewCopy = {
   checklist: {
     title: 'Review checklist',
     approve: 'Approve and publish',
+    // The vendor itself waits for approval: nothing it has goes to the app before that.
+    approveHeld: 'Approve',
     approving: 'Approving…',
     sendBack: 'Send back',
     tickAll: 'Tick every check to approve',
@@ -55,6 +57,7 @@ export const reviewCopy = {
 
   decided: {
     approved: 'Approved. Publishing to the app.',
+    approvedHeld: 'Approved. It goes to the app once the vendor is approved.',
     sentBack: (seller: string, where: 'product' | 'brand page') => `Sent back. ${seller} will see your message on the ${where}.`,
     alreadyApproved: (by: string, when: string) => `Already approved by ${by} · ${when}`,
     alreadySentBack: (by: string, when: string) => `Already sent back by ${by} · ${when}`,
@@ -110,6 +113,7 @@ export const reviewCopy = {
     subtitle: (vendor: string, sku: string, submitted: string) => `${vendor} · ${sku} · ${submitted}`,
     toast: {
       approved: (title: string) => `Approved ${title}. Publishing to the app.`,
+      approvedHeld: (title: string) => `Approved ${title}. It goes to the app once the vendor is approved.`,
       sentBack: (title: string, seller: string) => `Sent back ${title}. ${seller} will see your message.`,
     },
     checks: ['4 product photos and 5 try-on photos', 'Price is not above MRP', 'Product type, colours and material are right', 'Not on the prohibited list', 'Description is accurate'],
@@ -212,6 +216,7 @@ export const reviewCopy = {
     subject: 'brand page',
     toast: {
       approved: (vendor: string) => `Approved the ${vendor} brand page. Publishing to the app.`,
+      approvedHeld: (vendor: string) => `Approved the ${vendor} brand page. It goes to the app once the vendor is approved.`,
       sentBack: (vendor: string, seller: string) => `Sent back the ${vendor} brand page. ${seller} will see your message.`,
     },
     checks: ['Images belong to the brand', 'No phone numbers or outside links in the text', 'No text baked into the cover image', 'Story is accurate and respectful'],

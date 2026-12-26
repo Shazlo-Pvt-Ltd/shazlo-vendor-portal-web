@@ -7,7 +7,9 @@ import { Link as RouterLink } from 'react-router'
 import { useMe, useReviews, useSummary } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { overviewCopy } from '../../copy/overview'
+import { approvedWord } from '../../copy/status'
 import { formatCount } from '../../lib/format'
+import { useHeld } from '../../session/AuthProvider'
 import { setupSteps } from '../../shell/setup'
 import { subjectHref } from '../review/items'
 import { isSuperseded } from '../review/rules'
@@ -159,6 +161,7 @@ const COUNTS = ['approved', 'pending_review', 'draft'] as const
 
 // Counts as quiet rows, each opening Products on that status. Real zeros are printed.
 export function ProductCounts() {
+  const held = useHeld()
   const summary = useSummary()
   const id = useId()
   return (
@@ -177,7 +180,7 @@ export function ProductCounts() {
               <li key={status}>
                 <Box component={RouterLink} to={`${paths.products}?status=${status}`} sx={rowLinkSx}>
                   <Typography component="span" variant="body1" sx={{ flex: 1 }}>
-                    {copy.counts.rows[status]}
+                    {status === 'approved' ? approvedWord(held) : copy.counts.rows[status]}
                   </Typography>{' '}
                   <Typography component="span" variant="body1" sx={{ fontVariantNumeric: 'lining-nums tabular-nums' }}>
                     {formatCount(summary.data.products[status])}

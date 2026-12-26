@@ -4,7 +4,7 @@
 # vendor-api's pyproject does not list them (see requirements-shared.txt).
 # The base image is pinned by digest, so every build starts from the same image; Dependabot's
 # docker updates move the digest (and only within Python 3.12) in a reviewed PR.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 WORKDIR /build
 # Third-party packages: exactly the versions and files in the service's hash-locked
 # requirements.txt (.github/scripts/lock-python.sh), and only as wheels, so the build never runs a
@@ -22,7 +22,7 @@ COPY services/vendor-api/vendor_api ./services/vendor-api/vendor_api
 RUN pip wheel --no-cache-dir --no-deps --no-build-isolation --wheel-dir /wheels \
     ./packages/py-auth ./packages/py-security ./services/vendor-api
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /wheels /wheels
@@ -36,6 +36,9 @@ ENV CONTRACT_DIR=/app/contract
 COPY docs/adr/0003-contract/schemas /app/contract/schemas
 # Lets `alembic upgrade head` run in the container; migrations ship inside the package.
 COPY services/vendor-api/alembic.ini ./
+# The base image's setuid and setgid programs (su, mount, passwd, ...) run with more rights than their
+# caller, and nothing here needs one: take those bits off. Last, so no later step brings one back.
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 USER app
 EXPOSE 8002
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from vendor_api.admin_app import check_admin_settings
 from vendor_api.app import check_seller_settings
 from vendor_api.core.settings import Settings
+from vendor_api.db.roles import PUBLISHED_PASSWORDS
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -24,6 +25,7 @@ PROD_IDENTITY = {
     "identity_jwks_url": "https://identity.shazlo.store/.well-known/jwks.json",
     "identity_issuer": "https://identity.shazlo.store",
     "jwt_issuer": "https://vendor-api.shazlo.store",
+    "cors_allowed_origins": "https://vendors.shazlo.store",
     "admin_cors_allowed_origins": "https://vendor-admin.shazlo.store,https://one.shazlo.store",
     **PROD_PAYOUT,
 }
@@ -37,7 +39,7 @@ def dev_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def make(**overrides: object) -> Settings:
     values: dict[str, object] = {
-        "database_url": "postgresql://u:p@localhost/db",
+        "database_url": "postgresql://u:p@localhost/db?sslmode=verify-full",  # prod needs the mode
         "redis_url": "redis://localhost:6379/0",
     }
     values.update(overrides)
@@ -238,13 +240,14 @@ def test_rate_limit_defaults() -> None:
     assert set(s.rate_limit_fail_closed) == {
         "login",
         "signup",
+        "verify_email",  # it checks the sign-up password
         "resend_verification",
         "forgot_password",
         "change_password",
         "staff_invite",
     }
     assert "refresh" not in s.rate_limit_fail_closed
-    assert "verify_email" not in s.rate_limit_fail_closed
+    assert "set_password" not in s.rate_limit_fail_closed
 
 
 def test_rate_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -550,6 +553,16 @@ def test_the_import_limits_have_defaults_and_bounds() -> None:
 
 def test_bulk_import_is_a_known_rate_limited_endpoint() -> None:
     assert make(rate_limit_fail_closed=["bulk_import"]).rate_limit_fail_closed == ["bulk_import"]
+
+
+def test_vendor_writes_are_limited_generously_and_fail_open() -> None:
+    s = make()
+    for rule in (s.rate_limit_product_write_vendor, s.rate_limit_store_write_vendor):
+        # Short windows: the portal holds a refused save until `Retry-After`.
+        assert rule.window_seconds <= 60 <= rule.limit
+    writes = ["product_write", "store_write"]
+    assert not set(writes) & set(s.rate_limit_fail_closed)
+    assert make(rate_limit_fail_closed=writes).rate_limit_fail_closed == writes
 
 
 # --- Central app signing -----------------------------------------------------------------
@@ -858,3 +871,95 @@ def test_the_admin_app_refuses_plain_http_origins_in_prod() -> None:
     with pytest.raises(RuntimeError, match="ADMIN_CORS_ALLOWED_ORIGINS"):
         check_admin_settings(plain)
     check_seller_settings(plain)  # the seller app does not read them
+
+
+# --- the portal's origins, proxies and passwords ----------------------------------------------
+
+
+@pytest.mark.parametrize("origin", ["*", "null", "https://vendors.test/path", "vendors.test"])
+def test_a_portal_origin_is_an_exact_origin(origin: str) -> None:
+    with pytest.raises(ValidationError, match="origin"):
+        make(cors_allowed_origins=origin)
+
+
+@pytest.mark.parametrize("origins", ["http://vendors.test", "https://localhost:5174", "", None])
+def test_the_seller_app_refuses_origins_that_are_not_public_https_in_prod(
+    origins: str | None,
+) -> None:
+    prod = {**PROD_EMAIL, **PROD_IDENTITY, "rate_limit_hmac_key": "k" * 32}
+    check_seller_settings(make(env="prod", **prod))
+    del prod["cors_allowed_origins"]
+    if origins is not None:  # None: the default, localhost
+        prod["cors_allowed_origins"] = origins
+    settings = make(env="prod", **prod)
+    with pytest.raises(RuntimeError, match="CORS_ALLOWED_ORIGINS"):
+        check_seller_settings(settings)
+    check_admin_settings(settings)  # the admin app does not read them
+
+
+@pytest.mark.parametrize("network", ["0.0.0.0/0", "0.0.0.0/1", "::/0"])
+def test_prod_refuses_a_proxy_network_that_takes_in_the_clients(network: str) -> None:
+    prod = {**PROD_EMAIL, **PROD_IDENTITY}
+    with pytest.raises(ValidationError, match="too wide"):
+        make(env="prod", **prod, trusted_proxies=f"10.0.0.0/8,{network}")
+    make(env="prod", **prod, trusted_proxies="10.0.0.0/8")
+
+
+def test_a_password_minimum_that_is_a_typo_is_refused() -> None:
+    prod = {**PROD_EMAIL, **PROD_IDENTITY}
+    for wrong in (0, 129):
+        with pytest.raises(ValidationError, match="password_min_length"):
+            make(password_min_length=wrong)
+    with pytest.raises(ValidationError, match="at least 12"):
+        make(env="prod", **prod, password_min_length=1)
+    assert make(env="prod", **prod, password_min_length=16).password_min_length == 16
+    assert make(password_min_length=8).password_min_length == 8
+
+
+# --- TLS to Postgres ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "query", ["", "?sslmode=prefer", "?sslmode=require", "?sslmode=verify-ca", "?ssl=require"]
+)
+def test_prod_needs_a_database_url_that_verifies_the_server(query: str) -> None:
+    password = "DbPassw0rd"  # apart from the URL, which the secret scan would report
+    url = f"postgresql://u:{password}@db.example.com/db{query}"
+    assert make(database_url=url).database_url == url  # fine for local work
+    with pytest.raises(ValidationError, match="sslmode=verify-full") as refused:
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=url)
+    assert password not in str(refused.value)
+    verified = "postgresql://u:p@db.example.com/db?sslmode=verify-full&sslrootcert=/run/ca.pem"
+    assert (
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=verified).database_url
+        == verified
+    )
+
+
+def test_the_tls_opt_out_is_explicit_and_only_for_a_private_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_ALLOW_PRIVATE_WITHOUT_TLS", "true")
+    socket = "postgresql://u:p@/db?host=/var/run/postgresql"
+    assert (
+        make(
+            env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=socket
+        ).database_allow_private_without_tls
+        is True
+    )
+    with pytest.raises(ValidationError, match="names another host"):
+        make(
+            env="prod",
+            **PROD_EMAIL,
+            **PROD_IDENTITY,
+            database_url="postgresql://u:p@db.example.com/db",
+        )
+
+
+@pytest.mark.parametrize("password", sorted(PUBLISHED_PASSWORDS))
+def test_prod_refuses_a_database_password_published_in_the_repository(password: str) -> None:
+    url = f"postgresql://vendor_seller_app:{password}@db.example.com/vendor?sslmode=verify-full"
+    assert make(database_url=url).database_url == url
+    with pytest.raises(ValidationError, match="development password") as refused:
+        make(env="prod", **PROD_EMAIL, **PROD_IDENTITY, database_url=url)
+    assert password not in str(refused.value)

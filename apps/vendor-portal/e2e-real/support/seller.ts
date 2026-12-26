@@ -41,7 +41,7 @@ export async function makeSeller(request: APIRequestContext, label: string, { ap
   const signup = await request.post(`${E2E.vendorApiUrl}/v1/auth/signup`, { headers, data: signupBody(email, brand) })
   expect(signup.status(), await signup.text()).toBe(202)
   const link = linkIn(await emailTo(request, email, /verify your email/i), '/verify-email')
-  const verify = await request.post(`${E2E.vendorApiUrl}/v1/auth/verify-email`, { headers, data: { token: decodeURIComponent(link.split('#token=')[1]!) } })
+  const verify = await request.post(`${E2E.vendorApiUrl}/v1/auth/verify-email`, { headers, data: { token: decodeURIComponent(link.split('#token=')[1]!), password: PASSWORD } })
   expect(verify.status(), await verify.text()).toBe(204)
   const login = await request.post(`${E2E.vendorApiUrl}/v1/auth/login`, { headers, data: { email, password: PASSWORD } })
   expect(login.ok(), await login.text()).toBeTruthy()

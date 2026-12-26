@@ -4,7 +4,9 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directories: ["/", "/app", "/backend"]
+    # .github/requirements/playwright-safari-16 is left out on purpose: the device tests need
+    # that very release, whose engine is Safari 16.4's.
+    directories: ["/", "/app", "/backend", "/.github/requirements/appium"]
     schedule:
       interval: weekly
     cooldown:

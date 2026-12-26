@@ -45,6 +45,7 @@ def settings(key_pems: dict[str, str]) -> Settings:
         database_url="postgresql+asyncpg://user:pw@localhost:5432/vendor_test",
         redis_url="redis://localhost:6379/0",
         jwt_keys=json.dumps({"test-key-1": key_pems["test-key-1"]}),
+        signup_min_response_ms=0,  # the tests of the wait set their own
     )
 
 

@@ -1,7 +1,8 @@
 """The import's columns and rules: one row is one product, in the words the portal's wizard shows.
 No database, no HTTP. The expected messages are the portal's (`src/copy/catalog.ts`)."""
 
-from datetime import time
+import time
+from datetime import time as clock_time
 from typing import Any
 
 import pytest
@@ -360,7 +361,7 @@ def test_the_untouched_template_is_clean(make_template: Any) -> None:
 
 
 def test_a_cell_excel_turned_into_a_time_says_how_to_type_it() -> None:
-    (row,) = check(product_xlsx([product_row(sizes_stock=time(4, 3))]))
+    (row,) = check(product_xlsx([product_row(sizes_stock=clock_time(4, 3))]))
     assert found(row) == [
         (
             "sizes_stock",
@@ -378,3 +379,33 @@ def test_a_name_over_two_lines_is_refused_on_its_column() -> None:
 
 def test_an_invisible_name_is_refused() -> None:
     assert [e.column for e in one(product_name="\u200d\u200d").errors] == ["product_name"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "column"),
+    [
+        ({"sizes_stock": "a" + " " * 4990 + "b"}, "sizes_stock"),
+        ({"sizes_stock": "a" + " " * 2495 + ":" + " " * 2495 + "b"}, "sizes_stock"),
+        ({"product_type": "a " * 2499 + "a"}, "product_type"),
+        ({"other_colours": "a," * 2499 + "a"}, "other_colours"),
+    ],
+    ids=["spaces", "spaces-around-a-colon", "many-words", "many-colours"],
+)
+def test_a_file_of_long_awkward_cells_is_checked_at_once(
+    changes: dict[str, str], column: str
+) -> None:
+    rows = [product_row(product_name=f"Shirt {n}", **changes) for n in range(300)]
+    sheet = read_sheet(product_csv(rows), max_rows=1000, known=COLUMNS, required=REQUIRED)
+    started = time.perf_counter()
+    checked = check_rows(sheet.rows)
+    # A few hundredths of a second; tens of seconds when a cell costs its length squared.
+    assert time.perf_counter() - started < 3.0
+    assert {error.column for row in checked for error in row.errors} == {column}
+
+
+def test_wide_spacing_in_sizes_is_read_and_quoted_with_single_spaces() -> None:
+    row = one(sizes_stock="  One    size  :   2 ,\n S  :  1")
+    assert row.content is not None
+    assert [(v.size, v.stock) for v in row.content.variants] == [("S", 1), ("One size", 2)]
+    ((_, _, message),) = found(one(sizes_stock="M     6"))
+    assert message.startswith('Could not read "M 6".')

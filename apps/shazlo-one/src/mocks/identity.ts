@@ -221,8 +221,9 @@ export function createIdentityHandlers(getDb: () => IdentityDb) {
       return HttpResponse.json(out(a))
     }, 'super_admin')),
 
-    http.post('*/v1/admins/:id/reset-password', authed(async ({ params, request }) => {
+    http.post('*/v1/admins/:id/reset-password', authed(async ({ params, request }, me) => {
       const db = getDb()
+      if (params.id === me.id) return fail(409, 'cannot_reset_self', 'You cannot reset your own password; change it with the current one.')
       const a = db.admins.find((x) => x.id === params.id)
       if (!a) return fail(404, 'admin_not_found', 'We could not find that admin.')
       const { new_password } = (await request.json()) as { new_password: string }

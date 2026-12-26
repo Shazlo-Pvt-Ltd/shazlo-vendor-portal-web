@@ -86,6 +86,28 @@ describe.each(cases)('$name publishing contract', ({ example, validate }) => {
 const exampleFor = (type) => structuredClone(cases.find(({ name }) => name === type).example)
 const validateEvent = (event) => cases.find(({ name }) => name === event.type).validate(event)
 
+describe('published brand page constraints', () => {
+  it.each([
+    'https://shop.example@other.example/',
+    'https://user:pw@a.example/',
+    'https:///x',
+    'https://127.0.0.1/',
+    'https://localhost/',
+    'https://a.example:8443/',
+    'http://a.example/',
+  ])('rejects the website %s', (url) => {
+    const event = exampleFor('brand_profile.published')
+    event.payload.website_url = url
+    expect(validateEvent(event)).toBe(false)
+  })
+
+  it.each(['https://a.example', 'https://a.example?ref=x', 'https://market.example/@a', 'https://xn--bcher-kva.xn--p1ai/'])('accepts the website %s', (url) => {
+    const event = exampleFor('brand_profile.published')
+    event.payload.website_url = url
+    expect(validateEvent(event)).toBe(true)
+  })
+})
+
 describe('published product constraints', () => {
   it.each([0, -1, 1.5, '1200'])('rejects invalid paise amount %j', (amount) => {
     const event = exampleFor('product.published')

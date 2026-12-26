@@ -1,6 +1,8 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import cast
 
+import asyncpg
 from fastapi import Request
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -8,6 +10,9 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+
+# Opens a session of its own, for work that runs after the response.
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 # Accepted DATABASE_URL schemes; each consumer swaps in the driver it needs.
 POSTGRES_SCHEMES = ("postgresql+asyncpg://", "postgresql+psycopg://", "postgresql://")
@@ -38,9 +43,19 @@ def libpq_url(url: str) -> str:
 
 
 def create_engine(database_url: str) -> AsyncEngine:
+    # asyncpg reads the URL itself, as it does for `/ready`: SQLAlchemy would hand it `sslmode` and
+    # `sslrootcert` as arguments it does not have. So one DATABASE_URL, with its TLS parameters,
+    # works for the app, `/ready` and (libpq's own names) the migrations.
+    dsn = libpq_url(database_url)
+
+    async def connect() -> asyncpg.Connection:
+        return await asyncpg.connect(dsn)
+
     # hide_parameters: a database error's text (which reaches the logs, e.g. an unhandled one)
     # would otherwise end with the statement's parameters: password hashes, emails, phones.
-    return create_async_engine(async_url(database_url), pool_pre_ping=True, hide_parameters=True)
+    return create_async_engine(
+        async_url(database_url), async_creator=connect, pool_pre_ping=True, hide_parameters=True
+    )
 
 
 def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
@@ -53,3 +68,8 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     sessionmaker = cast(async_sessionmaker[AsyncSession], request.app.state.sessionmaker)
     async with sessionmaker() as session:
         yield session
+
+
+def get_session_factory(request: Request) -> SessionFactory:
+    """FastAPI dependency: opens sessions for work after the response."""
+    return cast(SessionFactory, request.app.state.sessionmaker)

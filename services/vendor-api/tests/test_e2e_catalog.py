@@ -99,7 +99,9 @@ async def onboard(w: World) -> dict[str, str]:
     """Signs a vendor up, follows the link in the email, signs in. Returns the vendor's headers."""
     assert (await w.http.post("/v1/auth/signup", json=SIGNUP)).status_code == 202
     token = w.sender.tokens()[-1]
-    assert (await w.http.post("/v1/auth/verify-email", json={"token": token})).status_code == 204
+    assert (
+        await w.http.post("/v1/auth/verify-email", json={"token": token, "password": PASSWORD})
+    ).status_code == 204
     login = await w.api.login(OWNER, PASSWORD)
     assert login.status_code == 200
     return bearer(login.json()["access_token"])
@@ -245,6 +247,12 @@ async def test_the_brand_page_from_first_draft_to_a_revised_live_version(
     )
     assert await queue(w) == []
 
+    # --- Nothing is sent to the central app until the vendor itself is approved
+    assert await outbox(session) == []
+    vendor_id = waiting["vendor"]["id"]
+    accepted = await w.http.post(f"/v1/admin/vendors/{vendor_id}/approve", json={}, headers=w.admin)
+    assert accepted.status_code == 200
+
     # --- The vendor revises it: the reviewer sees exactly what changed, and turns it down
     draft = (await w.http.get("/v1/vendor/brand-profile", headers=vendor)).json()
     assert (draft["version"], draft["tagline"]) == (
@@ -302,8 +310,8 @@ async def test_the_brand_page_from_first_draft_to_a_revised_live_version(
     assert [e["action"] for e in final["events"]] == ["submitted", "approved"]
     assert final["events"][1]["detail"]["after"] == {"state": "published", "superseded_version": 1}
 
-    # --- Each approval wrote the page's event, the rejection none: versions 1 and 3
-    events = await outbox(session)
+    # --- Each approved version has its event, the rejected one none: versions 1 and 3
+    events = [e for e in await outbox(session) if e.aggregate_type == "brand_profile"]
     assert [(e.event_type, e.version) for e in events] == [
         ("brand_profile.published", 1),
         ("brand_profile.published", 3),

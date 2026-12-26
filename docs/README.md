@@ -96,7 +96,7 @@ The Phase 0 ADRs [0001-iframe-postmessage-protocol.md](adr/0001-iframe-postmessa
 - Roles: `guest`, `customer`, `vendor_owner`, `vendor_staff`, `admin`.
 - Enumerations (vendor, product, order, payment, swipe action) are listed once in `04` section 4 and reused everywhere.
 - Money is an integer number of paise; time is UTC; ids are UUIDs.
-- Code lives in two repositories (`shaz` for the app and core backend; the portal repo for the vendor frontend, the vendor-admin backend and the contracts), see `architecture.md` section 10.2.
+- Code lives in two repositories (the core repo for the app and core backend; the portal repo for the vendor frontend, the vendor-admin backend and the contracts), see `architecture.md` section 10.2.
 - Diagrams are Mermaid text, so they render in most repository viewers and are reviewed in pull requests.
 
 ## External references

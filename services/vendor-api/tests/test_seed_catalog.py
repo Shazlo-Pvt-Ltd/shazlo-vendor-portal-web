@@ -98,7 +98,8 @@ async def count(session: AsyncSession, model: Any, *where: Any) -> int:
 
 async def event_versions(session: AsyncSession) -> dict[str, list[int]]:
     """The outbox: the versions of each brand page (by slug) and product (by SKU), in order."""
-    rows = await session.scalars(select(OutboxEvent).order_by(OutboxEvent.version))
+    content = OutboxEvent.aggregate_type != "vendor"
+    rows = await session.scalars(select(OutboxEvent).where(content).order_by(OutboxEvent.version))
     result: dict[str, list[int]] = {}
     for event in rows:
         name = event.payload["sku"] if event.aggregate_type == "product" else event.payload["slug"]
@@ -296,13 +297,14 @@ async def test_a_reviewer_can_work_through_the_seeded_queue(
     kurta = await session.scalar(select(Product).where(Product.sku == "KURTA-DEMO-01"))
     assert kurta is not None and kurta.pending_revision_id is None
     assert kurta.version == 2  # the live content changed once
-    # Every approval wrote its event, after the seed's own (so no version was taken twice).
-    assert await event_versions(session) == {
-        SEED_SLUG: [1, 2],
-        SEED_PENDING_SLUG: [1],
-        "KURTA-DEMO-01": [1, 2],
-        "TOTE-DEMO-03": [2],
-    }
+    # Every approval wrote its event, after the seed's own (so no version was taken twice). The
+    # pending vendor's page waits for the vendor.
+    demo = {SEED_SLUG: [1, 2], "KURTA-DEMO-01": [1, 2], "TOTE-DEMO-03": [2]}
+    assert await event_versions(session) == demo
+    vendor_id = await session.scalar(select(Vendor.id).where(Vendor.slug == SEED_PENDING_SLUG))
+    approved = await api.http.post(f"/v1/admin/vendors/{vendor_id}/approve", json={}, headers=admin)
+    assert approved.status_code == 200, approved.text
+    assert await event_versions(session) == {**demo, SEED_PENDING_SLUG: [1]}
 
 
 def test_the_command_prints_what_it_made_and_never_the_password(

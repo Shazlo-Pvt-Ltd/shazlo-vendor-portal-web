@@ -7,6 +7,7 @@ const vendor: M.VendorSummary = {
   brand_name: 'Kalki Studio',
   owner_name: 'Kiran Shah',
   email: 'kiran@kalkistudio.in',
+  owner_email_verified: true,
   phone: '+919800000001',
   city: 'Ahmedabad',
   sells: 'women',

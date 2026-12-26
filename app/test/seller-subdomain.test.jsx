@@ -61,4 +61,12 @@ describe('crm subdomain (#384)', () => {
     expect(container.querySelectorAll('input, textarea, form, button')).toHaveLength(0)
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  // The old approval screen calls an API with no sign-in.
+  it('has the approval screen on a dev server only', () => {
+    vi.stubEnv('DEV', false)
+    visit('https://crm.shazlo.store/admin')
+    expect(screen.getByText('Sending is not available here.')).toBeTruthy()
+    expect(window.location.pathname).toBe('/')
+  })
 })

@@ -118,6 +118,14 @@ describe('Home on phones: counts', () => {
     expect(screen.queryByRole('group', { name: 'Live on Shazlo' })).toBeNull()
   })
 
+  it('does not call approved products live while the seller’s own application is in review', async () => {
+    kalkiOf(db()).status = 'pending'
+    await renderApp({ viewport: 'mobile' })
+    const counts = await region('Your products')
+    expect(await within(counts).findByRole('link', { name: 'Approved 18' }, SLOW)).toHaveAttribute('href', '/products?status=approved')
+    expect(within(counts).queryByRole('link', { name: /^Live/ })).toBeNull()
+  })
+
   it('links to all review decisions', async () => {
     await renderApp({ viewport: 'mobile' })
     expect(await screen.findByRole('link', { name: 'See all review decisions' }, SLOW)).toHaveAttribute('href', '/review')
@@ -133,7 +141,7 @@ describe('Home on phones: a brand-new seller', () => {
     const tasks = await region('Set up your shop')
     expect(await within(tasks).findByText('0 of 3 done')).toBeInTheDocument()
     const counts = await region('Your products')
-    expect(await within(counts).findByRole('link', { name: 'Live 0' })).toBeInTheDocument()
+    expect(await within(counts).findByRole('link', { name: 'Approved 0' })).toBeInTheDocument()
     expect(within(counts).getByRole('link', { name: 'Drafts 0' })).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading what needs changes' })).toBeNull())
     expect(screen.queryByRole('region', { name: 'Needs changes' })).toBeNull()

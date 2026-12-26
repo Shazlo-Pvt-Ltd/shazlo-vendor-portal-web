@@ -80,4 +80,24 @@ describe('createApi', () => {
     }
     expect(onForbidden.mock.calls.map(([e]) => e.code)).toEqual(['forbidden', 'password_change_required'])
   })
+
+  it.each(['before the renewal', 'during the renewal'])('does not send a call again as another admin who signed in %s', async (when) => {
+    let owner = 'a'
+    const sent: Array<string | null> = []
+    server.use(
+      http.get('*/v1/roles', ({ request }) => {
+        sent.push(request.headers.get('Authorization'))
+        if (when === 'before the renewal') owner = 'b'
+        return HttpResponse.json(envelope('unauthorized', 'No.'), { status: 401 })
+      }),
+    )
+    const renew = vi.fn(async () => {
+      owner = 'b'
+      return true
+    })
+    const api = createApi<paths>({ baseUrl: 'http://identity.test', getToken: () => `t-${owner}`, getOwner: () => owner, renew })
+    await expect(api.call((c) => c.GET('/v1/roles'))).rejects.toMatchObject({ status: 401 })
+    expect(sent).toEqual(['Bearer t-a'])
+    expect(renew).toHaveBeenCalledTimes(when === 'during the renewal' ? 1 : 0)
+  })
 })

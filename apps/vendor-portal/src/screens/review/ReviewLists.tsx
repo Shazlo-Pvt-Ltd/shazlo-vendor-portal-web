@@ -21,9 +21,12 @@ const listSx = { listStyle: 'none', m: 0, p: 0, pb: 1 } as const
 // A reviewer's words exactly as written: line breaks kept, long words wrapped (React escapes markup).
 const reasonSx = { m: 0, whiteSpace: 'pre-line', overflowWrap: 'anywhere' } as const
 
-function kindLabel(item: Item): string {
-  if (item.subject.type === 'brand_page') return item.kind === 'edit' ? copy.kind.brandEdit : copy.kind.brand
-  return item.kind === 'edit' ? copy.kind.productEdit : copy.kind.product
+/** A change to something shoppers see. Nothing is, while the account waits for approval (`held`). */
+const editsLive = (item: Item, held: boolean) => item.kind === 'edit' && !held
+
+function kindLabel(item: Item, held: boolean): string {
+  if (item.subject.type === 'brand_page') return editsLive(item, held) ? copy.kind.brandEdit : copy.kind.brand
+  return editsLive(item, held) ? copy.kind.productEdit : copy.kind.product
 }
 
 function TitleLink({ item }: { item: Item }) {
@@ -35,11 +38,11 @@ function TitleLink({ item }: { item: Item }) {
 }
 
 // On phones the pill moves under the title, so the text keeps the row's width.
-type RowProps = { item: Item; compact: boolean }
+type RowProps = { item: Item; compact: boolean; held: boolean }
 type DecidedRowProps = RowProps & { fresh: boolean; superseded: boolean; label?: string }
 
-function WaitingRow({ item, compact }: RowProps) {
-  const line = item.kind === 'edit' ? copy.waiting.submittedEdit(onDay(item.submitted_at)) : copy.waiting.submitted(onDayAt(item.submitted_at), waitedFor(item.submitted_at))
+function WaitingRow({ item, compact, held }: RowProps) {
+  const line = editsLive(item, held) ? copy.waiting.submittedEdit(onDay(item.submitted_at)) : copy.waiting.submitted(onDayAt(item.submitted_at), waitedFor(item.submitted_at))
   const pill = <StatusPill status={reviewPill(item)} />
   return (
     <Box component="li" sx={rowSx}>
@@ -47,7 +50,7 @@ function WaitingRow({ item, compact }: RowProps) {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <TitleLink item={item} />
         <Typography variant="caption" component="p" color="textSecondary" sx={{ mt: 0.25 }}>
-          {kindLabel(item)}
+          {kindLabel(item, held)}
         </Typography>
         {compact && <Box sx={{ mt: 0.75 }}>{pill}</Box>}
         <Typography variant="body2" color="textSecondary" sx={{ mt: 0.5 }}>
@@ -59,9 +62,10 @@ function WaitingRow({ item, compact }: RowProps) {
   )
 }
 
-function decidedLine(item: Item): string {
+function decidedLine(item: Item, held: boolean): string {
   const at = item.decided_at ?? item.submitted_at
   if (item.state === 'rejected') return copy.decided.sentBack(onDayAt(at))
+  if (held) return copy.decided.held(onDay(at))
   return item.publishing ? copy.decided.publishing(onDay(at)) : copy.decided.live(onDay(at))
 }
 
@@ -74,10 +78,10 @@ function NewSince() {
   )
 }
 
-function DecidedRow({ item, compact, fresh, superseded, label }: DecidedRowProps) {
+function DecidedRow({ item, compact, held, fresh, superseded, label }: DecidedRowProps) {
   const sentBack = item.state === 'rejected'
   const toFix = sentBack && !superseded
-  const pill = <StatusPill status={reviewPill(item)} label={label} />
+  const pill = <StatusPill status={reviewPill(item, held)} label={label} />
   return (
     <Box component="li" sx={rowSx}>
       <ProductThumb src={item.subject.thumbnail_url} />
@@ -87,7 +91,7 @@ function DecidedRow({ item, compact, fresh, superseded, label }: DecidedRowProps
             <TitleLink item={item} />
             {compact && <Box sx={{ mt: 0.75 }}>{pill}</Box>}
             <Typography variant="body2" color="textSecondary" sx={{ mt: 0.5 }}>
-              {decidedLine(item)}
+              {decidedLine(item, held)}
             </Typography>
             {fresh && <NewSince />}
           </Box>
@@ -109,7 +113,7 @@ function DecidedRow({ item, compact, fresh, superseded, label }: DecidedRowProps
             )}
           </Box>
         )}
-        {sentBack && item.kind === 'edit' && item.subject.type === 'product' && (
+        {sentBack && editsLive(item, held) && item.subject.type === 'product' && (
           <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>
             {copy.decided.liveUnchanged}
           </Typography>
@@ -138,7 +142,7 @@ function ListOrEmpty({ items, empty, children }: { items: Item[]; empty: { illus
   )
 }
 
-export function WaitingCard({ items, total, compact }: { items: Item[]; total: number; compact: boolean }) {
+export function WaitingCard({ items, total, compact, held }: { items: Item[]; total: number; compact: boolean; held: boolean }) {
   return (
     <SectionCard
       title={copy.waiting.title}
@@ -152,7 +156,7 @@ export function WaitingCard({ items, total, compact }: { items: Item[]; total: n
       }
     >
       <ListOrEmpty items={items} empty={{ illustration: 'clock', title: copy.waiting.emptyTitle, body: copy.waiting.emptyBody }}>
-        {(item) => <WaitingRow key={item.id} item={item} compact={compact} />}
+        {(item) => <WaitingRow key={item.id} item={item} compact={compact} held={held} />}
       </ListOrEmpty>
     </SectionCard>
   )
@@ -165,11 +169,12 @@ const decidedEmpty: Record<DecidedFilter, { illustration: IllustrationName; titl
 }
 
 /** `all`: every item on the page, to tell a rejection already sent again; `since`: what counts as new. */
-export function DecidedCard({ items, all, since, filter, compact }: { items: Item[]; all: readonly Item[]; since: number | null; filter: DecidedFilter; compact: boolean }) {
+export function DecidedCard({ items, all, since, filter, compact, held }: { items: Item[]; all: readonly Item[]; since: number | null; filter: DecidedFilter; compact: boolean; held: boolean }) {
+  const empty = filter === 'approved' && held ? { ...decidedEmpty.approved, body: copy.decided.emptyApprovedHeldBody } : decidedEmpty[filter]
   return (
     <SectionCard title={copy.decided.title} padded={false}>
-      <ListOrEmpty items={items} empty={decidedEmpty[filter]}>
-        {(item) => <DecidedRow key={item.id} item={item} compact={compact} fresh={isNewSince(item, since)} superseded={item.state === 'rejected' && isSuperseded(item, all)} label={decisionLabel(item, all)} />}
+      <ListOrEmpty items={items} empty={empty}>
+        {(item) => <DecidedRow key={item.id} item={item} compact={compact} held={held} fresh={isNewSince(item, since)} superseded={item.state === 'rejected' && isSuperseded(item, all)} label={decisionLabel(item, all, held)} />}
       </ListOrEmpty>
     </SectionCard>
   )

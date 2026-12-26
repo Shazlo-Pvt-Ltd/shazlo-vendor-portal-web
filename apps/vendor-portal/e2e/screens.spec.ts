@@ -9,7 +9,7 @@ const signedOut = [
   { name: 'v02-apply', path: '/signup', heading: 'Apply to sell' },
   { name: 'v03-set-password', path: '/set-password#token=invite-kalki-demo', heading: 'Set your password' },
   { name: 'forgot-password', path: '/forgot-password', heading: 'Reset your password' },
-  { name: 'verify-email-used-link', path: '/verify-email#token=not-a-real-token', heading: 'This link has expired or was already used' },
+  { name: 'verify-email-used-link', path: '/verify-email', heading: 'This link has expired or was already used' },
 ]
 
 const signedIn = [

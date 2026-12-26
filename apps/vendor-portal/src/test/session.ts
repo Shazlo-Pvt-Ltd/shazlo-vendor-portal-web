@@ -13,6 +13,7 @@ export async function signInDemoUser(credentials: { email: string; password: str
   const store = createVendorSessionStore(onCleared)
   registerSessionHooks({
     getAccessToken: store.getAccessToken,
+    getOwner: store.getOwner,
     onUnauthorized: store.renew,
     onApiError: (error) => {
       if (error.code === 'vendor_not_allowed') store.markBlocked()

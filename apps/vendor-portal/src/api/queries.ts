@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { uploadImage } from './uploads/upload'
+import { defaultDeps, uploadImage } from './uploads/upload'
 import type { StoreSection } from '../lib/storeDetails'
 import { isValidIfsc, normaliseIfsc } from '../lib/validators'
 import { assetIdForUrl, rememberAsset } from './adapters/assets'
@@ -26,7 +26,9 @@ import { teamUserFromApi } from './adapters/team'
 import { downloadImportTemplate, importProducts } from './endpoints'
 import { ApiError, NetworkError } from './errors'
 import { getApiClient } from './instance'
-import { handleUnauthorized } from './session'
+import type { SessionHold } from './session'
+import { untilAllowed } from './untilAllowed'
+import { useWrite } from './useWrite'
 import type {
   ApplicationReceipt,
   BrandPage,
@@ -166,8 +168,10 @@ function productCounts(qc: QueryClient): Promise<StatusCounts> {
   })
 }
 
-function remember(qc: QueryClient, raw: ProductOut): Product {
+/** Keeps a product just read or saved. A write passes its `hold`: the answer is not kept for the next seller. */
+function remember(qc: QueryClient, raw: ProductOut, hold?: SessionHold): Product {
   const product = productFromApi(raw)
+  if (hold && !hold.isSame()) return product
   qc.setQueryData(keys.productRaw(product.id), raw)
   qc.setQueryData(keys.product(product.id), product)
   return product
@@ -474,10 +478,10 @@ export function useIfsc(code: string | null | undefined) {
   })
 }
 
-async function sizeChartRaw(qc: QueryClient, group: SizeChartGroup, signal?: AbortSignal): Promise<SizeChartOut> {
+async function sizeChartRaw(qc: QueryClient, group: SizeChartGroup, hold?: SessionHold, signal?: AbortSignal): Promise<SizeChartOut> {
   const raw = await callObject(client().GET('/v1/vendor/size-charts/{group}', { params: { path: { group } }, signal }))
   rememberAsset(raw.photo_url, raw.photo_asset_id)
-  qc.setQueryData(keys.sizeChartRaw(group), raw)
+  if (!hold || hold.isSame()) qc.setQueryData(keys.sizeChartRaw(group), raw)
   return raw
 }
 
@@ -487,7 +491,7 @@ export function useSizeChart(group: Schemas['SizeChartGroup'] | null | undefined
   const qc = useQueryClient()
   return useQuery<SizeChart>({
     queryKey: group ? keys.sizeChart(group) : ['size-chart', 'none'],
-    queryFn: async ({ signal }) => sizeChartFromApi(await sizeChartRaw(qc, group!, signal), group!),
+    queryFn: async ({ signal }) => sizeChartFromApi(await sizeChartRaw(qc, group!, undefined, signal), group!),
     enabled: Boolean(group),
   })
 }
@@ -516,9 +520,9 @@ export function useSignUp() {
   return useMutation({ mutationFn: signUp, ...FORGET_AT_ONCE })
 }
 
-/** `POST /v1/auth/verify-email` with the token from the emailed link. 400 `invalid_token` when it is used or old. */
+/** `POST /v1/auth/verify-email` with the token from the emailed link and the sign-up password. 400 `invalid_token` when either is wrong. */
 export function useVerifyEmail() {
-  return useMutation({ mutationFn: async (token: string) => void (await call(client().POST('/v1/auth/verify-email', { body: { token } }))) })
+  return useMutation({ mutationFn: async (body: { token: string; password: string }) => void (await call(client().POST('/v1/auth/verify-email', { body }))) })
 }
 
 /** Asks for a new verification email. Always accepted, so it never says whether the address exists. */
@@ -553,21 +557,15 @@ export function useAcceptInvite() {
 
 /**
  * Changes the signed-in user's password. vendor-api ends the user's other sessions and answers with
- * a new one: pass it to the session's `signIn` (it is not shown on any screen). 400
+ * a new one: call it through the session's `replaceSessionWith` (it is not shown on any screen). 400
  * `invalid_current_password`, 422 `weak_password`. It needs the access token, but the client does
- * not renew it for `/v1/auth/*` (a 401 there means a bad login), so a 401 renews the session here
- * and the call is sent once more.
+ * not renew it for `/v1/auth/*` (a 401 there means a bad login), so the session does and sends the
+ * call once more (`replaceSessionWith`): from here a renewal would wait for this call's own turn.
  */
 export function useChangePassword() {
   return useMutation({
-    mutationFn: async ({ currentPassword, newPassword }: { currentPassword: string; newPassword: string }): Promise<SessionIn> => {
-      const send = () => callObject(client().POST('/v1/auth/change-password', { body: { current_password: currentPassword, new_password: newPassword } }))
-      try {
-        return await send()
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401 && (await handleUnauthorized())) return send()
-        throw error
-      }
+    mutationFn: async ({ currentPassword, newPassword, signal }: { currentPassword: string; newPassword: string; signal?: AbortSignal }): Promise<SessionIn> => {
+      return callObject(client().POST('/v1/auth/change-password', { body: { current_password: currentPassword, new_password: newPassword }, signal }))
     },
     ...FORGET_AT_ONCE,
   })
@@ -577,9 +575,10 @@ export function useChangePassword() {
 
 export function useSaveBrandDraft() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (profile: Schemas['BrandProfile']) => {
+  return useWrite({
+    mutationFn: async (profile: Schemas['BrandProfile'], hold) => {
       const current = await brandDraft()
+      hold.check()
       try {
         const saved = await callObject(client().PUT('/v1/vendor/brand-profile', { body: draftBodyFromProfile(profile, current, assetIdForUrl) }))
         return await brandPage(saved)
@@ -594,9 +593,10 @@ export function useSaveBrandDraft() {
 /** Puts the draft back to the live version (or to an empty page when none is live). */
 export function useDiscardBrandDraft() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async () => {
+  return useWrite({
+    mutationFn: async (_: void, hold) => {
       const [current, published] = await Promise.all([brandDraft(), publishedBrand()])
+      hold.check()
       const body = published
         ? publishedAsBody(published)
         : { brand_name: current.brand_name, categories: current.categories ?? [], price_min_paise: current.price_min_paise, price_max_paise: current.price_max_paise }
@@ -611,16 +611,18 @@ export function useDiscardBrandDraft() {
  * Clears an old tagline the draft may still carry before it is sent (the brand page has none now).
  * The categories vendor-api asks for need nothing here: it takes them from who the store sells for.
  */
-async function readyBrandDraft(): Promise<void> {
+async function readyBrandDraft(hold: SessionHold): Promise<void> {
   const body = draftReadyForReview(await brandDraft())
+  hold.check()
   if (body) await callObject(client().PUT('/v1/vendor/brand-profile', { body }))
 }
 
 export function useSubmitBrandPage() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async () => {
-      await readyBrandDraft()
+  return useWrite({
+    mutationFn: async (_: void, hold) => {
+      await readyBrandDraft(hold)
+      hold.check()
       await callObject(client().POST('/v1/vendor/brand-profile/submit'))
       return brandPage()
     },
@@ -655,16 +657,17 @@ function serially<T>(key: string, task: () => Promise<T>): Promise<T> {
  * applied to it, with the `version` just read: if another tab saved in between, vendor-api
  * answers 409 `version_conflict` and nothing is saved. Then the product is read once more and this
  * change applied again, so the other tab's other changes survive. A second conflict is the
- * editor's to show.
+ * editor's to show. `signal` cancels it until it is sent.
  */
-async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>): Promise<Product> {
+async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>, hold: SessionHold, signal?: AbortSignal): Promise<Product> {
   return serially(id, async () => {
     for (let attempt = 1; ; attempt += 1) {
       const raw = await fetchProductRaw(id)
+      hold.check()
       try {
         const body = { ...change(raw), ...(Number.isInteger(raw.version) && raw.version > 0 ? { version: raw.version } : {}) }
-        const saved = await callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body }))
-        return remember(qc, saved)
+        const saved = await untilAllowed(() => callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body })), signal)
+        return remember(qc, saved, hold)
       } catch (error) {
         if (attempt === 1 && error instanceof ApiError && error.code === 'version_conflict') continue
         // In review, archived or changed again meanwhile: readers should read it again.
@@ -675,9 +678,9 @@ async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut)
   })
 }
 
-function useProductWrite<TVars>(send: (vars: TVars) => Promise<Schemas['Product']>) {
+function useProductWrite<TVars>(send: (vars: TVars, hold: SessionHold) => Promise<Schemas['Product']>) {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     mutationFn: send,
     onSuccess: (product) => {
       qc.setQueryData(keys.product(product.id), product)
@@ -695,10 +698,10 @@ function useProductWrite<TVars>(send: (vars: TVars) => Promise<Schemas['Product'
 /** Creates a draft; vendor-api makes its codes. */
 export function useCreateProduct() {
   const qc = useQueryClient()
-  return useProductWrite(async (input: Schemas['ProductInput']) => {
+  return useProductWrite(async (input: Schemas['ProductInput'], hold) => {
     try {
-      const raw = await callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input) }))
-      return remember(qc, raw)
+      const raw = await untilAllowed(() => callObject(client().POST('/v1/vendor/products', { body: createBodyFromInput(input) })))
+      return remember(qc, raw, hold)
     } catch (error) {
       throw submitErrors(error)
     }
@@ -707,16 +710,17 @@ export function useCreateProduct() {
 
 export function useUpdateProduct(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((input: Schemas['ProductInput']) => putContent(qc, id, (raw) => contentFromInput(input, raw)))
+  return useProductWrite((input: Schemas['ProductInput'], hold) => putContent(qc, id, (raw) => contentFromInput(input, raw), hold))
 }
 
 /** Sends for review. A 422 lists every missing requirement under the editor's keys (SubmitRequirement). */
 export function useSubmitProduct(id: string) {
   const qc = useQueryClient()
-  return useProductWrite(() =>
+  return useProductWrite((_: void, hold) =>
     serially(id, async () => {
+      hold.check()
       try {
-        return remember(qc, await callObject(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } })))
+        return remember(qc, await untilAllowed(() => callObject(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } }))), hold)
       } catch (error) {
         throw submitErrors(error)
       }
@@ -730,12 +734,13 @@ export function useSubmitProduct(id: string) {
  */
 export function useArchiveProduct(id: string) {
   const qc = useQueryClient()
-  return useProductWrite(() =>
+  return useProductWrite((_: void, hold) =>
     serially(id, async () => {
       const before = qc.getQueryData<Product>(keys.product(id)) ?? productFromApi(await fetchProductRaw(id))
-      await call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } }))
+      hold.check()
+      await untilAllowed(() => call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } })))
       try {
-        return remember(qc, await fetchProductRaw(id))
+        return remember(qc, await fetchProductRaw(id), hold)
       } catch (error) {
         if (!notFound(error)) throw error
         qc.removeQueries({ queryKey: keys.productRaw(id) })
@@ -748,74 +753,82 @@ export function useArchiveProduct(id: string) {
 
 export function useRemoveProductImage(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((imageId: string) => putContent(qc, id, (raw) => removeImage(contentFromInput({}, raw), imageId)))
+  return useProductWrite((imageId: string, hold) => putContent(qc, id, (raw) => removeImage(contentFromInput({}, raw), imageId), hold))
 }
 
 const KIND: Record<UploadPurpose, AssetKind> = { logo: 'brand_logo', cover: 'brand_banner', product: 'product_image', size_chart: 'size_chart' }
 
-/** Sign → upload to Cloudinary → register (main's pipeline, api/uploads/upload.ts). */
-async function upload(file: File, purpose: UploadPurpose, options: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {}): Promise<UploadedImage> {
-  const asset = await uploadImage(file, KIND[purpose], { signal: options.signal ?? new AbortController().signal, onProgress: options.onProgress })
+/** Sign → upload to Cloudinary → register (main's pipeline, api/uploads/upload.ts), which stops before registering in another seller's account. */
+async function upload(file: File, purpose: UploadPurpose, hold: SessionHold, options: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {}): Promise<UploadedImage> {
+  const register: typeof defaultDeps.register = async (publicId, signal) => {
+    hold.check()
+    return defaultDeps.register(publicId, signal)
+  }
+  const asset = await uploadImage(file, KIND[purpose], { signal: options.signal ?? new AbortController().signal, onProgress: options.onProgress, deps: { ...defaultDeps, register } })
   rememberAsset(asset.url, asset.id)
   return { key: asset.id, url: asset.url }
 }
 
 type PhotoUpload = { file: File; angle: PhotoAngle; signal?: AbortSignal; onProgress?: (fraction: number) => void }
 
-async function attachPhoto(qc: QueryClient, productId: string, { file, angle, signal, onProgress }: PhotoUpload): Promise<Product> {
-  const { key } = await upload(file, 'product', { signal, onProgress })
+async function attachPhoto(qc: QueryClient, productId: string, { file, angle, signal, onProgress }: PhotoUpload, hold: SessionHold): Promise<Product> {
+  const { key } = await upload(file, 'product', hold, { signal, onProgress })
   // Cancelled after the image host had it: it is registered, but not put on the product.
   if (signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
-  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw), { assetId: key, angle }))
+  return putContent(qc, productId, (raw) => addImage(contentFromInput({}, raw), { assetId: key, angle }), hold, signal)
 }
 
 /** Uploads a photo into a slot. `signal` cancels it (an AbortError); `onProgress` reports 0 to 1 while the file is sent. */
 export function useAddProductImage(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((photo: PhotoUpload) => attachPhoto(qc, id, photo))
+  return useProductWrite((photo: PhotoUpload, hold) => attachPhoto(qc, id, photo, hold))
 }
 
 // The same upload for any product, chosen per call: photos picked after a bulk import are matched
 // to the new drafts by name (matchPhotoFile in src/lib/catalog.ts), then attached one by one.
 export function useAttachProductPhoto() {
   const qc = useQueryClient()
-  return useProductWrite(({ productId, ...photo }: PhotoUpload & { productId: string }) => attachPhoto(qc, productId, photo))
+  return useProductWrite(({ productId, ...photo }: PhotoUpload & { productId: string }, hold) => attachPhoto(qc, productId, photo, hold))
 }
 
 // Moves a photo to another slot ("Make main photo" = angle 'front'); a taken named slot swaps.
 export function useMoveProductImage(id: string) {
   const qc = useQueryClient()
-  return useProductWrite(({ imageId, angle }: { imageId: string; angle: Schemas['PhotoAngle'] }) =>
-    putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw), imageId, angle)),
+  return useProductWrite(({ imageId, angle }: { imageId: string; angle: Schemas['PhotoAngle'] }, hold) =>
+    putContent(qc, id, (raw) => moveImage(contentFromInput({}, raw), imageId, angle), hold),
   )
 }
 
 // Swaps two photos' places in the order (two extras: they share a slot, so there is no slot to move to).
 export function useSwapProductImages(id: string) {
   const qc = useQueryClient()
-  return useProductWrite(({ imageId, withId, side }: { imageId: string; withId: string; side: 'before' | 'after' }) =>
-    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw), imageId, withId, side)),
+  return useProductWrite(({ imageId, withId, side }: { imageId: string; withId: string; side: 'before' | 'after' }, hold) =>
+    putContent(qc, id, (raw) => swapImages(contentFromInput({}, raw), imageId, withId, side), hold),
   )
 }
 
 /** Sends or archives several products, one call each in turn, and reports each one. */
 export function useBulkProducts() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ action, ids }: { action: 'submit' | 'archive'; ids: string[] }): Promise<BulkResult> => {
+  return useWrite({
+    mutationFn: async ({ action, ids }: { action: 'submit' | 'archive'; ids: string[] }, hold): Promise<BulkResult> => {
       const results: BulkResult['results'] = []
       for (const id of ids) {
         try {
-          await serially(id, () =>
-            action === 'submit'
-              ? call(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } }))
-              : call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } })),
-          )
+          await serially(id, async () => {
+            hold.check()
+            await untilAllowed<unknown>(() =>
+              action === 'submit'
+                ? call(client().POST('/v1/vendor/products/{product_id}/submit', { params: { path: { product_id: id } } }))
+                : call(client().DELETE('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } } })),
+            )
+          })
           results.push({ id, ok: true })
         } catch (error) {
-          if (!(error instanceof ApiError)) {
+          // A 429 that comes this far: the session ended while the call was held (untilAllowed).
+          if (!(error instanceof ApiError) || error.status === 429) {
             if (results.length === 0) throw error
-            // The connection went after some had gone: say which, and do not try the rest one by one.
+            // The connection or the session went after some had gone: say which, and do not try the rest one by one.
             const message = error instanceof Error ? error.message : undefined
             results.push(...ids.slice(results.length).map((left) => ({ id: left, ok: false as const, message })))
             break
@@ -852,9 +865,9 @@ export function useBulkProducts() {
  * whose message is written for sellers.
  */
 export function useUploadImage() {
-  return useMutation({
-    mutationFn: ({ file, purpose, signal, onProgress }: { file: File; purpose: UploadPurpose; signal?: AbortSignal; onProgress?: (fraction: number) => void }) =>
-      upload(file, purpose, { signal, onProgress }),
+  return useWrite({
+    mutationFn: ({ file, purpose, signal, onProgress }: { file: File; purpose: UploadPurpose; signal?: AbortSignal; onProgress?: (fraction: number) => void }, hold) =>
+      upload(file, purpose, hold, { signal, onProgress }),
   })
 }
 
@@ -875,10 +888,10 @@ const FILE_PROBLEMS = new Set(['missing_columns', 'duplicate_columns', 'too_many
 /** Checks a file without importing anything (`mode=validate`) and keeps it for {@link useCommitImport}. */
 export function useStartImport() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     // Offline the request fails and the screen says so, instead of waiting without a word.
     networkMode: 'always',
-    mutationFn: async (file: File) => {
+    mutationFn: async (file: File, hold) => {
       importSeq += 1
       const id = `import-${importSeq}`
       let job: ImportJob
@@ -890,7 +903,7 @@ export function useStartImport() {
         job = { id, status: 'failed', file_name: file.name, total_rows: 0, ok_rows: 0, ok_products: 0, unchanged: 0, error_rows: 0, errors: [{ row: 1, product: null, column: WHOLE_ROW, field: null, code: error.code, message: error.message }], ignored_columns: [], errors_truncated: false }
       }
       importJobs.set(id, { file, job })
-      qc.setQueryData(keys.importJob(id), job)
+      if (hold.isSame()) qc.setQueryData(keys.importJob(id), job)
       return { job_id: id }
     },
   })
@@ -899,16 +912,16 @@ export function useStartImport() {
 /** Imports the checked file's ready rows as drafts and names them, so photos can be matched by name. */
 export function useCommitImport() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     networkMode: 'always',
-    mutationFn: async (jobId: string): Promise<ImportCommit> => {
+    mutationFn: async (jobId: string, hold): Promise<ImportCommit> => {
       const found = importJobs.get(jobId)
       if (!found) throw new ApiError({ status: 404, code: 'import_not_found', message: 'That import has ended. Upload the file again.' })
       if (found.job.status === 'committed') throw new ApiError({ status: 409, code: 'already_imported', message: 'These products were imported already.' })
       const report: ImportReportOut = await importProducts(found.file, { mode: 'import' })
       const job = { ...importJobFromReport(jobId, found.file.name, report), status: 'committed' as const }
       importJobs.set(jobId, { ...found, job })
-      qc.setQueryData(keys.importJob(jobId), job)
+      if (hold.isSame()) qc.setQueryData(keys.importJob(jobId), job)
       return importCommitFromReport(report)
     },
     onSuccess: () => {
@@ -924,7 +937,7 @@ export function useCommitImport() {
 /** One run of main's validate-first import, with the whole report. `validate` writes nothing. */
 export function useRunImport() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     mutationFn: async ({ file, mode }: { file: File; mode: ImportMode }): Promise<ImportReport> => importReportFromApi(await importProducts(file, { mode })),
     onSuccess: (report) => {
       if (!report.committed) return
@@ -975,7 +988,7 @@ function putStoreSection(save: StoreSectionSave) {
 // number, so it is dropped from the cache once nothing watches it.
 export function useSaveStoreSection() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     ...FORGET_AT_ONCE,
     mutationFn: async (save: StoreSectionSave) => {
       try {
@@ -1006,7 +1019,7 @@ export function useCommission(enabled = true) {
 // check) or `same_as_agreed` for the rate already agreed. The agreed rate stays until Shazlo decides.
 export function useProposeCommission() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     mutationFn: async (rateBps: number): Promise<Commission> => commissionFromApi(await callObject(client().POST('/v1/vendor/commission/proposal', { body: { rate_bps: rateBps } }))),
     onSuccess: (next) => {
       qc.setQueryData(keys.commission, next)
@@ -1018,12 +1031,13 @@ export function useProposeCommission() {
 
 export function useSaveSizeChart(group: Schemas['SizeChartGroup']) {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (input: SizeChartInput) => {
-      const current = qc.getQueryData<SizeChartOut>(keys.sizeChartRaw(group)) ?? (await sizeChartRaw(qc, group))
+  return useWrite({
+    mutationFn: async (input: SizeChartInput, hold) => {
+      const current = qc.getQueryData<SizeChartOut>(keys.sizeChartRaw(group)) ?? (await sizeChartRaw(qc, group, hold))
+      hold.check()
       const saved = await callObject(client().PUT('/v1/vendor/size-charts/{group}', { params: { path: { group } }, body: sizeChartBody(input, current, assetIdForUrl) }))
       rememberAsset(saved.photo_url, saved.photo_asset_id)
-      qc.setQueryData(keys.sizeChartRaw(group), saved)
+      if (hold.isSame()) qc.setQueryData(keys.sizeChartRaw(group), saved)
       return sizeChartFromApi(saved, group)
     },
     onSuccess: (chart) => qc.setQueryData(keys.sizeChart(chart.group), chart),
@@ -1074,7 +1088,7 @@ export function useTeam(enabled = true) {
 /** Invites a staff member by email. Always accepted, so it never says whether the address has an account. */
 export function useInviteUser() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     mutationFn: async (email: string) => void (await call(client().POST('/v1/vendor/users', { body: { email: email.trim() } }))),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.team }),
   })
@@ -1090,7 +1104,7 @@ export function useResendInvite() {
 /** Turns a user off (they are signed out everywhere) or back on. 409 `cannot_disable_self`. */
 export function useSetUserDisabled() {
   const qc = useQueryClient()
-  return useMutation({
+  return useWrite({
     mutationFn: async ({ userId, disabled }: { userId: string; disabled: boolean }): Promise<TeamUser> =>
       teamUserFromApi(await callObject(client().PATCH('/v1/vendor/users/{user_id}', { params: { path: { user_id: userId } }, body: { disabled } }))),
     onSuccess: (user) => {

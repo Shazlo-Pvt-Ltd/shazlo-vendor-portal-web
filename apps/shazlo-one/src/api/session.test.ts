@@ -1,5 +1,5 @@
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_ADMIN } from '../mocks/identity'
 import { IDENTITY_URL } from '../test/render'
 import { resetMocks, server } from '../test/server'
@@ -23,6 +23,42 @@ describe('session restore and renewal', () => {
     expect(fresh.session.get()).toMatchObject({ status: 'signed_in', admin: { email: DEMO_ADMIN.email } })
     context.session.close()
     fresh.session.close()
+  })
+
+  it('asks the browser to finish the refresh though the page goes only on a page load; a held session can still give it up', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => fetched.mockRestore())
+    const { context } = await signedIn()
+    context.session.close()
+    const fresh = createAppContext({ identityUrl: IDENTITY_URL, channel: null })
+    fetched.mockClear()
+    expect(await fresh.session.renew()).toBe(true)
+    expect(await fresh.session.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true, false])
+    fresh.session.close()
+  })
+
+  it('a call answered 401 after another admin signed in on the page is not sent again as them', async () => {
+    const { context } = await signedIn()
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => { answer = resolve })
+    const sent: Array<string | null> = []
+    server.use(
+      http.get('*/v1/me', async ({ request }) => {
+        sent.push(request.headers.get('Authorization'))
+        await gate
+        return HttpResponse.json(envelope('unauthorized'), { status: 401 })
+      }),
+    )
+    const call = expect(context.identity.call((c) => c.GET('/v1/me'))).rejects.toMatchObject({ status: 401 })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await context.session.logout()
+    context.session.signIn(await context.identity.call((c) => c.POST('/v1/auth/login', { body: { email: 'priya@shazlo.store', password: DEMO_ADMIN.password } })))
+    answer()
+    await call
+    expect(sent).toHaveLength(1)
+    expect(context.session.get().admin?.email).toBe('priya@shazlo.store')
+    context.session.close()
   })
 
   it('renews a 401 once, shared by parallel calls', async () => {

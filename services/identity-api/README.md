@@ -72,8 +72,8 @@ The app refuses to start if `DATABASE_URL`, `REDIS_URL` or the JWT keys are miss
 
 ## Cookies and CORS (local development)
 
-- The **refresh token** is an `HttpOnly` cookie named `identity_refresh` on `/v1/auth` and is never in a response body (vendor-api uses `vendor_refresh`, so the two never share a cookie). The browser keeps it; JavaScript only ever holds the 15-minute access token.
-- **`COOKIE_SECURE=true`** (the default) works on `http://localhost` in Chrome and Firefox, which treat localhost as secure. Safari and curl do not, so set `COOKIE_SECURE=false` locally for them. Never in production: `ENV=prod` refuses `COOKIE_SECURE=false`.
+- The **refresh token** is an `HttpOnly` cookie named `__Host-identity_refresh` on path `/` and is never in a response body (vendor-api uses `__Host-vendor_refresh`, so the two never share a cookie). Browsers accept a `__Host-` name only from this host itself, so no other host under the parent domain can set it ([ADR 0009](../../docs/adr/0009-auth-model.md)). With `COOKIE_SECURE=false` it is `identity_refresh` on path `/v1/auth`; with `true` that name is never read, and is expired whenever a session is set or cleared (a session that has only the plain cookie has to sign in again). The browser keeps it; JavaScript only ever holds the 15-minute access token.
+- **`COOKIE_SECURE=true`** (the default) works on `http://localhost` in Chrome and Firefox, which treat localhost as secure (Chrome takes the `__Host-` name there too). Safari and curl do not, so set `COOKIE_SECURE=false` locally for them. Never in production: `ENV=prod` refuses `COOKIE_SECURE=false`.
 - **`SameSite=Strict`**: the shell (`http://localhost:5192`, or `4192` for `vite preview`) and this API (`http://localhost:8001`) are the same site because ports do not count, so the cookie is sent. In production they share a parent domain, which also makes them the same site.
 - **Host-only:** the cookie has no `Domain` attribute, so the browser sends it back only to this API's own host, never to vendor-api or another service under the same parent domain. There is no setting for it.
 - **CORS**: the shell's exact origin must be in `CORS_ALLOWED_ORIGINS` (comma separated; no wildcard, because credentials are allowed), and its requests need `credentials: "include"` so the cookie is sent to `/v1/auth/refresh` and `/v1/auth/logout`.
@@ -91,7 +91,7 @@ SEED_ADMIN_EMAIL=admin@example.com SEED_ADMIN_PASSWORD='<at least 12 characters>
 - `SEED_ADMIN_NAME` is optional (default `Super Admin`). Without the two required variables the command asks in the terminal; in a non-interactive shell it stops with an error.
 - It creates the `super_admin` and `vendor_reviewer` roles and one admin who **must change the password at the first login**.
 - It is safe to run again: existing roles and an existing admin are left untouched, so a changed `SEED_ADMIN_PASSWORD` never overwrites a password someone has since set.
-- The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12; at most 128; not the email) and is hashed with Argon2id. The password and its hash are never printed.
+- The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12 and no less in `prod`; at most 128; not the email, not a common password, not only the email's name or Shazlo's with digits or symbols, not only symbols, at least 4 different characters) and is hashed with Argon2id. The password and its hash are never printed.
 - `ARGON2_MEMORY_COST_KIB`, `ARGON2_TIME_COST` and `ARGON2_PARALLELISM` set the hashing cost (OWASP baseline by default; `ENV=prod` refuses a cost below every OWASP setting: at least 47104 KiB for 1 pass, 19456 for 2, 12288 for 3, 9216 for 4, 7168 for 5 or more). A stored hash weaker than the cost is rehashed on the next successful login; a stronger one is kept, so lowering the cost changes new passwords only. Hashing itself is `packages/py-security`.
 
 ## Layout
@@ -115,11 +115,12 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 
 | Setting | Default | Notes |
 |---|---|---|
-| `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://` |
+| `DATABASE_URL` | none (required) | `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://`. `prod` refuses to start unless it verifies the server: add `?sslmode=verify-full&sslrootcert=<CA file>`. In `prod`, `/ready` fails while its login is a superuser or has other rights on the server; see Database |
+| `DATABASE_ALLOW_PRIVATE_WITHOUT_TLS` | `false` | The opt-out in `prod`, for a database reached over a Unix socket, localhost or a private network only (a URL naming any other host is still refused) |
 | `REDIS_URL` | none (required) | `redis://` or `rediss://` |
 | `ENV` | none (required) | `dev`, `test` or `prod`; `prod` turns off `/docs` and refuses unsafe settings. Every deployment must set it |
 | `LOG_LEVEL` | `INFO` | |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5192,http://localhost:4192` | the Shazlo One shell (dev server, preview): comma separated; credentials allowed for these only; `X-Request-ID` and `Retry-After` are exposed to them. Exact origins (no path, no wildcard); in `prod` the app refuses to start unless they are public `https` ones |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | `true` / `strict` | refresh-token cookie (always host-only: no `Domain` attribute) |
 | `JWT_ISSUER` | `http://localhost:8001` | `iss` claim. `ENV=prod` requires this service's public `https` URL (not the default, not localhost), and vendor-api's `IDENTITY_ISSUER` must be the same value |
 | `JWT_KEYS_DIR` / `JWT_KEYS` | none (one is required) | RS256 keys: a directory of `<kid>.pem` files and/or JSON `{"<kid>": "<PEM>"}`; the app refuses to start without a key, or (on Linux/macOS) with a private key file other users can read (looser than `0600`, or `0640` if owned by root) |
@@ -137,11 +138,11 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `RATE_LIMIT_FAIL_CLOSED` | `login,change_password` | endpoints that answer 503 when Redis is down; the others skip the limit |
 | `RATE_LIMIT_HMAC_KEY` | random per process (required in `prod`) | keys the hashes of emails and IPs in Redis; every instance must share it; at least 32 characters (empty counts as unset) |
 | `RATE_LIMIT_IPV6_PREFIX` | `64` | IPv6 clients are counted per network of this many bits |
-| `TRUSTED_PROXIES` | none | CIDRs of the reverse proxies whose `X-Forwarded-For` is believed, comma separated |
+| `TRUSTED_PROXIES` | none | CIDRs of the reverse proxies whose `X-Forwarded-For` is believed, comma separated; `prod` refuses a network wider than a `/8` (IPv6: `/7`) |
 
 ## Database
 
-Async SQLAlchemy 2 with `asyncpg` for the app; Alembic runs on a sync engine (psycopg 3). `DATABASE_URL` may use `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://`: each side picks its own driver.
+Async SQLAlchemy 2 with `asyncpg` for the app; Alembic runs on a sync engine (psycopg 3). `DATABASE_URL` may use `postgresql://`, `postgresql+asyncpg://` or `postgresql+psycopg://`: each side picks its own driver, and both read `sslmode` and `sslrootcert` from it.
 
 | Table | Notes |
 |---|---|
@@ -159,6 +160,8 @@ alembic check                        # fails if models and migrations differ
 ```
 
 In a container: `docker compose exec identity-api alembic upgrade head`.
+
+**Production login.** Migrations and `seed` run as the owner of the tables. The API itself should log in as `identity_app`, which can only read and write the rows it needs: [`app_login.sql`](app_login.sql) holds its rights, and [step 4 of the go-live guide](../../docs/go-live.md) sets it up. In `prod`, `/ready` refuses a login that is a superuser, may create roles or databases, bypasses row security, may replicate, or may run programs or read or write files on the server, itself or through a role it is a member of. That includes the admin login a database provider hands out. It does not refuse a plain owner login. A migration that adds a table must add its rights to `app_login.sql` (`tests/test_app_login.py` runs the API with those rights only).
 
 ## Tokens and keys
 
@@ -184,7 +187,7 @@ python -m identity_api.cli export-openapi --check    # fail if it is stale (CI c
 
 | Endpoint | Notes |
 |---|---|
-| `GET /health` / `GET /ready` | Liveness; readiness (Postgres and Redis). |
+| `GET /health` / `GET /ready` | Liveness; readiness (Postgres and Redis, and in `prod` a database login without rights on the server). |
 | `GET /.well-known/jwks.json` | The public keys, `Cache-Control: max-age=600`. |
 | `POST /v1/auth/login` | `{email, password}` returns `{access_token, token_type, expires_in, must_change_password, admin}` and sets the refresh cookie. Unknown email, wrong password and inactive admin all give the same `401 invalid_credentials`. |
 | `POST /v1/auth/refresh` | Reads the cookie, rotates it and returns the same body as login. A token that was already used gets `409 refresh_conflict` within 10 seconds of its first use (nothing is revoked; retry), and revokes its whole family after that. A rejected token is answered with `401` and the cookie is cleared. With Redis down: `503 service_unavailable`, and the cookie is kept for the retry. |
@@ -197,11 +200,13 @@ python -m identity_api.cli export-openapi --check    # fail if it is stale (CI c
 | `POST /v1/admins` | `{email, display_name, password, roles}` creates an admin with `must_change_password` set. `201`, `409 email_taken` (any letter case), `422 weak_password` / `unknown_role`. |
 | `GET /v1/admins/{id}` | One admin, `404 admin_not_found` if unknown. |
 | `PATCH /v1/admins/{id}` | Any of `display_name`, `roles`, `is_active`. Deactivating ends all the admin's refresh families and identity-api access tokens; reactivating does not bring them back. Roles reach tokens when the next one is issued (within 15 minutes). `409 cannot_deactivate_self`, `409 last_super_admin` (the last active `super_admin` cannot be deactivated or lose the role). |
-| `POST /v1/admins/{id}/reset-password` | `{new_password}` sets a temporary password, sets `must_change_password` and ends all the admin's refresh families and identity-api access tokens. `204`. |
+| `POST /v1/admins/{id}/reset-password` | `{new_password}` sets a temporary password, sets `must_change_password` and ends all the admin's refresh families and identity-api access tokens. `204`. `409 cannot_reset_self` for one's own account: use `change-password`, which asks for the current password. |
 | `POST /v1/auth/change-password` | Bearer token plus `{current_password, new_password}`. Ends every refresh family and every identity-api access token of the admin, the asking one included, and starts a new session (new cookie and token). |
 
-- **Refresh tokens** are 256-bit random values. They exist only in the `HttpOnly` cookie (`Secure` and `SameSite` from settings, path `/v1/auth`); never in a body or a log. Redis holds only their SHA-256 hash plus the family (hard limit 30 days) and the admin's family set. A token lives 7 days and never outlives its family. The store is `packages/py-security`; every key starts with `identity:` (`identity:rt:<hash>`, `identity:rf:<id>`, `identity:ra:<admin>`, `identity:rg:<admin>`, `identity:rtu:<hash>`, see the package README for the layout).
+- **Refresh tokens** are 256-bit random values. They exist only in the `HttpOnly` cookie (`Secure` and `SameSite` from settings; see [Cookies and CORS](#cookies-and-cors-local-development)); never in a body or a log. Redis holds only their SHA-256 hash plus the family (hard limit 30 days) and the admin's family set. A token lives 7 days and never outlives its family. The store is `packages/py-security`; every key starts with `identity:` (`identity:rt:<hash>`, `identity:rf:<id>`, `identity:ra:<admin>`, `identity:rg:<admin>`, `identity:rtu:<hash>`, see the package README for the layout).
 - **First login:** an admin with `must_change_password` gets an access token with **no roles** and a `must_change_password` claim. Services grant it nothing, and identity-api's own `current_admin` dependency answers `403 password_change_required`. Only `change-password` accepts it. The new token returned by `change-password` is a normal one.
+- **Admin changes** (create, edit, reset) check the acting `super_admin` twice: when the request arrives, and again once it holds the row locks, just before it writes. A request that was waiting while its admin was deactivated or reset gets `401 unauthorized`, and `403 forbidden` if they lost the role.
+- **Audit log:** every committed admin change writes one JSON log line from the logger `identity_api.audit`: `action` (`admin_created`, `admin_updated` or `admin_password_reset`), `actor_id`, `target_id`, the `request_id`, and for an edit which fields changed with the roles and the active state before and after. Ids and role names only, never an email, a name or a password. `LOG_LEVEL` does not silence it. A refused request, or an edit that changes nothing, writes none. `seed` prints the same `admin_created` line, with `actor_id` null, to its own output, so it reaches your logs only if that output does. These lines are the only record of who made a change, so keep them as long as you need that history.
 - **Audiences:** `AUDIENCE_ROLES` (JSON in the environment) maps each other service's name to the roles allowed to get a token for it. It must not include `identity-api`: only login and refresh issue identity-api tokens, so a stolen access token cannot renew itself without the refresh cookie. Adding a service is a settings change only. Roles are read from the database at exchange time, and a token for another audience is rejected by identity-api's own `current_admin` dependency.
 - **Ending access tokens early** (#377): each admin has a `session_version` (`admins.session_version`, migration `0002`). identity-api's tokens carry the version they were issued under, and `current_admin` answers `401 unauthorized` to a token of any other version, on every endpoint, change-password and `POST /v1/auth/token` included. A password change, a reset and a deactivation add one, under the row lock, so tokens issued before stop at once instead of within 15 minutes. It is a counter, not a time, because `iat` counts whole seconds: the token a change returns and a token stolen just before it can share the same second. A token without the claim (issued before migration `0002`) counts as version 0 and so lasts until the admin's first change or its own expiry. Each refresh family also carries the version it was started under, and `POST /v1/auth/refresh` refuses a family whose version is not the admin's current one (#383). The database is what says a session is over, so it stays over when Redis fails right after the commit; a refresh racing the change cannot leave with a token of the new version either. A family without the field (started before it existed) counts as version 0. A password change also ends the families before it commits (still holding the row lock): if Redis fails there, nothing is committed and the admin tries again. A reset and a deactivation commit first, so that they take effect with Redis down; if the families then cannot be cleared out of Redis the request answers `500`, although the change is made and those sessions can no longer refresh. A reactivation clears the families before it commits. Limits: a token already exchanged for another service (5 minutes, verified by that service alone) lives out its lifetime; logout and role changes do not move the version.
 - `api/deps.py` has the dependencies later endpoints use: `current_admin` (active admin, password already changed), `current_admin_pending_password` and `require_role(...)`. Tokens are verified by `packages/py-auth` (`shazlo-auth`), the same verifier other services use, here fed with this service's own keys. `require_role` is the shared one (`super_admin` always passes) but reads roles from the database, so a role change applies to this API at once.
@@ -232,9 +237,12 @@ Fixed-window counters in Redis (`identity:rl:<endpoint>:<scope>:<hash>`), so the
 
 ## Behaviour worth knowing
 
-- `GET /health` is liveness only. `GET /ready` checks Postgres and Redis (2 second timeout each) and returns 503 if either fails. It needs no sign-in, so the checks run once at a time and their answer is reused for a second: a burst of probes opens one connection, not one each.
+- `GET /health` is liveness only. `GET /ready` checks Postgres and Redis, and in `prod` the rights of the database login (2 second timeout each), and returns 503 if any of them fails. It needs no sign-in, so the checks run once at a time and their answer is reused for a second: a burst of probes opens one Postgres connection (two in `prod`), not one each.
 - Every response has an `X-Request-ID` header. A sane incoming value is reused; it is also in every log line.
-- Logs are one JSON object per line on stdout.
+- A request body may be 64 KiB and take 30 seconds to arrive: more is `413 content_too_large` or `408 request_timeout`, before anything is parsed or any token checked.
+- A `422 validation_error` lists at most 500 problems.
+- Every response carries `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` (not `/docs`) and, in `prod`, `Strict-Transport-Security`.
+- Logs are one JSON object per line on stdout. A database error is logged without its message, which can quote a row: its type, SQLSTATE and constraint are there.
 - Errors always look like `{"error": {"code", "message", "request_id", "details"?}}`. Unhandled errors return a generic message; details go to the log only.
 
 ## Checks (run by CI)
