@@ -24,7 +24,7 @@ import re
 import zipfile
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import IO, Any
 from xml.etree.ElementTree import Element
 from xml.parsers import expat
 
@@ -72,8 +72,8 @@ MAX_COMPRESSION_RATIO = 100
 # Each shared string and each cell costs microseconds, and every shared string of the workbook, and
 # every cell of a row, is read before this module sees the first row: a 700 KB file of three
 # million one-letter strings kept a worker busy for minutes. So the elements of the file's XML are
-# counted first (with expat, the parser openpyxl uses), by what the reader does with them rather
-# than by the part they are in (the file names its parts itself):
+# counted before a part is read (with expat, the parser openpyxl uses), by what the reader does with
+# them rather than by the part they are in (the file names its parts itself):
 # - a shared string (`si`): one for each of the MAX_COLUMNS + 1 cells of each row read, and a
 #   little room for other sheets' strings (the template's instructions);
 # - a cell (any child of a `row`) or a row: one for each of the MAX_COLUMNS + 1 columns of every
@@ -94,11 +94,11 @@ OTHER_ELEMENTS = 200_000
 # A namespace's name is built again for every element and attribute that is in it, so it is kept
 # short (those of Office files are under 100 characters).
 MAX_NAMESPACE_CHARS = 255
-# The longest attribute value of any part. openpyxl hashes a protection password in time quadratic
-# in its length, and other code may do as badly with other attributes, so none may be long. The
-# longest a spreadsheet program writes are the ranges of a conditional format (at most 8192, like
-# `XFD1048575:XFD1048576`); a link repeats its cell's text (at most 32,767 characters), and those of
-# a protected sheet are under 100.
+# The longest attribute value of a part that is read. openpyxl hashes a protection password in time
+# quadratic in its length, and other code may do as badly with other attributes, so none may be
+# long. The longest a spreadsheet program writes are the ranges of a conditional format (at most
+# 8192, like `XFD1048575:XFD1048576`); a link repeats its cell's text (at most 32,767 characters),
+# and those of a protected sheet are under 100.
 MAX_ATTRIBUTE_CHARS = 8192 * 22
 # All the attributes of the workbook: for each its name (with its namespace), its value and
 # ATTRIBUTE_CHARS more, since an empty one costs time too. 64,000 cell formats with every
@@ -336,9 +336,9 @@ def _local_name(element: Element) -> str:
     return element.tag.rpartition("}")[2]
 
 
-def _shared_strings(archive: zipfile.ZipFile, name: str) -> list[str]:
+def _shared_strings(parts: "_Parts", name: str) -> list[str]:
     strings = []
-    with archive.open(name) as part:
+    with parts.open(name) as part:
         for _, element in iterparse(part):
             if element.tag == STRING_TAG:
                 # Excel escapes an underscore that could be read as an escape, as openpyxl knows.
@@ -350,12 +350,12 @@ def _shared_strings(archive: zipfile.ZipFile, name: str) -> list[str]:
     return strings
 
 
-def _date_styles(archive: zipfile.ZipFile) -> tuple[set[int], set[int]]:
+def _date_styles(parts: "_Parts") -> tuple[set[int], set[int]]:
     """The cell formats (by index) that show a number as a date or time, and as a duration."""
     dates: set[int] = set()
     durations: set[int] = set()
     try:
-        styles = fromstring(archive.read(ARC_STYLE))
+        styles = fromstring(parts.read(ARC_STYLE))
     except KeyError:
         return dates, durations
     # By the text of the number: numbers can be chosen to collide in a dict, text cannot.
@@ -384,14 +384,13 @@ def _date_styles(archive: zipfile.ZipFile) -> tuple[set[int], set[int]]:
     return dates, durations
 
 
-def _first_worksheet(archive: zipfile.ZipFile, workbook_name: str) -> tuple[str | None, bool]:
+def _first_worksheet(parts: "_Parts", workbook_name: str) -> tuple[str | None, bool]:
     """The name of the first worksheet's part, and whether the workbook counts days from 1904."""
     rels_name = get_rels_path(workbook_name)
-    relationships = {rel.get("Id"): rel for rel in fromstring(archive.read(rels_name))}
-    names = set(archive.namelist())
+    relationships = {rel.get("Id"): rel for rel in fromstring(parts.read(rels_name))}
     from_1904 = False
     sheets: list[Element] = []
-    for element in fromstring(archive.read(workbook_name)):
+    for element in fromstring(parts.read(workbook_name)):
         if _local_name(element) == "workbookPr":
             from_1904 = element.get("date1904", "0") not in ("", "0", "f", "false")
         elif _local_name(element) == "sheets":
@@ -406,30 +405,30 @@ def _first_worksheet(archive: zipfile.ZipFile, workbook_name: str) -> tuple[str 
             name = target[1:]
         else:
             name = posixpath.normpath(posixpath.join(posixpath.dirname(workbook_name), target))
-        if name in names and "chartsheet" not in rel.get("Type", ""):
+        if name in parts.names and "chartsheet" not in rel.get("Type", ""):
             return name, from_1904
     return None, from_1904
 
 
-def _xlsx_rows(archive: zipfile.ZipFile) -> Iterator[list[dict[str, Any]]]:
+def _xlsx_rows(parts: "_Parts") -> Iterator[list[dict[str, Any]]]:
     """The cells of each row of the first worksheet, with an empty list for a row that is not in
     the file (it leaves blank rows out)."""
-    parts: dict[str | None, str] = {}
-    for part_type in fromstring(archive.read(ARC_CONTENT_TYPES)):
+    names: dict[str | None, str] = {}
+    for part_type in fromstring(parts.read(ARC_CONTENT_TYPES)):
         if _local_name(part_type) == "Override":
-            parts.setdefault(part_type.get("ContentType"), part_type.get("PartName", "")[1:])
+            names.setdefault(part_type.get("ContentType"), part_type.get("PartName", "")[1:])
         else:  # some programs state the workbook's type as the default for all XML
-            parts.setdefault(f"default {part_type.get('ContentType')}", ARC_WORKBOOK)
+            names.setdefault(f"default {part_type.get('ContentType')}", ARC_WORKBOOK)
     types = [XLTM, XLTX, XLSM, XLSX]
-    found = [parts[key] for key in (*types, *(f"default {t}" for t in types)) if key in parts]
+    found = [names[key] for key in (*types, *(f"default {t}" for t in types)) if key in names]
     if not found:
         raise invalid_file("This is not a valid .xlsx file")
-    sheet_name, from_1904 = _first_worksheet(archive, found[0])
+    sheet_name, from_1904 = _first_worksheet(parts, found[0])
     if sheet_name is None:
         raise invalid_file("The workbook has no sheets")
-    strings = _shared_strings(archive, parts[SHARED_STRINGS]) if SHARED_STRINGS in parts else []
-    dates, durations = _date_styles(archive)
-    with archive.open(sheet_name) as source:
+    strings = _shared_strings(parts, names[SHARED_STRINGS]) if SHARED_STRINGS in names else []
+    dates, durations = _date_styles(parts)
+    with parts.open(sheet_name) as source:
         parser = _RowParser(
             source,
             strings,
@@ -447,7 +446,7 @@ def _xlsx_rows(archive: zipfile.ZipFile) -> Iterator[list[dict[str, Any]]]:
                 yield cells
 
 
-def _check_zip(data: bytes, max_rows: int) -> None:
+def _check_zip(data: bytes) -> None:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as error:
@@ -480,12 +479,6 @@ def _check_zip(data: bytes, max_rows: int) -> None:
             packed = max(entry.compress_size, 1)
             if entry.file_size > 1024 * 1024 and entry.file_size / packed > MAX_COMPRESSION_RATIO:
                 raise invalid_file("This .xlsx file is not a normal spreadsheet")
-        try:
-            _count_elements(archive, entries, max_rows)
-        except ApiError:
-            raise
-        except Exception as error:  # zipfile and zlib raise many types for a damaged entry
-            raise invalid_file("This is not a valid .xlsx file") from error
 
 
 class _ElementCount:
@@ -598,18 +591,37 @@ class _ElementCount:
         self.depth -= 1
 
     def doctype(self, *_: object) -> None:
-        # A spreadsheet never declares a DTD; entity tricks start with one (defusedxml refuses
-        # them when a part is read, but not every part is).
+        # A spreadsheet never declares a DTD; entity tricks start with one, and expat would expand
+        # them here, before defusedxml sees the part.
         raise invalid_file("This .xlsx file is not a normal spreadsheet")
 
 
-def _count_elements(
-    archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo], max_rows: int
-) -> None:
-    """Every entry is counted, whatever its name: the parts that are read are found through the
-    content types and relationships, which the file itself sets."""
-    count = _ElementCount(max_rows)
-    for entry in entries:
+class _Parts:
+    """The parts of the workbook that are read, each counted before the reader gets it. The others
+    (pictures, themes, more sheets) are never unpacked, so what they hold does not matter."""
+
+    def __init__(self, archive: zipfile.ZipFile, max_rows: int) -> None:
+        self.archive = archive
+        self.names = set(archive.namelist())
+        self.count = _ElementCount(max_rows)
+
+    def open(self, name: str) -> IO[bytes]:
+        """Raises `KeyError` for a part that is not in the file."""
+        entry = self.archive.getinfo(name)
+        try:
+            self._count_elements(entry)
+        except ApiError:
+            raise
+        except Exception as error:  # zipfile and zlib raise many types for a damaged entry
+            raise invalid_file("This is not a valid .xlsx file") from error
+        return self.archive.open(entry)
+
+    def read(self, name: str) -> bytes:
+        with self.open(name) as part:
+            return part.read()
+
+    def _count_elements(self, entry: zipfile.ZipInfo) -> None:
+        count = self.count
         count.new_part()
         # The separator ElementTree (openpyxl's parser) uses: expat refuses a namespace that
         # holds it, and a count that stopped where openpyxl reads on would count nothing.
@@ -619,7 +631,7 @@ def _count_elements(
         parser.StartElementHandler = count.start
         parser.EndElementHandler = count.end
         parser.StartDoctypeDeclHandler = count.doctype
-        with archive.open(entry) as part:
+        with self.archive.open(entry) as part:
             size = 0
             try:
                 while chunk := part.read(SCAN_CHUNK_BYTES):
@@ -630,17 +642,17 @@ def _count_elements(
                 parser.Parse(b"", True)
             except expat.ExpatError:
                 # Not XML (an image), or broken XML, which openpyxl stops reading at the same place.
-                continue
+                pass
 
 
 def _read_xlsx(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
-    _check_zip(data, max_rows)
+    _check_zip(data)
     scan_limit = _scan_limit(max_rows)
     records: list[tuple[int, list[Cell]]] = []
     data_rows = 0
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
-        for number, row in enumerate(_xlsx_rows(archive), start=1):
+        for number, row in enumerate(_xlsx_rows(_Parts(archive, max_rows)), start=1):
             if number > scan_limit:
                 raise _too_many_rows(max_rows)
             cells = [Cell(None)] * (MAX_COLUMNS + 1)

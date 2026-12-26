@@ -550,7 +550,7 @@ def test_a_namespace_cannot_switch_the_counting_off() -> None:
 def test_a_very_long_namespace_is_refused() -> None:
     # Its name is built again for every element: 1 MB over 150,000 elements took minutes.
     extra = f'<x xmlns="{"n" * 5_000}"><a/></x>'.encode()
-    refused(with_parts(xlsx_bytes([good_row()]), {"xl/extra.xml": extra}), "invalid_file")
+    refused(with_shared_strings(xlsx_bytes([good_row()]), extra), "invalid_file")
 
 
 def styles_part(formats: int, styles: int, code: str = "0.000") -> bytes:
@@ -621,10 +621,9 @@ SHEET = "xl/worksheets/sheet1.xml"
         ("xl/styles.xml", b"<fonts", f'<x a="{LONG}"/>'),
         ("[Content_Types].xml", b"<Override", f'<Default Extension="{LONG}"/>'),
         ("xl/_rels/workbook.xml.rels", b"<Relationship ", f'<Relationship Id="{LONG}"/>'),
-        ("docProps/app.xml", b"<Application>", f'<x a="{LONG}"/>'),
     ],
 )
-def test_a_very_long_attribute_is_refused_in_any_part(
+def test_a_very_long_attribute_is_refused_in_any_part_that_is_read(
     part: str, before: bytes, element: str
 ) -> None:
     # openpyxl hashes a protection password in time quadratic in its length: 6 KB (packed) kept a
@@ -634,12 +633,19 @@ def test_a_very_long_attribute_is_refused_in_any_part(
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "windows-1252"])
-@pytest.mark.parametrize("name", ["xl/chartsheets/sheet9.xml", "anything.bin"])
+@pytest.mark.parametrize("name", ["xl/media/image1.svg", "anything.bin"])
 def test_a_very_long_attribute_is_refused_whatever_the_name_and_encoding(
     name: str, encoding: str
 ) -> None:
     xml = f'<?xml version="1.0" encoding="{encoding}"?><p:x xmlns:p="u" p:a="{LONG}"/>'
-    quickly_refused(with_parts(xlsx_bytes([good_row()]), {name: xml.encode(encoding)}))
+    quickly_refused(with_shared_strings(xlsx_bytes([good_row()]), xml.encode(encoding), name))
+
+
+def test_a_part_that_is_not_read_may_hold_anything() -> None:
+    # A picture drawn in SVG has its bitmap in one attribute, of any length.
+    picture = f'<svg xmlns:x="u"><image x:href="data:image/png;base64,{LONG}"/></svg>'
+    book = with_parts(xlsx_bytes([good_row()]), {"xl/media/image1.svg": picture.encode()})
+    assert [row.number for row in read(book).rows] == [2]
 
 
 def test_a_protected_workbook_is_read_and_its_passwords_are_never_hashed(
@@ -676,10 +682,10 @@ def test_attributes_beyond_those_of_a_full_workbook_are_refused(
     monkeypatch.setattr(import_sheet, "MAX_ALL_ATTRIBUTES_CHARS", 20_000)
     book = xlsx_bytes([good_row()])
     assert read(book).rows
-    refused(with_parts(book, {"a.xml": f'<x a="{"n" * 20_000}"/>'.encode()}), "invalid_file")
+    refused(with_shared_strings(book, f'<x a="{"n" * 20_000}"/>'.encode()), "invalid_file")
     # An empty attribute costs time too.
     empty = "<x>" + '<x a="" b=""/>' * 1_200 + "</x>"
-    refused(with_parts(book, {"a.xml": empty.encode()}), "invalid_file")
+    refused(with_shared_strings(book, empty.encode()), "invalid_file")
 
 
 @pytest.mark.parametrize(
@@ -692,12 +698,12 @@ def test_attributes_beyond_those_of_a_full_workbook_are_refused(
 )
 def test_a_tag_or_comment_of_a_megabyte_is_refused(xml: str) -> None:
     # One tag has to be in memory whole before its attributes can be counted.
-    quickly_refused(with_parts(xlsx_bytes([good_row()]), {"xl/extra.xml": xml.encode()}))
+    quickly_refused(with_shared_strings(xlsx_bytes([good_row()]), xml.encode()))
 
 
 def test_long_text_is_not_taken_for_a_long_tag() -> None:
     xml = f"<x>{'text ' * 200_000}</x>"
-    assert read(with_parts(xlsx_bytes([good_row()]), {"xl/extra.xml": xml.encode()})).rows
+    assert read(with_shared_strings(xlsx_bytes([good_row()]), xml.encode())).rows
 
 
 def test_rows_without_cells_count_like_cells() -> None:
