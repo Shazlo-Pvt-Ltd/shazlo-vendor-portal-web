@@ -222,6 +222,24 @@ jobs:
             status=$(curl -s -o /dev/null -w '%{http_code}' "$url")
             test "$status" = 404 || { echo "$url answered $status, not 404"; exit 1; }
           done
+      # Core's events (#457): the events app is on the Docker network only, and neither published
+      # app has its route.
+      - name: The events app is reachable only inside the network
+        run: |
+          for url in localhost:8002/internal/v1/events localhost:8004/internal/v1/events; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url" -d '{}')
+            test "$status" = 404 || { echo "$url answered $status, not 404"; exit 1; }
+          done
+          docker compose --profile vendor exec -T vendor-events-api python -c "
+          import urllib.error, urllib.request
+          urllib.request.urlopen('http://127.0.0.1:8005/ready')
+          try:
+              urllib.request.urlopen('http://127.0.0.1:8005/internal/v1/events', data=b'{}')
+          except urllib.error.HTTPError as error:
+              assert error.code == 401, error.code
+          else:
+              raise AssertionError('an unsigned event was taken')
+          "
       # The seeded admin must change the seed password before identity-api exchanges its token.
       - name: The seeded admin sets a new password
         run: |

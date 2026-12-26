@@ -279,6 +279,8 @@ def _send_test_email(to: str, template: EmailTemplate) -> None:
             "vendor_name": "Atelier",
             "destination": "the bank account ending 4821 (HDFC Bank, IFSC HDFC0001234)",
         },
+        EmailTemplate.NEW_ORDER: {"vendor_name": "Atelier", "order_number": "TEST-1"},
+        EmailTemplate.CONFIRMATION_OVERDUE: {"vendor_name": "Atelier", "order_number": "TEST-1"},
     }
     context = contexts[template]
     try:

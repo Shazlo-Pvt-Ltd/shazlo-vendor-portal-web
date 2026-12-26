@@ -1,0 +1,10 @@
+{
+  "event_id": "eeeeeeee-0000-4000-8000-000000000010",
+  "type": "customer.deleted",
+  "version": 1,
+  "occurred_at": "2026-12-06T00:00:00Z",
+  "producer": "core",
+  "payload": {
+    "customer_id": "3c0f7a52-6d8e-4b1a-9f2c-5a7e1d4b8c60"
+  }
+}

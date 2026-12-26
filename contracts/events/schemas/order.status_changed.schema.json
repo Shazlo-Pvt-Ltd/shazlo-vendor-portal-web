@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "order.status_changed",
+  "type": "object",
+  "required": [
+    "event_id",
+    "type",
+    "version",
+    "occurred_at",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "const": "order.status_changed"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "producer": {
+      "const": "core"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "order_id",
+        "number",
+        "vendor_id",
+        "from_status",
+        "to_status",
+        "payment_status",
+        "occurred_at",
+        "version"
+      ],
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "vendor_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "from_status": {
+          "enum": [
+            "placed",
+            "confirmed",
+            "shipped",
+            "delivered",
+            "cancelled",
+            "return_requested",
+            "returned",
+            "refunded"
+          ]
+        },
+        "to_status": {
+          "enum": [
+            "placed",
+            "confirmed",
+            "shipped",
+            "delivered",
+            "cancelled",
+            "return_requested",
+            "returned",
+            "refunded"
+          ]
+        },
+        "payment_status": {
+          "enum": [
+            "pending",
+            "paid",
+            "failed",
+            "refunded"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 1000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    }
+  }
+}

@@ -28,7 +28,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
-from support import ADMIN_ROLE, SELLER_ROLE, WORKER_ROLE, as_role
+from support import ADMIN_ROLE, RECEIVER_ROLE, SELLER_ROLE, WORKER_ROLE, as_role
 
 from vendor_api import cli, worker
 from vendor_api.api.health import default_readiness_checks
@@ -52,7 +52,7 @@ from vendor_api.db.models import (
 from vendor_api.db.roles import GROUP_ROLES, POWER_SQL, power_problems
 from vendor_api.db.session import async_url, libpq_url
 
-ROLES = (SELLER_ROLE, ADMIN_ROLE, WORKER_ROLE)
+ROLES = (SELLER_ROLE, ADMIN_ROLE, WORKER_ROLE, RECEIVER_ROLE)
 R, C, U, D = "SELECT", "INSERT", "UPDATE", "DELETE"
 
 # The rights each app has today. A change here is a change to what an app may do: make it in a
@@ -81,11 +81,20 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "size_charts": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "vendor_change_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "app_deployment_markers": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
+    # Core's events (migration 0021): the events app only. The web apps get SELECT on the orders
+    # when they first have a route that reads them.
+    "inbox_events": {RECEIVER_ROLE: {R, C}},
+    "vendor_order_facts": {RECEIVER_ROLE: {R, C}},
+    "vendor_deleted_customers": {RECEIVER_ROLE: {R, C}},
+    "vendor_orders": {RECEIVER_ROLE: {R, C, U}},
+    "vendor_order_items": {RECEIVER_ROLE: {R, C}},
 }
 
 # Rights on single columns (the rest of the table stays out of reach).
 EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
     ("products", WORKER_ROLE): {("version", U), ("updated_at", U)},
+    # Who to email about an order.
+    ("vendors", RECEIVER_ROLE): {("id", R), ("name", R), ("email", R)},
     # Who a vendor's users are, for the vendor detail and the review queue; not their password.
     # A new column of vendor_users stays hidden from admins until a migration grants it.
     ("vendor_users", ADMIN_ROLE): {
@@ -292,6 +301,16 @@ async def test_the_roles_are_the_ones_the_cli_and_checks_use() -> None:
         (SELLER_ROLE, "CREATE TABLE stolen (id int)"),
         (ADMIN_ROLE, "ALTER TABLE reviews DISABLE TRIGGER ALL"),
         (WORKER_ROLE, "DROP TABLE outbox_event_log"),
+        # The web apps cannot forge or change an order; the events app touches nothing else.
+        (SELLER_ROLE, "UPDATE vendor_orders SET status = 'delivered'"),
+        (ADMIN_ROLE, "DELETE FROM inbox_events"),
+        (WORKER_ROLE, "SELECT * FROM vendor_orders"),
+        (RECEIVER_ROLE, "SELECT phone FROM vendors"),
+        (RECEIVER_ROLE, "UPDATE vendors SET email = 'x'"),
+        (RECEIVER_ROLE, "SELECT * FROM vendor_users"),
+        (RECEIVER_ROLE, "SELECT * FROM store_details"),
+        (RECEIVER_ROLE, "DELETE FROM vendor_orders"),
+        (RECEIVER_ROLE, "DELETE FROM inbox_events"),
     ],
 )
 async def test_an_app_is_refused_what_is_not_its_job(
@@ -965,7 +984,7 @@ async def logins(
     """Three throwaway login names and passwords for db-logins. Roles belong to the whole server,
     so they are dropped after the test."""
     tag = uuid.uuid4().hex[:8]
-    names = {app: f"t_{app}_{tag}" for app in ("seller", "admin", "worker")}
+    names = {app: f"t_{app}_{tag}" for app in ("seller", "admin", "worker", "receiver")}
     passwords = {app: secrets.token_urlsafe(24) for app in names}
     monkeypatch.setenv("DATABASE_URL", migrated_db)
     for app in names:
