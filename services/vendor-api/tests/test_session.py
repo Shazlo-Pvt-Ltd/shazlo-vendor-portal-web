@@ -1,9 +1,11 @@
+import logging
 from collections.abc import Callable
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from vendor_api.core.logging import JsonFormatter
 from vendor_api.db.session import (
     POSTGRES_SCHEMES,
     async_url,
@@ -47,3 +49,21 @@ async def test_a_failed_statement_does_not_repeat_what_was_sent(migrated_db: str
         await engine.dispose()
     assert "division by zero" in str(caught.value)
     assert "secret-hash" not in str(caught.value)
+
+
+async def test_a_value_the_driver_cannot_encode_is_not_logged(migrated_db: str) -> None:
+    # asyncpg raises its DataError from its codec's own ValueError, and both quote the value.
+    value = "not-a-uuid-but-private"  # not in the call: the traceback shows that line
+    engine = create_engine(migrated_db)
+    try:
+        async with engine.connect() as connection:
+            with pytest.raises(DBAPIError) as caught:
+                await connection.exec_driver_sql("SELECT $1::uuid", (value,))
+    finally:
+        await engine.dispose()
+    record = logging.makeLogRecord({"exc_info": (DBAPIError, caught.value, None)})
+    logged = JsonFormatter().format(record)
+    assert value in str(caught.value)
+    assert "ValueError: message withheld" in logged
+    assert "sqlstate=22" in logged
+    assert value not in logged

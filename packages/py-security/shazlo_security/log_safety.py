@@ -5,6 +5,10 @@ key that already exists, the text that is no number. The drivers put that in the
 message, and SQLAlchemy repeats it (`hide_parameters` leaves out only its own copy). So a database
 error is logged as its type, SQLSTATE, table, column and constraint, with its stack, and never by
 its message.
+
+The errors a database error came from quote the value too (a driver's codec: "invalid UUID '...'"),
+and so does an error raised with a database error's text in it: of those only the type and the
+stack are logged.
 """
 
 import textwrap
@@ -43,24 +47,78 @@ def describe_database_error(error: BaseException) -> str:
     return f"{kind.__module__}.{kind.__qualname__}: [{known or 'no details'}] message withheld"
 
 
-def _format_one(error: BaseException, seen: set[int]) -> str:
+def _linked(error: BaseException) -> list[BaseException]:
+    """What it came from, shown in the traceback or not (`raise ... from None`), and its members."""
+    members = error.exceptions if isinstance(error, BaseExceptionGroup) else ()
+    links = (error.__cause__, error.__context__, *members)
+    return [linked for linked in links if linked is not None]
+
+
+def _reachable(errors: list[BaseException]) -> dict[int, BaseException]:
+    found: dict[int, BaseException] = {}
+    todo = list(errors)
+    while todo:
+        error = todo.pop()
+        if id(error) not in found:
+            found[id(error)] = error
+            todo += _linked(error)
+    return found
+
+
+def _lines(error: BaseException) -> set[str]:
+    try:
+        text = str(error)
+    except Exception:  # noqa: BLE001  # as Python's own traceback: a broken __str__ is no failure
+        return set()
+    return {line.strip() for line in _unescaped(text).splitlines()} - {""}
+
+
+def _unescaped(text: str) -> str:
+    """So that a message is also found in its repr."""
+    return text.replace("\\", "")
+
+
+def _withheld(error: BaseException) -> set[int]:
+    """The ids of the errors whose message may quote a value: the database errors, all they came
+    from, and any other that repeats a line of one of those in its message or notes."""
+    every = _reachable([error])
+    quoting = _reachable([found for found in every.values() if is_database_error(found)])
+    quoted = {line for found in quoting.values() for line in _lines(found)}
+    withheld = set(quoting)
+    for key, found in every.items():
+        text = _unescaped("".join(traceback.format_exception_only(found)))
+        if any(line in text for line in quoted):
+            withheld.add(key)
+    return withheld
+
+
+def _describe(error: BaseException, withheld: set[int]) -> str:
+    if is_database_error(error):
+        return f"{describe_database_error(error)}\n"
+    if id(error) not in withheld:
+        return "".join(traceback.format_exception_only(error))
+    kind = type(error)
+    module = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
+    return f"{module}{kind.__qualname__}: message withheld\n"
+
+
+def _format_one(error: BaseException, seen: set[int], withheld: set[int]) -> str:
     stack = "".join(traceback.format_tb(error.__traceback__))
     text = f"Traceback (most recent call last):\n{stack}" if stack else ""
-    if is_database_error(error):
-        return f"{text}{describe_database_error(error)}\n"
-    text += "".join(traceback.format_exception_only(error))
+    text += _describe(error, withheld)
     if isinstance(error, BaseExceptionGroup):
         for number, member in enumerate(error.exceptions, 1):
-            text += f"  ---- {number} ----\n" + textwrap.indent(_format_chain(member, seen), "  ")
+            text += f"  ---- {number} ----\n"
+            text += textwrap.indent(_format_chain(member, seen, withheld), "  ")
     return text
 
 
-def _format_chain(error: BaseException, seen: set[int]) -> str:
+def _format_chain(error: BaseException, seen: set[int], withheld: set[int]) -> str:
     parts: list[str] = []
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        parts.append(_format_one(current, seen))
+        parts.append(_format_one(current, seen, withheld))
         if current.__cause__ is not None:
             link, current = _CAUSE, current.__cause__
         elif current.__context__ is not None and not current.__suppress_context__:
@@ -73,6 +131,7 @@ def _format_chain(error: BaseException, seen: set[int]) -> str:
 
 
 def format_exception(error: BaseException) -> str:
-    """The error with its stack, causes and group members, as Python prints them, but for database
-    errors, whose message is left out. The exceptions themselves are not changed."""
-    return _format_chain(error, set()).rstrip("\n")
+    """The error with its stack, causes and group members, as Python prints them, but without the
+    message of a database error, of what it came from and of what repeats it. The exceptions
+    themselves are not changed."""
+    return _format_chain(error, set(), _withheld(error)).rstrip("\n")

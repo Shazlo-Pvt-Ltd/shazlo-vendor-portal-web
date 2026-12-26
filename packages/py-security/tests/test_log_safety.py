@@ -101,3 +101,105 @@ def test_one_line_names_the_error_with_psycopgs_names_too() -> None:
         "PsycopgLikeError: [sqlstate=23514, table=vendors, constraint=ck_phone] message withheld"
     )
     assert "sqlstate=23514" in describe_database_error(WrappedError(PsycopgLikeError(VALUE)))
+
+
+def from_the_codec() -> None:
+    """A value the driver cannot encode: its codec's own error quotes it, and so does a note."""
+    try:
+        try:
+            raise ValueError(f"invalid UUID '{VALUE}'")
+        except ValueError as error:
+            error.add_note(f"for {VALUE}")
+            raise driver_error() from error
+    except PostgresLikeError as error:
+        raise WrappedError(error) from error
+
+
+def from_a_group() -> None:
+    members = [KeyError(VALUE), raised(from_the_codec)]
+    raise driver_error() from ExceptionGroup(f"two for {VALUE}", members)
+
+
+def shown_elsewhere_too() -> None:
+    codec = ValueError(f"invalid UUID '{VALUE}'")
+    failed = driver_error()
+    failed.__cause__ = codec
+    raise ExceptionGroup("two", [codec, failed])
+
+
+@pytest.mark.parametrize("make", [from_the_codec, from_a_group, shown_elsewhere_too])
+def test_what_a_database_error_came_from_is_withheld_too(make: Callable[[], None]) -> None:
+    text = format_exception(raised(make))
+    assert VALUE not in text
+    assert "ValueError: message withheld" in text
+    assert "sqlstate=23505" in text
+
+
+def test_what_caused_a_database_error_keeps_its_stack() -> None:
+    text = format_exception(raised(from_the_codec))
+    assert "in from_the_codec" in text[: text.index("ValueError: message withheld")]
+
+
+def repeats_it() -> None:
+    try:
+        cause()
+    except WrappedError as error:
+        raise RuntimeError(f"could not save: {error}") from error
+
+
+def repeats_it_escaped() -> None:
+    try:
+        cause()
+    except WrappedError as error:
+        raise RuntimeError(f"could not save: {error.orig!r}") from error
+
+
+def repeats_it_and_hides_the_cause() -> None:
+    try:
+        cause()
+    except WrappedError as error:
+        raise RuntimeError(str(error)) from None
+
+
+def repeats_it_in_a_note() -> None:
+    try:
+        cause()
+    except WrappedError as error:
+        failed = RuntimeError("could not save")
+        failed.add_note(str(error))
+        raise failed from error
+
+
+def repeats_it_as_a_group() -> None:
+    error = raised(cause)
+    raise ExceptionGroup(f"failed: {error}", [error])
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        repeats_it,
+        repeats_it_escaped,
+        repeats_it_and_hides_the_cause,
+        repeats_it_in_a_note,
+        repeats_it_as_a_group,
+    ],
+)
+def test_an_error_that_repeats_a_database_errors_message_is_withheld(
+    make: Callable[[], None],
+) -> None:
+    text = format_exception(raised(make))
+    assert VALUE not in text
+    assert "DETAIL" not in text
+    assert f"in {make.__name__}" in text
+    assert "message withheld" in text
+
+
+def test_an_error_whose_text_cannot_be_made_is_still_logged() -> None:
+    class BrokenError(Exception):
+        def __str__(self) -> str:
+            raise TypeError
+
+    failed = driver_error()
+    failed.__cause__ = BrokenError()
+    assert "BrokenError: message withheld" in format_exception(failed)
