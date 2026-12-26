@@ -576,6 +576,20 @@ def test_a_very_long_namespace_is_refused() -> None:
     refused(with_shared_strings(xlsx_bytes([good_row()]), extra), "invalid_file")
 
 
+@pytest.mark.parametrize("name", ["<p:a{}/>", '<x p:a{}=""/>'], ids=["element", "attribute"])
+def test_very_many_different_names_are_refused(name: str) -> None:
+    # The parsers keep every name with its namespace: 370,000 in 760 KB took a gigabyte of memory.
+    namespace = "http://x/\U0001f600" + "u" * 245
+
+    def book(count: int) -> bytes:
+        names = "".join(name.format(i) for i in range(count))
+        table = f'<sst xmlns="{MAIN_NS}" xmlns:p="{namespace}"><si>{names}</si></sst>'
+        return with_shared_strings(xlsx_bytes([good_row()]), table.encode())
+
+    assert read(book(import_sheet.MAX_NAMES // 2)).rows
+    quickly_refused(book(import_sheet.MAX_NAMES + 1))
+
+
 def styles_part(formats: int, styles: int, code: str = "0.000") -> bytes:
     """A stylesheet with `formats` number formats and `styles` named styles that use one."""
     number_formats = "".join(

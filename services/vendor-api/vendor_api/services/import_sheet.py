@@ -102,6 +102,10 @@ MAX_COMMENTS = 1_000
 # A namespace's name is built again for every element and attribute that is in it, so it is kept
 # short (those of Office files are under 100 characters).
 MAX_NAMESPACE_CHARS = 255
+# The different names of elements and attributes in one part. The parsers keep each of them, with
+# its namespace, until the part is read: a 760 KB file with 370,000 took a gigabyte of memory. A
+# real part has at most a few hundred.
+MAX_NAMES = 1_000
 # The longest attribute value of a part that is read. openpyxl hashes a protection password in time
 # quadratic in its length, and other code may do as badly with other attributes, so none may be
 # long. The longest a spreadsheet program writes are the ranges of a conditional format (at most
@@ -509,6 +513,7 @@ class _ElementCount:
 
     def new_part(self) -> None:
         self.depth = 0
+        self.names: set[str] = set()
         # The open `row` elements ([depth, cells so far]) and `si` elements (depth), innermost
         # last. The reader takes them wherever they are, so nesting them hides nothing.
         self.rows: list[list[int]] = []
@@ -522,8 +527,12 @@ class _ElementCount:
     def start(self, name: str, attributes: list[str]) -> None:
         # With a namespace separator, expat names an element "<namespace>}<local name>".
         self.depth += 1
+        self.names.add(name)
         if attributes:
+            self.names.update(attributes[::2])
             self._count_attributes(attributes)
+        if len(self.names) > MAX_NAMES:
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
         # A number format may have no children (a real one is empty).
         if self.format_depth == self.depth - 1:
             raise invalid_file("This .xlsx file is not a normal spreadsheet")
