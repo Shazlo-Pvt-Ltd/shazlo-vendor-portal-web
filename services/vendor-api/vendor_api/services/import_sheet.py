@@ -67,6 +67,10 @@ MAX_ZIP_ENTRIES = 200
 # leaves room for long descriptions, and bounds what is held in memory for one part (every shared
 # string is kept).
 MAX_PART_BYTES = 16 * 1024 * 1024
+# The most that what is read besides the sheet and the strings (content types, relationships,
+# workbook, styles) may unpack to, together: plain text costs time too. The 64,000 cell formats
+# Excel allows are about 10 MiB.
+MAX_OTHER_BYTES = 12 * 1024 * 1024
 # One entry that unpacks to this many times its packed size (and is not tiny) is a zip bomb.
 MAX_COMPRESSION_RATIO = 100
 # Each shared string and each cell costs microseconds, and every shared string of the workbook, and
@@ -85,8 +89,8 @@ MAX_COMPRESSION_RATIO = 100
 # - all of these together with what is inside strings and rows (values, rich-text runs): the cells
 #   above and ELEMENTS_PER_STRING for each string. A full sheet with every text different (each a
 #   string, its text, its cell and the cell's value) takes under half of it.
-# The slowest file within all these limits takes about two seconds of processor time with the
-# default number of rows.
+# The slowest file found within all these limits takes a little over two seconds of processor time
+# with the default number of rows.
 STRINGS_SLACK = 1_000
 MAX_ROW_CELLS = 1024
 ELEMENTS_PER_STRING = 4
@@ -551,10 +555,7 @@ class _ElementCount:
         if not self.rows and not self.strings:
             self.other_left -= 1
             if self.other_left < 0:
-                raise invalid_file(
-                    "This workbook's formatting (its styles and other parts) is far too large. "
-                    "Copy the product sheet into a new workbook (or save it as CSV)"
-                )
+                raise _formatting_too_large()
         self.elements_left -= 1
         if self.elements_left < 0:
             raise invalid_file(
@@ -576,10 +577,7 @@ class _ElementCount:
         if self.number_formats > MAX_FORMATS or any(
             len(value) > MAX_FORMAT_CHARS for value in attributes[1::2]
         ):
-            raise invalid_file(
-                "This workbook's formatting (its styles and other parts) is far too large. "
-                "Copy the product sheet into a new workbook (or save it as CSV)"
-            )
+            raise _formatting_too_large()
 
     def end(self, _name: str) -> None:
         if self.format_depth == self.depth:
@@ -598,16 +596,24 @@ class _ElementCount:
 
 class _Parts:
     """The parts of the workbook that are read, each counted before the reader gets it. The others
-    (pictures, themes, more sheets) are never unpacked, so what they hold does not matter."""
+    (pictures, themes, more sheets) are never unpacked, so what they hold does not matter.
+
+    The file says which part is which. One that is to be two things at once would be parsed twice,
+    and no spreadsheet program writes one."""
 
     def __init__(self, archive: zipfile.ZipFile, max_rows: int) -> None:
         self.archive = archive
         self.names = set(archive.namelist())
         self.count = _ElementCount(max_rows)
+        self.opened: set[str] = set()
+        self.other_bytes_left = MAX_OTHER_BYTES
 
     def open(self, name: str) -> IO[bytes]:
         """Raises `KeyError` for a part that is not in the file."""
         entry = self.archive.getinfo(name)
+        if name in self.opened:
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
+        self.opened.add(name)
         try:
             self._count_elements(entry)
         except ApiError:
@@ -617,6 +623,10 @@ class _Parts:
         return self.archive.open(entry)
 
     def read(self, name: str) -> bytes:
+        """All of a part that is neither the sheet nor the strings."""
+        self.other_bytes_left -= self.archive.getinfo(name).file_size
+        if self.other_bytes_left < 0:
+            raise _formatting_too_large()
         with self.open(name) as part:
             return part.read()
 
@@ -686,6 +696,13 @@ def _limited(value: object) -> object:
 def _scan_limit(max_rows: int) -> int:
     """How many rows a reader looks at, blank ones included, before it gives up."""
     return max_rows * 5 + 1000
+
+
+def _formatting_too_large() -> ApiError:
+    return invalid_file(
+        "This workbook's formatting (its styles and other parts) is far too large. "
+        "Copy the product sheet into a new workbook (or save it as CSV)"
+    )
 
 
 def _too_many_rows(max_rows: int) -> ApiError:

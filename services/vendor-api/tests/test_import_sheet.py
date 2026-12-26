@@ -40,6 +40,7 @@ from vendor_api.services.import_sheet import Cell, read_sheet
 from vendor_api.services.product_import import CellError, read_text
 
 COLUMNS = SHEET_COLUMNS
+SHEET = "xl/worksheets/sheet1.xml"
 REQUIRED = ("sku", "title", "category", "gender", "variant_sku", "price")
 
 
@@ -507,6 +508,28 @@ def test_many_sheets_with_one_long_relationship_are_refused_at_once(relationship
     assert "no sheets" in quickly_refused(data).message
 
 
+@pytest.mark.parametrize("name", [SHEET, "xl/workbook.xml", "xl/styles.xml"])
+def test_a_part_that_is_two_things_at_once_is_refused(name: str) -> None:
+    # Each limit counted it once, and it was parsed for each thing it was.
+    data = xlsx_bytes([good_row()])
+    data = with_shared_strings(data, _part(data, name), name)
+    assert "not a normal" in refused(data, "invalid_file").message
+
+
+def test_what_is_read_besides_the_cells_is_limited_together() -> None:
+    # Plain text costs time as well, and no other limit counts it.
+    book = xlsx_bytes([good_row()])
+    size = import_sheet.MAX_OTHER_BYTES // 2
+    # It packs, but not like a bomb.
+    text = random.Random(1).randbytes(size // 200).hex() * 100  # noqa: S311
+    parts = {
+        name: _part(book, name).replace(end, text.encode() + end)
+        for name, end in (("xl/workbook.xml", b"</workbook>"), ("xl/styles.xml", b"</styleSheet>"))
+    }
+    assert read(with_parts(book, {"xl/styles.xml": parts["xl/styles.xml"]})).rows
+    assert "formatting" in quickly_refused(with_parts(book, parts)).message
+
+
 def test_defined_names_are_never_interpreted() -> None:
     # openpyxl matches a print range with a regex that takes quadratic time on a long value, while
     # it holds the interpreter lock: 22 KB held the whole app for a minute.
@@ -609,7 +632,6 @@ def test_a_part_packed_as_no_spreadsheet_program_does_is_refused_unopened(
 # --- Attributes, and what the reader never builds -----------------------------------------
 
 LONG = "A" * (import_sheet.MAX_ATTRIBUTE_CHARS + 1)
-SHEET = "xl/worksheets/sheet1.xml"
 
 
 @pytest.mark.parametrize(
