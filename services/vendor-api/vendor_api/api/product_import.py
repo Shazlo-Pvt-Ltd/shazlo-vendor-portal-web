@@ -44,8 +44,10 @@ ACCEPTED_TYPES = frozenset(
 
 
 # The whole body must arrive within this many seconds: enough for the largest file on a slow phone
-# connection (the portal waits as long for its answer), and no upload stays open for ever.
-READ_SECONDS = 120.0
+# connection, and no upload stays open for ever. Under the 120 that BodyLimitMiddleware gives a
+# streamed body, counted from before this route starts, and that the portal waits: this route's own
+# answer comes first.
+READ_SECONDS = 110.0
 
 
 def get_imports(request: Request) -> ProductImportService:
@@ -239,7 +241,7 @@ async def import_products(
 ) -> ImportReportOut:
     """Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-    or `422`, and a file that has not arrived within two minutes is `408 upload_timeout`. One row
+    or `422`, and a file that has not arrived within 110 seconds is `408 upload_timeout`. One row
     is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the
     codes. Download the template for the columns. Imported products are drafts without photos. A
     product whose name is already used is left as it is (`unchanged`), so uploading the same file

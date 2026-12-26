@@ -4,11 +4,14 @@ The file is hostile until proven otherwise. Everything here is bounded before an
 at: the size (checked by the caller while the body streams in), the unpacked size and shape of an
 `.xlsx` (a zip: a small file can unpack to gigabytes) and how many cells and strings its XML holds
 (each costs openpyxl time), the number of columns, the length of a cell, and the number of data
-rows. An `.xlsx` is read with `openpyxl` in streaming mode, with `defusedxml` installed so XML
-entity tricks are refused; macros and external links are refused; formula cells are flagged so the
-importer can reject them (a value is wanted, never a formula). Only the first worksheet is opened,
-and `openpyxl` is kept from what an import has no use for (other sheets, defined names, document
-properties, translating formulas): each of those could be made to run for hours.
+rows. The XML of an `.xlsx` is parsed with `defusedxml`, so XML entity tricks are refused; macros
+and external links are refused; formula cells are flagged so the importer can reject them (a value
+is wanted, never a formula).
+
+Only what an import needs is taken from an `.xlsx`: the cells of the first worksheet, the shared
+strings and which cell formats are dates. `openpyxl` turns the cells into values, but its loader is
+not used: it builds an object for everything else in the workbook (protection, styles, names,
+validations, other sheets), and a file of a few KB could keep it busy for minutes in a dozen ways.
 
 Nothing here knows about products: it returns the rows of the first sheet, keyed by column name.
 """
@@ -16,16 +19,33 @@ Nothing here knows about products: it returns the rows of the first sheet, keyed
 import csv
 import io
 import logging
+import posixpath
 import re
 import zipfile
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
+from typing import IO, Any
+from xml.etree.ElementTree import Element
 from xml.parsers import expat
 
-from openpyxl.reader.excel import ExcelReader
-from openpyxl.styles.stylesheet import apply_stylesheet
-from openpyxl.worksheet import _read_only
-from openpyxl.worksheet._reader import WorkSheetParser
+from openpyxl.packaging.relationship import get_rels_path
+from openpyxl.styles.numbers import builtin_format_code, is_date_format, is_timedelta_format
+from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900
+from openpyxl.worksheet import _reader
+from openpyxl.worksheet._reader import INLINE_STRING, ROW_TAG, WorkSheetParser
+from openpyxl.xml.constants import (
+    ARC_CONTENT_TYPES,
+    ARC_STYLE,
+    ARC_WORKBOOK,
+    REL_NS,
+    SHARED_STRINGS,
+    SHEET_MAIN_NS,
+    XLSM,
+    XLSX,
+    XLTM,
+    XLTX,
+)
+from openpyxl.xml.functions import fromstring, iterparse
 
 from vendor_api.core.errors import ApiError
 
@@ -44,39 +64,62 @@ MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_ZIP_ENTRIES = 200
 # The most one file in the zip may unpack to. A sheet of the most rows an import may have (5000)
 # by MAX_COLUMNS columns is about 8 MiB of XML when every cell holds a short value; twice that
-# leaves room for long descriptions, and bounds what openpyxl holds in memory for one part (it
-# keeps every shared string).
+# leaves room for long descriptions, and bounds what is held in memory for one part (every shared
+# string is kept).
 MAX_PART_BYTES = 16 * 1024 * 1024
+# The most that what is read besides the sheet and the strings (content types, relationships,
+# workbook, styles) may unpack to, together: plain text costs time too. The 64,000 cell formats
+# Excel allows are about 10 MiB.
+MAX_OTHER_BYTES = 12 * 1024 * 1024
 # One entry that unpacks to this many times its packed size (and is not tiny) is a zip bomb.
 MAX_COMPRESSION_RATIO = 100
-# openpyxl spends tens of microseconds on each shared string and each cell, and reads every shared
-# string of the workbook, and every cell of a row, before this module sees the first row: a 700 KB
-# file of three million one-letter strings kept a worker busy for minutes. So the elements of the
-# file's XML are counted first (with expat, the parser openpyxl uses), by what openpyxl does with
+# Each shared string and each cell costs microseconds, and every shared string of the workbook, and
+# every cell of a row, is read before this module sees the first row: a 700 KB file of three
+# million one-letter strings kept a worker busy for minutes. So the elements of the file's XML are
+# counted before a part is read (with expat, the parser openpyxl uses), by what the reader does with
 # them rather than by the part they are in (the file names its parts itself):
 # - a shared string (`si`): one for each of the MAX_COLUMNS + 1 cells of each row read, and a
 #   little room for other sheets' strings (the template's instructions);
-# - a cell (any child of a `row`): one for each of the MAX_COLUMNS + 1 columns of every row the
-#   reader may scan (blank rows count), since Excel keeps the empty cells of a formatted range;
-#   and at most MAX_ROW_CELLS in one row, which a single row of millions of cells hits at once;
-# - what is inside strings (rich-text runs cost openpyxl as much as strings) and inside rows, a
-#   few elements for each string and each cell;
-# - everything else (styles, theme, workbook, relationships): OTHER_ELEMENTS, room for the 64,000
-#   cell formats Excel allows at most.
-# The slowest file within these limits costs about what a full sheet of real, heavily formatted
-# products does.
+# - a cell (any child of a `row`) or a row: one for each of the MAX_COLUMNS + 1 columns of every
+#   row the reader may scan (blank rows count) and one for the row itself, since Excel keeps the
+#   empty cells of a formatted range; and at most MAX_ROW_CELLS in one row, which a single row of
+#   millions of cells hits at once;
+# - what is not in a string or a row (styles, theme, workbook, relationships): OTHER_ELEMENTS,
+#   room for the 64,000 cell formats Excel allows at most;
+# - all of these together with what is inside strings and rows (values, rich-text runs): the cells
+#   above and ELEMENTS_PER_STRING for each string. A full sheet with every text different (each a
+#   string, its text, its cell and the cell's value) takes under half of it.
+# The slowest file found within all these limits takes a little over two seconds of processor time
+# with the default number of rows.
 STRINGS_SLACK = 1_000
 MAX_ROW_CELLS = 1024
 ELEMENTS_PER_STRING = 4
-ELEMENTS_PER_CELL = 3
 OTHER_ELEMENTS = 200_000
-# A namespace's name is built again for every element that is in it, so it is kept short (those
-# of Office files are under 100 characters).
-MAX_NAMESPACE_CHARS = 1_000
-# openpyxl reads each cell format's number format text (quadratic in its brackets), and every
-# number format again for each named style. Excel allows 255 characters and some 250 formats.
+# A namespace's name is built again for every element and attribute that is in it, so it is kept
+# short (those of Office files are under 100 characters).
+MAX_NAMESPACE_CHARS = 255
+# The longest attribute value of a part that is read. openpyxl hashes a protection password in time
+# quadratic in its length, and other code may do as badly with other attributes, so none may be
+# long. The longest a spreadsheet program writes are the ranges of a conditional format (at most
+# 8192, like `XFD1048575:XFD1048576`); a link repeats its cell's text (at most 32,767 characters),
+# and those of a protected sheet are under 100.
+MAX_ATTRIBUTE_CHARS = 8192 * 22
+# All the attributes of the workbook: for each its name (with its namespace), its value and
+# ATTRIBUTE_CHARS more, since an empty one costs time too. 64,000 cell formats with every
+# attribute and every cell the reader may scan come to about two thirds of it.
+MAX_ALL_ATTRIBUTES_CHARS = 24_000_000
+ATTRIBUTE_CHARS = 8
+# The longest piece of XML the parser may hold unfinished: a tag with its attributes, or a comment.
+# It has to be in memory whole before anything above can count it. Room for one attribute of
+# MAX_ATTRIBUTE_CHARS, or a cell's text with every character escaped.
+MAX_TAG_BYTES = 512 * 1024
+# Whether a number format is a date is read from its text, in time quadratic in its brackets.
+# Excel allows 255 characters and some 250 formats; copied workbooks gather more.
 MAX_FORMAT_CHARS = 255
-MAX_FORMATS_TIMES_STYLES = 5_000_000
+MAX_FORMATS = 5_000
+# How many of the workbook's sheets are looked at to find the first one with cells (chart sheets may
+# come before it). Each one's address is resolved again, and may be MAX_ATTRIBUTE_CHARS long.
+MAX_SHEETS = 250
 SCAN_CHUNK_BYTES = 64 * 1024
 # Parts of a workbook that have no place in a product list: macros, links to other files and
 # embedded objects can run code or fetch things. A workbook that has one is refused.
@@ -245,41 +288,171 @@ def _read_csv(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
 # --- XLSX --------------------------------------------------------------------------------
 
 
-class _UntranslatedFormulas(WorkSheetParser):  # type: ignore[misc]  # untyped library
-    """openpyxl translates a shared formula again for every cell that uses it, with a tokenizer
-    that is quadratic in brackets: a 12 KB file took 50 seconds. A formula cell is refused
-    whatever it says, so only the fact is kept."""
+def _no_warning(*_: object) -> None:
+    pass
+
+
+# openpyxl warns about every date it cannot read. Python keeps the text of each different warning
+# for as long as the process runs, and that text quotes the file (openpyxl is pinned in
+# requirements.txt).
+_reader.warn = _no_warning
+
+TEXT_TAG = f"{{{SHEET_MAIN_NS}}}t"
+RUN_TAG = f"{{{SHEET_MAIN_NS}}}r"
+STRING_TAG = f"{{{SHEET_MAIN_NS}}}si"
+
+
+class _RowParser(WorkSheetParser):  # type: ignore[misc]  # untyped library
+    """openpyxl's reading of cells, and nothing else of the sheet."""
+
+    def parse(self) -> Iterator[tuple[int, list[dict[str, Any]]]]:
+        for _, element in iterparse(self.source):
+            if element.tag == ROW_TAG:
+                row = self.parse_row(element)
+                element.clear()
+                yield row
+
+    def parse_cell(self, element: Element) -> dict[str, Any]:
+        # openpyxl builds a font for every run of rich text.
+        inline = element.find(INLINE_STRING) if element.get("t") == "inlineStr" else None
+        text = None
+        if inline is not None:
+            text = _plain_text(inline)
+            inline.clear()
+        cell: dict[str, Any] = super().parse_cell(element)
+        if text is not None and cell["data_type"] == "s":
+            cell["value"] = text
+        return cell
 
     def parse_formula(self, element: object) -> str:
+        """openpyxl translates a shared formula again for every cell that uses it, with a tokenizer
+        that is quadratic in brackets: a 12 KB file took 50 seconds. A formula cell is refused
+        whatever it says, so only the fact is kept."""
         return "="
 
 
-# The read-only worksheet makes its parser by this name (openpyxl is pinned in requirements.txt).
-_read_only.WorkSheetParser = _UntranslatedFormulas
+def _plain_text(node: Element) -> str:
+    """The text of a string without its formatting."""
+    return "".join(part.findtext(TEXT_TAG) or "" for part in (node, *node.findall(RUN_TAG)))
 
 
-class _FirstSheetReader(ExcelReader):  # type: ignore[misc]  # untyped library
-    """openpyxl's reading, cut down to what an import uses. `load_workbook` also reads all of
-    every declared sheet that states no size (one sheet can be declared thousands of times) and
-    matches defined names with a regex that is quadratic in their length, holding the interpreter
-    lock: 22 KB stopped the whole app for a minute."""
-
-    def read(self) -> None:
-        self.read_manifest()
-        self.read_strings()
-        self.read_workbook()
-        self.parser.sheets = self._first_worksheet()
-        apply_stylesheet(self.archive, self.wb)
-        self.read_worksheets()
-
-    def _first_worksheet(self) -> list[object]:
-        for sheet, rel in self.parser.find_sheets():
-            if rel.target in self.valid_files and "chartsheet" not in rel.Type:
-                return [sheet]
-        return []
+def _local_name(element: Element) -> str:
+    return element.tag.rpartition("}")[2]
 
 
-def _check_zip(data: bytes, max_rows: int) -> None:
+def _shared_strings(parts: "_Parts", name: str) -> list[str]:
+    strings = []
+    with parts.open(name) as part:
+        for _, element in iterparse(part):
+            if element.tag == STRING_TAG:
+                # Excel escapes an underscore that could be read as an escape, as openpyxl knows.
+                text = _plain_text(element).replace("x005F_", "")
+                # One long text can be in every cell. It is cut off here, once (cut off in each cell
+                # it would be copied for each), and emptied if it is blank, which takes reading it
+                # to its end to see.
+                text = text[: MAX_CELL_CHARS + 1]
+                strings.append(text if text.strip() else "")
+                element.clear()
+    return strings
+
+
+def _date_styles(parts: "_Parts") -> tuple[set[int], set[int]]:
+    """The cell formats (by index) that show a number as a date or time, and as a duration."""
+    dates: set[int] = set()
+    durations: set[int] = set()
+    try:
+        styles = fromstring(parts.read(ARC_STYLE))
+    except KeyError:
+        return dates, durations
+    # By the text of the number: numbers can be chosen to collide in a dict, text cannot.
+    codes: dict[str, str | None] = {}
+    formats: list[Element] = []
+    for group in styles:
+        if _local_name(group) == "numFmts":
+            codes.update(
+                (fmt.get("numFmtId", ""), fmt.get("formatCode"))
+                for fmt in group
+                if _local_name(fmt) == "numFmt"  # those the size checks count
+            )
+        elif _local_name(group) == "cellXfs":
+            formats = [fmt for fmt in group if _local_name(fmt) == "xf"]
+    kinds: dict[str, tuple[bool, bool]] = {}
+    for index, cell_format in enumerate(formats):
+        number = cell_format.get("numFmtId", "0")
+        if number not in kinds:
+            code = codes[number] if number in codes else builtin_format_code(int(number))
+            kinds[number] = (is_date_format(code), is_timedelta_format(code))
+        date, duration = kinds[number]
+        if date:
+            dates.add(index)
+        if duration:
+            durations.add(index)
+    return dates, durations
+
+
+def _first_worksheet(parts: "_Parts", workbook_name: str) -> tuple[str | None, bool]:
+    """The name of the first worksheet's part, and whether the workbook counts days from 1904."""
+    rels_name = get_rels_path(workbook_name)
+    relationships = {rel.get("Id"): rel for rel in fromstring(parts.read(rels_name))}
+    from_1904 = False
+    sheets: list[Element] = []
+    for element in fromstring(parts.read(workbook_name)):
+        if _local_name(element) == "workbookPr":
+            from_1904 = element.get("date1904", "0") not in ("", "0", "f", "false")
+        elif _local_name(element) == "sheets":
+            sheets = list(element)
+    for sheet in sheets[:MAX_SHEETS]:
+        rel_id = sheet.get(f"{{{REL_NS}}}id")
+        if not rel_id:
+            continue
+        rel = relationships[rel_id]
+        target = rel.get("Target", "")
+        if target.startswith("/"):
+            name = target[1:]
+        else:
+            name = posixpath.normpath(posixpath.join(posixpath.dirname(workbook_name), target))
+        if name in parts.names and "chartsheet" not in rel.get("Type", ""):
+            return name, from_1904
+    return None, from_1904
+
+
+def _xlsx_rows(parts: "_Parts") -> Iterator[list[dict[str, Any]]]:
+    """The cells of each row of the first worksheet, with an empty list for a row that is not in
+    the file (it leaves blank rows out)."""
+    names: dict[str | None, str] = {}
+    for part_type in fromstring(parts.read(ARC_CONTENT_TYPES)):
+        if _local_name(part_type) == "Override":
+            names.setdefault(part_type.get("ContentType"), part_type.get("PartName", "")[1:])
+        else:  # some programs state the workbook's type as the default for all XML
+            names.setdefault(f"default {part_type.get('ContentType')}", ARC_WORKBOOK)
+    types = [XLTM, XLTX, XLSM, XLSX]
+    found = [names[key] for key in (*types, *(f"default {t}" for t in types)) if key in names]
+    if not found:
+        raise invalid_file("This is not a valid .xlsx file")
+    sheet_name, from_1904 = _first_worksheet(parts, found[0])
+    if sheet_name is None:
+        raise invalid_file("The workbook has no sheets")
+    strings = _shared_strings(parts, names[SHARED_STRINGS]) if SHARED_STRINGS in names else []
+    dates, durations = _date_styles(parts)
+    with parts.open(sheet_name) as source:
+        parser = _RowParser(
+            source,
+            strings,
+            epoch=CALENDAR_MAC_1904 if from_1904 else CALENDAR_WINDOWS_1900,
+            date_formats=dates,
+            timedelta_formats=durations,
+        )
+        expected = 1
+        for number, cells in parser.parse():
+            while expected < number:
+                expected += 1
+                yield []
+            if number == expected:
+                expected += 1
+                yield cells
+
+
+def _check_zip(data: bytes) -> None:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as error:
@@ -312,33 +485,27 @@ def _check_zip(data: bytes, max_rows: int) -> None:
             packed = max(entry.compress_size, 1)
             if entry.file_size > 1024 * 1024 and entry.file_size / packed > MAX_COMPRESSION_RATIO:
                 raise invalid_file("This .xlsx file is not a normal spreadsheet")
-        try:
-            _count_elements(archive, entries, max_rows)
-        except ApiError:
-            raise
-        except Exception as error:  # zipfile and zlib raise many types for a damaged entry
-            raise invalid_file("This is not a valid .xlsx file") from error
 
 
 class _ElementCount:
-    """Counts the elements of a workbook's XML by what openpyxl does with them, and refuses the
+    """Counts the elements of a workbook's XML by what the reader does with them, and refuses the
     file past what a full, heavily formatted sheet holds (see MAX_ROW_CELLS and the budgets)."""
 
     def __init__(self, max_rows: int) -> None:
         strings = (max_rows + 1) * (MAX_COLUMNS + 1) + STRINGS_SLACK
-        cells = _scan_limit(max_rows) * (MAX_COLUMNS + 1)
+        cells = _scan_limit(max_rows) * (MAX_COLUMNS + 2)
         self.max_strings, self.max_cells = strings, cells
         self.strings_left, self.cells_left = strings, cells
-        self.content_left = ELEMENTS_PER_STRING * strings + ELEMENTS_PER_CELL * cells
+        self.elements_left = max(ELEMENTS_PER_STRING * strings + cells, OTHER_ELEMENTS)
         self.other_left = OTHER_ELEMENTS
+        self.attributes_left = MAX_ALL_ATTRIBUTES_CHARS
         self.number_formats = 0
-        self.named_styles = 0
         self.new_part()
 
     def new_part(self) -> None:
         self.depth = 0
         # The open `row` elements ([depth, cells so far]) and `si` elements (depth), innermost
-        # last. openpyxl takes them wherever they are, so nesting them hides nothing.
+        # last. The reader takes them wherever they are, so nesting them hides nothing.
         self.rows: list[list[int]] = []
         self.strings: list[int] = []
         self.format_depth: int | None = None
@@ -347,28 +514,37 @@ class _ElementCount:
         if uri is not None and len(uri) > MAX_NAMESPACE_CHARS:
             raise invalid_file("This .xlsx file is not a normal spreadsheet")
 
-    def start(self, name: str, attributes: dict[str, str]) -> None:
+    def start(self, name: str, attributes: list[str]) -> None:
         # With a namespace separator, expat names an element "<namespace>}<local name>".
         self.depth += 1
-        self._count_formats(name.rpartition("}")[2], attributes)
-        if self.rows and self.rows[-1][0] == self.depth - 1:
+        if attributes:
+            self._count_attributes(attributes)
+        # A number format may have no children (a real one is empty).
+        if self.format_depth == self.depth - 1:
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
+        if name.endswith("numFmt"):
+            self._count_format(attributes)
+        is_cell = bool(self.rows) and self.rows[-1][0] == self.depth - 1
+        is_row = name.endswith("}row")
+        if is_cell or is_row:
+            self.cells_left -= 1
+        if is_cell:
             # A child of a row: openpyxl parses it as a cell, whatever its name.
             row = self.rows[-1]
             row[1] += 1
-            self.cells_left -= 1
             if row[1] > MAX_ROW_CELLS:
                 raise invalid_file(
                     f"A row of this sheet has more than {MAX_ROW_CELLS} cells, formatted empty "
                     "ones included. Delete the empty columns beside your products (or save the "
                     "sheet as CSV)"
                 )
-            if self.cells_left < 0:
-                raise invalid_file(
-                    f"This sheet has more than {self.max_cells} cells, formatted empty ones "
-                    "included. Delete the empty rows and columns below and beside your products "
-                    "(or save the sheet as CSV)"
-                )
-        if name.endswith("}row"):
+        if self.cells_left < 0:
+            raise invalid_file(
+                f"This sheet has more than {self.max_cells} cells, formatted empty ones "
+                "included. Delete the empty rows and columns below and beside your products "
+                "(or save the sheet as CSV)"
+            )
+        if is_row:
             self.rows.append([self.depth, 0])
         elif name.endswith("}si"):
             self.strings.append(self.depth)
@@ -378,41 +554,32 @@ class _ElementCount:
                     f"This workbook holds more than {self.max_strings} different texts. Keep "
                     "only the product sheet in the file (or save it as CSV)"
                 )
-        if self.rows or self.strings:
-            self.content_left -= 1
-            if self.content_left < 0:
-                raise invalid_file(
-                    "The cells of this workbook hold far more than a product list. Keep only the "
-                    "product sheet in the file (or save it as CSV)"
-                )
-        else:
+        if not self.rows and not self.strings:
             self.other_left -= 1
             if self.other_left < 0:
-                raise invalid_file(
-                    "This workbook's formatting (its styles and other parts) is far too large. "
-                    "Copy the product sheet into a new workbook (or save it as CSV)"
-                )
-
-    def _count_formats(self, local_name: str, attributes: dict[str, str]) -> None:
-        # openpyxl takes a format's text from a child element as well as from the attribute, so
-        # a number format may have no children (a real one is empty).
-        if self.format_depth == self.depth - 1:
-            raise invalid_file("This .xlsx file is not a normal spreadsheet")
-        if local_name == "numFmt":
-            self.format_depth = self.depth
-            self.number_formats += 1
-        elif local_name == "cellStyle":
-            self.named_styles += 1
-        else:
-            return
-        if (
-            len(attributes.get("formatCode", "")) > MAX_FORMAT_CHARS
-            or self.number_formats * self.named_styles > MAX_FORMATS_TIMES_STYLES
-        ):
+                raise _formatting_too_large()
+        self.elements_left -= 1
+        if self.elements_left < 0:
             raise invalid_file(
-                "This workbook's formatting (its styles and other parts) is far too large. "
-                "Copy the product sheet into a new workbook (or save it as CSV)"
+                "This workbook holds far more than a product list. Keep only the product sheet in "
+                "the file and delete the empty rows and columns below and beside your products "
+                "(or save it as CSV)"
             )
+
+    def _count_attributes(self, attributes: list[str]) -> None:
+        # The names and values of one element, in turn.
+        lengths = list(map(len, attributes))
+        self.attributes_left -= sum(lengths) + ATTRIBUTE_CHARS * (len(lengths) // 2)
+        if max(lengths) > MAX_ATTRIBUTE_CHARS or self.attributes_left < 0:
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
+
+    def _count_format(self, attributes: list[str]) -> None:
+        self.format_depth = self.depth
+        self.number_formats += 1
+        if self.number_formats > MAX_FORMATS or any(
+            len(value) > MAX_FORMAT_CHARS for value in attributes[1::2]
+        ):
+            raise _formatting_too_large()
 
     def end(self, _name: str) -> None:
         if self.format_depth == self.depth:
@@ -424,60 +591,90 @@ class _ElementCount:
         self.depth -= 1
 
     def doctype(self, *_: object) -> None:
-        # A spreadsheet never declares a DTD; entity tricks start with one (defusedxml refuses
-        # them in openpyxl too, but only in the parts it reads).
+        # A spreadsheet never declares a DTD; entity tricks start with one, and expat would expand
+        # them here, before defusedxml sees the part.
         raise invalid_file("This .xlsx file is not a normal spreadsheet")
 
 
-def _count_elements(
-    archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo], max_rows: int
-) -> None:
-    """Every entry is counted, whatever its name: openpyxl finds the parts it reads through the
-    content types and relationships, which the file itself sets."""
-    count = _ElementCount(max_rows)
-    for entry in entries:
+class _Parts:
+    """The parts of the workbook that are read, each counted before the reader gets it. The others
+    (pictures, themes, more sheets) are never unpacked, so what they hold does not matter.
+
+    The file says which part is which. One that is to be two things at once would be parsed twice,
+    and no spreadsheet program writes one."""
+
+    def __init__(self, archive: zipfile.ZipFile, max_rows: int) -> None:
+        self.archive = archive
+        self.names = set(archive.namelist())
+        self.count = _ElementCount(max_rows)
+        self.opened: set[str] = set()
+        self.other_bytes_left = MAX_OTHER_BYTES
+
+    def open(self, name: str) -> IO[bytes]:
+        """Raises `KeyError` for a part that is not in the file."""
+        entry = self.archive.getinfo(name)
+        if name in self.opened:
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
+        self.opened.add(name)
+        try:
+            self._count_elements(entry)
+        except ApiError:
+            raise
+        except Exception as error:  # zipfile and zlib raise many types for a damaged entry
+            raise invalid_file("This is not a valid .xlsx file") from error
+        return self.archive.open(entry)
+
+    def read(self, name: str) -> bytes:
+        """All of a part that is neither the sheet nor the strings."""
+        self.other_bytes_left -= self.archive.getinfo(name).file_size
+        if self.other_bytes_left < 0:
+            raise _formatting_too_large()
+        with self.open(name) as part:
+            return part.read()
+
+    def _count_elements(self, entry: zipfile.ZipInfo) -> None:
+        count = self.count
         count.new_part()
         # The separator ElementTree (openpyxl's parser) uses: expat refuses a namespace that
         # holds it, and a count that stopped where openpyxl reads on would count nothing.
         parser = expat.ParserCreate(namespace_separator="}")
+        parser.ordered_attributes = True
         parser.StartNamespaceDeclHandler = count.namespace
         parser.StartElementHandler = count.start
         parser.EndElementHandler = count.end
         parser.StartDoctypeDeclHandler = count.doctype
-        with archive.open(entry) as part:
+        with self.archive.open(entry) as part:
+            size = tag_start = 0
             try:
                 while chunk := part.read(SCAN_CHUNK_BYTES):
                     parser.Parse(chunk, False)
+                    size += len(chunk)
+                    # -1 when expat put off reading an unfinished tag until it has more of it.
+                    tag_start = max(tag_start, parser.CurrentByteIndex)
+                    if size - tag_start > MAX_TAG_BYTES:
+                        raise invalid_file("This .xlsx file is not a normal spreadsheet")
                 parser.Parse(b"", True)
             except expat.ExpatError:
                 # Not XML (an image), or broken XML, which openpyxl stops reading at the same place.
-                continue
+                pass
 
 
 def _read_xlsx(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
-    _check_zip(data, max_rows)
+    _check_zip(data)
     scan_limit = _scan_limit(max_rows)
     records: list[tuple[int, list[Cell]]] = []
     data_rows = 0
-    workbook = None
     try:
-        # read_only streams the sheet; keep_links=False never opens external workbooks;
-        # data_only=False keeps formulas visible (as data_type "f") so they can be refused.
-        reader = _FirstSheetReader(
-            io.BytesIO(data), read_only=True, data_only=False, keep_links=False
-        )
-        reader.read()
-        workbook = reader.wb
-        if not workbook.worksheets:
-            raise invalid_file("The workbook has no sheets")
-        sheet = workbook.worksheets[0]
-        for number, row in enumerate(sheet.iter_rows(max_col=MAX_COLUMNS + 1), start=1):
+        archive = zipfile.ZipFile(io.BytesIO(data))
+        for number, row in enumerate(_xlsx_rows(_Parts(archive, max_rows)), start=1):
             if number > scan_limit:
                 raise _too_many_rows(max_rows)
-            cells = [
-                Cell(_limited(getattr(cell, "value", None)), getattr(cell, "data_type", "n") == "f")
-                for cell in row
-            ]
+            cells = [Cell(None)] * (MAX_COLUMNS + 1)
+            for cell in row:
+                if cell["column"] <= len(cells) and cell["value"] is not None:
+                    cells[cell["column"] - 1] = Cell(
+                        _limited(cell["value"]), cell["data_type"] == "f"
+                    )
             if len(cells) > MAX_COLUMNS and not is_blank(cells[MAX_COLUMNS:]):
                 raise invalid_file(f"The file has more than {MAX_COLUMNS} columns")
             if number > 1:
@@ -493,9 +690,6 @@ def _read_xlsx(data: bytes, max_rows: int) -> list[tuple[int, list[Cell]]]:
         # openpyxl, zipfile, defusedxml and expat raise many different types for a bad file.
         logger.info("rejected an unreadable .xlsx: %s", type(error).__name__)
         raise invalid_file("The .xlsx file could not be read. Is it a valid workbook?") from error
-    finally:
-        if workbook is not None:
-            workbook.close()
     return records
 
 
@@ -506,6 +700,13 @@ def _limited(value: object) -> object:
 def _scan_limit(max_rows: int) -> int:
     """How many rows a reader looks at, blank ones included, before it gives up."""
     return max_rows * 5 + 1000
+
+
+def _formatting_too_large() -> ApiError:
+    return invalid_file(
+        "This workbook's formatting (its styles and other parts) is far too large. "
+        "Copy the product sheet into a new workbook (or save it as CSV)"
+    )
 
 
 def _too_many_rows(max_rows: int) -> ApiError:

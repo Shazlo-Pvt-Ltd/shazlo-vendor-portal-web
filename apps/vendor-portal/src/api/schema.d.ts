@@ -502,7 +502,7 @@ export interface paths {
          * Import Products
          * @description Imports products from a `.xlsx` or `.csv` sent as the request body. Always `200` with a
          *     report listing every rejected row (row, column, reason); file-level problems are `413`, `415`
-         *     or `422`, and a file that has not arrived within two minutes is `408 upload_timeout`. One row
+         *     or `422`, and a file that has not arrived within 110 seconds is `408 upload_timeout`. One row
          *     is one product, with all its sizes in `sizes_stock` (`S:4, M:6, XL:0`); the server makes the
          *     codes. Download the template for the columns. Imported products are drafts without photos. A
          *     product whose name is already used is left as it is (`unchanged`), so uploading the same file
