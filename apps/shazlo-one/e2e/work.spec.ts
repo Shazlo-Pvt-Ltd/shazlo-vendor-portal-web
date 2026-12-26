@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { E2E } from './support/env'
 import { moduleIframe, SIGN_IN_HEADING } from './support/shell'
-import { expectAccessible, openModule, seedWork, signInReviewer, tickChecklist } from './support/work'
+import { expectAccessible, goToQueue, openFromQueue, openModule, seedWork, signInReviewer, tickChecklist } from './support/work'
 
 // The admin's real work, through the shell and its frame, against the real services. Every result is
 // read back from vendor-admin-api (or after a reload), not only from the message on the screen.
@@ -16,6 +16,27 @@ interface Commission {
 }
 
 test.describe('the admin’s work in Vendors', () => {
+  test('open each kind of item from the queue by clicking it', async ({ page, request }) => {
+    const work = seedWork()
+    await signInReviewer(page, request, 'from-queue')
+
+    let frame = await goToQueue(page)
+    await openFromQueue(page, work.vendor.name, 2, `/review/product/${work.product_review_id}`)
+    await expect(frame.getByRole('heading', { level: 1 })).toContainText(work.product_title)
+    await expect(frame.getByRole('button', { name: 'Approve and publish' })).toBeVisible()
+
+    // Back is the queue again, and the next item opens from it.
+    await page.goBack()
+    await expect(frame.getByRole('heading', { level: 1, name: 'Review queue' })).toBeVisible()
+    await openFromQueue(page, work.vendor.name, 2, `/review/brand/${work.brand_review_id}`)
+    await expect(frame.getByRole('heading', { level: 1 })).toContainText(work.vendor.name)
+
+    frame = await goToQueue(page)
+    await openFromQueue(page, work.pending_vendor.name, 2, `/vendors/${work.pending_vendor.id}`)
+    await expect(frame.getByRole('heading', { level: 1 })).toContainText(work.pending_vendor.name)
+    await expect(frame.getByRole('button', { name: 'Approve vendor' })).toBeVisible()
+  })
+
   test('approve a product', async ({ page, request }, testInfo) => {
     const work = seedWork()
     const reviewer = await signInReviewer(page, request, 'approve-product')

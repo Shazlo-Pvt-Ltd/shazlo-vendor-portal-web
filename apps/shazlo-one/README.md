@@ -161,10 +161,15 @@ own admin through identity-api with a temporary password, using the seeded super
 | `security.spec.ts` | Forged `title`, `toast` and `logout` from the shell's own window and from another origin's window are ignored (checked after a real toast from the module, with a watcher for a forged toast the real one replaced); the shell refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options`, and a real frame checked after its `load`); the module refuses any framer but the shell; no token in an address, a `Referer`, web storage or a readable cookie |
 | `roles.spec.ts` | A vendor reviewer gets the 403 page for Admins & roles (and no admin route is called), opens the Vendors module, and loses the session when deactivated; a super admin sees the list |
 | `accessibility.spec.ts` | axe, WCAG 2.1 A and AA (serious and critical fail): sign-in, the password change, Home, a module page (the shell around the frame), Admins & roles, the invite dialog, the 403 page |
-| `work.spec.ts` | The admin's work in Vendors, at 1440 and 390 px (the `chromium` and `phone` projects), with axe over the shell and the module: approve a product, send back a brand page, approve a vendor application, approve a proposed commission and set one, retry a failed event, sign out. Results are read back from vendor-admin-api |
+| `work.spec.ts` | The admin's work in Vendors, at 1440 and 390 px (the `chromium` and `phone` projects), with axe over the shell and the module: open a product, a brand page and an application from the queue by clicking them, approve a product, send back a brand page, approve a vendor application, approve a proposed commission and set one, retry a failed event, sign out. Results are read back from vendor-admin-api |
 | `work-breaking.spec.ts` | vendor-admin-api unreachable, also as a phone approves; identity-api unreachable; a slow connection with a double click; a token refused mid-approval; a reviewer deactivated between two loads; two reviewers on one item; the module opened outside the shell |
+| `slow3g.spec.ts` | A reviewer's whole session on Chromium's "Slow 3G" (2 s before each answer, 50 kB/s): first sign-in, the queue, open an item by clicking it, approve it, sign out. The module must say it is ready within its 10 s, with no Try again |
 
-The `work` specs need things nobody has decided yet, so each test makes its own with
+`slow3g.spec.ts` runs second (`playwright.slow.config.ts`), against built apps: `e2e/support/serve-built.mjs`
+builds each with its development settings and serves it on the same port, so stop your dev servers on 5192
+and 5193 before `npm run e2e`.
+
+The `work` specs (and `slow3g`) need things nobody has decided yet, so each test makes its own with
 `vendor_api.cli seed-dev --work` (ENV=dev only): an application, a product and a brand page in review,
 a commission proposal and a failed event, printed as one line of JSON. It runs in the stack's
 `vendor-cli` container. To run vendor-api on your machine instead, set `E2E_SEED_COMMAND` (the whole

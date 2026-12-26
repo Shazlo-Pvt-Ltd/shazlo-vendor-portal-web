@@ -4,7 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type APIRequestContext, type Page, type TestInfo } from '@playwright/test'
 import { E2E, VENDORS } from './env'
 import { createAdmin, type TestAdmin } from './identity'
-import { bearerOf, moduleFrame, signInFirstTime } from './shell'
+import { bearerOf, moduleFrame, sidebar, signInFirstTime } from './shell'
 
 interface Named {
   id: string
@@ -83,4 +83,32 @@ export async function tickChecklist(page: Page): Promise<void> {
   const boxes = moduleFrame(page).getByRole('group', { name: 'Review checklist' }).getByRole('checkbox')
   await expect(boxes.first()).toBeVisible()
   for (const box of await boxes.all()) await box.check()
+}
+
+const narrow = (page: Page) => (page.viewportSize()?.width ?? 0) < 900
+
+/** Goes to the review queue as an admin does: the shell's Vendors row, then the module's pages. */
+export async function goToQueue(page: Page) {
+  // Below 900 px the sidebar is a drawer.
+  if (narrow(page)) await page.getByRole('button', { name: 'Menu' }).click()
+  await sidebar(page).getByRole('link', { name: /^Vendors/ }).click()
+  await page.getByRole('navigation', { name: 'Vendors pages' }).getByRole('link', { name: 'Review queue' }).click()
+  const frame = moduleFrame(page)
+  await expect(frame.getByRole('heading', { level: 1, name: 'Review queue' })).toBeVisible()
+  return frame
+}
+
+/**
+ * Finds one brand's waiting items with the queue's search and opens the one that leads to `path` by
+ * clicking its row (its card on a phone). `waiting` is how many items that brand has: until the list
+ * shows exactly those, it is still the unfiltered one and its rows are about to move.
+ */
+export async function openFromQueue(page: Page, brand: string, waiting: number, path: string): Promise<void> {
+  const frame = moduleFrame(page)
+  await frame.getByRole('textbox', { name: 'Search item, vendor or SKU' }).fill(brand)
+  await expect(frame.locator('a[data-stretch]')).toHaveCount(waiting)
+  const link = frame.locator(`a[href="${path}"]`)
+  if (narrow(page)) await link.tap()
+  else await frame.getByRole('row').filter({ has: link }).click()
+  await expect(page).toHaveURL(`${E2E.shellUrl}${VENDORS.basePath}${path}`)
 }

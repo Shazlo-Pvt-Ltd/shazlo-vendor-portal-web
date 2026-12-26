@@ -13,7 +13,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "headers:placeholder": "node scripts/write-vercel-headers.mjs --placeholder",
-    "e2e": "playwright test",
+    "e2e": "playwright test && playwright test -c playwright.slow.config.ts",
     "e2e:install": "playwright install --with-deps chromium"
   },
   "dependencies": {
