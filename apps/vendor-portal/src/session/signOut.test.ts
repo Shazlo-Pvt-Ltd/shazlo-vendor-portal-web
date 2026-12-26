@@ -357,13 +357,141 @@ describe.each(ORDERINGS)('a password change that answers late, %s', (_name, orde
   it('still signs in when the old session was refused meanwhile, because the change ends it', async () => {
     const tab = openTab()
     await tab.start()
-    const { answer, taken } = changing(tab)
     service.cookie = null
-    await tab.renew()
+    const refused = tab.renew()
+    const { answer, taken } = changing(tab)
+    await refused
     expect(tab.getSnapshot().status).toBe('signedOut')
     answer()
     expect(await taken).toBe(true)
     expect(tab.getAccessToken()).toBe('changed')
+  })
+})
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) => {
+  beforeEach(order)
+
+  /**
+   * A browser's cookie jar and a server that has committed a password change but not answered it yet. A
+   * refresh with the old cookie is refused, and that answer, which clears the cookie by name, comes last.
+   */
+  async function committed() {
+    const jar = { cookie: 'first' as string | null, sent: [] as Array<string | null> }
+    let valid = 'first'
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    service.refresh = async () => {
+      const cookie = jar.cookie
+      jar.sent.push(cookie)
+      if (cookie === valid) return sessionBody({ token: valid })
+      await answered
+      await tick()
+      jar.cookie = null
+      throw apiError(401, 'invalid_refresh_token')
+    }
+    const [tab, other] = [openTab(), openTab()]
+    await tab.start()
+    await other.start()
+    const taken = tab.replaceSessionWith(async () => {
+      valid = 'changed'
+      await answered
+      jar.cookie = 'changed'
+      return sessionBody({ token: 'changed' })
+    })
+    await vi.waitFor(() => expect(valid).toBe('changed'))
+    jar.sent = []
+    return { jar, tab, other, taken, answer }
+  }
+
+  it('started before the answer sends no old cookie, whose refusal would clear the new one, and no needless refresh', async () => {
+    const { jar, tab, taken, answer } = await committed()
+    const renewing = tab.renew()
+    await tick()
+    answer()
+    expect(await taken).toBe(true)
+    await renewing
+    await tick()
+    await tick()
+    expect(jar).toEqual({ cookie: 'changed', sent: [] })
+    expect(await tab.renew()).toBe(true)
+    expect(jar.sent).toEqual(['changed'])
+    expect(tab.getSnapshot().status).toBe('signedIn')
+  })
+
+  // Without Web Locks a page cannot order another tab's requests.
+  it.runIf(name === 'with Web Locks')('started in another tab waits for the new cookie', async () => {
+    const { jar, other, taken, answer } = await committed()
+    const renewing = other.renew()
+    await tick()
+    expect(jar.sent).toEqual([])
+    answer()
+    expect(await taken).toBe(true)
+    expect(await renewing).toBe(true)
+    expect(jar).toEqual({ cookie: 'changed', sent: ['changed'] })
+    expect(other.getAccessToken()).toBe('changed')
+  })
+
+  it('a change whose access token is refused renews between two turns, not from within its own', async () => {
+    const tab = openTab()
+    await tab.start()
+    service.calls = []
+    let refused = false
+    const taken = await tab.replaceSessionWith(async () => {
+      if (refused) return service.startSession('changed')
+      refused = true
+      throw apiError(401, 'unauthorized')
+    })
+    expect(taken).toBe(true)
+    expect(service.calls).toEqual(['refresh', 'changed'])
+    expect(tab.getAccessToken()).toBe('changed')
+  })
+})
+
+describe.each(ORDERINGS)('a renewal that stalls, %s', (_name, order) => {
+  beforeEach(order)
+
+  /** Tabs with a session, the first of which has a renewal under way that nothing answers. */
+  async function stalled() {
+    const [tab, other] = [openTab(), openTab()]
+    await Promise.all([tab.start(), other.start()])
+    const refresh = service.refresh
+    let sent = false
+    service.refresh = () => {
+      sent = true
+      return new Promise<never>(() => {})
+    }
+    const renewing = tab.renew()
+    await vi.waitFor(() => expect(sent).toBe(true))
+    service.refresh = refresh
+    service.calls = []
+    return { tab, other, renewing }
+  }
+
+  it.each(['here', 'in another tab'])('is given up at a sign-out %s, which goes out at once', async (where) => {
+    const { tab, other, renewing } = await stalled()
+    const leaving = where === 'here' ? tab : other
+    await leaving.logout()
+    expect(service.calls).toEqual(['logout'])
+    expect(leaving.getSnapshot().signOutUnconfirmed ?? false).toBe(false)
+    expect(await renewing).toBe(false)
+  })
+
+  it('holds a sign-in up no longer than a password change does', async () => {
+    vi.useFakeTimers()
+    const { tab } = await stalled()
+    const entering = tab.signInWith(() => service.startSession('second'))
+    await vi.advanceTimersByTimeAsync(CHANGE_TIMEOUT_MS)
+    await entering
+    expect(tab.getAccessToken()).toBe('second')
+  })
+
+  it('does not hold up a page load', async () => {
+    await stalled()
+    const loaded = openTab()
+    await loaded.start()
+    expect(loaded.getSnapshot().status).toBe('signedIn')
   })
 })
 
@@ -444,6 +572,23 @@ describe.each(ORDERINGS)('requests that take turns, %s', (_name, order) => {
 
 describe('with Web Locks', () => {
   beforeEach(useLocks)
+
+  it('tabs that load at once do not wait for each other', async () => {
+    let sent = 0
+    let answer = () => {}
+    const all = new Promise<void>((resolve) => { answer = resolve })
+    service.refresh = async () => {
+      sent += 1
+      await all
+      return sessionBody()
+    }
+    const tabs = [openTab(), openTab(), openTab(), openTab()]
+    const loading = tabs.map((tab) => tab.start())
+    await vi.waitFor(() => expect(sent).toBe(4))
+    answer()
+    await Promise.all(loading)
+    for (const tab of tabs) expect(tab.getSnapshot().status).toBe('signedIn')
+  })
 
   it('a sign-in waits for a sign-out that another tab is finishing', async () => {
     const [tab, other] = [openTab(), openTab()]

@@ -5,8 +5,8 @@ import { SessionStore, isSessionResponse } from './store'
 /** The store wired to the real vendor-api. `onCleared` drops the query cache of the previous user. */
 export function createVendorSessionStore(onCleared: () => void): SessionStore {
   return new SessionStore({
-    refresh: async () => {
-      const { data } = await getApiClient().POST('/v1/auth/refresh')
+    refresh: async (signal) => {
+      const { data } = await getApiClient().POST('/v1/auth/refresh', { signal })
       if (!isSessionResponse(data)) {
         throw new ApiError({ status: 502, code: 'bad_session_response', message: 'The server sent an unexpected answer.' })
       }

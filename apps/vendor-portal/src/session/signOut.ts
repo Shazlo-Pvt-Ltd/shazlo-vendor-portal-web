@@ -3,8 +3,8 @@
 
 // What makes a sign-out hold when the server could not be told. The refresh cookie is HttpOnly, so only
 // the server can remove it: until it has, the flag keeps every tab, and the next page load, from
-// restoring the session (store.ts). The turns keep a sign-out that is being finished from meeting a
-// new sign-in, whose cookie it would take away.
+// restoring the session (store.ts). The turns keep a sign-out that is being finished, or a renewal that
+// is refused, from meeting a new sign-in or password change, whose cookie it would take away.
 
 export const SIGN_OUT_PENDING_KEY = 'shazlo-vendor-sign-out-pending'
 
@@ -49,6 +49,8 @@ export interface TurnOptions {
   waitMs: number
   /** What to do when the wait ends: go ahead all the same, or throw {@link TurnTimeoutError}. */
   late: 'run' | 'throw'
+  /** Runs side by side with other `shared` requests; only with Web Locks, which order the tabs. */
+  shared?: boolean
 }
 export type InTurn = <T>(run: () => Promise<T>, options: TurnOptions) => Promise<T>
 
@@ -60,7 +62,7 @@ export function createTurns(name: string): InTurn {
   let last: Promise<void> = Promise.resolve()
 
   /** Resolves to the function that ends the turn, or null when the wait ran out. */
-  const acquire = (waitMs: number): Promise<(() => void) | null> => {
+  const acquire = (waitMs: number, shared: boolean): Promise<(() => void) | null> => {
     const locks = (globalThis.navigator as { locks?: LockManager } | undefined)?.locks
     return new Promise((resolve) => {
       if (locks) {
@@ -71,7 +73,7 @@ export function createTurns(name: string): InTurn {
             clearTimeout(timer)
             resolve(release)
           })
-        locks.request(name, { signal: waiting.signal }, held).catch(() => {
+        locks.request(name, { mode: shared ? 'shared' : 'exclusive', signal: waiting.signal }, held).catch(() => {
           clearTimeout(timer)
           resolve(null)
         })
@@ -94,8 +96,8 @@ export function createTurns(name: string): InTurn {
     })
   }
 
-  return async (run, { waitMs, late }) => {
-    const release = await acquire(waitMs)
+  return async (run, { waitMs, late, shared = false }) => {
+    const release = await acquire(waitMs, shared)
     if (release === null && late === 'throw') throw new TurnTimeoutError()
     try {
       return await run()

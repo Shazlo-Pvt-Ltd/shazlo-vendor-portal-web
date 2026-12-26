@@ -287,6 +287,11 @@ describe('renewal edge cases', () => {
 
 // The shell's guards (apps/shazlo-one/src/session/store.ts), ported: a refresh sent before the session
 // ended must not sign the tab back in when it answers.
+/** Lets a renewal send its request: it takes its turn first. */
+const sent = async () => {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve()
+}
+
 describe('a sign-out while a renewal is under way', () => {
   type Body = ReturnType<typeof sessionBody>
 
@@ -310,6 +315,7 @@ describe('a sign-out while a renewal is under way', () => {
     const { store } = makeStore({ refresh })
     await store.start()
     const renewing = store.renew()
+    await sent()
     await store.logout()
     pending.answer(sessionBody({ token: 'too-late' }))
     expect(await renewing).toBe(false)
@@ -348,6 +354,7 @@ describe('a sign-out while a renewal is under way', () => {
     const b = makeStore({ channel: channel(), refresh }).store
     await Promise.all([a.start(), b.start()])
     const renewing = b.renew()
+    await sent()
     await a.logout()
     pending.answer(sessionBody({ token: 'too-late' }))
     expect(await renewing).toBe(false)
@@ -363,6 +370,7 @@ describe('a sign-out while a renewal is under way', () => {
     const { store } = makeStore({ refresh, onCleared })
     await store.start()
     const renewing = store.renew()
+    await sent()
     await store.logout()
     pending.fail(apiError(401, 'unauthorized'))
     await renewing
@@ -378,6 +386,7 @@ describe('a sign-out while a renewal is under way', () => {
     const { store } = makeStore({ refresh: spy })
     await store.start()
     const renewing = store.renew()
+    await sent()
     await store.logout()
     pending.fail(new NetworkError('network'))
     await renewing
@@ -392,6 +401,7 @@ describe('a sign-out while a renewal is under way', () => {
     const { store } = makeStore({ refresh })
     await store.start()
     const renewing = store.renew()
+    await sent()
     // Another call answered 403 vendor_not_allowed while the refresh was on its way.
     store.markBlocked()
     pending.answer(sessionBody({ token: 'too-late' }))
@@ -418,6 +428,7 @@ describe('a sign-out while a renewal is under way', () => {
     const b = makeStore({ channel: channel(), refresh }).store
     await Promise.all([a.start(), b.start()])
     const renewing = b.renew()
+    await sent()
     await a.logout()
     a.signIn(sessionBody({ token: 'a-again' }))
     // The new refresh waits for the old one, so the two never race for the cookie.
@@ -448,6 +459,7 @@ describe('a sign-out while a renewal is under way', () => {
     const b = makeStore({ channel: channel(), refresh }).store
     await Promise.all([a.start(), b.start()])
     const renewing = b.renew()
+    await sent()
     await a.logout()
     a.signIn(sessionBody({ token: 'a-again' }))
     await a.logout()

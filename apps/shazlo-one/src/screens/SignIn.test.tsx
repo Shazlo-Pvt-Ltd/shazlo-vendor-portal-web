@@ -1,8 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
+import { AppContextProvider, createAppContext } from '../api/context'
 import { DEMO_ADMIN, INVITED_ADMIN } from '../mocks/identity'
-import { renderShell } from '../test/render'
+import { useSession } from '../session/useSession'
+import { IDENTITY_URL, renderShell } from '../test/render'
 import { server } from '../test/server'
 
 const PITCH = 'One place to run Shazlo'
@@ -131,6 +133,16 @@ describe('A-01 sign in: against identity-api', () => {
     const { router } = await submit(DEMO_ADMIN.email, DEMO_ADMIN.password)
     expect(await screen.findByText('Too many requests. Try again later.')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/sign-in')
+  })
+
+  it('refuses a wrong password at once in a tab that another tab has signed in meanwhile', async () => {
+    const context = createAppContext({ identityUrl: IDENTITY_URL, channel: null })
+    const { result } = renderHook(() => useSession(), { wrapper: ({ children }) => <AppContextProvider value={context}>{children}</AppContextProvider> })
+    await act(() => result.current.signIn(DEMO_ADMIN.email, DEMO_ADMIN.password))
+    // The tab holds a token: a renewal of this 401 would wait for the sign-in that is asking for it.
+    await expect(result.current.signIn(DEMO_ADMIN.email, 'wrong-password')).rejects.toMatchObject({ status: 401 })
+    expect(context.session.get().status).toBe('signed_in')
+    context.session.close()
   })
 
   it('says when the sign-out could not be confirmed, and opens no session on the next load', async () => {

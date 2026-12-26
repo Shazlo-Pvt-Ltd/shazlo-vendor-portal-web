@@ -188,6 +188,17 @@ describe('Change password, by choice', () => {
 })
 
 describe('Change password, with a temporary password', () => {
+  it('still works when the access token ran out while the page was open', async () => {
+    const { user, router, identityDb } = await open()
+    identityDb.access.clear()
+    await user.type(field('Temporary password'), TEMP)
+    await user.type(field('New password'), NEW)
+    await user.type(field('Confirm new password'), NEW)
+    await user.click(screen.getByRole('button', { name: 'Save password and continue' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.sneha)!.password).toBe(NEW)
+  })
+
   it('offers no way back until the password is changed', async () => {
     const { router } = await open()
     expect(screen.queryByRole('link', { name: 'Back to Home' })).toBeNull()

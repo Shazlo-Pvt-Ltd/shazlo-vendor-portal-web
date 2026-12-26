@@ -26,7 +26,6 @@ import { teamUserFromApi } from './adapters/team'
 import { downloadImportTemplate, importProducts } from './endpoints'
 import { ApiError, NetworkError } from './errors'
 import { getApiClient } from './instance'
-import { handleUnauthorized } from './session'
 import { untilAllowed } from './untilAllowed'
 import type {
   ApplicationReceipt,
@@ -554,21 +553,15 @@ export function useAcceptInvite() {
 
 /**
  * Changes the signed-in user's password. vendor-api ends the user's other sessions and answers with
- * a new one: pass it to the session's `signIn` (it is not shown on any screen). 400
+ * a new one: call it through the session's `replaceSessionWith` (it is not shown on any screen). 400
  * `invalid_current_password`, 422 `weak_password`. It needs the access token, but the client does
- * not renew it for `/v1/auth/*` (a 401 there means a bad login), so a 401 renews the session here
- * and the call is sent once more.
+ * not renew it for `/v1/auth/*` (a 401 there means a bad login), so the session does and sends the
+ * call once more (`replaceSessionWith`): from here a renewal would wait for this call's own turn.
  */
 export function useChangePassword() {
   return useMutation({
     mutationFn: async ({ currentPassword, newPassword, signal }: { currentPassword: string; newPassword: string; signal?: AbortSignal }): Promise<SessionIn> => {
-      const send = () => callObject(client().POST('/v1/auth/change-password', { body: { current_password: currentPassword, new_password: newPassword }, signal }))
-      try {
-        return await send()
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401 && (await handleUnauthorized())) return send()
-        throw error
-      }
+      return callObject(client().POST('/v1/auth/change-password', { body: { current_password: currentPassword, new_password: newPassword }, signal }))
     },
     ...FORGET_AT_ONCE,
   })
