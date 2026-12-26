@@ -751,6 +751,35 @@ def test_strings_of_very_many_pieces_are_refused() -> None:
     refused(with_shared_strings(xlsx_bytes([good_row()]), table), "invalid_file")
 
 
+@pytest.mark.parametrize("part", ["strings", "sheet", "styles"])
+@pytest.mark.parametrize("filler", ["x<?a?>", "x<!---->", "x<![CDATA[y]]>"])
+def test_text_in_very_many_pieces_is_refused_at_once(
+    part: str, filler: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The text around each comment or instruction is joined again: 2.6 million of them in 225 KB
+    # took minutes. (Random padding got such a file past the ratio check.)
+    monkeypatch.setattr(import_sheet, "MAX_COMPRESSION_RATIO", 10_000)
+    xml = f"<x>{filler * 500_000}</x>"
+    book = xlsx_bytes([good_row()])
+    if part == "strings":
+        book = with_shared_strings(book, xml.encode())
+    elif part == "sheet":
+        book = _edited(book, SHEET, b"<sheetData>", f"{xml}<sheetData>".encode())
+    else:
+        book = with_parts(book, {"xl/styles.xml": xml.encode()})
+    quickly_refused(book)
+
+
+def test_a_few_comments_and_cdata_in_every_string_are_read() -> None:
+    row = {name: str(value) for name, value in good_row().items()}
+    rows = [[f"{row.get(name, '')} {number}" for name in COLUMNS] for number in range(100)]
+    book = shared_string_book([list(COLUMNS), *rows])
+    name = "xl/sharedStrings.xml"
+    table = _part(book, name).replace(b"<t>", b"<t><![CDATA[").replace(b"</t>", b"]]></t>")
+    sheet = read(with_parts(book, {name: b"<?a b?><!-- c -->" + table}))
+    assert sheet.rows[-1].cells["sku"].value == "KURTA-001 99"
+
+
 def test_only_the_dates_are_taken_from_the_styles() -> None:
     # openpyxl's loader compares the fonts whose hashes collide, which a file can choose: 20,000
     # of them in 250 KB took minutes. An unreadable font shows that no font is looked at.

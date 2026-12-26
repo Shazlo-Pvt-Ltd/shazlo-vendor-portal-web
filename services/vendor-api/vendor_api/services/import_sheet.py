@@ -95,6 +95,10 @@ STRINGS_SLACK = 1_000
 MAX_ROW_CELLS = 1024
 ELEMENTS_PER_STRING = 4
 OTHER_ELEMENTS = 200_000
+# The comments and processing instructions of the workbook. ElementTree joins the text around each
+# one again, in time quadratic in their number: a 40 KB file with 400,000 between single letters
+# took two seconds, a 225 KB one minutes. Spreadsheet programs write almost none.
+MAX_COMMENTS = 1_000
 # A namespace's name is built again for every element and attribute that is in it, so it is kept
 # short (those of Office files are under 100 characters).
 MAX_NAMESPACE_CHARS = 255
@@ -500,6 +504,7 @@ class _ElementCount:
         self.other_left = OTHER_ELEMENTS
         self.attributes_left = MAX_ALL_ATTRIBUTES_CHARS
         self.number_formats = 0
+        self.comments_left = MAX_COMMENTS
         self.new_part()
 
     def new_part(self) -> None:
@@ -558,6 +563,10 @@ class _ElementCount:
             self.other_left -= 1
             if self.other_left < 0:
                 raise _formatting_too_large()
+        self.piece()
+
+    def piece(self) -> None:
+        """An element, or a CDATA section: the parser stops at each of those too."""
         self.elements_left -= 1
         if self.elements_left < 0:
             raise invalid_file(
@@ -589,6 +598,11 @@ class _ElementCount:
         if self.strings and self.strings[-1] == self.depth:
             self.strings.pop()
         self.depth -= 1
+
+    def comment(self, *_: str) -> None:
+        self.comments_left -= 1
+        if self.comments_left < 0:
+            raise invalid_file("This .xlsx file is not a normal spreadsheet")
 
     def doctype(self, *_: object) -> None:
         # A spreadsheet never declares a DTD; entity tricks start with one, and expat would expand
@@ -643,6 +657,9 @@ class _Parts:
         parser.StartElementHandler = count.start
         parser.EndElementHandler = count.end
         parser.StartDoctypeDeclHandler = count.doctype
+        parser.CommentHandler = count.comment
+        parser.ProcessingInstructionHandler = count.comment
+        parser.StartCdataSectionHandler = count.piece
         with self.archive.open(entry) as part:
             size = tag_start = 0
             try:
