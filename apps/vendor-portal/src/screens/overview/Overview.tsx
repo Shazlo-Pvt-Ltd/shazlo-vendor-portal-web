@@ -8,6 +8,7 @@ import { useMe, useSummary } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { overviewCopy as copy } from '../../copy/overview'
 import { formatCount, formatDate } from '../../lib/format'
+import { useHeld } from '../../session/AuthProvider'
 import { useNavMode } from '../../shell/layout'
 import { SetupBanner } from '../../shell/SetupBanner'
 import { BrandCard } from './BrandCard'
@@ -47,6 +48,7 @@ function SentBackBanner({ count, desktop }: { count: number; desktop: boolean })
 
 // Four figures, each opening Products on that status. Real zeros are printed.
 function Figures({ summary, desktop }: { summary: ReturnType<typeof useSummary>; desktop: boolean }) {
+  const held = useHeld()
   const columns = desktop ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))'
   return (
     <Box component="section" aria-label={copy.stats.label} sx={{ display: 'grid', gridTemplateColumns: columns, gap: { xs: 1.5, md: 2 } }}>
@@ -61,7 +63,8 @@ function Figures({ summary, desktop }: { summary: ReturnType<typeof useSummary>;
           <Banner tone="error" title={copy.stats.error} action={<Button variant="outlined" sx={touch} onClick={() => void summary.refetch()}>{copy.retry}</Button>} />
         </Box>
       ) : (
-        FIGURES.map(({ status, text }) => {
+        FIGURES.map(({ status, text: usual }) => {
+          const text = status === 'approved' && held ? copy.stats.held : usual
           const n = summary.data.products[status]
           const baseline = status === 'rejected' && n === 0 ? copy.stats.sentBack.baselineNone : text.baseline
           return <StatFigure key={status} label={text.label} value={formatCount(n)} baseline={baseline} href={`${paths.products}?status=${status}`} linkComponent={RouterLink} />

@@ -186,6 +186,14 @@ describe('toProductReview', () => {
     expect(toProductReview(detail({ vendor: { id: 'v1', name: '  ', slug: 's', status: 'suspended' } }))!.vendor.name).toBe('Unnamed vendor')
   })
 
+  it('is held only while the vendor itself waits for approval', () => {
+    const from = (status: string) => detail({ vendor: { id: 'v1', name: 'Kalki Studio', slug: 'kalki-studio', status } })
+    for (const [status, held] of [['pending', true], ['approved', false], ['suspended', false]] as const) {
+      expect(toProductReview(from(status))!.held).toBe(held)
+      expect(toBrandReview({ ...from(status), subject: 'brand_profile' })!.held).toBe(held)
+    }
+  })
+
   it('treats a status it does not know as waiting', () => {
     expect(toStatus('on_hold')).toBe('pending_review')
     expect(toStatus('approved')).toBe('approved')

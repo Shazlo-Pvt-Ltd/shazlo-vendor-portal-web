@@ -4,6 +4,7 @@ import { useId } from 'react'
 import type { Schemas } from '../../../api/model'
 import { useProduct } from '../../../api/queries'
 import { productsCopy } from '../../../copy/products'
+import { useHeld } from '../../../session/AuthProvider'
 import { bulkDeleteText, deleteOutcome, deleteText, type DeleteOutcome } from '../deleteOutcome'
 
 const copy = productsCopy
@@ -57,9 +58,10 @@ export function DeleteDialog({ target, pending, onCancel, onConfirm }: { target:
   const titleId = useId()
   const bodyId = useId()
   const { outcome, checking } = useOutcome(target)
+  const held = useHeld()
   const items = target?.products ?? []
   const single = items.length === 1 ? items[0]! : null
-  const text = single ? deleteText(single.title, outcome, single.status) : { ...bulkDeleteText(items), confirm: copy.deleteDialog.bulk.confirm }
+  const text = single ? deleteText(single.title, outcome, single.status, held) : { ...bulkDeleteText(items, held), confirm: copy.deleteDialog.bulk.confirm }
   return (
     <Dialog open={target?.open ?? false} onClose={pending ? undefined : onCancel} aria-labelledby={titleId} aria-describedby={bodyId} maxWidth="xs" fullWidth>
       <DialogTitle id={titleId} variant="h2" component="h2" sx={{ pb: 1, overflowWrap: 'anywhere' }}>

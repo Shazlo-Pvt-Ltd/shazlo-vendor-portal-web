@@ -10,7 +10,7 @@ import { ProductThumb } from '../../components/ProductThumb'
 import { overviewCopy } from '../../copy/overview'
 import { formatRelative } from '../../lib/format'
 import { reviewPill } from '../../lib/status'
-import { useSession } from '../../session/AuthProvider'
+import { useHeld } from '../../session/AuthProvider'
 import { subjectHref } from '../review/items'
 import { decisionLabel } from '../review/rules'
 
@@ -102,7 +102,7 @@ function RowsSkeleton({ label, rows = 3 }: { label: string; rows?: number }) {
 export function RecentDecisions() {
   const compact = !useMediaQuery((t: Theme) => t.breakpoints.up('md'), { noSsr: true })
   const reviews = useReviews('decided', 20)
-  const held = useSession().vendor?.status === 'pending'
+  const held = useHeld()
   // The list is newest sent first; the newest decisions come first here (main's overview did the same).
   const all = reviews.data?.newest ?? []
   const decided = (reviews.data?.items ?? [])

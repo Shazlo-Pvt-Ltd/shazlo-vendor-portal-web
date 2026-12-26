@@ -455,6 +455,29 @@ describe('V-06 Products', SLOW, () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull())
   })
 
+  it('does not call approved products live while the seller’s own application is in review', async () => {
+    mockDb().vendors.find((v) => v.name === 'Kalki Studio')!.status = 'pending'
+    const { user } = await renderApp({ route: '/products' })
+    expect(await screen.findByText('27 products · 18 approved')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Approved 18' })).toBeInTheDocument()
+    const table = await waitForRows(10)
+    expect(within(row(table, 'Handloom Cotton Shirt — Rust')).getByText('Approved · Changes in review')).toBeInTheDocument()
+    expect(within(row(table, 'Bandhani Silk Dupatta')).getByText('Approved')).toBeInTheDocument()
+
+    await user.click(within(table).getByRole('checkbox', { name: 'Select Bandhani Silk Dupatta' }))
+    await user.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Archive' }))
+    expect(await screen.findByRole('dialog', { name: 'Archive Bandhani Silk Dupatta?' })).not.toHaveTextContent(/leaves the app/)
+    expect(screen.getByRole('main')).not.toHaveTextContent(/\blive\b/i)
+  })
+
+  it('says why the approved tab is empty while the seller’s own application is in review', async () => {
+    mockDb().vendors.find((v) => v.name === 'Kalki Studio')!.status = 'pending'
+    for (const p of mockDb().products) if (p.status === 'approved') p.status = 'archived'
+    await renderApp({ route: '/products?status=approved' })
+    expect(await screen.findByRole('heading', { name: 'Nothing is approved yet' })).toBeInTheDocument()
+    expect(screen.getByText('Products our team approves show up here. They go live once your account is approved.')).toBeInTheDocument()
+  })
+
   it('says plainly when only some of a selection went', async () => {
     completeStore(mockDb())
     reworkJacket(mockDb())

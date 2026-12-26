@@ -252,6 +252,8 @@ export type ProductReview = {
     /** @enum {string} */
     status: "pending_review" | "approved" | "rejected" | "withdrawn";
     vendor: VendorRef;
+    /** @description The vendor itself waits for approval, so what is approved goes to the app only after that */
+    held: boolean;
     /** Format: date-time */
     submitted_at: string;
     resubmission: number;
@@ -292,6 +294,8 @@ export type BrandReview = {
     /** @enum {string} */
     status: "pending_review" | "approved" | "rejected" | "withdrawn";
     vendor: VendorRef;
+    /** @description The vendor itself waits for approval, so what is approved goes to the app only after that */
+    held: boolean;
     /** Format: date-time */
     submitted_at: string;
     live: BrandProfile | null;

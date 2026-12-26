@@ -24,12 +24,13 @@ export function useChecklist(checks: readonly string[], version?: number) {
   }
 }
 
-type Actions = { checklist: Checklist; approving: boolean; onApprove: () => void; onSendBack: () => void }
+// `held`: the vendor waits for approval, so approving does not publish yet.
+type Actions = { checklist: Checklist; held: boolean; approving: boolean; onApprove: () => void; onSendBack: () => void }
 
 // The reviewer's checklist and the two decisions. Approving needs every check ticked; sending back
 // is always possible, because a failed check is the reason to send something back. On phones the
 // decisions move to <DecisionBar> and the card keeps the checks.
-export function DecisionCard({ checklist, approving, onApprove, onSendBack, withActions = true }: Actions & { withActions?: boolean }) {
+export function DecisionCard({ checklist, held, approving, onApprove, onSendBack, withActions = true }: Actions & { withActions?: boolean }) {
   const titleId = useId()
   const captionId = useId()
   const { checks, ticked, ready, toggle } = checklist
@@ -54,7 +55,7 @@ export function DecisionCard({ checklist, approving, onApprove, onSendBack, with
       {withActions && (
         <Stack spacing={1.25} sx={{ mt: 2.5 }}>
           <Button variant="contained" size="large" fullWidth disabled={!ready || approving} onClick={onApprove} aria-describedby={ready ? undefined : captionId}>
-            {approving ? copy.checklist.approving : copy.checklist.approve}
+            {approving ? copy.checklist.approving : held ? copy.checklist.approveHeld : copy.checklist.approve}
           </Button>
           {!ready && (
             <Typography id={captionId} variant="caption" color="textSecondary" sx={{ textAlign: 'center' }}>
@@ -72,7 +73,7 @@ export function DecisionCard({ checklist, approving, onApprove, onSendBack, with
 
 // Phones: the two decisions stay at the bottom of the screen while the reviewer scrolls the
 // submission. Until every check is ticked, a link takes them to the checklist.
-export function DecisionBar({ checklist, approving, onApprove, onSendBack }: Actions) {
+export function DecisionBar({ checklist, held, approving, onApprove, onSendBack }: Actions) {
   const captionId = useId()
   const { ready } = checklist
   const toChecklist = () => document.getElementById(checklist.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -92,7 +93,7 @@ export function DecisionBar({ checklist, approving, onApprove, onSendBack }: Act
       {/* Side by side when both labels fit on one line; stacked on the narrowest phones. */}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& > .MuiButton-root': { flex: '1 1 auto', px: 2, whiteSpace: 'nowrap' } }}>
         <Button variant="contained" size="large" disabled={!ready || approving} onClick={onApprove} aria-describedby={ready ? undefined : captionId}>
-          {approving ? copy.checklist.approving : copy.checklist.approve}
+          {approving ? copy.checklist.approving : held ? copy.checklist.approveHeld : copy.checklist.approve}
         </Button>
         <Button variant="outlined" size="large" onClick={onSendBack} disabled={approving}>
           {copy.checklist.sendBack}
