@@ -6,22 +6,26 @@ import { useBrandPage } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { StatusPill } from '../../components/StatusPill'
 import { changedFieldList, overviewCopy } from '../../copy/overview'
-import { brandReviewPill } from '../../lib/status'
+import { approvedPill, brandReviewPill } from '../../lib/status'
+import { useHeld } from '../../session/AuthProvider'
 import { onDay, onDayAt } from '../review/when'
 
 const copy = overviewCopy.brand
 const touch = { minHeight: { xs: 44, md: 36 } }
 
-function describe(page: Schemas['BrandPage']): { pills: PillStatus[]; lines: string[]; reason: string | null } {
+type Pill = { status: PillStatus; label?: string }
+
+// `held`: the account waits for approval, so an approved page is not live.
+function describe(page: Schemas['BrandPage'], held: boolean): { pills: Pill[]; lines: string[]; reason: string | null } {
   const { live, live_since, draft, changed_fields, review } = page
-  const pills: PillStatus[] = []
+  const pills: Pill[] = []
   const lines: string[] = []
-  if (live) pills.push('live')
+  if (live) pills.push(approvedPill(held))
   const reviewing = brandReviewPill(review.state, live != null)
-  if (reviewing) pills.push(reviewing)
+  if (reviewing) pills.push({ status: reviewing })
 
   if (live) {
-    if (live_since) lines.push(copy.published(onDay(live_since)))
+    if (live_since) lines.push(held ? copy.approvedHeld(onDay(live_since)) : copy.published(onDay(live_since)))
   } else {
     lines.push(copy.notPublished)
   }
@@ -36,13 +40,13 @@ function describe(page: Schemas['BrandPage']): { pills: PillStatus[]; lines: str
 }
 
 function BrandSummary({ page }: { page: Schemas['BrandPage'] }) {
-  const { pills, lines, reason } = describe(page)
+  const { pills, lines, reason } = describe(page, useHeld())
   return (
     <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
       {pills.length > 0 && (
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
           {pills.map((p) => (
-            <StatusPill key={p} status={p} />
+            <StatusPill key={p.status} {...p} />
           ))}
         </Stack>
       )}

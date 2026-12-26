@@ -1,15 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { http } from 'msw'
+import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
+import { createVendorSessionStore } from '../session/vendorSession'
 import { validApplication } from '../test/fixtures'
 import { setupMockApi } from '../test/server'
 import { signInDemoUser } from '../test/session'
 import { ApiError } from './errors'
+import { getApiClient } from './instance'
+import { setAccessTokenProvider } from './session'
 import {
   useAddProductImage,
   useBrandPage,
@@ -493,6 +496,317 @@ describe('decisions that name their product', () => {
 
 })
 
+describe('too many product saves', () => {
+  /** vendor-api refuses the next `times` calls to `path`, one second each unless told otherwise; counts every call. */
+  function busy(method: 'post' | 'put', path: string, times: number, seconds = 1) {
+    const seen: number[] = []
+    server.use(
+      http[method](`*/v1/vendor/products${path}`, () => {
+        seen.push(Date.now())
+        if (seen.length > times) return undefined
+        return HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests. Try again later.' } }, { status: 429, headers: { 'Retry-After': String(seconds) } })
+      }),
+    )
+    return seen
+  }
+
+  it('an autosave is held for Retry-After and then saved', async () => {
+    const { wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const seen = busy('put', `/${kurta.id}`, 2)
+    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    await act(async () => {
+      await update.result.current.mutateAsync({ material: 'Cotton mul' })
+    })
+    expect(kurta.working?.content.fabric).toBe('Cotton mul')
+    expect(seen).toHaveLength(3)
+    expect(seen[1]! - seen[0]!).toBeGreaterThanOrEqual(990)
+  })
+
+  it('a new product is held too, and made once', async () => {
+    savePayout()
+    const { wrapper } = await signedIn()
+    const seen = busy('post', '', 1)
+    const create = renderHook(() => useCreateProduct(), { wrapper })
+    await act(async () => {
+      await create.result.current.mutateAsync({ title: 'Kala Cotton Kurta' })
+    })
+    expect(seen).toHaveLength(2)
+    expect(db().products.filter((p) => p.working?.content.title === 'Kala Cotton Kurta')).toHaveLength(1)
+  })
+
+  it('a held save is dropped once the seller has signed out', async () => {
+    const { wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const seen = busy('put', `/${kurta.id}`, 5)
+    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    let held: Promise<unknown>
+    act(() => {
+      held = update.result.current.mutateAsync({ material: 'Cotton mul' }).catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(seen).toHaveLength(1))
+    setAccessTokenProvider(() => null)
+    await act(async () => {
+      expect(await held).toMatchObject({ status: 429 })
+    })
+    expect(seen).toHaveLength(1)
+  })
+
+  /** Another tab signs in as `credentials`, and this one missed it: its next renewal brings that session. */
+  async function renewAs(credentials: typeof DEMO_LOGIN) {
+    await getApiClient().POST('/v1/auth/login', { body: credentials })
+    await act(async () => {
+      await store!.renew()
+    })
+  }
+
+  it('a held save is dropped once the session is someone else\'s, and goes on after a renewal of the same one', async () => {
+    const { wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const seen = busy('put', `/${kurta.id}`, 1)
+    const update = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    const save = (material: string) => update.result.current.mutateAsync({ material }).catch((e: unknown) => e)
+    let held: Promise<unknown>
+    act(() => {
+      held = save('Cotton mul')
+    })
+    await waitFor(() => expect(seen).toHaveLength(1))
+    await renewAs(DEMO_LOGIN)
+    await act(async () => {
+      expect(await held).toMatchObject({ material: 'Cotton mul' })
+    })
+
+    const again = busy('put', `/${kurta.id}`, 1)
+    act(() => {
+      held = save('Khadi')
+    })
+    await waitFor(() => expect(again).toHaveLength(1))
+    await renewAs(DEMO_STAFF)
+    await act(async () => {
+      expect(await held).toMatchObject({ status: 429 })
+    })
+    expect(again).toHaveLength(1)
+    expect(kurta.working?.content.fabric).toBe('Cotton mul')
+  })
+
+  it('several products stop at the one that was held when the session became someone else\'s', async () => {
+    const { wrapper } = await signedIn()
+    const [first, second, third] = ['KS-BDN-022', 'KS-DAB-042', 'KS-AJR-014'].map((sku) => bySku(sku).id)
+    const deleted: string[] = []
+    server.use(
+      http.delete('*/v1/vendor/products/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return params.id === first
+          ? new HttpResponse(null, { status: 204 })
+          : HttpResponse.json({ error: { code: 'rate_limited', message: 'Too many requests. Try again later.' } }, { status: 429, headers: { 'Retry-After': '1' } })
+      }),
+    )
+    const bulk = renderHook(() => useBulkProducts(), { wrapper })
+    let held: ReturnType<typeof bulk.result.current.mutateAsync>
+    act(() => {
+      held = bulk.result.current.mutateAsync({ action: 'archive', ids: [first!, second!, third!] })
+    })
+    await waitFor(() => expect(deleted).toHaveLength(2))
+    await renewAs(DEMO_STAFF)
+    await act(async () => {
+      expect((await held).results.map((r) => [r.id, r.ok])).toEqual([[first, true], [second, false], [third, false]])
+    })
+    expect(deleted).not.toContain(third)
+  })
+
+  it('a photo cancelled while its save is held is not added', async () => {
+    const { wrapper } = await signedIn()
+    const { id, working } = bySku('KS-AJR-014')
+    const before = working!.content.images.length
+    const seen = busy('put', `/${id}`, 1)
+    const add = renderHook(() => useAddProductImage(id), { wrapper })
+    const cancel = new AbortController()
+    let held: Promise<unknown>
+    act(() => {
+      held = add.result.current.mutateAsync({ file: new File(['jpeg-bytes'], 'worn.jpg', { type: 'image/jpeg' }), angle: 'extra', signal: cancel.signal }).catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(seen).toHaveLength(1))
+    cancel.abort()
+    await act(async () => {
+      expect(await held).toMatchObject({ name: 'AbortError' })
+    })
+    expect(seen).toHaveLength(1)
+    expect(bySku('KS-AJR-014').working!.content.images).toHaveLength(before)
+  })
+
+  it('the browser warns before the tab closes until the last held save is through', async () => {
+    const { wrapper } = await signedIn()
+    const warns = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    const [quick, slow] = [bySku('KS-DAB-042').id, bySku('KS-AJR-014').id]
+    const firstSaves = busy('put', `/${quick}`, 1)
+    const secondSaves = busy('put', `/${slow}`, 1, 3)
+    const one = renderHook(() => useUpdateProduct(quick), { wrapper })
+    const two = renderHook(() => useUpdateProduct(slow), { wrapper })
+    expect(warns()).toBe(false)
+    let saves: Promise<unknown>[] = []
+    act(() => {
+      saves = [one.result.current.mutateAsync({ material: 'Cotton mul' }), two.result.current.mutateAsync({ material: 'Khadi' })]
+    })
+    await waitFor(() => expect([firstSaves.length, secondSaves.length]).toEqual([1, 1]))
+    await waitFor(() => expect(warns()).toBe(true))
+    await act(async () => {
+      await saves[0]
+    })
+    expect(warns()).toBe(true)
+    await act(async () => {
+      await saves[1]
+    })
+    expect(secondSaves).toHaveLength(2)
+    expect(warns()).toBe(false)
+  })
+})
+
+describe('the refresh', () => {
+  it('is finished by the browser though the page goes only on a page load; a held session can still give it up', async () => {
+    await signedIn()
+    const loading = createVendorSessionStore(() => {})
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => {
+      fetched.mockRestore()
+      loading.close()
+    })
+    await loading.start()
+    expect(loading.getSnapshot().status).toBe('signedIn')
+    expect(await loading.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true, false])
+  })
+})
+
+describe('a call that outlives its seller\'s session on this page', () => {
+  /** Holds one route until `open()`, then lets the mock (or `answer`) reply. Counts what came. */
+  function gate(method: 'get' | 'put' | 'post', path: string, answer?: () => Response) {
+    const held = { count: 0, open: () => {} }
+    const opened = new Promise<void>((resolve) => {
+      held.open = resolve
+    })
+    server.use(
+      http[method](`*${path}`, async () => {
+        held.count += 1
+        await opened
+        return answer?.() as undefined
+      }),
+    )
+    return held
+  }
+
+  /** Signs out and in as someone else, without a page load; the cache is cleared as AuthProvider does. */
+  async function handOver(queryClient: QueryClient) {
+    await act(async () => {
+      await store!.logout()
+      queryClient.clear()
+      await store!.signInWith(async () => (await getApiClient().POST('/v1/auth/login', { body: DEMO_STAFF })).data as never)
+    })
+    expect(store!.getSnapshot()).toMatchObject({ status: 'signedIn', role: 'staff' })
+  }
+
+  it('a save answered later leaves nothing in the next seller\'s cache', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const section = gate('put', '/v1/vendor/store-details/contact')
+    const proposal = gate('post', '/v1/vendor/commission/proposal')
+    const chart = gate('put', '/v1/vendor/size-charts/:group')
+    const kurta = bySku('KS-DAB-042')
+    const product = gate('put', `/v1/vendor/products/${kurta.id}`)
+    const { result } = renderHook(() => ({ section: useSaveStoreSection(), rate: useProposeCommission(), chart: useSaveSizeChart('tops'), product: useUpdateProduct(kurta.id) }), { wrapper })
+    let saves: Promise<unknown>
+    act(() => {
+      saves = Promise.allSettled([
+        result.current.section.mutateAsync({ section: 'contact', body: { name: 'A', phone: '9999999999', email: 'a@brand.test' } as never }),
+        result.current.rate.mutateAsync(1500),
+        result.current.chart.mutateAsync({ measurements: { M: { chest: 102 } }, photo_url: null } as never),
+        result.current.product.mutateAsync({ material: 'Cotton mul' }),
+      ])
+    })
+    const held = [section, proposal, chart, product]
+    await waitFor(() => expect(held.map((h) => h.count)).toEqual([1, 1, 1, 1]))
+    await handOver(queryClient)
+    for (const h of held) h.open()
+    await act(async () => void (await saves))
+    expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([])
+  })
+
+  it('a save of several steps stops before it writes into the next seller\'s account', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const { result } = renderHook(() => ({ page: useBrandPage(), save: useSaveBrandDraft(), submit: useSubmitBrandPage() }), { wrapper })
+    await waitFor(() => expect(result.current.page.isSuccess).toBe(true))
+    const written: string[] = []
+    server.use(
+      http.put('*/v1/vendor/brand-profile', () => void written.push('put')),
+      http.post('*/v1/vendor/brand-profile/submit', () => void written.push('submit')),
+    )
+    const draft = gate('get', '/v1/vendor/brand-profile')
+    let save: Promise<unknown>
+    let submit: Promise<unknown>
+    act(() => {
+      save = result.current.save.mutateAsync(result.current.page.data!.draft ?? result.current.page.data!.live!).catch((e: unknown) => e)
+      submit = result.current.submit.mutateAsync().catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(draft.count).toBe(2))
+    await handOver(queryClient)
+    draft.open()
+    await act(async () => {
+      expect(await save).toMatchObject({ status: 401, code: 'session_changed' })
+      expect(await submit).toMatchObject({ status: 401, code: 'session_changed' })
+    })
+    expect(written).toEqual([])
+  })
+
+  it('a photo sent to the image host meanwhile is not registered in the next seller\'s account', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const sign = gate('post', '/v1/vendor/assets/sign')
+    const registered: string[] = []
+    server.use(http.post('*/v1/vendor/assets', () => void registered.push('asset')))
+    const { result } = renderHook(() => useUploadImage(), { wrapper })
+    let upload: Promise<unknown>
+    act(() => {
+      upload = result.current.mutateAsync({ file: new File(['x'], 'logo.png', { type: 'image/png' }), purpose: 'logo' }).catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(sign.count).toBe(1))
+    await handOver(queryClient)
+    sign.open()
+    await act(async () => {
+      expect(await upload).toBeInstanceOf(Error)
+    })
+    expect(registered).toEqual([])
+  })
+
+  it('a screen that has gone writes nothing more for whoever signed in since', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const screen = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    const { mutateAsync } = screen.result.current
+    screen.unmount()
+    // Left by going to another page: the last edit is still saved.
+    await act(async () => {
+      expect(await mutateAsync({ material: 'Khadi' })).toMatchObject({ material: 'Khadi' })
+    })
+    await handOver(queryClient)
+    await expect(mutateAsync({ material: 'Linen' })).rejects.toMatchObject({ status: 401, code: 'session_changed' })
+  })
+
+  it.each([[401, 'unauthorized'], [403, 'vendor_not_allowed']])('a late %i %s is not repeated with the next seller\'s token and does not end their session', async (status, code) => {
+    const { queryClient, wrapper } = await signedIn()
+    const post = gate('post', '/v1/vendor/users', () => HttpResponse.json({ error: { code, message: code } }, { status }))
+    const { result } = renderHook(() => useInviteUser(), { wrapper })
+    let invite: Promise<unknown>
+    act(() => {
+      invite = result.current.mutateAsync('new@brand.test').catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(post.count).toBe(1))
+    await handOver(queryClient)
+    post.open()
+    await act(async () => {
+      expect(await invite).toMatchObject({ status, code })
+    })
+    expect(post.count).toBe(1)
+    expect(store!.getSnapshot()).toMatchObject({ status: 'signedIn', role: 'staff' })
+  })
+})
+
 describe('the product version', () => {
   it('every save sends the version it has just read, and the version moves on', async () => {
     const { wrapper } = await signedIn()
@@ -643,7 +957,7 @@ describe('signed out', () => {
     const token = db().emails.find((e) => e.kind === 'verify')!.token!
     const verify = renderHook(() => useVerifyEmail(), { wrapper })
     await act(async () => {
-      await verify.result.current.mutateAsync(token)
+      await verify.result.current.mutateAsync({ token, password: 'indigo-and-madder-26' })
     })
     expect(db().users.find((u) => u.email === 'asha@neelthreads.in')?.verified).toBe(true)
   })

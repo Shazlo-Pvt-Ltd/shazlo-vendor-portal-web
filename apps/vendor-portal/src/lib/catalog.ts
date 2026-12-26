@@ -433,16 +433,17 @@ export type SizesStockResult =
   | { ok: false; problem: 'empty' | 'format' | 'size' | 'duplicate'; value: string }
 
 // "S:4, M:6, L:3, XL:0" → sizes with stock. Commas or semicolons between sizes; a colon, "=" or
-// "-" between size and stock. Sold-out sizes are kept with 0.
+// "-" between size and stock. Sold-out sizes are kept with 0. Runs of spaces count as one, which
+// also keeps the match quick on a cell full of them.
 export function parseSizesStock(text: string): SizesStockResult {
-  const parts = text.split(/[,;]/).map((p) => p.trim()).filter(Boolean)
+  const parts = text.split(/[,;]/).map((p) => p.trim().replace(/\s+/g, ' ')).filter(Boolean)
   if (parts.length === 0) return { ok: false, problem: 'empty', value: text }
   const sizes: { size: string; stock: number }[] = []
   for (const part of parts) {
     const m = /^(.+?)\s*[:=-]\s*(\d{1,5})$/.exec(part)
     if (!m) return { ok: false, problem: 'format', value: part }
     const size = matchSize(m[1]!)
-    if (!size) return { ok: false, problem: 'size', value: m[1]!.trim() }
+    if (!size) return { ok: false, problem: 'size', value: m[1]! }
     if (sizes.some((s) => s.size === size)) return { ok: false, problem: 'duplicate', value: size }
     sizes.push({ size, stock: Number(m[2]) })
   }

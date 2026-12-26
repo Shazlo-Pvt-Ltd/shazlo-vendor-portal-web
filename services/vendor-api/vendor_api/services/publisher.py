@@ -64,6 +64,12 @@ VERSIONS_PAGE = 500
 MAX_VERSION_PAGES = 20_000
 # A page of 500 versions is about 60 KB: anything past this is not one.
 MAX_VERSIONS_BYTES = 4 * 1024 * 1024
+# Versions are 32-bit integers in the contract and in the database.
+MAX_VERSION = 2**31 - 1
+# The highest version believed, unless we sent it ourselves (`reconciliation.py`). Our next event
+# goes above what the central app holds: a held version near the 32-bit limit would leave the
+# aggregate no next version, and so nothing could suspend, archive or approve it any more.
+MAX_HELD_VERSION = 1_000_000_000
 
 # The central app answers within 10 seconds (ADR 0003): no single step of a request (connecting,
 # sending, waiting for the next piece of the answer) is allowed to take longer ...
@@ -250,6 +256,13 @@ class _Signed(httpx.Auth):
         yield request
 
 
+def _held(version: object, state: object) -> tuple[int, str] | None:
+    """A held version and state as the contract has them, or None if either is not."""
+    if type(version) is not int or not 1 <= version <= MAX_VERSION:
+        return None
+    return (version, str(state)) if state in ("published", "unpublished") else None
+
+
 class CentralClient:
     """Sends one signed event. No redirects, no cookies, no proxy or `.netrc` credentials, and no
     credential of any kind except the signature."""
@@ -277,10 +290,11 @@ class CentralClient:
     async def close(self) -> None:
         await self._http.aclose()
 
-    async def versions(self, aggregate_type: str) -> dict[uuid.UUID, tuple[int, str]]:
+    async def versions(self, aggregate_type: str) -> dict[uuid.UUID, tuple[int, str] | None]:
         """Every aggregate of the type the central app holds: id to (version, state), for
-        reconciliation. Follows the pages; raises `CentralError` if any of it fails."""
-        held: dict[uuid.UUID, tuple[int, str]] = {}
+        reconciliation, or to None where that version or state cannot be used. Follows the pages;
+        raises `CentralError` if any of it fails."""
+        held: dict[uuid.UUID, tuple[int, str] | None] = {}
         cursor: str | None = None
         for _ in range(MAX_VERSION_PAGES):
             params = {"aggregate_type": aggregate_type, "limit": str(VERSIONS_PAGE)}
@@ -309,10 +323,7 @@ class CentralClient:
             try:
                 body = json.loads(raw)
                 for item in body["items"]:
-                    held[uuid.UUID(item["aggregate_id"])] = (
-                        int(item["version"]),
-                        str(item["state"]),
-                    )
+                    held[uuid.UUID(item["aggregate_id"])] = _held(item["version"], item["state"])
                 cursor = body.get("next_cursor")
             except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
                 raise CentralError("the central app's versions could not be read") from error

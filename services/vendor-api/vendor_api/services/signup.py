@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from shazlo_security.passwords import PasswordPolicyError, PasswordService, check_password
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,6 @@ from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
     ActorType,
-    AuthToken,
     TokenPurpose,
     Vendor,
     VendorStatus,
@@ -22,9 +21,9 @@ from vendor_api.db.models import (
     VendorUserRole,
     VendorUserStatus,
 )
+from vendor_api.services import auth_tokens
 from vendor_api.services.commission import CommissionService, propose
 from vendor_api.services.email import EmailTemplate, OutgoingEmail
-from vendor_api.services.one_time_tokens import hash_token, new_token
 from vendor_api.services.slugs import next_slug, slugify
 from vendor_api.services.store_details import Section, SectionBody, StoreDetailsService
 
@@ -33,6 +32,10 @@ logger = logging.getLogger(__name__)
 Clock = Callable[[], datetime]
 
 INVALID_TOKEN = ApiError.kind(400, "invalid_token", "This link is invalid or has expired")
+# One answer whether the link or the password is wrong.
+NOT_VERIFIED = ApiError.kind(
+    400, "invalid_token", "The password is wrong, or this link is invalid or has expired"
+)
 # More than this many slug collisions in a row means something else is wrong.
 MAX_SLUG_ATTEMPTS = 5
 
@@ -79,8 +82,8 @@ class SignupService:
         verified yet) in one transaction, and returns the verification email.
 
         An email that is already registered creates nothing and returns the "you already have
-        an account" email instead. The password is hashed first in both cases, so the two take
-        about as long.
+        an account" email instead. The password is hashed first in both cases; the route hides
+        what is left of the difference in time (`signup_min_response_ms`).
         """
         email = data.email.strip().lower()
         try:
@@ -121,56 +124,68 @@ class SignupService:
                 raise
         raise RuntimeError("could not find a free slug")
 
-    async def verify_email(self, db: AsyncSession, token: str) -> None:
-        """Marks the email as verified. A token works once: the single UPDATE that spends it is
-        what makes two requests with the same token unable to both succeed. Unknown, used and
-        expired tokens all raise the same error."""
+    async def verification_subject(self, db: AsyncSession, token: str) -> str:
+        """What the tries with a token are counted against: the user a working one is for (so a
+        new link does not start a new count), or the token itself."""
+        row = await auth_tokens.find_usable(db, token, [TokenPurpose.VERIFY_EMAIL], self._clock())
+        return token if row is None else str(row.vendor_user_id)
+
+    async def verify_email(self, db: AsyncSession, token: str, password: str) -> None:
+        """Marks the email as verified, for someone who holds the emailed token **and** knows the
+        password chosen at sign-up. Anyone can sign up with someone else's address, so the owner
+        of the address must not be able to activate a stranger's account by opening the link.
+
+        A token works once; a wrong password does not spend it. An unknown, used or expired token
+        and a wrong password all raise the same error and cost one password verification.
+        """
         now = self._clock()
-        user_id = await db.scalar(
-            update(AuthToken)
-            .where(
-                AuthToken.token_hash == hash_token(token),
-                AuthToken.purpose == TokenPurpose.VERIFY_EMAIL,
-                AuthToken.used_at.is_(None),
-                AuthToken.expires_at > now,
+        row = await auth_tokens.find_usable(db, token, [TokenPurpose.VERIFY_EMAIL], now)
+        checked_hash = (
+            await db.scalar(
+                select(VendorUser.password_hash).where(VendorUser.id == row.vendor_user_id)
             )
-            .values(used_at=now)
-            .returning(AuthToken.vendor_user_id)
+            if row is not None
+            else None
         )
-        if user_id is None:
+        check = await self._passwords.verify_login(checked_hash, password)
+        if row is None or not check.ok:
             await db.rollback()
-            raise INVALID_TOKEN
-        await db.execute(
-            update(VendorUser)
-            .where(VendorUser.id == user_id, VendorUser.email_verified_at.is_(None))
-            .values(email_verified_at=now)
-        )
-        await db.commit()
+            raise NOT_VERIFIED
+        try:
+            # The user first, then the tokens: the order every flow locks them in.
+            user = await auth_tokens.lock_user(db, row.vendor_user_id)
+            if (
+                user is None
+                or user.status != VendorUserStatus.ACTIVE
+                or user.password_hash != checked_hash  # a reset came in between
+                or not await auth_tokens.spend(db, row.id, now)
+            ):
+                raise NOT_VERIFIED
+            if user.email_verified_at is None:
+                user.email_verified_at = now
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
 
     async def resend_verification(self, db: AsyncSession, email: str) -> OutgoingEmail | None:
         """A new verification email, only for an existing, active, unverified user. A newer
         token ends the older ones. Anyone else gets nothing, and the caller cannot tell."""
         email = email.strip().lower()
         user = await db.scalar(
-            select(VendorUser).where(
+            select(VendorUser)
+            .where(
                 VendorUser.email == email,
                 VendorUser.status == VendorUserStatus.ACTIVE,
                 VendorUser.email_verified_at.is_(None),
             )
+            .with_for_update(key_share=True)
         )
         if user is None:
             return None
         now = self._clock()
         try:
-            await db.execute(
-                update(AuthToken)
-                .where(
-                    AuthToken.vendor_user_id == user.id,
-                    AuthToken.purpose == TokenPurpose.VERIFY_EMAIL,
-                    AuthToken.used_at.is_(None),
-                )
-                .values(used_at=now)
-            )
+            await auth_tokens.end_unused(db, user.id, [TokenPurpose.VERIFY_EMAIL], now)
             token = self._issue_token(db, user.id, now)
             await db.commit()
         except Exception:
@@ -235,16 +250,7 @@ class SignupService:
         return self._verification_email(email, token)
 
     def _issue_token(self, db: AsyncSession, user_id: uuid.UUID, now: datetime) -> str:
-        token, token_hash = new_token()
-        db.add(
-            AuthToken(
-                vendor_user_id=user_id,
-                purpose=TokenPurpose.VERIFY_EMAIL,
-                token_hash=token_hash,
-                expires_at=now + self._token_ttl,
-            )
-        )
-        return token
+        return auth_tokens.issue_token(db, user_id, TokenPurpose.VERIFY_EMAIL, now, self._token_ttl)
 
     def _verification_email(self, email: str, token: str) -> OutgoingEmail:
         return OutgoingEmail(

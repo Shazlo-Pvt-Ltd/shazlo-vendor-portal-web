@@ -281,25 +281,63 @@ async def test_a_change_overtaken_by_a_reset_is_refused(
     sender: RecordingSender,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The request read the user, then a reset committed: the change must check the password the
-    database holds now, not put its own over the reset's."""
+    """The request read the user, then a reset committed: the token that asked is over, and the
+    change must not put its password over the reset's."""
     access, _ = await sign_in(api)
     link = await reset_link(api, sender)
     sessions: AuthService = api.app.state.sessions
     real_change = sessions.change_password
 
     async def after_a_reset(db: AsyncSession, user: VendorUser, *args: Any, **kwargs: Any) -> Any:
-        stale = user.password_hash
+        stale, version = user.password_hash, user.session_version
         assert (await set_password(api, link, THIRD_PASSWORD)).status_code == 204
-        set_committed_value(user, "password_hash", stale)  # as another process would hold it
+        # As another process would hold it.
+        set_committed_value(user, "password_hash", stale)
+        set_committed_value(user, "session_version", version)
         return await real_change(db, user, *args, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(sessions, "change_password", after_a_reset)
         response = await api.change_password(access)
-    assert response.status_code == 400, response.text
+    assert response.status_code == 401, response.text
+    assert response.json()["error"]["code"] == "invalid_credentials"
     assert (await api.login(EMAIL, NEW_PASSWORD)).status_code == 401
     assert (await api.login(EMAIL, THIRD_PASSWORD)).status_code == 200
+
+
+async def test_a_reset_ends_the_access_tokens_issued_before(
+    api: Api, account: Account, sender: RecordingSender
+) -> None:
+    access, _ = await sign_in(api)
+    link = await reset_link(api, sender)
+    assert (await api.me(access)).status_code == 200  # asking for the link ends nothing
+    assert (await set_password(api, link)).status_code == 204
+    sent = len(sender.tokens())
+
+    assert (await api.me(access)).status_code == 401
+    invite = await api.http.post(
+        "/v1/vendor/users",
+        json={"email": "someone@atelier.test"},
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert invite.status_code == 401
+    assert len(sender.tokens()) == sent  # no invite went out
+
+    fresh, _ = await sign_in(api, password=NEW_PASSWORD)
+    assert (await api.me(fresh)).status_code == 200
+
+
+async def test_enabling_a_user_does_not_bring_their_old_access_token_back(
+    api: Api, account: Account, staff: Account
+) -> None:
+    owner, _ = await sign_in(api)
+    old, _ = await sign_in(api, STAFF)
+    for disabled in (True, False):
+        assert (await patch_user(api, owner, staff.user.id, disabled)).status_code == 200
+        assert (await api.me(old)).status_code == 401
+    fresh, _ = await sign_in(api, STAFF)
+    assert (await api.me(fresh)).status_code == 200
+    assert (await api.me(owner)).status_code == 200  # the owner's own is untouched
 
 
 # --- Refreshing while something ends the session -----------------------------------------

@@ -193,6 +193,28 @@ describe('renewing the session on a 401', () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
+  it.each([[401, 'before the renewal'], [401, 'during the renewal'], [403, 'meanwhile']])('a %i that answers for the previous seller (someone else signed in %s) is not sent again as them, nor reported', async (status, when) => {
+    const sent: string[] = []
+    let owner = 'a'
+    server.use(
+      http.post(`${BASE}/v1/vendor/products`, ({ request }) => {
+        sent.push(request.headers.get('Authorization')!)
+        if (when !== 'during the renewal') owner = 'b'
+        return HttpResponse.json(errorBody(status === 401 ? 'unauthorized' : 'vendor_not_allowed', 'No.'), { status })
+      }),
+    )
+    const onUnauthorized = vi.fn(async () => {
+      owner = 'b'
+      return true
+    })
+    const onApiError = vi.fn()
+    const client = createApiClient({ baseUrl: BASE, getAccessToken: () => `tok-${owner}`, getOwner: () => owner, onUnauthorized, onApiError })
+    expect(await caught(client.POST('/v1/vendor/products', { body: {} as never }))).toMatchObject({ status })
+    expect(sent).toEqual(['Bearer tok-a'])
+    expect(onUnauthorized).toHaveBeenCalledTimes(when === 'during the renewal' ? 1 : 0)
+    expect(onApiError).not.toHaveBeenCalled()
+  })
+
   it('does not renew on a 403', async () => {
     server.use(http.get(`${BASE}/v1/vendor/me`, () => HttpResponse.json(errorBody('forbidden', 'No'), { status: 403 })))
     const onUnauthorized = vi.fn(async () => true)
@@ -311,6 +333,24 @@ describe('timeouts and cancellation', () => {
     expect(error).not.toBeInstanceOf(NetworkError)
     expect(error).not.toBeInstanceOf(ApiError)
     expect((error as Error).name).toBe('AbortError')
+  })
+
+  it('stops reading the body when the caller cancels after the headers', async () => {
+    let sent: AbortSignal | undefined
+    const stalled = (async (request: Request) => {
+      sent = request.signal
+      const body = new ReadableStream({
+        start: (stream) => request.signal.addEventListener('abort', () => stream.error(request.signal.reason)),
+      })
+      return new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    }) as typeof fetch
+    const client = createApiClient({ baseUrl: BASE, fetch: stalled })
+    const controller = new AbortController()
+    const call = caught(client.GET('/v1/vendor/me', { signal: controller.signal }))
+    await vi.waitFor(() => expect(sent).toBeDefined())
+    await new Promise((resolve) => setTimeout(resolve, 20)) // past the headers
+    controller.abort()
+    expect(await call).toMatchObject({ name: 'AbortError' })
   })
 
   it('does not leave a timer running after the answer', async () => {

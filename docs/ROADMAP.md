@@ -9,7 +9,7 @@ Shazlo is being split into microservices that feed a central consumer applicatio
 The legacy code (`app/` and `backend/`, which is all this repo held when the rewrite started, and which is still there) has the right ideas, but very little of it can be kept as code:
 
 - `app/` is React in plain JavaScript; `backend/` is Express + MongoDB.
-- There is no authentication. Admin endpoints are public, and the approver ID is hardcoded in the frontend.
+- It was not built for the sign-in and review model below.
 - Brand pages can't be personalised, and only products can be approved.
 - Nothing sends approved content to the central app.
 - API hosts are hardcoded in three places.

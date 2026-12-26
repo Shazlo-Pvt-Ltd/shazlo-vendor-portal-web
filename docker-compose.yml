@@ -1,3 +1,12 @@
+# The services built here run without what they do not need: no Linux capabilities, no way to gain
+# rights, and a read-only filesystem except /tmp. docs/go-live.md asks the same of production.
+# Postgres, Redis and Mailpit keep their images' defaults.
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+
 services:
   postgres:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -39,6 +48,7 @@ services:
   # `docker compose up -d` starts only Postgres, Redis and Mailpit. `--profile full` starts
   # everything: both APIs, vendor-worker and central-stub. See README.md, Local development.
   identity-api:
+    <<: *hardened
     profiles: ["identity", "full"]
     build:
       # The image also contains packages/py-auth and packages/py-security, so the context is the repository root
@@ -68,6 +78,7 @@ services:
   # Opt-in (`--profile vendor`, or `--profile full` with identity-api). Like identity-api it
   # needs its own signing key in VENDOR_JWT_KEYS (never identity-api's). See README.md.
   vendor-api:
+    <<: *hardened
     profiles: ["vendor", "full"]
     build:
       # Built from the repository root: the image contains packages/py-auth and packages/py-security
@@ -117,6 +128,7 @@ services:
   # its sessions in vendor-api's refresh store, so REDIS_URL must match) and holds none of
   # vendor-api's keys. Stopping it leaves the seller portal working, and the other way round.
   vendor-admin-api:
+    <<: *hardened
     profiles: ["vendor", "full"]
     build:
       context: .
@@ -168,6 +180,7 @@ services:
   # process. Idle (and saying so in its log) until CENTRAL_PUBLISHING_ENABLED=true in .env; then
   # start central-stub too (`--profile central`) to see the events arrive at http://localhost:8003.
   vendor-worker:
+    <<: *hardened
     profiles: ["vendor", "full"]
     build:
       context: .
@@ -203,6 +216,7 @@ services:
   #   docker compose run --rm vendor-cli python -m vendor_api.cli seed-dev
   # db-logins makes (or re-passwords) the three logins from the VENDOR_*_DB_PASSWORD in .env.
   vendor-cli:
+    <<: *hardened
     profiles: ["tools"]
     build:
       context: .
@@ -239,6 +253,7 @@ services:
   # Stands in for the central app (ADR 0003): receives the signed events vendor-api publishes.
   # See http://localhost:8003 for what it holds. Localhost only: its /_stub endpoints have no auth.
   central-stub:
+    <<: *hardened
     profiles: ["central", "full"]
     build:
       context: .

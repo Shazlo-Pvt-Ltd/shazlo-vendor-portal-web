@@ -106,17 +106,21 @@ function Topic({ title, icon, children }: { title: string; icon: LucideIcon; chi
   )
 }
 
-// Agreed or not, in words and an icon.
-function Agreed({ ok, children }: { ok: boolean; children?: string }) {
+// Good or not, in words and an icon.
+function Marked({ ok, children }: { ok: boolean; children: string }) {
   const Icon = ok ? CheckCircle2 : AlertTriangle
   return (
     <Box component="span" sx={{ display: 'inline-flex', gap: 0.75, alignItems: 'flex-start' }}>
       <Box component="span" sx={{ color: ok ? status.success : status.error, display: 'flex', pt: '3px', flexShrink: 0 }}>
         <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
       </Box>
-      <span>{`${ok ? a.agreed : a.notAgreed}${children ? `. ${children}` : ''}`}</span>
+      <span>{children}</span>
     </Box>
   )
+}
+
+function Agreed({ ok, children }: { ok: boolean; children?: string }) {
+  return <Marked ok={ok}>{`${ok ? a.agreed : a.notAgreed}${children ? `. ${children}` : ''}`}</Marked>
 }
 
 function DeliveryRows({ delivery }: { delivery: M.Delivery | null }) {
@@ -211,7 +215,14 @@ function ApplicationCard({ vendor }: { vendor: Vendor }) {
               {vendor.phone}
             </Typography>
           </Row>
-          <Row term={a.email}>{vendor.email}</Row>
+          <Row term={a.email}>
+            {vendor.email}
+            {vendor.owner_email_verified !== null && (
+              <Box component="span" sx={{ display: 'block' }}>
+                <Marked ok={vendor.owner_email_verified}>{vendor.owner_email_verified ? a.emailVerified : a.emailUnverified}</Marked>
+              </Box>
+            )}
+          </Row>
         </Topic>
         <Topic title={a.sections.delivery} icon={Truck}>
           <DeliveryRows delivery={app.delivery} />

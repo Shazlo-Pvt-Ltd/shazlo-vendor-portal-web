@@ -86,6 +86,16 @@ describe('V-04 Overview: figures', () => {
     }
   })
 
+  it('does not call approved products live while the seller’s own application is in review', async () => {
+    kalkiOf(db()).status = 'pending'
+    await renderApp()
+    const figure = await screen.findByRole('group', { name: 'Approved' })
+    expect(await within(figure).findByText('18')).toBeInTheDocument()
+    expect(within(figure).getByText('Live once your account is approved')).toBeInTheDocument()
+    expect(within(figure).getByRole('link')).toHaveAttribute('href', '/products?status=approved')
+    expect(screen.queryByText('Live on Shazlo')).toBeNull()
+  })
+
   it('sets four figures across and the cards in two columns on desktop', async () => {
     await renderApp()
     const figures = await screen.findByRole('region', { name: 'Your products at a glance' })
@@ -173,7 +183,7 @@ describe('V-04 Overview: recent review decisions', () => {
     expect(await within(card).findByRole('heading', { name: 'Nothing reviewed yet' })).toBeInTheDocument()
     expect(within(card).getByText('Most products are reviewed within a day')).toBeInTheDocument()
     expect(within(card).getByRole('link', { name: 'Add product' })).toHaveAttribute('href', '/products/new')
-    for (const label of ['Live on Shazlo', 'In review', 'Needs changes', 'Drafts']) {
+    for (const label of ['Approved', 'In review', 'Needs changes', 'Drafts']) {
       expect(await within(screen.getByRole('group', { name: label })).findByText('0')).toBeInTheDocument()
     }
     expect(within(screen.getByRole('group', { name: 'Needs changes' })).getByText('Nothing to fix')).toBeInTheDocument()
@@ -236,6 +246,16 @@ describe('V-04 Overview: brand page card', () => {
     expect(within(card).getByText('Live')).toBeInTheDocument()
     expect(within(card).getByText('You have a draft with 2 unpublished changes (cover image, story).')).toBeInTheDocument()
     expect(within(card).getByRole('link', { name: 'Edit brand page' })).toHaveAttribute('href', '/brand')
+  })
+
+  it('does not call an approved page live while the seller’s own application is in review', async () => {
+    kalkiOf(db()).status = 'pending'
+    await renderApp()
+    const card = await screen.findByRole('region', { name: 'Brand page' })
+    expect(await within(card).findByText('Approved 20 Oct. It goes live once your account is approved.')).toBeInTheDocument()
+    expect(within(card).getByText('Approved')).toBeInTheDocument()
+    expect(within(card).queryByText('Live')).toBeNull()
+    expect(card).not.toHaveTextContent(/Published/)
   })
 
   it('says when the brand page has been in review since', async () => {

@@ -285,7 +285,7 @@ function FAQItem({ question, children }) {
                 }}
               >
                 If you cannot access your account, email us at{" "}
-                <b>contact@shazlo.store</b> to request deletion.
+                <b>connect@shazlo.store</b> to request deletion.
               </Typography>
             </Stack>
     ) : (

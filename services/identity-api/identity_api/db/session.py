@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from typing import cast
 
+import asyncpg
 from fastapi import Request
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -38,9 +39,19 @@ def libpq_url(url: str) -> str:
 
 
 def create_engine(database_url: str) -> AsyncEngine:
+    # asyncpg reads the URL itself, as it does for `/ready`: SQLAlchemy would hand it `sslmode` and
+    # `sslrootcert` as arguments it does not have. So one DATABASE_URL, with its TLS parameters,
+    # works for the app, `/ready` and (libpq's own names) the migrations.
+    dsn = libpq_url(database_url)
+
+    async def connect() -> asyncpg.Connection:
+        return await asyncpg.connect(dsn)
+
     # hide_parameters: a database error's text lists the values bound to the statement (password
     # hashes, emails), and the unhandled-error handler logs that text.
-    return create_async_engine(async_url(database_url), pool_pre_ping=True, hide_parameters=True)
+    return create_async_engine(
+        async_url(database_url), async_creator=connect, pool_pre_ping=True, hide_parameters=True
+    )
 
 
 def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

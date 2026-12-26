@@ -6,11 +6,12 @@ import { reviewCopy } from '../../copy/review'
 const copy = reviewCopy.how
 
 // The review sequence is a real order, so the steps are numbered.
-export function HowReviewWorks() {
+export function HowReviewWorks({ held }: { held: boolean }) {
+  const steps = held ? [...copy.steps.slice(0, -1), copy.heldStep] : copy.steps
   return (
     <SectionCard title={copy.title}>
       <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-        {copy.steps.map((step, i) => (
+        {steps.map((step, i) => (
           <Box component="li" key={step.title} sx={{ display: 'flex', gap: 1.5, py: 1 }}>
             <Typography component="span" variant="h2" sx={{ fontWeight: 400, fontSize: '1.125rem', lineHeight: 1.3, letterSpacing: 0, color: brand.brown, width: 16, flexShrink: 0, fontVariantNumeric: 'lining-nums' }}>
               {i + 1}

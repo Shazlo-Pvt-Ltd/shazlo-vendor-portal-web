@@ -2,7 +2,8 @@
 # Regression test for the allowlists in .gitleaks.toml: each committed test or demo value stays
 # allowed only in its own file, a password for any other value, host or file is still reported,
 # and no allowlisted file hides a different secret. Every case is written to an empty directory and
-# scanned with `gitleaks dir`.
+# scanned with `gitleaks dir`. The last cases are merge commits in a temporary repository, scanned
+# with the options secret-scan.yml uses.
 #
 # Usage, from the repository root: .github/scripts/check-gitleaks-allowlist.sh [gitleaks binary]
 # CI runs it in secret-scan.yml before the scan.
@@ -44,7 +45,7 @@ check() {
   mkdir -p "$dir/$(dirname "$path")"
   printf '%s\n' "$line" > "$dir/$path"
   set +e
-  (cd "$dir" && "$gitleaks" dir . --config "$config" "${rules[@]}" --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
+  (cd "$dir" && "$gitleaks" dir . --config "$config" "${rules[@]}" --ignore-gitleaks-allow --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
   status=$?
   set -e
   case "$expect:$status" in
@@ -137,6 +138,94 @@ for path in \
   .github/workflows/services-ci.yml; do
   check report github-pat "$path" "token = '$gh_token'"
 done
+
+# --- Comments and merges --------------------------------------------------------------------------
+# A gitleaks comment on the line does not allow the value: only .gitleaks.toml does.
+check report github-pat app/src/config.js "token = '$gh_token' // $(j gitleaks :allow)"
+
+# Scans every commit of <repo> with the options secret-scan.yml uses.
+# check_commits allow|report <repo> <what the case is>
+check_commits() {
+  local expect=$1 repo=$2 what=$3 status
+  set +e
+  (cd "$repo" && "$gitleaks" git . --config "$config" --log-opts="--diff-merges=remerge --text main" --ignore-gitleaks-allow \
+    --no-banner --log-level error --exit-code 3 > /dev/null 2>&1)
+  status=$?
+  set -e
+  case "$expect:$status" in
+    allow:0 | report:3) echo "ok    $expect $what" ;;
+    allow:3 | report:0)
+      echo "FAIL  expected $expect $what" >&2
+      failures=$((failures + 1))
+      ;;
+    *)
+      echo "ERROR gitleaks exited with $status $what" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# new_repo <directory>
+new_repo() {
+  git init --quiet --initial-branch=main "$1"
+  git -C "$1" config user.name test
+  git -C "$1" config user.email test@example.invalid
+  git -C "$1" config commit.gpgsign false
+}
+
+# A temporary repository whose merge commit resolves a conflict in <path> to <line>.
+# check_merge allow|report <path> <line>
+check_merge() {
+  local expect=$1 path=$2 line=$3 repo
+  cases=$((cases + 1))
+  repo="$work/$cases"
+  new_repo "$repo"
+  (
+    cd "$repo"
+    commit() {
+      mkdir -p "$(dirname "$path")"
+      printf '%s\n' "$1" > "$path"
+      git add --all
+      git commit --quiet --message "$1"
+    }
+    commit base
+    git switch --quiet --create other
+    commit theirs
+    git switch --quiet main
+    commit ours
+    git merge other > /dev/null 2>&1 || true # the conflict is the point
+    commit "$line"
+    git rev-parse --quiet --verify HEAD^2 > /dev/null
+  )
+  check_commits "$expect" "$repo" "in a merge commit $path"
+}
+check_merge report app/src/config.js "token = '$gh_token'"
+check_merge report backend/README.md "MONGODB_URI=${mg}+srv://admin:Real-Value-7731@cluster0.example.mongodb.net/shazlo"
+# gitleaks names a conflicted file b/<path>: the allowlists' (?:b/)? prefix covers it.
+check_merge allow backend/README.md "MONGODB_URI=${mg}+srv://admin:YOUR_PASSWORD@cluster0.example.mongodb.net/shazlo"
+
+# A file git shows no text diff for, added in one commit and deleted in the next.
+# check_binary <what makes it binary> <.gitattributes line> <printf format of the file>
+check_binary() {
+  local repo
+  cases=$((cases + 1))
+  repo="$work/$cases"
+  new_repo "$repo"
+  (
+    cd "$repo"
+    printf '%s\n' "$2" > .gitattributes
+    # shellcheck disable=SC2059 # the format is the case
+    printf "$3" "$gh_token" > config.js
+    git add --all
+    git commit --quiet --message add
+    git rm --quiet config.js
+    git commit --quiet --message delete
+    test -n "$(git log --patch | grep '^Binary files ')"
+  )
+  check_commits report "$repo" "in a deleted file, binary by $1"
+}
+check_binary "attribute" "*.js -diff" "token = '%s'\n"
+check_binary "a NUL byte" "" "\0\ntoken = '%s'\n"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures of $cases allowlist cases failed" >&2

@@ -17,7 +17,7 @@ dev = ["ruff", "mypy", "pytest", "pytest-asyncio>=0.24", "pytest-cov>=7", "faker
 include = ["shazlo_security*"]
 
 [tool.setuptools.package-data]
-shazlo_security = ["py.typed"]
+shazlo_security = ["py.typed", "common_passwords.txt"]
 
 [tool.ruff]
 extend = "../../services/ruff.toml"

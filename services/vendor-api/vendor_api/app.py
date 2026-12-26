@@ -13,6 +13,7 @@ from shazlo_security.keys import load_keyring
 from shazlo_security.passwords import PasswordService
 from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from shazlo_security.refresh_tokens import RefreshTokenStore
+from shazlo_security.settings_checks import public_https_origins
 
 from vendor_api.api import (
     assets,
@@ -31,7 +32,6 @@ from vendor_api.api import (
     vendor,
 )
 from vendor_api.app_common import add_common_state, add_middleware, new_app
-from vendor_api.core.middleware import BodyLimitMiddleware
 from vendor_api.core.security import (
     RATE_LIMIT_KEY_PREFIX,
     key_ring_config,
@@ -60,6 +60,8 @@ from vendor_api.services.tokens import VendorTokens
 SIGNUP_MAX_BYTES = 256 * 1024
 # Well over the largest product (100 sizes, 13 photos, a 4,000 character description).
 PRODUCT_MAX_BYTES = 256 * 1024
+# 200 delivery areas of 200 characters, each up to 4 bytes.
+DELIVERY_MAX_BYTES = 256 * 1024
 
 
 def check_seller_settings(settings: Settings) -> None:
@@ -72,6 +74,9 @@ def check_seller_settings(settings: Settings) -> None:
         missing.append("RATE_LIMIT_HMAC_KEY")
     if missing:
         raise RuntimeError("the seller app needs " + "; ".join(missing))
+    if settings.env == "prod" and not public_https_origins(settings.cors_allowed_origins):
+        # The default (localhost) left in place would keep the portal out.
+        raise RuntimeError("CORS_ALLOWED_ORIGINS must be public https origins in prod")
 
 
 def create_seller_app(
@@ -96,7 +101,6 @@ def create_seller_app(
         RedisRateLimiter(app.state.redis, RATE_LIMIT_KEY_PREFIX), rate_limit_config(settings)
     )
     app.state.trusted_proxies = parse_networks(settings.trusted_proxies)
-    app.state.credentials = CredentialService(settings, app.state.passwords)
     app.state.team = TeamService(settings)
     app.state.brand_profiles = BrandProfileService()
     app.state.products = ProductService(events=app.state.outbox_writer)
@@ -127,25 +131,25 @@ def create_seller_app(
     assert payout_keys is not None and payout_kid is not None  # noqa: S101 (checked above)
     app.state.payout_cipher = PayoutCipher(parse_keys(payout_keys.get_secret_value()), payout_kid)
     app.state.store_details = StoreDetailsService(app.state.payout_cipher)
+    app.state.credentials = CredentialService(
+        settings, app.state.passwords, app.state.store_details
+    )
     app.state.signup = SignupService(settings, app.state.passwords, app.state.store_details)
     app.state.size_charts = SizeChartService()
 
-    # Added first, so it runs inside CORS and the request ID: its refusal carries both.
-    app.add_middleware(
-        BodyLimitMiddleware,
-        limits={
-            "/v1/auth/signup": SIGNUP_MAX_BYTES,
-            "/v1/vendor/products": PRODUCT_MAX_BYTES,
-            "/v1/vendor/products/import": None,  # reads its own, larger limit as it streams
-            "/v1/vendor/products/*": PRODUCT_MAX_BYTES,
-        },
-    )
-    # Credentials on: the refresh token is the HttpOnly `vendor_refresh` cookie.
+    # Credentials on: the refresh token is the HttpOnly refresh cookie (api/auth.py).
     add_middleware(
         app,
         origins=settings.cors_allowed_origins,
         credentials=True,
         methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        body_limits={
+            "/v1/auth/signup": SIGNUP_MAX_BYTES,
+            "/v1/vendor/products": PRODUCT_MAX_BYTES,
+            "POST /v1/vendor/products/import": None,  # reads its own, larger limit as it streams
+            "/v1/vendor/products/*": PRODUCT_MAX_BYTES,
+            "/v1/vendor/store-details/delivery": DELIVERY_MAX_BYTES,
+        },
     )
 
     app.include_router(health.router)

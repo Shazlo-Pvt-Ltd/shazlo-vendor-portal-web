@@ -32,3 +32,11 @@ describe('Android packages stay out of git', () => {
       expect(isIgnored(path)).toBe(true)
     })
 })
+
+// Generated PDF copies of the docs kept text that had been corrected or removed in the Markdown.
+describe('PDF copies of the docs stay out of git', () => {
+  it('tracks none and ignores new ones', () => {
+    expect(git('ls-files', '--', 'docs/pdf')).toBe('')
+    expect(isIgnored('docs/pdf/architecture.pdf')).toBe(true)
+  })
+})

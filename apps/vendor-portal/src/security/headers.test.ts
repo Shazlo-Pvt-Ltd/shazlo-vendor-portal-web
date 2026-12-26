@@ -104,6 +104,12 @@ describe('the other headers', () => {
     }
   })
 
+  it('leaves a page that opened it no handle, in every mode', () => {
+    for (const mode of ['production', 'preview', 'development'] as const) {
+      expect(securityHeaders({ apiOrigin: API, mode })['Cross-Origin-Opener-Policy']).toBe('same-origin')
+    }
+  })
+
   it('leaves HSTS out of preview and development, which run over http', () => {
     expect(securityHeaders({ apiOrigin: API, mode: 'preview' })['Strict-Transport-Security']).toBeUndefined()
     expect(securityHeaders({ apiOrigin: API, mode: 'development' })['Strict-Transport-Security']).toBeUndefined()

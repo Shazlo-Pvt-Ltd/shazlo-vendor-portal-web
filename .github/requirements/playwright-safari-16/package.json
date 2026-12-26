@@ -1,0 +1,8 @@
+{
+  "name": "shazlo-device-tests-safari-16",
+  "private": true,
+  "description": "The Playwright release whose WebKit is Safari 16.4, for device-tests.yml: never upgraded",
+  "devDependencies": {
+    "playwright-core": "1.33.0"
+  }
+}

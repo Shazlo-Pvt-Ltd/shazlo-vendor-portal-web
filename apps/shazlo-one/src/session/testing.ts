@@ -44,6 +44,45 @@ export function fakeChannels() {
   }
 }
 
+/** An in-memory stand-in for Web Locks, which jsdom lacks: granted in the order asked, shared by every tab of a test. */
+export function fakeLocks(): Pick<LockManager, 'request'> {
+  type Entry = { shared: boolean; grant: () => Promise<unknown> }
+  const queues = new Map<string, { held: Entry[]; waiting: Entry[] }>()
+  const request = (name: string, { mode, signal }: { mode?: LockMode; signal: AbortSignal }, held: () => Promise<unknown>) => {
+    const queue = queues.get(name) ?? { held: [], waiting: [] }
+    queues.set(name, queue)
+    const next = () => {
+      const first = queue.waiting[0]
+      if (!first || !(queue.held.length === 0 || (first.shared && queue.held.every((entry) => entry.shared)))) return
+      queue.waiting.shift()
+      queue.held.push(first)
+      void first.grant().catch(() => {}).then(() => {
+        queue.held.splice(queue.held.indexOf(first), 1)
+        next()
+      })
+      next()
+    }
+    return new Promise((resolve, reject) => {
+      const entry: Entry = { shared: mode === 'shared', grant: async () => {
+        const done = held()
+        resolve(done)
+        await done
+      } }
+      queue.waiting.push(entry)
+      // Like the browser's: the signal ends the wait, not a lock already given.
+      signal.addEventListener('abort', () => {
+        const at = queue.waiting.indexOf(entry)
+        if (at === -1) return
+        queue.waiting.splice(at, 1)
+        reject(new DOMException('The request was aborted.', 'AbortError'))
+        next()
+      }, { once: true })
+      void Promise.resolve().then(next)
+    })
+  }
+  return { request: request as unknown as LockManager['request'] }
+}
+
 export function makeStore(overrides: Partial<SessionDeps> = {}) {
   const deps: SessionDeps = {
     refresh: async () => sessionBody(),

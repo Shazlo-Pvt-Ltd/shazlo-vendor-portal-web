@@ -16,7 +16,8 @@ import { StatusPill } from '../../components/StatusPill'
 import { brandCopy as copy } from '../../copy/brand'
 import { useLeaveGuard } from '../../hooks/useUnsavedChanges'
 import { SaveStatus, useAutosave } from '../../lib/autosave'
-import { brandReviewPill } from '../../lib/status'
+import { approvedPill, brandReviewPill } from '../../lib/status'
+import { useHeld } from '../../session/AuthProvider'
 import { BrandPreview, PHONE_OUTLINE } from './BrandPreview'
 import { BrandNameField, ImageInput, ImageUploads, TextInput, touchTarget } from './fields'
 import { brandSchema, changedFields, emptyProfile, forSaving, isEditableField, LIMITS, normaliseInstagram, toValues, type BrandValues, type Profile } from './schema'
@@ -225,6 +226,7 @@ function BrandForm({
 }) {
   const sideBySide = useSideBySide()
   const { live, review } = page
+  const held = useHeld()
   // While a version is in review it stays as sent (main's rule). The seller may start a new draft
   // beside it, which saves as usual but can only be sent once the review is decided.
   const waiting = review.state === 'waiting'
@@ -363,7 +365,7 @@ function BrandForm({
     ) : changed.size > 0 ? (
       <StatusPill status="draft" label={copy.pill.changes(changed.size)} />
     ) : (
-      <StatusPill status="live" />
+      <StatusPill {...approvedPill(held)} />
     )
 
   // One flex-gap row of our own: PageHeader's Stack spacing leaves a margin on items that wrap.

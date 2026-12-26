@@ -82,7 +82,8 @@ bulk actions on products call the single-product routes in turn.
 
 Rebuilt in Build 2's design (calm rules, one yellow button, plain words, phone layouts):
 
-- **Verify your email** and **resend verification** (signed-out pages).
+- **Verify your email** (asks for the sign-up password; opening the link sends nothing) and **resend
+  verification** (signed-out pages).
 - **Blocked vendor** page.
 - **Account**: profile and change password (Account hub).
 - **Team** (owners only): invite staff, resend an invite, turn a user off/on (Account hub → Team).
