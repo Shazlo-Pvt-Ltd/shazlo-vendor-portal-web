@@ -76,7 +76,7 @@ Plain ASGI middleware for a service's apps:
 
 ## Logs (`shazlo_security.log_safety`)
 
-`format_exception(error)` is the traceback for a log line, with causes and group members, but without the messages of database errors, which can quote a whole row: those are logged as their type, SQLSTATE, table, column and constraint. An error that a database error came from (a driver's codec quotes the value it cannot encode), or whose message or notes repeat a line of a database error's message, is logged as its type and stack only. A line shorter than 8 characters counts only as whole words, and the SQL statement in SQLAlchemy's message does not count. A message that repeats just part of such a line is not recognised, so never build one from a database error.
+`format_exception(error)` is the traceback for a log line, with causes and group members, but without the messages of database errors, which can quote a whole row: those are logged as their type, SQLSTATE, table, column and constraint. An error that a database error came from (a driver's codec quotes the value it cannot encode), or whose message or notes repeat a line of the message or notes of either, is logged as its type and stack only. A line shorter than 8 characters counts only as whole words, and the SQL statement in SQLAlchemy's message does not count. A message that repeats just part of such a line is not recognised, so never build one from a database error.
 
 ## Settings (`shazlo_security.settings_checks`)
 

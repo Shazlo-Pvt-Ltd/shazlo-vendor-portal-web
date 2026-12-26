@@ -92,12 +92,17 @@ def _without_statement(text: str) -> str:
     return before + rest[end.end() :] if end else text
 
 
+def _message(error: BaseException) -> str:
+    """What Python prints after the type: the message and the notes."""
+    return "".join(traceback.format_exception_only(error)).removeprefix(f"{_name(error)}: ")
+
+
 def _lines(error: BaseException) -> set[str]:
-    try:
-        text = str(error)
-    except Exception:  # noqa: BLE001  # as Python's own traceback: a broken __str__ is no failure
-        return set()
-    lines = {line.strip() for line in _without_statement(text).splitlines()}
+    """Of the message and the notes, and of the texts they were made from: a group's message is
+    printed with the number of members, a KeyError's key as its repr."""
+    group = [error.message] if isinstance(error, BaseExceptionGroup) else []
+    texts = [_message(error), *group, *(arg for arg in error.args if isinstance(arg, str))]
+    lines = {line.strip() for text in texts for line in _without_statement(text).splitlines()}
     return {line for line in lines if re.search(r"\w", line)}
 
 
@@ -135,8 +140,7 @@ def _withheld(error: BaseException) -> set[int]:
     quoted = {line for found in quoting.values() for line in _lines(found)}
     withheld = set(quoting)
     for key, found in every.items():
-        text = "".join(traceback.format_exception_only(found)).removeprefix(_name(found))
-        if _repeats(text, quoted):
+        if _repeats(_message(found), quoted):
             withheld.add(key)
     return withheld
 

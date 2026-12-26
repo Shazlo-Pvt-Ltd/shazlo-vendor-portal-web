@@ -234,6 +234,32 @@ def test_a_line_of_the_statement_does_not_withhold_unrelated_messages() -> None:
     assert "RuntimeError: message withheld" in format_exception(error)
 
 
+def with_a_note() -> tuple[Exception, str]:
+    error = ValueError("bad")
+    error.add_note(f"for {VALUE}")
+    return error, f"for {VALUE}"
+
+
+def with_a_key() -> tuple[Exception, str]:
+    return KeyError(f"{VALUE}\t"), f"{VALUE}\t"
+
+
+def with_members() -> tuple[Exception, str]:
+    return ExceptionGroup(f"two for {VALUE}", [ValueError("bad")]), f"two for {VALUE}"
+
+
+@pytest.mark.parametrize("make", [with_a_note, with_a_key, with_members])
+def test_a_note_a_key_or_a_groups_message_repeated_is_withheld(
+    make: Callable[[], tuple[Exception, str]],
+) -> None:
+    below, repeated = make()
+    failed = driver_error()
+    failed.__cause__ = below
+    error = RuntimeError(f"no {repeated}")
+    error.__cause__ = failed
+    assert VALUE not in format_exception(error)
+
+
 def test_an_error_whose_text_cannot_be_made_is_still_logged() -> None:
     class BrokenError(Exception):
         def __str__(self) -> str:
