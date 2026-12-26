@@ -813,3 +813,12 @@ def test_long_text_in_every_cell_is_refused_as_a_whole() -> None:
     assert len(read(xlsx_bytes(rows), max_rows=30).rows) == 10
     error = refused(xlsx_bytes(rows), "invalid_file", max_rows=10)
     assert "far more text" in error.message
+
+
+def test_one_long_shared_text_is_kept_once_for_all_its_cells() -> None:
+    # A copy for each cell, at four bytes a character, took 825 MB for a file of 7 KB.
+    long = "\N{SHOPPING BAGS}" * (import_sheet.MAX_CELL_CHARS + 1_000)
+    rows = read(shared_string_book([list(COLUMNS), [long] * len(COLUMNS)])).rows
+    values = [cell.value for cell in rows[0].cells.values()]
+    assert values[0] == long[: import_sheet.MAX_CELL_CHARS + 1]
+    assert len({id(value) for value in values}) == 1

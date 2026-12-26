@@ -347,9 +347,11 @@ def _shared_strings(parts: "_Parts", name: str) -> list[str]:
             if element.tag == STRING_TAG:
                 # Excel escapes an underscore that could be read as an escape, as openpyxl knows.
                 text = _plain_text(element).replace("x005F_", "")
-                # One long blank text can be in every cell, and is read to its end in each to see
-                # that it is blank: emptied here, once.
-                strings.append(text if text[: MAX_CELL_CHARS + 1].strip() else "")
+                # One long text can be in every cell. It is cut off here, once (cut off in each cell
+                # it would be copied for each), and emptied if it is blank, which takes reading it
+                # to its end to see.
+                text = text[: MAX_CELL_CHARS + 1]
+                strings.append(text if text.strip() else "")
                 element.clear()
     return strings
 
