@@ -48,7 +48,7 @@ def test_every_example_of_the_contract_is_accepted(
 
 
 def test_there_are_examples_to_test() -> None:
-    assert len(NAMES) == 5
+    assert len(NAMES) == 6
 
 
 def test_a_replay_is_a_duplicate_and_changes_nothing(sender: Sender, example: Example) -> None:

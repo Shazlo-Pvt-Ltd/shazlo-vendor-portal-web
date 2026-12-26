@@ -26,7 +26,7 @@ In this order, all from the ADR:
 6. the same `event_id` with a different body is `409 event_id_conflict`; with the same body it is `200 duplicate`;
 7. an event whose `version` is not higher than the one held for that aggregate is `200 stale` and changes nothing; otherwise `200 accepted`.
 
-`GET /internal/v1/versions?aggregate_type=...&cursor=...&limit=...` returns what it holds, ordered by aggregate id (`state` is `published`, or `unpublished`; a vendor is `published` only while `approved`).
+`GET /internal/v1/versions?aggregate_type=...&cursor=...&limit=...` returns what it holds, ordered by aggregate id (`state` is `published`, or `unpublished`; a vendor is `published` only while `approved`; a commission is always `published`).
 
 ## Misbehaving on purpose
 

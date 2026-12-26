@@ -60,12 +60,13 @@ def example(event_type: str) -> dict[str, Any]:
 EVENT_TYPES = event_types()
 
 
-def test_the_contract_has_five_event_types() -> None:
+def test_the_contract_has_six_event_types() -> None:
     assert EVENT_TYPES == [
         "brand_profile.published",
         "brand_profile.unpublished",
         "product.published",
         "product.unpublished",
+        "vendor.commission_changed",
         "vendor.status_changed",
     ]
 

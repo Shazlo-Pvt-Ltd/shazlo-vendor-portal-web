@@ -227,7 +227,9 @@ async def list_outbox(
         Literal["pending", "sending", "sent", "dead"] | None,
         Query(description="Only events in this status"),
     ] = None,
-    aggregate_type: Annotated[Literal["brand_profile", "product", "vendor"] | None, Query()] = None,
+    aggregate_type: Annotated[
+        Literal["brand_profile", "product", "vendor", "commission"] | None, Query()
+    ] = None,
     vendor_id: Annotated[uuid.UUID | None, Query()] = None,
     state: Annotated[
         OutboxState | None,

@@ -8,7 +8,7 @@ Machine-readable parts: [`openapi.yaml`](openapi.yaml), [`schemas/`](schemas), [
 
 ## 1. Scope
 
-Only **approved** content leaves `vendor-api`. Five event types, about three kinds of fact (a brand page, a product, a vendor's status), are published:
+Only **approved** content leaves `vendor-api`. Six event types, about four kinds of fact (a brand page, a product, a vendor's status, a vendor's commission), are published:
 
 | Event type | Aggregate | Meaning |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Only **approved** content leaves `vendor-api`. Five event types, about three kin
 | `product.published` | `product` | The approved product (a new approved version replaces the previous one) |
 | `product.unpublished` | `product` | The product must no longer be shown (withdraw) |
 | `vendor.status_changed` | `vendor` | The vendor was approved, rejected or suspended. A suspension hides all of the vendor's products |
+| `vendor.commission_changed` | `commission` | The vendor's commission rate was approved or set. **Not yet agreed with the central app ([#179](https://github.com/shazlo/Shazlo_vendor_portal/issues/179))** |
 
 Every event carries the **full current state** of its aggregate, not a delta. That is what makes retries, duplicates and skipped events safe.
 
@@ -199,6 +200,10 @@ Each **variant**: `variant_id` (UUID), `sku`, `size` and `color` (optional), `pr
 ### `vendor.status_changed`
 
 `vendor_id`, `status` (`approved`, `rejected`, `suspended`), optional `reason`, `changed_at`.
+
+### `vendor.commission_changed`
+
+`vendor_id`, `commission_bps` (0 to 4000; 1500 is 15%), `effective_from` (when this rate came into force). The receiver uses the rate for new orders. The aggregate is `commission`, its id the vendor's, so its versions are separate from the vendor's status. Sent for any vendor with an agreed rate, whatever its status. **Proposed: the central app has not agreed it yet** (#179), and must accept it, and `aggregate_type=commission` on `/versions`, before the producer is deployed.
 
 ## 5. Delivery rules
 

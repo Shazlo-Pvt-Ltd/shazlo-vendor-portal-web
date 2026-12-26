@@ -28,7 +28,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError
-from vendor_api.db.models import OutboxEvent, Product, ReviewAction, Vendor
+from vendor_api.db.models import (
+    OutboxEvent,
+    OutboxStatus,
+    Product,
+    ReviewAction,
+    Vendor,
+)
 from vendor_api.services.central_contract import InvalidEvent
 from vendor_api.services.central_events import (
     BuiltEvent,
@@ -36,9 +42,11 @@ from vendor_api.services.central_events import (
     brand_profile_published,
     brand_profile_unpublished,
     load_brand_snapshot,
+    load_commission,
     load_product_snapshot,
     product_published,
     product_unpublished,
+    vendor_commission_changed,
     vendor_status_changed,
     vendor_status_version,
 )
@@ -246,6 +254,48 @@ class OutboxWriter:
         except (EventBuildError, InvalidEvent) as error:
             raise self._unpublishable_aggregate("vendor", vendor.id, str(error)) from error
         await self._write(db, [event], context={"vendor_id": str(vendor.id)})
+
+    async def commission_changed(self, db: AsyncSession, vendor_id: uuid.UUID) -> None:
+        """`vendor.commission_changed` for the rate now agreed. The caller holds the lock on the
+        vendor's commission row, so versions follow each other. Nothing is written when the last
+        event already carries this rate, unless that one is dead (it never arrived)."""
+        if not self._enabled:
+            logger.warning(
+                "commission change written without an outbox event: publishing is off",
+                extra={"vendor_id": str(vendor_id)},
+            )
+            return
+        agreed = await load_commission(db, vendor_id)
+        if agreed is None:
+            return
+        rate, since = agreed
+        last = (
+            await db.execute(
+                select(
+                    OutboxEvent.version,
+                    OutboxEvent.status,
+                    OutboxEvent.payload["commission_bps"].as_integer(),
+                )
+                .where(
+                    OutboxEvent.aggregate_type == "commission",
+                    OutboxEvent.aggregate_id == vendor_id,
+                )
+                .order_by(OutboxEvent.version.desc())
+                .limit(1)
+            )
+        ).first()
+        if last is not None and last[1] != OutboxStatus.DEAD and last[2] == rate:
+            return
+        try:
+            event = vendor_commission_changed(
+                vendor_id,
+                commission_bps=rate,
+                effective_from=since,
+                version=last[0] + 1 if last is not None else 1,
+            )
+        except (EventBuildError, InvalidEvent) as error:
+            raise self._unpublishable_aggregate("commission", vendor_id, str(error)) from error
+        await self._write(db, [event], context={"vendor_id": str(vendor_id)})
 
     async def unpublish_vendor(
         self, db: AsyncSession, vendor_id: uuid.UUID, reason: str, at: datetime

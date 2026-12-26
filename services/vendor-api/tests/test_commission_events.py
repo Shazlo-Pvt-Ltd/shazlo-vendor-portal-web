@@ -1,0 +1,242 @@
+"""`vendor.commission_changed` (#455): every agreed rate reaches the outbox, and can be repaired."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from conftest import Tenants
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+from support import ADMIN_ID, set_vendor_status
+from test_commission_api import NOTE, admin, propose
+from test_reconciliation import FakeCentral, deliver, reconciler
+
+from vendor_api.db.models import ActorType, Commission, OutboxEvent, Vendor
+from vendor_api.db.session import async_url
+from vendor_api.services.commission import CommissionService, set_rate
+from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.reconciliation import Scope
+
+EVENT = "vendor.commission_changed"
+
+
+async def events(session: AsyncSession) -> list[OutboxEvent]:
+    rows = await session.scalars(
+        select(OutboxEvent)
+        .where(OutboxEvent.event_type == EVENT)
+        .order_by(OutboxEvent.version)
+        .execution_options(populate_existing=True)
+    )
+    return list(rows)
+
+
+def rates(rows: list[OutboxEvent]) -> list[tuple[int, int]]:
+    return [(row.version, row.payload["commission_bps"]) for row in rows]
+
+
+async def set_to(tenants: Tenants, rate: int) -> None:
+    response = await admin(tenants, tenants.a, "set", {"commission_bps": rate})
+    assert response.status_code == 200, response.text
+
+
+async def test_approving_a_proposal_puts_one_event_in_the_outbox(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    vendor_id = tenants.a.vendor.id
+    await propose(tenants, tenants.a, 1200)
+    assert await events(session) == []  # a proposal is not a rate
+
+    response = await admin(tenants, tenants.a, "approve", {"proposed_bps": 1200})
+    assert response.status_code == 200, response.text
+
+    (event,) = await events(session)
+    assert (event.aggregate_type, event.aggregate_id, event.vendor_id) == (
+        "commission",
+        vendor_id,
+        vendor_id,
+    )
+    assert (event.version, event.status) == (1, "pending")
+    assert event.payload == {
+        "vendor_id": str(vendor_id),
+        "commission_bps": 1200,
+        "effective_from": event.payload["effective_from"],
+    }
+    assert event.payload["effective_from"].endswith("Z")
+
+
+async def test_sending_a_proposal_back_writes_nothing(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await set_to(tenants, 1000)
+    await propose(tenants, tenants.a, 1200)
+    await admin(tenants, tenants.a, "send-back", {"note": NOTE})
+    assert rates(await events(session)) == [(1, 1000)]
+
+
+async def test_the_same_rate_twice_is_one_event(tenants: Tenants, session: AsyncSession) -> None:
+    await set_to(tenants, 1000)
+    await set_to(tenants, 1000)
+    assert rates(await events(session)) == [(1, 1000)]
+    await set_to(tenants, 1100)
+    await set_to(tenants, 1000)
+    assert rates(await events(session)) == [(1, 1000), (2, 1100), (3, 1000)]
+
+
+async def test_the_same_rate_is_sent_again_when_its_event_died(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await set_to(tenants, 1000)
+    for values in (
+        {"status": "sending", "locked_at": text("now()")},
+        {"status": "dead", "locked_at": None, "last_error": "422"},
+    ):
+        await session.execute(update(OutboxEvent).values(**values))
+    await session.commit()
+    await set_to(tenants, 1000)
+    assert rates(await events(session)) == [(1, 1000), (2, 1000)]
+
+
+async def test_a_suspended_vendors_rate_is_still_sent(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await set_vendor_status(session, tenants.a.vendor, "suspended")
+    await set_to(tenants, 900)
+    assert rates(await events(session)) == [(1, 900)]
+
+
+async def test_approving_an_application_with_a_rate_sends_it(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await set_vendor_status(session, tenants.a.vendor, "pending")
+    response = await tenants.api.http.post(
+        f"/v1/admin/vendors/{tenants.a.vendor.id}/approve",
+        json={"commission_bps": 1500},
+        headers={"Authorization": f"Bearer {tenants.admin_token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert rates(await events(session)) == [(1, 1500)]
+
+
+async def test_a_rate_whose_event_cannot_be_written_is_not_saved(
+    tenants: Tenants, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def crash(*_: Any, **__: Any) -> None:
+        raise RuntimeError("the process died before the commit")
+
+    vendor_id = tenants.a.vendor.id
+    with monkeypatch.context() as patch:
+        patch.setattr(OutboxWriter, "commission_changed", crash)
+        with pytest.raises(RuntimeError):
+            await admin(tenants, tenants.a, "set", {"commission_bps": 1000})
+    await session.rollback()
+    assert await session.get(Commission, vendor_id) is None
+    # The retry then writes both.
+    await session.refresh(tenants.a.vendor)
+    await set_to(tenants, 1000)
+    assert rates(await events(session)) == [(1, 1000)]
+
+
+async def test_reconciliation_sends_a_rate_agreed_before_there_were_events(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    vendor_id = tenants.a.vendor.id
+    await CommissionService(OutboxWriter(False)).apply(
+        session,
+        vendor_id,
+        "set",
+        ActorType.ADMIN,
+        ADMIN_ID,
+        lambda terms: set_rate(terms, 1300, None),
+    )
+    await session.commit()
+    assert await events(session) == []
+    central = FakeCentral()
+
+    report = await reconciler(session, central).reconcile()
+    assert report.written["commission"] == 1
+    (event,) = await events(session)
+    assert rates([event]) == [(1, 1300)]
+
+    await deliver(session, central)
+    again = await reconciler(session, central).reconcile()
+    assert again.written["commission"] == 0
+
+    central.held["commission"].clear()  # the central app lost it
+    repaired = await reconciler(session, central).reconcile()
+    assert repaired.written["commission"] == 1
+    first, second = await events(session)
+    assert second.payload == first.payload  # the same rate, in force since the same moment
+
+
+async def test_resync_of_a_vendor_includes_its_rate(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await set_to(tenants, 1000)
+    await deliver(session, FakeCentral())
+    await session.commit()
+
+    report = await reconciler(session).resync(Scope(vendor_id=tenants.a.vendor.id))
+    assert report.written["commission"] == 1
+    assert rates(await events(session)) == [(1, 1000), (2, 1000)]
+    # A vendor with no agreed rate has nothing to send.
+    other = await reconciler(session).resync(Scope(vendor_id=tenants.b.vendor.id))
+    assert other.written["commission"] == 0
+
+
+# --- Two changes at once: real connections and commits -------------------------------------------
+
+
+@pytest.fixture
+async def committed(migrated_db: str) -> AsyncIterator[tuple[Any, uuid.UUID]]:
+    engine = create_async_engine(async_url(migrated_db), poolclass=NullPool)
+    tag = uuid.uuid4().hex[:10]
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        vendor = Vendor(
+            name="Race",
+            slug=f"race-{tag}",
+            email=f"owner-{tag}@race.test",
+            phone="+911234567890",
+            contact_name="Owner",
+            product_type="apparel",
+            price_min_paise=10_000,
+            price_max_paise=90_000,
+        )
+        db.add(vendor)
+        await db.commit()
+        vendor_id = vendor.id
+    try:
+        yield engine, vendor_id
+    finally:
+        async with engine.begin() as connection:
+            # The audit trail refuses deletes by trigger.
+            await connection.execute(text("SET LOCAL session_replication_role = replica"))
+            for table in ("outbox_events", "vendor_change_events", "commissions"):
+                await connection.execute(
+                    text(f"DELETE FROM {table} WHERE vendor_id = :v"),  # noqa: S608
+                    {"v": vendor_id},
+                )
+            await connection.execute(text("DELETE FROM vendors WHERE id = :v"), {"v": vendor_id})
+        await engine.dispose()
+
+
+async def test_two_changes_at_once_get_two_versions(committed: tuple[Any, uuid.UUID]) -> None:
+    engine, vendor_id = committed
+    service = CommissionService()
+
+    async def change(rate: int) -> None:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            await service.decide(
+                db, vendor_id, ADMIN_ID, "set", lambda terms: set_rate(terms, rate, None)
+            )
+
+    await asyncio.gather(change(1000), change(2000))
+
+    async with AsyncSession(engine) as db:
+        rows = await events(db)
+        row = await db.get(Commission, vendor_id)
+    assert [e.version for e in rows] == [1, 2]
+    assert row is not None
+    assert rows[-1].payload["commission_bps"] == row.agreed_bps  # the newest version is the truth

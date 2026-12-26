@@ -136,9 +136,11 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
         if bad is not None:
             return bad
         aggregate_type = request.query_params.get("aggregate_type")
-        if aggregate_type not in {"brand_profile", "product", "vendor"}:
+        if aggregate_type not in {"brand_profile", "product", "vendor", "commission"}:
             return error(
-                422, "aggregate_type is brand_profile, product or vendor", "schema_invalid"
+                422,
+                "aggregate_type is brand_profile, product, vendor or commission",
+                "schema_invalid",
             )
         limit_text = request.query_params.get("limit", "200")
         if not limit_text.isdigit() or not 1 <= int(limit_text) <= MAX_PAGE:
@@ -190,6 +192,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], float] = ti
             ("brand_profile", "Brand pages"),
             ("product", "Products"),
             ("vendor", "Vendors"),
+            ("commission", "Commissions"),
         ):
             rows = sorted(
                 (h for h in store.held.values() if h.aggregate_type == kind),
