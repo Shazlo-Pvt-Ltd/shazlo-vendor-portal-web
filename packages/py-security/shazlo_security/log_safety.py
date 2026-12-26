@@ -26,7 +26,12 @@ def is_database_error(error: BaseException) -> bool:
     return (
         hasattr(error, "sqlstate")
         or (hasattr(error, "orig") and hasattr(error, "statement"))
-        or any(kind.__module__.startswith(_DRIVERS) for kind in type(error).__mro__)
+        or any(
+            kind.__module__.startswith(_DRIVERS)
+            # A session used again after a failed flush: quotes that error, and links to nothing.
+            or (kind.__module__, kind.__name__) == ("sqlalchemy.exc", "PendingRollbackError")
+            for kind in type(error).__mro__
+        )
     )
 
 
