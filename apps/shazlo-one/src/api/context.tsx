@@ -24,6 +24,7 @@ export function createAppContext({ identityUrl, channel }: { identityUrl: string
   const identity = createApi<IdentityPaths>({
     baseUrl: identityUrl,
     getToken: () => session.accessToken(),
+    getOwner: () => session.owner(),
     renew: () => session.renew(),
     onForbidden: () => {
       const now = Date.now()

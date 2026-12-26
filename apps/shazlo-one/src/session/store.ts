@@ -208,7 +208,7 @@ export class SessionStore {
   accessToken = (): string | null => this.token
 
   /** The admin and roles the current token is for; null when there is none. */
-  private owner(): string | null {
+  owner(): string | null {
     const { admin } = this.state
     return this.token === null || admin === null ? null : JSON.stringify([admin.id, admin.roles])
   }

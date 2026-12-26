@@ -2,7 +2,7 @@
  * Where the API client finds the session. The session code registers itself here, so the client
  * never imports the session and the session can use the client to refresh.
  */
-import type { ApiError } from './errors'
+import { ApiError } from './errors'
 
 type TokenProvider = () => string | null | undefined
 
@@ -45,4 +45,21 @@ export function handleUnauthorized(): Promise<boolean> {
 
 export function handleApiError(error: ApiError): void {
   hooks.onApiError?.(error)
+}
+
+/** The seller a write belongs to: the one signed in when it started. */
+export interface SessionHold {
+  isSame: () => boolean
+  /** Throws a 401 when that seller is not signed in any more: the next step would go into someone else's account. */
+  check: () => void
+}
+
+export function holdSession(owner: string | null = currentSessionOwner()): SessionHold {
+  const isSame = () => currentSessionOwner() === owner
+  return {
+    isSame,
+    check: () => {
+      if (!isSame()) throw new ApiError({ status: 401, code: 'session_changed', message: 'Your session has ended. Sign in again.' })
+    },
+  }
 }

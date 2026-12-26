@@ -35,6 +35,29 @@ describe('session restore and renewal', () => {
     context.session.close()
   })
 
+  it('a call answered 401 after another admin signed in on the page is not sent again as them', async () => {
+    const { context } = await signedIn()
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => { answer = resolve })
+    const sent: Array<string | null> = []
+    server.use(
+      http.get('*/v1/me', async ({ request }) => {
+        sent.push(request.headers.get('Authorization'))
+        await gate
+        return HttpResponse.json(envelope('unauthorized'), { status: 401 })
+      }),
+    )
+    const call = expect(context.identity.call((c) => c.GET('/v1/me'))).rejects.toMatchObject({ status: 401 })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await context.session.logout()
+    context.session.signIn(await context.identity.call((c) => c.POST('/v1/auth/login', { body: { email: 'priya@shazlo.store', password: DEMO_ADMIN.password } })))
+    answer()
+    await call
+    expect(sent).toHaveLength(1)
+    expect(context.session.get().admin?.email).toBe('priya@shazlo.store')
+    context.session.close()
+  })
+
   it('renews a 401 once, shared by parallel calls', async () => {
     const { context, identityDb } = await signedIn()
     let refreshes = 0

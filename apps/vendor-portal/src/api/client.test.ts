@@ -193,6 +193,28 @@ describe('renewing the session on a 401', () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
+  it.each([[401, 'before the renewal'], [401, 'during the renewal'], [403, 'meanwhile']])('a %i that answers for the previous seller (someone else signed in %s) is not sent again as them, nor reported', async (status, when) => {
+    const sent: string[] = []
+    let owner = 'a'
+    server.use(
+      http.post(`${BASE}/v1/vendor/products`, ({ request }) => {
+        sent.push(request.headers.get('Authorization')!)
+        if (when !== 'during the renewal') owner = 'b'
+        return HttpResponse.json(errorBody(status === 401 ? 'unauthorized' : 'vendor_not_allowed', 'No.'), { status })
+      }),
+    )
+    const onUnauthorized = vi.fn(async () => {
+      owner = 'b'
+      return true
+    })
+    const onApiError = vi.fn()
+    const client = createApiClient({ baseUrl: BASE, getAccessToken: () => `tok-${owner}`, getOwner: () => owner, onUnauthorized, onApiError })
+    expect(await caught(client.POST('/v1/vendor/products', { body: {} as never }))).toMatchObject({ status })
+    expect(sent).toEqual(['Bearer tok-a'])
+    expect(onUnauthorized).toHaveBeenCalledTimes(when === 'during the renewal' ? 1 : 0)
+    expect(onApiError).not.toHaveBeenCalled()
+  })
+
   it('does not renew on a 403', async () => {
     server.use(http.get(`${BASE}/v1/vendor/me`, () => HttpResponse.json(errorBody('forbidden', 'No'), { status: 403 })))
     const onUnauthorized = vi.fn(async () => true)

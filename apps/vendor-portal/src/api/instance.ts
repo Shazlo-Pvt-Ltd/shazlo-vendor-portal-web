@@ -1,7 +1,7 @@
 import createQueryClient from 'openapi-react-query'
 import { loadEnv } from '../config/env'
 import { createApiClient, type ApiClient } from './client'
-import { currentAccessToken, handleApiError, handleUnauthorized } from './session'
+import { currentAccessToken, currentSessionOwner, handleApiError, handleUnauthorized } from './session'
 
 let client: ApiClient | undefined
 
@@ -16,6 +16,7 @@ export function getApiClient(): ApiClient {
     client = createApiClient({
       baseUrl: env.env.apiUrl,
       getAccessToken: currentAccessToken,
+      getOwner: currentSessionOwner,
       onUnauthorized: handleUnauthorized,
       onApiError: handleApiError,
     })
