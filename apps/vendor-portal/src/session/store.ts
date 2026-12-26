@@ -2,7 +2,7 @@ import type { components } from '../api/schema'
 import { ApiError, NetworkError } from '../api/errors'
 import { clearSensitiveState } from '../security/sensitiveState'
 import { clearDrafts } from './drafts'
-import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut } from './signOut'
+import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, TurnTimeoutError, type Turn } from './signOut'
 
 type SessionResponse = components['schemas']['SessionResponse']
 
@@ -29,7 +29,7 @@ export interface SessionState {
 
 export interface SessionDeps {
   /** `POST /v1/auth/refresh`: the new session. Throws `ApiError` or `NetworkError`. */
-  refresh: () => Promise<SessionResponse>
+  refresh: (signal: AbortSignal) => Promise<SessionResponse>
   /** `POST /v1/auth/logout`. The local session has already ended; a failure is remembered and tried again. */
   logout: (signal: AbortSignal) => Promise<void>
   /** Called when the session ends, to drop every cached answer of the previous user. */
@@ -60,10 +60,17 @@ export const SESSION_CHANNEL = 'shazlo-vendor-session'
 
 /** How long a sign-out waits for the server, and for a session request under way before it. */
 export const SIGN_OUT_TIMEOUT_MS = 5000
-/** How long a sign-in waits for a sign-out that is being finished, here or in another tab. */
-const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
-/** How long a password change may take. Shorter than a sign-in waits, so the two never set the cookie in the wrong order. */
+/** How long a sign-in, a password change or a renewal waits for the requests before it, here or in another tab. The first two then go ahead; a renewal is put off. */
+export const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
+/** How long a renewal in a tab without a session (a page load) waits: it has none to lose, and someone is looking at the page. */
+export const PAGE_LOAD_WAIT_MS = 2000
+/** How long a password change may take. Shorter than the others wait, so the next in turn does not go ahead of its answer. */
 export const CHANGE_TIMEOUT_MS = 12_000
+/**
+ * How long a renewal keeps the others waiting. It is not given up then: the server may have replaced the
+ * cookie already, and without the answer the next renewal would send the used one, which ends the session.
+ */
+export const RENEWAL_TURN_MS = 2000
 
 function roleOf(role: string): Role {
   return role === 'owner' ? 'owner' : 'staff'
@@ -103,8 +110,10 @@ export class SessionStore {
    * replace the new session, when it answers.
    */
   private endings = 0
-  /** Aborted by a sign-out only, here or in another tab, and then replaced: a password change must not undo one. */
+  /** Aborted by a sign-out only, here or in another tab, and then replaced: a password change must not undo one, or hold it up. */
   private untilSignOut = new AbortController()
+  /** The renewal under way, if any: a sign-out gives it up, and so does a new session if its turn is over. */
+  private renewal: { call: AbortController; turn: Turn } | undefined
   /** Whether someone signed in, here or in another tab, since the last sign-out. */
   private signedInSince = false
   /**
@@ -188,6 +197,7 @@ export class SessionStore {
     // A renewal from before (another tab's sign-in started one) belongs to no session now.
     this.endings += 1
     this.signedInSince = true
+    this.giveUpOldRenewal()
     // Only once there is a new session: a login that fails leaves the old sign-out owed.
     clearSignOutPending()
     this.adopt(session, true)
@@ -222,15 +232,36 @@ export class SessionStore {
    * Runs a password change, which ends every session and starts a new one, and takes that one. False
    * when the user signed out meanwhile, here or in another tab: the call is given up, and the server is
    * asked to end the session it may have started, unless someone has signed in since. `request` must pass
-   * the signal on: a call the browser has given up sets no cookie.
+   * the signal on (a call the browser has given up sets no cookie) and must not renew the session on a
+   * `401`: that would wait for the turn this call holds. It is done here, between two turns.
    */
   async replaceSessionWith(request: (signal: AbortSignal) => Promise<SessionResponse>): Promise<boolean> {
     const signedOut = this.untilSignOut.signal
+    try {
+      return await this.replaceOnce(request, signedOut)
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401) || this.token === null) throw error
+      const renewed = await this.renew()
+      if (signedOut.aborted) return false
+      if (!renewed) throw error
+      return await this.replaceOnce(request, signedOut)
+    }
+  }
+
+  private async replaceOnce(request: (signal: AbortSignal) => Promise<SessionResponse>, signedOut: AbortSignal): Promise<boolean> {
     let owed: { marked: boolean } | undefined
     const run = async () => {
       // Signed out while it waited its turn: it is not sent at all.
       if (signedOut.aborted) return false
-      const session = await this.untilGivenUp(request, signedOut)
+      const session = await this.untilGivenUp((signal) => {
+        const answer = request(signal)
+        // Answered all the same after a sign-out: the cookie the browser now holds is the ended session's,
+        // whoever is signed in here, so that session ends too rather than come back with the next renewal.
+        void answer.then(() => {
+          if (signal.aborted && signedOut.aborted) void this.logout()
+        }, () => {})
+        return answer
+      }, signedOut, CHANGE_TIMEOUT_MS)
       if (!signedOut.aborted) {
         this.signIn(session as SessionResponse)
         return true
@@ -243,41 +274,45 @@ export class SessionStore {
     return taken
   }
 
-  /** The answer to `request`, or undefined at once when the user signs out. Throws when it takes longer than {@link CHANGE_TIMEOUT_MS}. */
-  private async untilGivenUp(request: (signal: AbortSignal) => Promise<SessionResponse>, signedOut: AbortSignal): Promise<SessionResponse | undefined> {
+  /** The answer to `request`, or undefined at once when `givenUp` is aborted. Throws when it takes longer than `limitMs`, if given. */
+  private async untilGivenUp<T>(request: (signal: AbortSignal) => Promise<T>, givenUp: AbortSignal, limitMs?: number): Promise<T | undefined> {
     const call = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    let onSignOut = () => {}
-    const givenUp = new Promise<undefined>((resolve, reject) => {
-      onSignOut = () => {
+    let giveUp = () => {}
+    const ended = new Promise<undefined>((resolve, reject) => {
+      giveUp = () => {
         // Settled before the abort, whose own error must not win.
         resolve(undefined)
         call.abort()
       }
-      signedOut.addEventListener('abort', onSignOut, { once: true })
+      givenUp.addEventListener('abort', giveUp, { once: true })
+      if (limitMs === undefined) return
       timer = setTimeout(() => {
         reject(new NetworkError('timeout'))
         call.abort()
-      }, CHANGE_TIMEOUT_MS)
+      }, limitMs)
     })
-    const answer = request(call.signal)
-    // Answered all the same after a sign-out: the cookie the browser now holds is the ended session's,
-    // whoever is signed in here, so that session ends too rather than come back with the next renewal.
-    void answer.then(() => {
-      if (call.signal.aborted && signedOut.aborted) void this.logout()
-    }, () => {})
     try {
-      return await Promise.race([answer, givenUp])
+      return await Promise.race([request(call.signal), ended])
     } finally {
       clearTimeout(timer)
-      signedOut.removeEventListener('abort', onSignOut)
+      givenUp.removeEventListener('abort', giveUp)
     }
   }
 
-  /** A sign-out, here or in another tab: gives up a password change under way. */
+  /** A sign-out, here or in another tab: gives up a password change or a renewal under way. */
   private noteSignOut(): void {
     this.untilSignOut.abort()
     this.untilSignOut = new AbortController()
+    this.renewal?.call.abort()
+  }
+
+  /**
+   * A new session, here or in another tab: a renewal whose turn was over before it carries the old cookie,
+   * and its answer would replace or clear the new one. One still in its turn may have been sent after it.
+   */
+  private giveUpOldRenewal(): void {
+    if (this.renewal?.turn.over) this.renewal.call.abort()
   }
 
   /**
@@ -360,7 +395,8 @@ export class SessionStore {
    * Gets a new access token. Every caller while one is under way gets that one's answer (ten
    * requests that find the token expired cause one refresh). Resolves true when there is a session
    * of the same seller: false when there is none, and also when the renewal brought someone else's
-   * (the new session is taken, but a request made for the previous one must not be sent again).
+   * (the new session is taken, but a request made for the previous one must not be sent again). A
+   * sign-in or a password change here that got in first counts as the renewal.
    */
   renew = (): Promise<boolean> => {
     const endings = this.endings
@@ -369,40 +405,43 @@ export class SessionStore {
     // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
     // It belongs to the session as it is now: if that ends too while it waits, it is not sent at all.
     const before = this.inFlight?.promise
-    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings)) : this.doRenew(endings)).finally(() => {
+    const owner = this.getOwner()
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings, owner)) : this.doRenew(endings, owner)).finally(() => {
       if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
     this.inFlight = { promise, endings }
     return promise
   }
 
-  private async doRenew(endings: number): Promise<boolean> {
+  private async doRenew(endings: number, owner: string | null): Promise<boolean> {
     const hadSession = this.state.status === 'signedIn'
     const stale = () => this.closed || endings !== this.endings
-    if (stale()) return false
+    // Not needed any more: whether a newer session of the same owner is held, so the caller can go on with that.
+    const replaced = () => owner !== null && this.getOwner() === owner
+    if (stale()) return replaced()
     if (this.owesSignOut()) {
       const outcome = await this.finishSignOut()
-      if (stale()) return false
+      if (stale()) return replaced()
       if (outcome !== 'none') {
         this.end({ expired: false, byUser: true, unconfirmed: outcome === 'failed' })
         return false
       }
     }
     try {
-      const session = await this.refreshWithConflictRetry()
+      const session = await this.refreshInTurn(stale)
       // Signed out (here or in another tab) or blocked while the refresh ran: its answer belongs to nobody.
-      if (stale()) return false
+      if (session === undefined || stale()) return replaced()
       // Someone else's session (another user, vendor or role): the caller's request was built for the
       // previous one, and resending it with this token would write it into the wrong account.
       return !this.adopt(session)
     } catch (error) {
-      if (stale()) return false
+      if (stale()) return replaced()
       if (error instanceof ApiError && error.code === 'vendor_not_allowed') {
         this.markBlocked()
       } else if (error instanceof ApiError && error.status === 401) {
         this.end({ expired: hadSession })
-      } else if (error instanceof NetworkError || error instanceof ApiError) {
-        // The server is unreachable or failing: the session may still be good, so do not sign out.
+      } else if (error instanceof NetworkError || error instanceof ApiError || error instanceof TurnTimeoutError) {
+        // The server is unreachable or failing, or the renewal could not get its turn: the session may still be good, so do not sign out.
         if (this.state.status === 'loading') this.set({ ...this.state, status: 'unavailable' })
         else this.scheduleRenewal(15)
       } else {
@@ -412,14 +451,38 @@ export class SessionStore {
     }
   }
 
+  /**
+   * The refresh, in turn with the calls that start or end a session: one sent with the old cookie just
+   * after a password change would be refused, and the refusal clears the cookie, which is the new
+   * session's by then. Renewals in several tabs do not wait for each other, and nothing waits longer than
+   * {@link RENEWAL_TURN_MS} for one. When its own wait runs out it is not sent (it throws), except by a
+   * tab without a session, which goes ahead. A new session in another tab gives up one that is out of
+   * turn, and it is then sent again. Undefined when the session ended or a newer one started here meanwhile.
+   */
+  private async refreshInTurn(stale: () => boolean): Promise<SessionResponse | undefined> {
+    const run = async (turn: Turn) => {
+      if (stale()) return undefined
+      const call = new AbortController()
+      this.renewal = { call, turn }
+      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal), call.signal)
+    }
+    while (!stale()) {
+      const wait = this.token === null ? { waitMs: PAGE_LOAD_WAIT_MS, late: 'run' as const } : { waitMs: SIGN_IN_WAIT_MS, late: 'throw' as const }
+      const session = await this.inTurn(run, { ...wait, shared: true, holdMs: RENEWAL_TURN_MS })
+      if (session !== undefined) return session
+    }
+    return undefined
+  }
+
   /** `409 refresh_conflict`: another tab used the token a moment ago; its new cookie works. */
-  private async refreshWithConflictRetry(): Promise<SessionResponse> {
+  private async refreshWithConflictRetry(signal: AbortSignal): Promise<SessionResponse> {
     try {
-      return await this.deps.refresh()
+      return await this.deps.refresh(signal)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'refresh_conflict') {
         await new Promise((resolve) => setTimeout(resolve, this.deps.conflictWaitMs ?? 400))
-        return await this.deps.refresh()
+        if (signal.aborted) throw error
+        return await this.deps.refresh(signal)
       }
       throw error
     }
@@ -490,6 +553,7 @@ export class SessionStore {
       this.settled = type === 'login' ? pendingSignOut() : null
     }
     if (type === 'logout') this.noteSignOut()
+    if (type === 'login') this.giveUpOldRenewal()
     if (type === 'logout' && this.state.status !== 'signedOut') {
       this.end({ expired: false, byUser: true })
     } else if (type === 'logout') {

@@ -6,15 +6,16 @@ export function useSession() {
   const { session, identity } = useAppContext()
   const state = useSyncExternalStore(session.subscribe, session.get, session.get)
 
-  // The answers are checked by the session before they are kept (store.ts).
+  // The answers are checked by the session before they are kept (store.ts). `renew: false`: a renewal
+  // would wait for the turn these calls hold; the session renews for a password change itself.
   const signIn = useCallback(
-    (email: string, password: string) => session.signInWith(() => identity.call((c) => c.POST('/v1/auth/login', { body: { email, password } }))),
+    (email: string, password: string) => session.signInWith((signal) => identity.call((c) => c.POST('/v1/auth/login', { body: { email, password }, signal }), { renew: false })),
     [identity, session],
   )
 
   const changePassword = useCallback(
     async (current: string, next: string) => {
-      const taken = await session.replaceSessionWith((signal) => identity.call((c) => c.POST('/v1/auth/change-password', { body: { current_password: current, new_password: next }, signal })))
+      const taken = await session.replaceSessionWith((signal) => identity.call((c) => c.POST('/v1/auth/change-password', { body: { current_password: current, new_password: next }, signal }), { renew: false }))
       // Signed out while it ran: the page that asked must not go on as if there were a session.
       if (!taken) throw new NotSignedInError()
     },

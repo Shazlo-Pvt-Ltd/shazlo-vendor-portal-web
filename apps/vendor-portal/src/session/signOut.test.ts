@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NetworkError } from '../api/errors'
 import { createTurns, SIGN_OUT_PENDING_KEY, TurnTimeoutError } from './signOut'
-import { CHANGE_TIMEOUT_MS, SIGN_OUT_TIMEOUT_MS } from './store'
+import { CHANGE_TIMEOUT_MS, PAGE_LOAD_WAIT_MS, RENEWAL_TURN_MS, SIGN_IN_WAIT_MS, SIGN_OUT_TIMEOUT_MS } from './store'
 import { apiError, fakeChannels, fakeLocks, makeStore, sessionBody } from './testing'
 
 const offline = () => new NetworkError('network')
@@ -15,7 +15,7 @@ function fakeService() {
     /** What a sign-out meets instead of the service, if anything. */
     fault: null as (() => Promise<never>) | null,
     calls: [] as string[],
-    refresh: async () => {
+    refresh: async (_signal?: AbortSignal) => {
       service.calls.push('refresh')
       if (service.cookie === null) throw apiError(401, 'unauthorized')
       return sessionBody({ token: service.cookie })
@@ -41,7 +41,7 @@ const stores: Array<ReturnType<typeof makeStore>['store']> = []
 
 /** A tab of the browser, or the same tab after a reload. */
 function openTab() {
-  const { store } = makeStore({ refresh: () => service.refresh(), logout: () => service.logout(), channel: channels() })
+  const { store } = makeStore({ refresh: (signal) => service.refresh(signal), logout: () => service.logout(), channel: channels() })
   stores.push(store)
   return store
 }
@@ -357,13 +357,305 @@ describe.each(ORDERINGS)('a password change that answers late, %s', (_name, orde
   it('still signs in when the old session was refused meanwhile, because the change ends it', async () => {
     const tab = openTab()
     await tab.start()
-    const { answer, taken } = changing(tab)
     service.cookie = null
-    await tab.renew()
+    const refused = tab.renew()
+    const { answer, taken } = changing(tab)
+    await refused
     expect(tab.getSnapshot().status).toBe('signedOut')
     answer()
     expect(await taken).toBe(true)
     expect(tab.getAccessToken()).toBe('changed')
+  })
+})
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) => {
+  beforeEach(order)
+
+  /**
+   * A browser's cookie jar and a server that commits a password change (`change`) at once and answers it
+   * later (`answer`). A refresh with the old cookie is refused, and that answer, which clears the cookie by
+   * name, comes last.
+   */
+  function slowChange() {
+    const jar = { cookie: 'first' as string | null, sent: [] as Array<string | null> }
+    let valid = 'first'
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    service.refresh = async (signal?: AbortSignal) => {
+      const cookie = jar.cookie
+      jar.sent.push(cookie)
+      if (cookie === valid) return sessionBody({ token: valid })
+      await answered
+      await tick()
+      if (signal?.aborted) throw offline()
+      jar.cookie = null
+      throw apiError(401, 'invalid_refresh_token')
+    }
+    const change = async () => {
+      valid = 'changed'
+      await answered
+      jar.cookie = 'changed'
+      return sessionBody({ token: 'changed' })
+    }
+    return { jar, change, answer, isCommitted: () => valid === 'changed' }
+  }
+
+  /** Two tabs, the first with a password change the server has committed but not answered yet. */
+  async function committed() {
+    const { jar, change, answer, isCommitted } = slowChange()
+    const [tab, other] = [openTab(), openTab()]
+    await tab.start()
+    await other.start()
+    const taken = tab.replaceSessionWith(change)
+    await vi.waitFor(() => expect(isCommitted()).toBe(true))
+    jar.sent = []
+    return { jar, tab, other, taken, answer }
+  }
+
+  it('started before the answer sends no old cookie, whose refusal would clear the new one, and no needless refresh', async () => {
+    const { jar, tab, taken, answer } = await committed()
+    const renewing = tab.renew()
+    await tick()
+    answer()
+    expect(await taken).toBe(true)
+    // The change brought the new token: a call that got a 401 is sent again with it.
+    expect(await renewing).toBe(true)
+    await tick()
+    await tick()
+    expect(jar).toEqual({ cookie: 'changed', sent: [] })
+    expect(await tab.renew()).toBe(true)
+    expect(jar.sent).toEqual(['changed'])
+    expect(tab.getSnapshot().status).toBe('signedIn')
+  })
+
+  // Without Web Locks a page cannot order another tab's requests.
+  it.runIf(name === 'with Web Locks')('started in another tab waits for the new cookie', async () => {
+    const { jar, other, taken, answer } = await committed()
+    const renewing = other.renew()
+    await tick()
+    expect(jar.sent).toEqual([])
+    answer()
+    expect(await taken).toBe(true)
+    expect(await renewing).toBe(true)
+    expect(jar).toEqual({ cookie: 'changed', sent: ['changed'] })
+    expect(other.getAccessToken()).toBe('changed')
+  })
+
+  it.each(['someone else signed in', 'the session ended'])('started before it says no when %s instead', async (what) => {
+    const tab = openTab()
+    await tab.start()
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    const entering = tab.signInWith(async () => {
+      await answered
+      return sessionBody({ token: 'other', role: 'staff' })
+    })
+    const renewing = tab.renew()
+    if (what === 'the session ended') void tab.logout()
+    answer()
+    expect(await renewing).toBe(false)
+    await entering
+  })
+
+  it('behind more requests than it waits for is put off, not sent with the old cookie', async () => {
+    vi.useFakeTimers()
+    const { jar, change, answer, isCommitted } = slowChange()
+    const tab = openTab()
+    await tab.start()
+    jar.sent = []
+    const first = expect(tab.replaceSessionWith(() => new Promise<never>(() => {}))).rejects.toThrow()
+    const taken = tab.replaceSessionWith(change)
+    const renewing = tab.renew()
+    await vi.advanceTimersByTimeAsync(SIGN_IN_WAIT_MS)
+    await first
+    expect(isCommitted()).toBe(true)
+    expect(jar.sent).toEqual([])
+    expect(await renewing).toBe(false)
+    expect(tab.getSnapshot().status).toBe('signedIn')
+    answer()
+    expect(await taken).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(jar).toEqual({ cookie: 'changed', sent: [] })
+  })
+
+  it.runIf(name === 'with Web Locks')('of a page that did not wait for it is given up, so its refusal cannot clear the new cookie', async () => {
+    const { jar, taken, answer } = await committed()
+    vi.useFakeTimers()
+    const loaded = openTab()
+    const loading = loaded.start()
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    expect(jar.sent).toEqual(['first'])
+    answer()
+    expect(await taken).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    await loading
+    expect(jar).toEqual({ cookie: 'changed', sent: ['first', 'changed'] })
+    expect(loaded.getAccessToken()).toBe('changed')
+  })
+
+  it('a change whose access token is refused renews between two turns, not from within its own', async () => {
+    const tab = openTab()
+    await tab.start()
+    service.calls = []
+    let refused = false
+    const taken = await tab.replaceSessionWith(async () => {
+      if (refused) return service.startSession('changed')
+      refused = true
+      throw apiError(401, 'unauthorized')
+    })
+    expect(taken).toBe(true)
+    expect(service.calls).toEqual(['refresh', 'changed'])
+    expect(tab.getAccessToken()).toBe('changed')
+  })
+})
+
+describe.each(ORDERINGS)('a renewal that stalls, %s', (_name, order) => {
+  beforeEach(order)
+
+  /** Tabs with a session, the first of which has a renewal under way that nothing answers. */
+  async function stalled() {
+    const [tab, other] = [openTab(), openTab()]
+    await Promise.all([tab.start(), other.start()])
+    const refresh = service.refresh
+    let sent = false
+    service.refresh = () => {
+      sent = true
+      return new Promise<never>(() => {})
+    }
+    const renewing = tab.renew()
+    await vi.waitFor(() => expect(sent).toBe(true))
+    service.refresh = refresh
+    service.calls = []
+    return { tab, other, renewing }
+  }
+
+  it.each(['here', 'in another tab'])('is given up at a sign-out %s, which goes out at once', async (where) => {
+    const { tab, other, renewing } = await stalled()
+    const leaving = where === 'here' ? tab : other
+    await leaving.logout()
+    expect(service.calls).toEqual(['logout'])
+    expect(leaving.getSnapshot().signOutUnconfirmed ?? false).toBe(false)
+    expect(await renewing).toBe(false)
+  })
+
+  it('holds a sign-in up for a moment only', async () => {
+    vi.useFakeTimers()
+    const { tab } = await stalled()
+    const entering = tab.signInWith(() => service.startSession('second'))
+    await vi.advanceTimersByTimeAsync(RENEWAL_TURN_MS)
+    await entering
+    expect(tab.getAccessToken()).toBe('second')
+  })
+
+  it('does not hold up a page load', async () => {
+    await stalled()
+    const loaded = openTab()
+    await loaded.start()
+    expect(loaded.getSnapshot().status).toBe('signedIn')
+  })
+
+  it('does not hold up a page load behind a sign-in that waits for it', async () => {
+    vi.useFakeTimers()
+    const { other } = await stalled()
+    const entering = other.signInWith(() => service.startSession('second'))
+    const loaded = openTab()
+    const loading = loaded.start()
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    await loading
+    expect(loaded.getSnapshot().status).toBe('signedIn')
+    await entering
+  })
+})
+
+describe.each(ORDERINGS)('a sign-in that stalls, %s', (_name, order) => {
+  beforeEach(order)
+
+  it('does not hold up a page load', async () => {
+    vi.useFakeTimers()
+    const [tab, loaded] = [openTab(), openTab()]
+    void tab.signInWith(() => new Promise<never>(() => {})).catch(() => {})
+    const loading = loaded.start()
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    await loading
+    expect(loaded.getSnapshot().status).toBe('signedIn')
+  })
+})
+
+describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (name, order) => {
+  beforeEach(order)
+
+  /** A service that rotates the cookie: a used one ends the session. `delayMs` holds back the answers, not the rotation. */
+  function rotating() {
+    const jar = { cookie: 0, valid: 0, sent: [] as number[], delayMs: 0 }
+    service.refresh = async (signal?: AbortSignal) => {
+      jar.sent.push(jar.cookie)
+      const reused = jar.cookie !== jar.valid
+      const next = jar.valid + 1
+      if (!reused) jar.valid = next
+      if (jar.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, jar.delayMs))
+      // A call the browser has given up sets no cookie.
+      if (signal?.aborted) throw offline()
+      if (reused) {
+        jar.cookie = -1
+        throw apiError(401, 'invalid_refresh_token')
+      }
+      jar.cookie = next
+      return sessionBody({ token: `token-${next}` })
+    }
+    return jar
+  }
+
+  it('is not given up: its answer brings the only cookie that still works', async () => {
+    vi.useFakeTimers()
+    const jar = rotating()
+    const tab = openTab()
+    await tab.start()
+    jar.delayMs = 13_000
+    const renewing = tab.renew()
+    await vi.advanceTimersByTimeAsync(jar.delayMs)
+    expect(await renewing).toBe(true)
+    expect(jar).toMatchObject({ cookie: 2, sent: [0, 1] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(tab.getSnapshot().status).toBe('signedIn')
+  })
+
+  it('survives a password change that fails meanwhile', async () => {
+    vi.useFakeTimers()
+    const jar = rotating()
+    const tab = openTab()
+    await tab.start()
+    jar.delayMs = 13_000
+    const renewing = tab.renew()
+    const refused = expect(tab.replaceSessionWith(async () => { throw apiError(400, 'invalid_current_password') })).rejects.toMatchObject({ status: 400 })
+    await vi.advanceTimersByTimeAsync(jar.delayMs)
+    await refused
+    expect(await renewing).toBe(true)
+    expect(tab.getAccessToken()).toBe('token-2')
+  })
+
+  // Without Web Locks a renewal in another tab may have been sent with the new cookie, so it is left alone.
+  it.each(name === 'with Web Locks' ? ['here', 'in another tab'] : ['here'])('is given up once a password change %s has ended its session, so it cannot touch the new cookie', async (where) => {
+    vi.useFakeTimers()
+    const jar = rotating()
+    const [tab, other] = [openTab(), openTab()]
+    await tab.start()
+    await other.start()
+    jar.delayMs = 13_000
+    const renewing = tab.renew()
+    const taken = (where === 'here' ? tab : other).replaceSessionWith(async () => {
+      jar.valid = jar.cookie = 10
+      return sessionBody({ token: 'changed' })
+    })
+    await vi.advanceTimersByTimeAsync(RENEWAL_TURN_MS)
+    expect(await taken).toBe(true)
+    jar.delayMs = 0
+    await vi.advanceTimersByTimeAsync(13_000)
+    await renewing
+    expect(jar.cookie).toBe(jar.valid)
+    expect(jar.cookie).toBeGreaterThanOrEqual(10)
+    expect(tab.getAccessToken()).toBe(where === 'here' ? 'changed' : 'token-11')
   })
 })
 
@@ -444,6 +736,23 @@ describe.each(ORDERINGS)('requests that take turns, %s', (_name, order) => {
 
 describe('with Web Locks', () => {
   beforeEach(useLocks)
+
+  it('tabs that load at once do not wait for each other', async () => {
+    let sent = 0
+    let answer = () => {}
+    const all = new Promise<void>((resolve) => { answer = resolve })
+    service.refresh = async () => {
+      sent += 1
+      await all
+      return sessionBody()
+    }
+    const tabs = [openTab(), openTab(), openTab(), openTab()]
+    const loading = tabs.map((tab) => tab.start())
+    await vi.waitFor(() => expect(sent).toBe(4))
+    answer()
+    await Promise.all(loading)
+    for (const tab of tabs) expect(tab.getSnapshot().status).toBe('signedIn')
+  })
 
   it('a sign-in waits for a sign-out that another tab is finishing', async () => {
     const [tab, other] = [openTab(), openTab()]

@@ -3,8 +3,8 @@
 
 // What makes a sign-out hold when the server could not be told. The refresh cookie is HttpOnly, so only
 // the server can remove it: until it has, the flag keeps every tab, and the next page load, from
-// restoring the session (store.ts). The turns keep a sign-out that is being finished from meeting a
-// new sign-in, whose cookie it would take away.
+// restoring the session (store.ts). The turns keep a sign-out that is being finished, or a renewal that
+// is refused, from meeting a new sign-in or password change, whose cookie it would take away.
 
 export const SIGN_OUT_PENDING_KEY = 'shazlo-one-sign-out-pending'
 
@@ -49,18 +49,27 @@ export interface TurnOptions {
   waitMs: number
   /** What to do when the wait ends: go ahead all the same, or throw {@link TurnTimeoutError}. */
   late: 'run' | 'throw'
+  /** Runs side by side with other `shared` requests; only with Web Locks, which order the tabs. */
+  shared?: boolean
+  /** Ends the turn after this long, in milliseconds, though the request goes on; without it the turn lasts as long as the request. */
+  holdMs?: number
 }
-export type InTurn = <T>(run: () => Promise<T>, options: TurnOptions) => Promise<T>
+/** `over` says the request runs outside its turn: the wait or the hold ran out, and others may go meanwhile. */
+export interface Turn {
+  over: boolean
+}
+export type InTurn = <T>(run: (turn: Turn) => Promise<T>, options: TurnOptions) => Promise<T>
 
 /**
  * Runs one request at a time, in the order they were asked for: across the browser's tabs where it has
  * Web Locks, otherwise within this page.
  */
 export function createTurns(name: string): InTurn {
-  let last: Promise<void> = Promise.resolve()
+  /** Without Web Locks: settles when the last turn asked for has ended; null when none is left. */
+  let last: Promise<void> | null = null
 
   /** Resolves to the function that ends the turn, or null when the wait ran out. */
-  const acquire = (waitMs: number): Promise<(() => void) | null> => {
+  const acquire = (waitMs: number, shared: boolean): Promise<(() => void) | null> => {
     const locks = (globalThis.navigator as { locks?: LockManager } | undefined)?.locks
     return new Promise((resolve) => {
       if (locks) {
@@ -71,7 +80,7 @@ export function createTurns(name: string): InTurn {
             clearTimeout(timer)
             resolve(release)
           })
-        locks.request(name, { signal: waiting.signal }, held).catch(() => {
+        locks.request(name, { mode: shared ? 'shared' : 'exclusive', signal: waiting.signal }, held).catch(() => {
           clearTimeout(timer)
           resolve(null)
         })
@@ -82,7 +91,16 @@ export function createTurns(name: string): InTurn {
       const held = new Promise<void>((done) => {
         release = done
       })
-      last = before.then(() => held)
+      const ended = before ? before.then(() => held) : held
+      last = ended
+      void ended.then(() => {
+        if (last === ended) last = null
+      })
+      // Nobody to wait for, so no timer: after a computer's sleep it could go off before the turn is given.
+      if (before === null) {
+        resolve(release)
+        return
+      }
       const timer = setTimeout(() => {
         release()
         resolve(null)
@@ -94,12 +112,21 @@ export function createTurns(name: string): InTurn {
     })
   }
 
-  return async (run, { waitMs, late }) => {
-    const release = await acquire(waitMs)
+  return async (run, { waitMs, late, shared = false, holdMs }) => {
+    const release = await acquire(waitMs, shared)
     if (release === null && late === 'throw') throw new TurnTimeoutError()
+    const turn = { over: release === null }
+    const held =
+      holdMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            turn.over = true
+            release?.()
+          }, holdMs)
     try {
-      return await run()
+      return await run(turn)
     } finally {
+      clearTimeout(held)
       release?.()
     }
   }
