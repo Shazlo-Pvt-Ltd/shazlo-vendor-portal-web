@@ -30,6 +30,7 @@ from vendor_api.core.settings import Settings
 from vendor_api.db.session import create_engine, create_sessionmaker
 from vendor_api.services.central_contract import contract
 from vendor_api.services.commission import CommissionService
+from vendor_api.services.core_client import CoreClient
 from vendor_api.services.deployment_marker import WebApp, marker_problems, record_marker
 from vendor_api.services.email import EmailService, build_sender
 from vendor_api.services.outbox import OutboxWriter
@@ -62,6 +63,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     await app.state.engine.dispose()
     await app.state.redis.aclose()
+    core = getattr(app.state, "core", None)
+    if core is not None:
+        await core.close()
     http = getattr(app.state, "http", None)
     if http is not None:
         await http.aclose()
@@ -111,6 +115,12 @@ def add_common_state(
     app.state.readiness = health.Readiness()
 
 
+def add_core_client(app: FastAPI, settings: Settings) -> None:
+    """The two web apps' client for commands to Core. None without the `CORE_*` settings: the
+    app still starts, and the routes that need Core answer `503 service_unavailable`."""
+    app.state.core = CoreClient.from_settings(settings) if settings.core_api_url else None
+
+
 def add_middleware(
     app: FastAPI,
     *,
@@ -129,7 +139,7 @@ def add_middleware(
         allow_origins=origins,
         allow_credentials=credentials,
         allow_methods=methods,
-        allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", REQUEST_ID_HEADER],
         # Retry-After is not a CORS-safelisted response header: without this, a browser on another
         # origin cannot read how long a 429 asks it to wait.
         expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
