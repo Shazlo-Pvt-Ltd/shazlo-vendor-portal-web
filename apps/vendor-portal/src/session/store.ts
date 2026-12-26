@@ -460,11 +460,12 @@ export class SessionStore {
    * turn, and it is then sent again. Undefined when the session ended or a newer one started here meanwhile.
    */
   private async refreshInTurn(stale: () => boolean): Promise<SessionResponse | undefined> {
+    const conflict = { retryNextTurn: false }
     const run = async (turn: Turn) => {
       if (stale()) return undefined
       const call = new AbortController()
       this.renewal = { call, turn }
-      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal), call.signal)
+      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal, turn, conflict), call.signal)
     }
     while (!stale()) {
       const wait = this.token === null ? { waitMs: PAGE_LOAD_WAIT_MS, late: 'run' as const } : { waitMs: SIGN_IN_WAIT_MS, late: 'throw' as const }
@@ -474,14 +475,22 @@ export class SessionStore {
     return undefined
   }
 
-  /** `409 refresh_conflict`: another tab used the token a moment ago; its new cookie works. */
-  private async refreshWithConflictRetry(signal: AbortSignal): Promise<SessionResponse> {
+  /**
+   * `409 refresh_conflict`: another tab used the token a moment ago; its new cookie works. Tried once more,
+   * but not out of turn, where a password change may be replacing the cookie: then it asks for the next
+   * turn (undefined).
+   */
+  private async refreshWithConflictRetry(signal: AbortSignal, turn: Turn, conflict: { retryNextTurn: boolean }): Promise<SessionResponse | undefined> {
     try {
       return await this.deps.refresh(signal)
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'refresh_conflict') {
+      if (error instanceof ApiError && error.code === 'refresh_conflict' && !conflict.retryNextTurn) {
         await new Promise((resolve) => setTimeout(resolve, this.deps.conflictWaitMs ?? 400))
         if (signal.aborted) throw error
+        if (turn.over) {
+          conflict.retryNextTurn = true
+          return undefined
+        }
         return await this.deps.refresh(signal)
       }
       throw error
