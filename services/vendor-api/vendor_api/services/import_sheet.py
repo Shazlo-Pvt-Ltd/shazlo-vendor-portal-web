@@ -308,6 +308,8 @@ _reader.warn = _no_warning
 TEXT_TAG = f"{{{SHEET_MAIN_NS}}}t"
 RUN_TAG = f"{{{SHEET_MAIN_NS}}}r"
 STRING_TAG = f"{{{SHEET_MAIN_NS}}}si"
+# The namespaces of Excel's "Strict Open XML Spreadsheet", which openpyxl cannot read.
+STRICT_TAG_PREFIX = "{http://purl.oclc.org/ooxml/"
 
 
 class _RowParser(WorkSheetParser):  # type: ignore[misc]  # untyped library
@@ -404,7 +406,12 @@ def _first_worksheet(parts: "_Parts", workbook_name: str) -> tuple[str | None, b
     relationships = {rel.get("Id"): rel for rel in fromstring(parts.read(rels_name))}
     from_1904 = False
     sheets: list[Element] = []
-    for element in fromstring(parts.read(workbook_name)):
+    workbook = fromstring(parts.read(workbook_name))
+    if workbook.tag.startswith(STRICT_TAG_PREFIX):
+        raise invalid_file(
+            "This file is saved as Strict Open XML. Save it as Excel Workbook (.xlsx) or as CSV"
+        )
+    for element in workbook:
         if _local_name(element) == "workbookPr":
             from_1904 = element.get("date1904", "0") not in ("", "0", "f", "false")
         elif _local_name(element) == "sheets":

@@ -477,6 +477,22 @@ def test_a_sheet_declared_again_and_again_is_opened_once(monkeypatch: pytest.Mon
     assert opened.count("xl/worksheets/sheet1.xml") == 2  # counted, then read
 
 
+def test_a_strict_open_xml_workbook_is_refused_with_what_to_do() -> None:
+    # openpyxl cannot read one. The answer used to be that the workbook has no sheets.
+    data = xlsx_bytes([good_row()])
+    transitional, strict = "http://schemas.openxmlformats.org/", "http://purl.oclc.org/ooxml/"
+    parts = {
+        name: _part(data, name)
+        .replace(f"{transitional}spreadsheetml/2006/".encode(), f"{strict}spreadsheetml/".encode())
+        .replace(
+            f"{transitional}officeDocument/2006/".encode(), f"{strict}officeDocument/".encode()
+        )
+        for name in ("xl/workbook.xml", "xl/_rels/workbook.xml.rels", SHEET)
+    }
+    message = refused(with_parts(data, parts), "invalid_file").message
+    assert "Strict Open XML" in message and "Excel Workbook (.xlsx)" in message
+
+
 def test_the_first_worksheet_is_read_past_a_chart_sheet() -> None:
     book = openpyxl.load_workbook(io.BytesIO(xlsx_bytes([good_row()])))
     chart = BarChart()
