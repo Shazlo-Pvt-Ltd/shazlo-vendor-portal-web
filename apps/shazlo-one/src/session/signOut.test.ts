@@ -666,7 +666,7 @@ describe.each(ORDERINGS)('a sign-in that stalls, %s', (_name, order) => {
   })
 })
 
-describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (name, order) => {
+describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (_name, order) => {
   beforeEach(order)
 
   /** A service that rotates the cookie: a used one ends the session. `delayMs` holds back the answers, not the rotation. */
@@ -718,8 +718,7 @@ describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (name, or
     expect(tab.accessToken()).toBe('token-2')
   })
 
-  // Without Web Locks a renewal in another tab may have been sent with the new cookie, so it is left alone.
-  it.each(name === 'with Web Locks' ? ['here', 'in another tab'] : ['here'])('is given up once a password change %s has ended its session, so it cannot touch the new cookie', async (where) => {
+  it.each(['here', 'in another tab'])('is given up once a password change %s has ended its session, so it cannot touch the new cookie', async (where) => {
     vi.useFakeTimers()
     const jar = rotating()
     const [tab, other] = [openTab(), openTab()]

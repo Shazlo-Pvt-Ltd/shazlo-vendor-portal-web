@@ -2,7 +2,7 @@ import type { components } from '../api/schema'
 import { ApiError, NetworkError } from '../api/errors'
 import { clearSensitiveState } from '../security/sensitiveState'
 import { clearDrafts } from './drafts'
-import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, TurnTimeoutError, type Turn } from './signOut'
+import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, TurnTimeoutError, turnsCoverTabs, type Turn } from './signOut'
 
 type SessionResponse = components['schemas']['SessionResponse']
 
@@ -310,9 +310,12 @@ export class SessionStore {
   /**
    * A new session, here or in another tab: a renewal whose turn was over before it carries the old cookie,
    * and its answer would replace or clear the new one. One still in its turn may have been sent after it.
+   * Without Web Locks a turn says nothing about another tab: one from before is then far likelier than one
+   * sent in the moment before the tab's message.
    */
-  private giveUpOldRenewal(): void {
-    if (this.renewal?.turn.over) this.renewal.call.abort()
+  private giveUpOldRenewal(inOtherTab = false): void {
+    const { renewal } = this
+    if (renewal && (renewal.turn.over || (inOtherTab && !turnsCoverTabs()))) renewal.call.abort()
   }
 
   /**
@@ -562,7 +565,7 @@ export class SessionStore {
       this.settled = type === 'login' ? pendingSignOut() : null
     }
     if (type === 'logout') this.noteSignOut()
-    if (type === 'login') this.giveUpOldRenewal()
+    if (type === 'login') this.giveUpOldRenewal(true)
     if (type === 'logout' && this.state.status !== 'signedOut') {
       this.end({ expired: false, byUser: true })
     } else if (type === 'logout') {
