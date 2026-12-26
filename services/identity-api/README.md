@@ -91,7 +91,7 @@ SEED_ADMIN_EMAIL=admin@example.com SEED_ADMIN_PASSWORD='<at least 12 characters>
 - `SEED_ADMIN_NAME` is optional (default `Super Admin`). Without the two required variables the command asks in the terminal; in a non-interactive shell it stops with an error.
 - It creates the `super_admin` and `vendor_reviewer` roles and one admin who **must change the password at the first login**.
 - It is safe to run again: existing roles and an existing admin are left untouched, so a changed `SEED_ADMIN_PASSWORD` never overwrites a password someone has since set.
-- The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12 and no less in `prod`; at most 128; not the email, not a common password, not only the email's name or Shazlo's with digits or symbols) and is hashed with Argon2id. The password and its hash are never printed.
+- The password follows the policy (`PASSWORD_MIN_LENGTH`, default 12 and no less in `prod`; at most 128; not the email, not a common password, not only the email's name or Shazlo's with digits or symbols, not only symbols, at least 4 different characters) and is hashed with Argon2id. The password and its hash are never printed.
 - `ARGON2_MEMORY_COST_KIB`, `ARGON2_TIME_COST` and `ARGON2_PARALLELISM` set the hashing cost (OWASP baseline by default; `ENV=prod` refuses a cost below every OWASP setting: at least 47104 KiB for 1 pass, 19456 for 2, 12288 for 3, 9216 for 4, 7168 for 5 or more). A stored hash weaker than the cost is rehashed on the next successful login; a stronger one is kept, so lowering the cost changes new passwords only. Hashing itself is `packages/py-security`.
 
 ## Layout

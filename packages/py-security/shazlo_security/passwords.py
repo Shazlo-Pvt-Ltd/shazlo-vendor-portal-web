@@ -37,6 +37,8 @@ COMMON_WORDS = (
 SERVICE_NAMES = ("shazlo", "shazlo one", "shazlo.store")
 # A shorter local part (`a@...`) says too little: digits chosen at random could contain it.
 _MIN_WORD_LENGTH = 3
+# Twelve times the same character is long enough and still among the first guesses.
+_MIN_DISTINCT_CHARACTERS = 4
 
 
 def _load_common_passwords() -> frozenset[str]:
@@ -77,7 +79,10 @@ def check_password(password: str, *, email: str, min_length: int) -> None:
     # Compared without letter case and outer spaces; the password itself is never changed.
     folded = password.strip().casefold()
     if (
-        folded in COMMON_PASSWORDS
+        len(set(folded)) < _MIN_DISTINCT_CHARACTERS
+        # Letters and digits of any script count.
+        or not any(char.isalnum() for char in folded)
+        or folded in COMMON_PASSWORDS
         or _OUTER_SYMBOLS.sub("", folded) in COMMON_PASSWORDS
         or any(_is_only(folded, word) for word in COMMON_WORDS)
     ):
