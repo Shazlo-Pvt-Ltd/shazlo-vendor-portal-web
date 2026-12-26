@@ -723,6 +723,15 @@ def test_a_tag_or_comment_of_a_megabyte_is_refused(xml: str) -> None:
     quickly_refused(with_shared_strings(xlsx_bytes([good_row()]), xml.encode()))
 
 
+def test_a_long_attribute_is_read_wherever_it_is_in_a_part() -> None:
+    # expat puts off reading a tag it has in part, and then does not say where the tag starts.
+    book = xlsx_bytes([good_row(description="long " * 900) for _ in range(300)])
+    assert len(_part(book, SHEET)) > 2 * import_sheet.MAX_TAG_BYTES
+    ranges = " ".join(f"XFD{n}:XFD{n}" for n in range(1_040_000, 1_048_192))
+    end = f'</sheetData><x sqref="{ranges}"/>'.encode()
+    assert len(read(_edited(book, SHEET, b"</sheetData>", end), max_rows=300).rows) == 300
+
+
 def test_long_text_is_not_taken_for_a_long_tag() -> None:
     xml = f"<x>{'text ' * 200_000}</x>"
     assert read(with_shared_strings(xlsx_bytes([good_row()]), xml.encode())).rows

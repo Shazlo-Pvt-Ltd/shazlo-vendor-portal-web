@@ -642,12 +642,14 @@ class _Parts:
         parser.EndElementHandler = count.end
         parser.StartDoctypeDeclHandler = count.doctype
         with self.archive.open(entry) as part:
-            size = 0
+            size = tag_start = 0
             try:
                 while chunk := part.read(SCAN_CHUNK_BYTES):
                     parser.Parse(chunk, False)
                     size += len(chunk)
-                    if size - parser.CurrentByteIndex > MAX_TAG_BYTES:
+                    # -1 when expat put off reading an unfinished tag until it has more of it.
+                    tag_start = max(tag_start, parser.CurrentByteIndex)
+                    if size - tag_start > MAX_TAG_BYTES:
                         raise invalid_file("This .xlsx file is not a normal spreadsheet")
                 parser.Parse(b"", True)
             except expat.ExpatError:
