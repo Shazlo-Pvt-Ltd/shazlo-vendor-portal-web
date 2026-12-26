@@ -9,7 +9,7 @@ import random
 import re
 import time
 import zipfile
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -27,11 +27,11 @@ from import_files import (
     shared_string_book,
     wide_row_sheet,
     with_parts,
+    with_shared_strings,
     with_stated_size,
     xlsx_bytes,
 )
 from openpyxl.chart import BarChart, Reference
-from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from vendor_api.core.errors import ApiError
 from vendor_api.services import import_sheet
@@ -458,21 +458,21 @@ def _edited(data: bytes, name: str, old: bytes, new: bytes) -> bytes:
 
 
 def test_a_sheet_declared_again_and_again_is_opened_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    # openpyxl sizes every declared sheet, reading all of one that states no <dimension>.
+    # openpyxl's loader sizes every declared sheet, reading all of one that states no <dimension>.
     data = xlsx_bytes([good_row()])
     declared = re.search(rb"<sheet [^>]*/>", _part(data, "xl/workbook.xml"))
     assert declared
     data = _edited(data, "xl/workbook.xml", declared[0], declared[0] * 500)
     opened: list[str] = []
-    sized = ReadOnlyWorksheet._get_size
+    open_part = zipfile.ZipFile.open
 
-    def spy(sheet: ReadOnlyWorksheet) -> None:
-        opened.append(sheet.title)
-        sized(sheet)
+    def spy(archive: zipfile.ZipFile, name: Any, *args: Any, **options: Any) -> Any:
+        opened.append(getattr(name, "filename", name))
+        return open_part(archive, name, *args, **options)
 
-    monkeypatch.setattr(ReadOnlyWorksheet, "_get_size", spy)
+    monkeypatch.setattr(zipfile.ZipFile, "open", spy)
     assert [row.number for row in read(data).rows] == [2]
-    assert len(opened) == 1
+    assert opened.count("xl/worksheets/sheet1.xml") == 2  # counted, then read
 
 
 def test_the_first_worksheet_is_read_past_a_chart_sheet() -> None:
@@ -554,15 +554,14 @@ def test_a_workbook_with_many_formats_and_named_styles_is_read() -> None:
 @pytest.mark.parametrize(
     "styles",
     [
-        # openpyxl reads every number format again for each named style that uses one.
-        styles_part(3_000, 2_000),
-        # And every format's text for each cell format, quadratically in its brackets.
+        styles_part(import_sheet.MAX_FORMATS + 1, 1),
+        # openpyxl reads a format's text in time quadratic in its brackets.
         styles_part(1, 1, code="[" * 2_000),
         styles_part(1, 1).replace(
             b'formatCode="0.0000"/>', b"><formatCode>" + b"[" * 2_000 + b"</formatCode></numFmt>"
         ),
     ],
-    ids=["formats-times-styles", "long-format", "format-as-a-child"],
+    ids=["many-formats", "long-format", "format-as-a-child"],
 )
 def test_number_formats_that_take_for_ever_are_refused(styles: bytes) -> None:
     refused(with_parts(xlsx_bytes([good_row()]), {"xl/styles.xml": styles}), "invalid_file")
@@ -583,6 +582,169 @@ def test_a_part_packed_as_no_spreadsheet_program_does_is_refused_unopened(
     monkeypatch.setattr(zipfile.ZipFile, "open", opened)
     error = refused(out.getvalue(), "invalid_file")
     assert error.message == "This .xlsx file is not a normal spreadsheet"
+
+
+# --- Attributes, and what the reader never builds -----------------------------------------
+
+LONG = "A" * (import_sheet.MAX_ATTRIBUTE_CHARS + 1)
+SHEET = "xl/worksheets/sheet1.xml"
+
+
+@pytest.mark.parametrize(
+    ("part", "before", "element"),
+    [
+        (SHEET, b"<sheetData>", f'<sheetProtection password="{LONG}"/>'),
+        ("xl/workbook.xml", b"<bookViews>", f'<workbookProtection workbookPassword="{LONG}"/>'),
+        ("xl/workbook.xml", b"<bookViews>", f'<workbookProtection revisionsPassword="{LONG}"/>'),
+        ("xl/styles.xml", b"<fonts", f'<x a="{LONG}"/>'),
+        ("[Content_Types].xml", b"<Override", f'<Default Extension="{LONG}"/>'),
+        ("xl/_rels/workbook.xml.rels", b"<Relationship ", f'<Relationship Id="{LONG}"/>'),
+        ("docProps/app.xml", b"<Application>", f'<x a="{LONG}"/>'),
+    ],
+)
+def test_a_very_long_attribute_is_refused_in_any_part(
+    part: str, before: bytes, element: str
+) -> None:
+    # openpyxl hashes a protection password in time quadratic in its length: 6 KB (packed) kept a
+    # worker busy for minutes.
+    book = xlsx_bytes([good_row()])
+    quickly_refused(_edited(book, part, before, element.encode() + before))
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "windows-1252"])
+@pytest.mark.parametrize("name", ["xl/chartsheets/sheet9.xml", "anything.bin"])
+def test_a_very_long_attribute_is_refused_whatever_the_name_and_encoding(
+    name: str, encoding: str
+) -> None:
+    xml = f'<?xml version="1.0" encoding="{encoding}"?><p:x xmlns:p="u" p:a="{LONG}"/>'
+    quickly_refused(with_parts(xlsx_bytes([good_row()]), {name: xml.encode(encoding)}))
+
+
+def test_a_protected_workbook_is_read_and_its_passwords_are_never_hashed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    book = openpyxl.load_workbook(io.BytesIO(xlsx_bytes([good_row()])))
+    sheet = book.worksheets[0]
+    sheet.protection.set_password("secret")
+    sheet.protection.enable()
+    book.security.workbookPassword = "secret"  # noqa: S105 (test data)
+    # What Excel writes since 2013, and the ranges of a conditional format it had to split up.
+    sheet.protection.algorithmName = "SHA-512"
+    sheet.protection.hashValue = "A" * 86 + "=="
+    sheet.protection.saltValue = "A" * 22 + "=="
+    out = io.BytesIO()
+    book.save(out)
+    ranges = " ".join(f"XFD{n}:XFD{n}" for n in range(1_040_000, 1_048_192))
+    protected = _edited(
+        out.getvalue(), SHEET, b"</sheetData>", f'</sheetData><x sqref="{ranges}"/>'.encode()
+    )
+    assert b'password="' in _part(protected, SHEET)
+
+    def hashed(*_: object) -> str:
+        raise AssertionError("a password was hashed")
+
+    monkeypatch.setattr("openpyxl.worksheet.protection.hash_password", hashed)
+    monkeypatch.setattr("openpyxl.workbook.protection.hash_password", hashed)
+    assert [row.number for row in read(protected).rows] == [2]
+
+
+def test_attributes_beyond_those_of_a_full_workbook_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(import_sheet, "MAX_ALL_ATTRIBUTES_CHARS", 20_000)
+    book = xlsx_bytes([good_row()])
+    assert read(book).rows
+    refused(with_parts(book, {"a.xml": f'<x a="{"n" * 20_000}"/>'.encode()}), "invalid_file")
+    # An empty attribute costs time too.
+    empty = "<x>" + '<x a="" b=""/>' * 1_200 + "</x>"
+    refused(with_parts(book, {"a.xml": empty.encode()}), "invalid_file")
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        "<x " + " ".join(f'a{i}=""' for i in range(150_000)) + "/>",
+        f"<x><!--{'-a' * 450_000}--></x>",
+    ],
+    ids=["tag", "comment"],
+)
+def test_a_tag_or_comment_of_a_megabyte_is_refused(xml: str) -> None:
+    # One tag has to be in memory whole before its attributes can be counted.
+    quickly_refused(with_parts(xlsx_bytes([good_row()]), {"xl/extra.xml": xml.encode()}))
+
+
+def test_long_text_is_not_taken_for_a_long_tag() -> None:
+    xml = f"<x>{'text ' * 200_000}</x>"
+    assert read(with_parts(xlsx_bytes([good_row()]), {"xl/extra.xml": xml.encode()})).rows
+
+
+def test_rows_without_cells_count_like_cells() -> None:
+    # 850,000 of them in 230 KB took 6 seconds.
+    rows = b'<row r="1"/>' * 80_000
+    book = _edited(xlsx_bytes([good_row()]), SHEET, b"</sheetData>", rows + b"</sheetData>")
+    assert "empty" in refused(book, "invalid_file").message
+
+
+def test_strings_of_very_many_pieces_are_refused() -> None:
+    # openpyxl builds a font for each: 420,000 in 160 KB took 5 seconds.
+    strings = f"<si>{'<r/>' * 1_000}</si>" * 204
+    table = f'<sst xmlns="{MAIN_NS}">{strings}</sst>'.encode()
+    refused(with_shared_strings(xlsx_bytes([good_row()]), table), "invalid_file")
+
+
+def test_only_the_dates_are_taken_from_the_styles() -> None:
+    # openpyxl's loader compares the fonts whose hashes collide, which a file can choose: 20,000
+    # of them in 250 KB took minutes. An unreadable font shows that no font is looked at.
+    styles = (
+        f'<styleSheet xmlns="{MAIN_NS}"><numFmts><numFmt numFmtId="200" formatCode="dd/mm/yy"/>'
+        '<numFmt numFmtId="201" formatCode="[h]:mm"/><numFmt numFmtId="202" formatCode="0.0"/>'
+        '</numFmts><fonts><font><charset val="unreadable"/></font></fonts><cellStyleXfs>'
+        '<xf numFmtId="14"/></cellStyleXfs><cellXfs><xf/><xf numFmtId="14"/><xf numFmtId="200"/>'
+        '<xf numFmtId="201"/><xf numFmtId="202"/></cellXfs></styleSheet>'
+    )
+    names = "".join(f'<c t="inlineStr"><is><t>{name}</t></is></c>' for name in COLUMNS)
+    cells = "".join(f'<c s="{style}"><v>2</v></c>' for style in range(5))
+    sheet = (
+        f'<worksheet xmlns="{MAIN_NS}"><sheetData><row>{names}</row><row>{cells}</row></sheetData>'
+        "</worksheet>"
+    )
+    book = with_parts(xlsx_bytes([]), {"xl/styles.xml": styles.encode(), SHEET: sheet.encode()})
+    (row,) = read(book).rows
+    day = datetime(1900, 1, 2)
+    values = [row.cells[name].value for name in COLUMNS[:5]]
+    assert values == [2, day, day, timedelta(days=2), 2]
+    # A workbook made on an old Mac counts from 1904.
+    mac = _edited(book, "xl/workbook.xml", b"<workbookPr", b'<workbookPr date1904="1"')
+    assert read(mac).rows[0].cells["title"].value == datetime(1904, 1, 3)
+
+
+def test_rich_text_is_read_without_its_formatting() -> None:
+    text = "<r><t>Block-</t></r><r><rPr><b/></rPr><t>print</t></r><rPh><t>no</t></rPh>"
+    names = "".join(f'<c t="inlineStr"><is><t>{name}</t></is></c>' for name in COLUMNS)
+    cells = f'<c t="inlineStr"><is>{text}</is></c><c t="s"><v>0</v></c><c t="s"><v>1</v></c>'
+    sheet = (
+        f'<worksheet xmlns="{MAIN_NS}"><sheetData><row>{names}</row><row>{cells}</row></sheetData>'
+        "</worksheet>"
+    )
+    # A long blank text is read as empty: in every cell of a sheet it took 9 seconds to see.
+    table = f'<sst xmlns="{MAIN_NS}"><si>{text}</si><si><t>{" " * 9_000}</t></si></sst>'
+    book = with_shared_strings(with_parts(xlsx_bytes([]), {SHEET: sheet.encode()}), table.encode())
+    (row,) = read(book).rows
+    values = [row.cells[name].value for name in COLUMNS[:3]]
+    assert values == ["Block-print", "Block-print", ""]
+
+
+def test_a_date_out_of_range_leaves_no_warning_behind(recwarn: pytest.WarningsRecorder) -> None:
+    # Python keeps each different warning text, which quotes the file, until the process ends.
+    book = openpyxl.load_workbook(io.BytesIO(xlsx_bytes([good_row()])))
+    cell = book.worksheets[0]["B2"]
+    cell.value = 99999999999
+    cell.number_format = "dd/mm/yyyy"
+    out = io.BytesIO()
+    book.save(out)
+    recwarn.clear()
+    assert read(out.getvalue()).rows[0].cells["title"].value == "#VALUE!"
+    assert not recwarn.list
 
 
 def test_long_text_in_every_cell_is_refused_as_a_whole() -> None:
