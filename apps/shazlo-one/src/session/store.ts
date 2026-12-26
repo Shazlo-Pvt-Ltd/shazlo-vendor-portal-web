@@ -81,7 +81,9 @@ export const SESSION_CHANNEL = 'shazlo-one-session'
 export const SIGN_OUT_TIMEOUT_MS = 5000
 /** How long a sign-in, a password change or a renewal waits for the request before it, here or in another tab. */
 const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
-/** How long a password change may take. Shorter than the others wait, so the next in turn does not go ahead of its answer. */
+/** How long a renewal in a tab without a session (a page load) waits: it has none to lose, and someone is looking at the page. */
+export const PAGE_LOAD_WAIT_MS = 2000
+/** How long a sign-in or a password change may take. Shorter than the others wait, so the next in turn does not go ahead of its answer. */
 export const CHANGE_TIMEOUT_MS = 12_000
 /**
  * How long a renewal keeps the others waiting. It is not given up then: the server may have replaced the
@@ -237,11 +239,11 @@ export class SessionStore {
 
   /**
    * Runs a sign-in call and takes its session. It waits for a sign-out that is still being finished, so
-   * that one cannot take the new session's cookie away.
+   * that one cannot take the new session's cookie away. `request` must pass the signal on.
    */
-  signInWith<T>(request: () => Promise<T>): Promise<T> {
+  signInWith<T>(request: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const run = async () => {
-      const session = await request()
+      const session = (await this.untilGivenUp(request, undefined, CHANGE_TIMEOUT_MS)) as T
       this.signIn(session)
       return session
     }
@@ -295,7 +297,7 @@ export class SessionStore {
   }
 
   /** The answer to `request`, or undefined at once when `givenUp` is aborted. Throws when it takes longer than `limitMs`, if given. */
-  private async untilGivenUp<T>(request: (signal: AbortSignal) => Promise<T>, givenUp: AbortSignal, limitMs?: number): Promise<T | undefined> {
+  private async untilGivenUp<T>(request: (signal: AbortSignal) => Promise<T>, givenUp: AbortSignal | undefined, limitMs?: number): Promise<T | undefined> {
     const call = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let giveUp = () => {}
@@ -305,7 +307,7 @@ export class SessionStore {
         resolve(undefined)
         call.abort()
       }
-      givenUp.addEventListener('abort', giveUp, { once: true })
+      givenUp?.addEventListener('abort', giveUp, { once: true })
       if (limitMs === undefined) return
       timer = setTimeout(() => {
         reject(new ApiError(0, 'timeout', 'The server took too long to answer.'))
@@ -316,7 +318,7 @@ export class SessionStore {
       return await Promise.race([request(call.signal), ended])
     } finally {
       clearTimeout(timer)
-      givenUp.removeEventListener('abort', giveUp)
+      givenUp?.removeEventListener('abort', giveUp)
     }
   }
 
@@ -487,7 +489,7 @@ export class SessionStore {
       return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal), call.signal)
     }
     while (!stale()) {
-      const session = await this.inTurn(run, { waitMs: SIGN_IN_WAIT_MS, late: 'run', shared: true, holdMs: RENEWAL_TURN_MS })
+      const session = await this.inTurn(run, { waitMs: this.token === null ? PAGE_LOAD_WAIT_MS : SIGN_IN_WAIT_MS, late: 'run', shared: true, holdMs: RENEWAL_TURN_MS })
       if (session !== undefined) return session
     }
     return undefined

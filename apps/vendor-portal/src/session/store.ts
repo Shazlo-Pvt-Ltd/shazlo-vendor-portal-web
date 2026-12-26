@@ -62,6 +62,8 @@ export const SESSION_CHANNEL = 'shazlo-vendor-session'
 export const SIGN_OUT_TIMEOUT_MS = 5000
 /** How long a sign-in, a password change or a renewal waits for the request before it, here or in another tab. */
 const SIGN_IN_WAIT_MS = 3 * SIGN_OUT_TIMEOUT_MS
+/** How long a renewal in a tab without a session (a page load) waits: it has none to lose, and someone is looking at the page. */
+export const PAGE_LOAD_WAIT_MS = 2000
 /** How long a password change may take. Shorter than the others wait, so the next in turn does not go ahead of its answer. */
 export const CHANGE_TIMEOUT_MS = 12_000
 /**
@@ -460,7 +462,7 @@ export class SessionStore {
       return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal), call.signal)
     }
     while (!stale()) {
-      const session = await this.inTurn(run, { waitMs: SIGN_IN_WAIT_MS, late: 'run', shared: true, holdMs: RENEWAL_TURN_MS })
+      const session = await this.inTurn(run, { waitMs: this.token === null ? PAGE_LOAD_WAIT_MS : SIGN_IN_WAIT_MS, late: 'run', shared: true, holdMs: RENEWAL_TURN_MS })
       if (session !== undefined) return session
     }
     return undefined

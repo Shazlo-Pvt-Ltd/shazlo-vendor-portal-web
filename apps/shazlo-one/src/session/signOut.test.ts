@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/http'
 import { createTurns, SIGN_OUT_PENDING_KEY, TurnTimeoutError } from './signOut'
-import { CHANGE_TIMEOUT_MS, RENEWAL_TURN_MS, SIGN_OUT_TIMEOUT_MS } from './store'
+import { CHANGE_TIMEOUT_MS, PAGE_LOAD_WAIT_MS, RENEWAL_TURN_MS, SIGN_OUT_TIMEOUT_MS } from './store'
 import { apiError, fakeChannels, fakeLocks, makeStore, sessionBody } from './testing'
 
 const offline = () => new ApiError(0, 'network_error', 'offline')
@@ -492,6 +492,45 @@ describe.each(ORDERINGS)('a renewal that stalls, %s', (_name, order) => {
     const loaded = openTab()
     await loaded.start()
     expect(loaded.get().status).toBe('signed_in')
+  })
+
+  it('does not hold up a page load behind a sign-in that waits for it', async () => {
+    vi.useFakeTimers()
+    const { other } = await stalled()
+    const entering = other.signInWith(() => service.startSession('second'))
+    const loaded = openTab()
+    const loading = loaded.start()
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    await loading
+    expect(loaded.get().status).toBe('signed_in')
+    await entering
+  })
+})
+
+describe.each(ORDERINGS)('a sign-in that stalls, %s', (_name, order) => {
+  beforeEach(order)
+
+  it('does not hold up a page load', async () => {
+    vi.useFakeTimers()
+    const [tab, loaded] = [openTab(), openTab()]
+    void tab.signInWith(() => new Promise<never>(() => {})).catch(() => {})
+    const loading = loaded.start()
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    await loading
+    expect(loaded.get().status).toBe('signed_in')
+  })
+
+  it('is given up when it takes too long', async () => {
+    vi.useFakeTimers()
+    const tab = openTab()
+    let signal!: AbortSignal
+    const refused = expect(tab.signInWith((given) => {
+      signal = given
+      return new Promise<never>(() => {})
+    })).rejects.toThrow('took too long')
+    await vi.advanceTimersByTimeAsync(CHANGE_TIMEOUT_MS)
+    await refused
+    expect(signal.aborted).toBe(true)
   })
 })
 

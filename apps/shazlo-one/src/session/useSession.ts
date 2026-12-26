@@ -9,7 +9,7 @@ export function useSession() {
   // The answers are checked by the session before they are kept (store.ts). `renew: false`: a renewal
   // would wait for the turn these calls hold; the session renews for a password change itself.
   const signIn = useCallback(
-    (email: string, password: string) => session.signInWith(() => identity.call((c) => c.POST('/v1/auth/login', { body: { email, password } }), { renew: false })),
+    (email: string, password: string) => session.signInWith((signal) => identity.call((c) => c.POST('/v1/auth/login', { body: { email, password }, signal }), { renew: false })),
     [identity, session],
   )
 
