@@ -420,7 +420,8 @@ describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) =>
     await tick()
     answer()
     expect(await taken).toBe(true)
-    await renewing
+    // The change brought the new token: a call that got a 401 is sent again with it.
+    expect(await renewing).toBe(true)
     await tick()
     await tick()
     expect(jar).toEqual({ cookie: 'changed', sent: [] })
@@ -440,6 +441,22 @@ describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) =>
     expect(await renewing).toBe(true)
     expect(jar).toEqual({ cookie: 'changed', sent: ['changed'] })
     expect(other.getAccessToken()).toBe('changed')
+  })
+
+  it.each(['someone else signed in', 'the session ended'])('started before it says no when %s instead', async (what) => {
+    const tab = openTab()
+    await tab.start()
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    const entering = tab.signInWith(async () => {
+      await answered
+      return sessionBody({ token: 'other', role: 'staff' })
+    })
+    const renewing = tab.renew()
+    if (what === 'the session ended') void tab.logout()
+    answer()
+    expect(await renewing).toBe(false)
+    await entering
   })
 
   it('behind more requests than it waits for is put off, not sent with the old cookie', async () => {

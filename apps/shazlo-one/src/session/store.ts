@@ -207,6 +207,12 @@ export class SessionStore {
 
   accessToken = (): string | null => this.token
 
+  /** The admin and roles the current token is for; null when there is none. */
+  private owner(): string | null {
+    const { admin } = this.state
+    return this.token === null || admin === null ? null : JSON.stringify([admin.id, admin.roles])
+  }
+
   // --- starting and ending ---------------------------------------------------------------------
 
   /** Restores the session from the refresh cookie after a page load. Calling it again returns the same attempt. */
@@ -426,7 +432,8 @@ export class SessionStore {
    * Gets a new identity token. Every caller while one is under way shares its answer (ten requests that
    * find the token expired cause one refresh). Resolves true when there is a session of the same admin
    * with the same roles: false when there is none, and also when the renewal brought someone else's (the
-   * new session is taken, but a call made for the previous one must not be sent again).
+   * new session is taken, but a call made for the previous one must not be sent again). A sign-in or a
+   * password change here that got in first counts as the renewal.
    */
   renew = (): Promise<boolean> => {
     const endings = this.endings
@@ -435,19 +442,22 @@ export class SessionStore {
     // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
     // It belongs to the session as it is now: if that ends too while it waits, it is not sent at all.
     const before = this.inFlight?.promise
-    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings)) : this.doRenew(endings)).finally(() => {
+    const owner = this.owner()
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings, owner)) : this.doRenew(endings, owner)).finally(() => {
       if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
     this.inFlight = { promise, endings }
     return promise
   }
 
-  private async doRenew(endings: number): Promise<boolean> {
+  private async doRenew(endings: number, owner: string | null): Promise<boolean> {
     const stale = () => this.closed || endings !== this.endings
-    if (stale()) return false
+    // Not needed any more: whether a newer session of the same owner is held, so the caller can go on with that.
+    const replaced = () => owner !== null && this.owner() === owner
+    if (stale()) return replaced()
     if (this.owesSignOut()) {
       const outcome = await this.finishSignOut()
-      if (stale()) return false
+      if (stale()) return replaced()
       if (outcome !== 'none') {
         this.end('signed_out', outcome === 'failed')
         return false
@@ -456,12 +466,12 @@ export class SessionStore {
     try {
       const session = await this.refreshInTurn(stale)
       // Signed out (here or in another tab) while the refresh ran: its answer belongs to nobody.
-      if (session === undefined || stale()) return false
+      if (session === undefined || stale()) return replaced()
       // Another admin's session, or other roles: the caller's call was made for the previous one, and
       // sending it again with this token would act as someone it was not meant for.
       return !this.adopt(session)
     } catch (error) {
-      if (stale()) return false
+      if (stale()) return replaced()
       if (isOutage(error)) {
         // identity-api is down, slow or busy: a signed-in session stays and is tried again soon.
         if (this.state.status === 'signed_in') this.scheduleRenewal(this.deps.retryAfterOutageS ?? 15)

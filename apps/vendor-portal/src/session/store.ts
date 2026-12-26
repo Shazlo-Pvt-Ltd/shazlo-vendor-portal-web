@@ -395,7 +395,8 @@ export class SessionStore {
    * Gets a new access token. Every caller while one is under way gets that one's answer (ten
    * requests that find the token expired cause one refresh). Resolves true when there is a session
    * of the same seller: false when there is none, and also when the renewal brought someone else's
-   * (the new session is taken, but a request made for the previous one must not be sent again).
+   * (the new session is taken, but a request made for the previous one must not be sent again). A
+   * sign-in or a password change here that got in first counts as the renewal.
    */
   renew = (): Promise<boolean> => {
     const endings = this.endings
@@ -404,20 +405,23 @@ export class SessionStore {
     // right after signing out): queue a fresh one behind it, so two refreshes never race for the cookie.
     // It belongs to the session as it is now: if that ends too while it waits, it is not sent at all.
     const before = this.inFlight?.promise
-    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings)) : this.doRenew(endings)).finally(() => {
+    const owner = this.getOwner()
+    const promise: Promise<boolean> = (before ? before.then(() => this.doRenew(endings, owner)) : this.doRenew(endings, owner)).finally(() => {
       if (this.inFlight?.promise === promise) this.inFlight = undefined
     })
     this.inFlight = { promise, endings }
     return promise
   }
 
-  private async doRenew(endings: number): Promise<boolean> {
+  private async doRenew(endings: number, owner: string | null): Promise<boolean> {
     const hadSession = this.state.status === 'signedIn'
     const stale = () => this.closed || endings !== this.endings
-    if (stale()) return false
+    // Not needed any more: whether a newer session of the same owner is held, so the caller can go on with that.
+    const replaced = () => owner !== null && this.getOwner() === owner
+    if (stale()) return replaced()
     if (this.owesSignOut()) {
       const outcome = await this.finishSignOut()
-      if (stale()) return false
+      if (stale()) return replaced()
       if (outcome !== 'none') {
         this.end({ expired: false, byUser: true, unconfirmed: outcome === 'failed' })
         return false
@@ -426,12 +430,12 @@ export class SessionStore {
     try {
       const session = await this.refreshInTurn(stale)
       // Signed out (here or in another tab) or blocked while the refresh ran: its answer belongs to nobody.
-      if (session === undefined || stale()) return false
+      if (session === undefined || stale()) return replaced()
       // Someone else's session (another user, vendor or role): the caller's request was built for the
       // previous one, and resending it with this token would write it into the wrong account.
       return !this.adopt(session)
     } catch (error) {
-      if (stale()) return false
+      if (stale()) return replaced()
       if (error instanceof ApiError && error.code === 'vendor_not_allowed') {
         this.markBlocked()
       } else if (error instanceof ApiError && error.status === 401) {
