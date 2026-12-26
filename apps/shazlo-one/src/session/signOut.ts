@@ -51,8 +51,14 @@ export interface TurnOptions {
   late: 'run' | 'throw'
   /** Runs side by side with other `shared` requests; only with Web Locks, which order the tabs. */
   shared?: boolean
+  /** Ends the turn after this long, in milliseconds, though the request goes on; without it the turn lasts as long as the request. */
+  holdMs?: number
 }
-export type InTurn = <T>(run: () => Promise<T>, options: TurnOptions) => Promise<T>
+/** `over` says the request runs outside its turn: the wait or the hold ran out, and others may go meanwhile. */
+export interface Turn {
+  over: boolean
+}
+export type InTurn = <T>(run: (turn: Turn) => Promise<T>, options: TurnOptions) => Promise<T>
 
 /**
  * Runs one request at a time, in the order they were asked for: across the browser's tabs where it has
@@ -96,12 +102,21 @@ export function createTurns(name: string): InTurn {
     })
   }
 
-  return async (run, { waitMs, late, shared = false }) => {
+  return async (run, { waitMs, late, shared = false, holdMs }) => {
     const release = await acquire(waitMs, shared)
     if (release === null && late === 'throw') throw new TurnTimeoutError()
+    const turn = { over: release === null }
+    const held =
+      holdMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            turn.over = true
+            release?.()
+          }, holdMs)
     try {
-      return await run()
+      return await run(turn)
     } finally {
+      clearTimeout(held)
       release?.()
     }
   }
