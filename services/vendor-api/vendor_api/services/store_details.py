@@ -523,8 +523,11 @@ class StoreDetailsService:
         if problems:
             raise FieldProblems(problems)
         await self.write(db, vendor.id, user_id, section, body)
+        # Read back before the commit: a read after it would open a new transaction, and hold its
+        # connection until the payout email is sent (the session closes after background tasks).
+        view = view_of(vendor, await self._row(db, vendor.id))
         await db.commit()
-        return view_of(vendor, await self._row(db, vendor.id))
+        return view
 
     async def write(
         self,
