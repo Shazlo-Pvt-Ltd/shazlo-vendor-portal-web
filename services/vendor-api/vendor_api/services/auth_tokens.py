@@ -1,8 +1,13 @@
 """One-time tokens in `auth_tokens`: email verification, invites and password resets. Only the
 SHA-256 of a token is stored; a token works once, until it expires.
 
-Every flow locks the user's row before it changes or adds a token of theirs (adding one locks the
-user too, through the foreign key), so two flows for one user cannot deadlock."""
+Every flow locks the user's row before it changes or adds a token of theirs, so two flows for one
+user run one after the other and cannot deadlock.
+
+A lock on a `vendor_users` row is `FOR NO KEY UPDATE` (`key_share=True`) everywhere the row is not
+deleted and keeps its id and email. Such locks still exclude each other, but not the key-share lock
+every row that names the user takes: a running import holds one until it commits, and nobody could
+sign in, set a password or be disabled meanwhile."""
 
 import uuid
 from collections.abc import Collection
@@ -20,7 +25,7 @@ async def lock_user(db: AsyncSession, user_id: uuid.UUID) -> VendorUser | None:
     return await db.scalar(
         select(VendorUser)
         .where(VendorUser.id == user_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
 

@@ -149,7 +149,7 @@ class AuthService:
         await db.refresh(
             user,
             ["password_hash", "status", "email_verified_at", "session_version"],
-            with_for_update=True,
+            with_for_update={"key_share": True},
         )
         if user.password_hash != stored_hash or not user_may_sign_in(user):
             await db.rollback()
@@ -239,7 +239,11 @@ class AuthService:
         token_version = user.session_version
         # Locked until the commit: a reset, a disabling or another change that committed since
         # the request read the user is seen here, and none can come between this and the save.
-        await db.refresh(user, ["password_hash", "status", "session_version"], with_for_update=True)
+        await db.refresh(
+            user,
+            ["password_hash", "status", "session_version"],
+            with_for_update={"key_share": True},
+        )
         # A moved `session_version` means the asking token was ended meanwhile.
         if not user_may_sign_in(user) or user.session_version != token_version:
             raise INVALID_CREDENTIALS

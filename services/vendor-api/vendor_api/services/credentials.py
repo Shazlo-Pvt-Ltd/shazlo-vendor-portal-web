@@ -56,7 +56,7 @@ class CredentialService:
         user = await db.scalar(
             select(VendorUser)
             .where(VendorUser.email == email, VendorUser.status == VendorUserStatus.ACTIVE)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         if user is None:
             return None

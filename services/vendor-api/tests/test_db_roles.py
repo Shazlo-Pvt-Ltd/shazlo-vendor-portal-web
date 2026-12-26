@@ -870,6 +870,7 @@ ALLOWED_TO_THE_SELLER = [
     new_user("{vendor}", "staff"),
     new_user("{other}", "staff", "intruder2@acme.test"),
     change_of("vendor_users", "last_login_at = now(), password_hash = 'h2'", "boss"),
+    "SELECT * FROM vendor_users WHERE id = '{user}' FOR NO KEY UPDATE",
     change_of("vendor_users", "email_verified_at = now()", "boss"),
     change_of("vendor_users", "status = 'disabled'", "user"),
     "UPDATE auth_tokens SET used_at = now() WHERE used_at IS NULL",
