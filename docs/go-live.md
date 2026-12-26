@@ -6,7 +6,7 @@ Razorpay and online payments are out of scope for this launch.
 
 ## Do first
 
-1. **Rotate the leaked MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). The steps and the status are in #286. Do not reuse old values for the new services.
+1. **Create new MongoDB Atlas and Cloudinary credentials** ([#286](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/286), [#348](https://github.com/Shazlo-Pvt-Ltd/shazlo-vendor-portal-web/issues/348)). The steps and the status are in #286. Do not reuse old values for the new services.
 
 ## 1. What is ready
 
@@ -17,7 +17,7 @@ Razorpay and online payments are out of scope for this launch.
 | identity-api | Built, with CLI and Docker image | Hosting and settings only. No Microsoft single sign-on (#402) |
 | vendor-api: seller app, admin app, worker | Built, one Docker image for all three | Hosting and settings only |
 | Publishing to the central app | Outbox, worker and reconciliation built, tested against `central-stub` | The central app's receiver and sign-off ([ADR 0003](adr/0003-central-app-publishing-contract.md), #179) |
-| Legacy `app/` and `backend/` | Stay as they are | Credential rotation; the `backend/` settings in step 8. Moving old brands and products to Postgres (roadmap Phase 8) is not built |
+| Legacy `app/` and `backend/` | Stay as they are | New credentials (step 1 of "Do first"); the `backend/` settings in step 8. Moving old brands and products to Postgres (roadmap Phase 8) is not built |
 
 No GitHub workflow deploys anything. GitHub lists Vercel deployments from October 2026; which projects are connected today is **not verified**.
 
@@ -25,7 +25,7 @@ No GitHub workflow deploys anything. GitHub lists Vercel deployments from Octobe
 
 | What | Who | Notes |
 |---|---|---|
-| Rotate old credentials | Owner of the Atlas, Cloudinary and Render accounts (Naman to confirm who) | Steps in #286 |
+| Create new credentials | Owner of the Atlas, Cloudinary and Render accounts (Naman to confirm who) | Steps in #286 |
 | Hosting for four processes (identity-api, seller app, admin app, worker) and three static sites | Naman | Not chosen ([roadmap](ROADMAP.md), open items). Each front end has a `vercel.json` |
 | Domains, with HTTPS | Naman | Six addresses: three sites, three APIs. The portal and seller API must be **same-site** (share a parent domain), and so must Shazlo One and identity-api, or the `SameSite=Strict` sign-in cookie is not sent. Shazlo One and the Vendors module must be on different origins |
 | Postgres 16 and Redis 7 | Naman | Redis with a password, persistence and no public port. The vendor database owner needs `CREATEROLE` |
