@@ -126,7 +126,11 @@ class CreateAdminRequest(BaseModel):
 class UpdateAdminRequest(BaseModel):
     """Only the fields that are sent change."""
 
-    display_name: DisplayName | None = None
+    display_name: DisplayName | None = Field(
+        default=None,
+        description="No screen sends this yet: it is for a super admin calling the API, to "
+        "correct an admin's name after the invitation.",
+    )
     roles: list[DatabaseText] | None = Field(default=None, min_length=1, max_length=20)
     is_active: bool | None = None
 
@@ -213,6 +217,10 @@ async def create_admin(
     responses=error_responses(*COMMON, (404, ("admin_not_found",)), (422, ("validation_error",))),
 )
 async def get_admin(admin_id: uuid.UUID, response: Response, db: Db, service: Service) -> AdminOut:
+    """One admin account.
+
+    No screen calls this (Admins & roles reads the list): it is for API clients run by a super
+    admin, and it is the address in the `Location` header of `POST /v1/admins`."""
     no_store(response)
     return admin_out(await service.get_admin(db, admin_id))
 

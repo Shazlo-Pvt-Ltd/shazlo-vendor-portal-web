@@ -417,6 +417,7 @@
                 "type": "null"
               }
             ],
+            "description": "No screen sends this yet: it is for a super admin calling the API, to correct an admin's name after the invitation.",
             "title": "Display Name"
           },
           "is_active": {
@@ -816,6 +817,7 @@
     },
     "/v1/admins/{admin_id}": {
       "get": {
+        "description": "One admin account.\n\nNo screen calls this (Admins & roles reads the list): it is for API clients run by a super\nadmin, and it is the address in the `Location` header of `POST /v1/admins`.",
         "operationId": "get_admin_v1_admins__admin_id__get",
         "parameters": [
           {
@@ -1488,7 +1490,7 @@
     },
     "/v1/me": {
       "get": {
-        "description": "The signed-in admin. Profile fields only: no password hash, no tokens.",
+        "description": "The signed-in admin. Profile fields only: no password hash, no tokens.\n\nNo screen calls this (sign-in and refresh already return the profile): it is for API clients\nand operators holding an access token, to see which account and roles it stands for now.",
         "operationId": "me_v1_me_get",
         "responses": {
           "200": {

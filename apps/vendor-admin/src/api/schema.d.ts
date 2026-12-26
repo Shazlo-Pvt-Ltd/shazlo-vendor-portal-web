@@ -54,7 +54,10 @@ export interface paths {
         /**
          * Me
          * @description The admin behind the token: the id and the roles in it. Nothing is looked up, because
-         *     admins live in identity-api; this is the first admin endpoint and a check for Phase 3.
+         *     admins live in identity-api.
+         *
+         *     No screen calls this: it is for CI, runbooks and operators, to check that an identity-api
+         *     token is accepted here and that the seller app does not serve the admin routes.
          */
         get: operations["me_v1_admin_me_get"];
         put?: never;
@@ -140,6 +143,9 @@ export interface paths {
          * Get Stats
          * @description How many events are `pending`, `sending` and `dead`, and how long the oldest due one has
          *     waited (also on `/ready`, for monitoring).
+         *
+         *     No screen calls this (the outbox list carries its own `counts`): it is for operators and
+         *     monitoring holding an admin token (docs/runbooks/central-publishing.md).
          */
         get: operations["get_stats_v1_admin_outbox_stats_get"];
         put?: never;
@@ -225,6 +231,9 @@ export interface paths {
          * List Reviews
          * @description The queue: what vendors have submitted, filterable and paged. Pending reviews come oldest
          *     first, so the one that has waited longest is on top; other statuses come newest first.
+         *
+         *     No screen calls this (Shazlo One reads `/v1/admin/queue`): it is for the CI end-to-end job
+         *     and for operators following the runbooks, who find the review to approve with it.
          */
         get: operations["list_reviews_v1_admin_reviews_get"];
         put?: never;
@@ -421,6 +430,9 @@ export interface paths {
         /**
          * Get Vendor Commission
          * @description A brand's commission. `404` for an unknown vendor.
+         *
+         *     No screen calls this (the vendor list and detail carry `commission`): it is for API clients
+         *     that need one brand's commission alone, such as Shazlo One's end-to-end tests.
          */
         get: operations["get_vendor_commission_v1_admin_vendors__vendor_id__commission_get"];
         put?: never;

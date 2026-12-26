@@ -189,3 +189,12 @@ def test_every_known_code_is_documented(document: dict[str, Any]) -> None:
     text = json.dumps(document)
     for code in ERROR_CODES:
         assert f"`{code}`" in text, f"{code} is described but no endpoint lists it"
+
+
+def test_routes_no_screen_calls_say_who_they_are_for(document: dict[str, Any]) -> None:
+    for path in ("/v1/me", "/v1/admins/{admin_id}"):
+        description = " ".join(document["paths"][path]["get"]["description"].split())
+        assert "No screen calls this" in description
+        assert "it is for" in description
+    patch = document["components"]["schemas"]["UpdateAdminRequest"]["properties"]
+    assert "it is for" in patch["display_name"]["description"]

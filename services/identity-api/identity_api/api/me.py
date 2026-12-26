@@ -15,6 +15,9 @@ router = APIRouter(tags=["me"])
     responses=error_responses((401, ("unauthorized",)), (403, ("password_change_required",))),
 )
 async def me(response: Response, admin: Annotated[Admin, Depends(current_admin)]) -> AdminProfile:
-    """The signed-in admin. Profile fields only: no password hash, no tokens."""
+    """The signed-in admin. Profile fields only: no password hash, no tokens.
+
+    No screen calls this (sign-in and refresh already return the profile): it is for API clients
+    and operators holding an access token, to see which account and roles it stands for now."""
     no_store(response)
     return profile_of(admin)
