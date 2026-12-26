@@ -17,6 +17,7 @@ import { SaveStatus, useAutosave } from '../../../lib/autosave'
 import { missingNamedPhotos, NAMED_PHOTO_ANGLES, productProblems, sizeChartGroupFor, SUBMIT_REQUIREMENTS, TRYON_REQUIRED, tryonCount, type SubmitRequirement } from '../../../lib/catalog'
 import { formatCount, formatINR } from '../../../lib/format'
 import { visibleLine } from '../../../lib/visibleText'
+import { useHeld } from '../../../session/AuthProvider'
 import { FORM_MAX_WIDTH, useNavMode } from '../../../shell/layout'
 import { StickyFooter } from '../../../shell/StickyFooter'
 import { useFullScreenTask } from '../../../shell/task'
@@ -87,6 +88,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const menuId = useId()
   const mode = useNavMode()
   const phone = mode === 'phone'
+  const held = useHeld()
   const me = useMe().data
   const commission = me?.vendor.commission ?? null
   const storeDetailsComplete = me?.setup.store_details ?? true
@@ -512,7 +514,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     price: <PriceSection refusedMrp={refusedMrp} form={form} readOnly={readOnly} live={live} commission={commission} problems={shown} idPrefix={idPrefix} plain={plain} />,
   })
 
-  const spelled = deleteText(current?.title || copy.untitled, outcomeNow, status)
+  const spelled = deleteText(current?.title || copy.untitled, outcomeNow, status, held)
   const dialogText = { title: spelled.title, body: spelled.body, confirm: spelled.confirm ?? copy.archive.cancel }
   const menus = (
     <>
@@ -604,7 +606,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
             </Stack>
           }
           title={stepName(step)}
-          subtitle={joined(productName, current ? statusWords(current) : null, saveNote)}
+          subtitle={joined(productName, current ? statusWords(current, held) : null, saveNote)}
         />
         <Stack ref={lockRef} spacing={1.5} sx={{ mb: errorBanner || (bannersHere && statusBanners.length) ? 3 : 0 }}>
           {errorBanner}

@@ -92,6 +92,8 @@ export function securityHeaders(options: HeaderOptions): Record<string, string> 
     'Content-Security-Policy': contentSecurityPolicy(options),
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
+    // A page that opened this one keeps no handle to it. Framed modules and noopener links are unaffected.
+    'Cross-Origin-Opener-Policy': 'same-origin',
     'Permissions-Policy': PERMISSIONS_POLICY,
   }
   if (options.mode === 'production') {

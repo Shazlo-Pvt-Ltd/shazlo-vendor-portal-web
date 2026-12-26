@@ -1,6 +1,6 @@
 # Shazlo backend (legacy)
 
-A Node.js/Express backend with MongoDB for the consumer waitlist, brand registration, catalog upload and the old seller approval screens. **It is the legacy service**: the rewrite replaces its vendor and admin parts with `services/vendor-api` and `services/identity-api` and leaves it untouched until Phase 8 of the [roadmap](../docs/ROADMAP.md). It has no authentication, so the admin and upload endpoints below are **off by default**: they are mounted only when `LEGACY_ADMIN_ENABLED=true`, which is for local development. On a deployed service leave it unset; those routes then answer `404`. Every route that touches the database is rate-limited per client address (see [Rate limits](#rate-limits)).
+A Node.js/Express backend with MongoDB for the consumer waitlist, brand registration, catalog upload and the old seller approval screens. **It is the legacy service**: the rewrite replaces its vendor and admin parts with `services/vendor-api` and `services/identity-api` and leaves it untouched until Phase 8 of the [roadmap](../docs/ROADMAP.md). It has no authentication, so the admin and upload endpoints below are **off by default**: they are mounted only when `LEGACY_ADMIN_ENABLED=true`, which is for local development. On a deployed service leave it unset; those routes then answer `404`, and the server refuses to start with it on. Every route that touches the database is rate-limited per client address (see [Rate limits](#rate-limits)).
 
 ## Prerequisites
 
@@ -15,7 +15,7 @@ A Node.js/Express backend with MongoDB for the consumer waitlist, brand registra
    npm ci
    ```
 
-2. **Environment setup:** copy `.env.example` to `.env` and set `MONGODB_URI` (the connection string with your credentials) and, for image uploads, the three `CLOUDINARY_*` values. `PORT` defaults to 5000. Behind a proxy (Render), also set `TRUST_PROXY` (see [Rate limits](#rate-limits)). The example sets `LEGACY_ADMIN_ENABLED=false`; change it to `true` in your local `.env` only, to mount the unauthenticated `/api/admin` and `/api/upload` routes that the legacy admin screen calls at its `VITE_ADMIN_API_URL` (`app/.env`; the example has `http://localhost:5000`). `CORS_ORIGIN` is a comma-separated list of allowed origins (for example `https://shazlo.store,https://www.shazlo.store`); spaces, trailing slashes and capital letters in an entry are ignored. Unset, every origin is allowed and the server logs a warning, so set it wherever the service is deployed. With `LEGACY_ADMIN_ENABLED=true` it must list at least one origin, or the server refuses to start: otherwise any website the developer visits could call the unauthenticated admin and upload routes and read the answers. Those routes also answer `403` to a browser request from any origin the list does not hold, because CORS alone only hides the answer: a multipart image upload or a bodiless approval is sent cross-origin without a preflight, so it would still run. A request with no `Origin` header (curl, a script) passes. The legacy app picks its screens by subdomain, so list the ones you open; the example's value, `http://localhost:5173,http://crm.localhost:5173,http://seller.localhost:5173`, covers its dev server. A value that lists no origin (such as `,`) is treated as unset, with a warning that says it is set but empty. The list is matched exactly, so the server refuses to start, with a message naming the entry, on anything a browser origin can never match: `*` or any wildcard, `null` (it would let sandboxed frames and `file://` pages read every answer), and an entry that is not `http(s)://host[:port]` (no scheme, a path, a query, a fragment, or a user name or password). A default port (`:443`, `:80`) is dropped and a non-ASCII host is written in punycode, as browsers send them. `JWT_SECRET` is in the example file but no code reads it.
+2. **Environment setup:** copy `.env.example` to `.env` and set `MONGODB_URI` (the connection string with your credentials) and, for image uploads, the three `CLOUDINARY_*` values. `PORT` defaults to 5000. Behind a proxy (Render), also set `TRUST_PROXY` (see [Rate limits](#rate-limits)). The example sets `LEGACY_ADMIN_ENABLED=false`; change it to `true` in your local `.env` only, to mount the unauthenticated `/api/admin` and `/api/upload` routes that the legacy admin screen calls at its `VITE_ADMIN_API_URL` (`app/.env`; the example has `http://localhost:5000`). `CORS_ORIGIN` is a comma-separated list of allowed origins (for example `https://shazlo.store,https://www.shazlo.store`); spaces, trailing slashes and capital letters in an entry are ignored. Unset, every origin is allowed and the server logs a warning, which suits local development only: on a deployed service (Render sets `RENDER`; elsewhere, `NODE_ENV=production`) the server **refuses to start** until it lists every origin the site is served from. With `LEGACY_ADMIN_ENABLED=true` it must list at least one origin, or the server refuses to start: otherwise any website the developer visits could call the unauthenticated admin and upload routes and read the answers. Those routes also answer `403` to a browser request from any origin the list does not hold, because CORS alone only hides the answer: a multipart image upload or a bodiless approval is sent cross-origin without a preflight, so it would still run. A request with no `Origin` header (curl, a script) passes that check. The same setting keeps the routes on your own machine. The server refuses to start with it on a deployed service, or when `CORS_ORIGIN` lists anything but `localhost`, `*.localhost`, `127.0.0.1` or `[::1]`; it listens on `127.0.0.1` only, so a phone, a container or another computer cannot reach it (nor can a client that takes `localhost` to mean only `::1`); and the routes answer `403` to a request from another address or one whose `Host` header names anything else. The legacy app picks its screens by subdomain, so list the ones you open; the example's value, `http://localhost:5173,http://crm.localhost:5173,http://seller.localhost:5173`, covers its dev server. A value that lists no origin (such as `,`) is treated as unset, with a message that says it is empty. The list is matched exactly, so the server refuses to start, with a message naming the entry, on anything a browser origin can never match: `*` or any wildcard, `null` (it would let sandboxed frames and `file://` pages read every answer), and an entry that is not `http(s)://host[:port]` (no scheme, a path, a query, a fragment, or a user name or password). A default port (`:443`, `:80`) is dropped and a non-ASCII host is written in punycode, as browsers send them. `JWT_SECRET` is in the example file but no code reads it.
 
 3. **Database setup:** none. Mongoose creates the collections on first use. With Atlas, allow your IP address in Network Access.
 
@@ -26,7 +26,7 @@ npm run dev     # nodemon
 npm start       # node server.js
 ```
 
-The server listens on port 5000 (or `PORT`). The Express application itself is `app.js`; `server.js` connects to MongoDB and starts listening.
+The server listens on port 5000 (or `PORT`), on `127.0.0.1` only when `LEGACY_ADMIN_ENABLED=true`. The Express application itself is `app.js`; `server.js` connects to MongoDB and starts listening.
 
 ## API endpoints
 
@@ -35,8 +35,8 @@ Mounted in `app.js`:
 | Endpoint | What it does |
 | --- | --- |
 | `GET /api/health` | Health check |
-| `POST /api/waitlist/add` | Add `{ name, email, gender, city }` to the waitlist; a repeated email answers `200` with `alreadyAdded: true`, also when two sign-ups with it arrive at once |
-| `POST /api/register-brand` | Register a brand; a repeated email (in any case, with any padding) answers `409` with `alreadyRegistered: true` and stores nothing, so the first registration stands (the form then points to connect@shazlo.store for changes). Like the waitlist's repeat answer, this tells anyone whether an address is registered |
+| `POST /api/waitlist/add` | Add `{ name, email, gender, city }` to the waitlist. A repeated email stores nothing and gets the same `201` answer as a new one, so the answer does not say who has signed up |
+| `POST /api/register-brand` | Register a brand; a repeated email (in any case, with any padding) answers `409` with `alreadyRegistered: true` and stores nothing, so the first registration stands (the form then points to connect@shazlo.store for changes). Unlike the waitlist's answer, this tells anyone whether an address is registered: the form needs it to say that the changes were not saved |
 | `POST /api/upload/images` (only with `LEGACY_ADMIN_ENABLED=true`) | Upload images (multipart field `images`) to Cloudinary and return their URLs |
 | `POST /api/upload/products` (only with `LEGACY_ADMIN_ENABLED=true`) | Save `{ products, sellerId }`; every product is stored as `pending` |
 | `GET /api/admin/sellers` (all `/api/admin` routes: only with `LEGACY_ADMIN_ENABLED=true`) | List sellers |
@@ -94,6 +94,7 @@ If network B is also limited, `TRUST_PROXY` is too low (every visitor shares one
 ## Environment variables read by the code
 
 ```env
+NODE_ENV=development
 PORT=5000
 MONGODB_URI=your_mongodb_connection_string
 TRUST_PROXY=
@@ -115,4 +116,4 @@ The integration suite starts its own disposable MongoDB process (it downloads th
 
 ## Deployment
 
-There is no Dockerfile or deployment configuration for this service in the repository. It has no authentication: keep `LEGACY_ADMIN_ENABLED` unset, set `CORS_ORIGIN` to the site's origins and `TRUST_PROXY` wherever it runs behind a proxy (its rate limits need it), and it is still not production-ready as it stands.
+There is no Dockerfile or deployment configuration for this service in the repository. It has no authentication: keep `LEGACY_ADMIN_ENABLED` unset, set `NODE_ENV=production` (Render is recognised without it), `CORS_ORIGIN` to the site's origins and `TRUST_PROXY` wherever it runs behind a proxy (its rate limits need it), and it is still not production-ready as it stands.

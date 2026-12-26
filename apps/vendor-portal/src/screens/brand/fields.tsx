@@ -8,6 +8,7 @@ import { useUploadImage } from '../../api/queries'
 import { UploadError } from '../../api/uploads/upload'
 import { StatusPill } from '../../components/StatusPill'
 import { brandCopy as copy } from '../../copy/brand'
+import { ImageReadError, prepareImage, RESAVE_QUALITY } from '../../lib/imageResize'
 import { SafeImage } from '../../security/SafeImage'
 import { COVER_RATIO, initials, type BrandValues } from './schema'
 
@@ -237,6 +238,7 @@ export function ImageField({
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const error = uploadError ?? fieldError
+  const busy = upload.isPending || progress !== null
   const verb = value ? copy.identity.replace : copy.identity.upload
 
   async function send(file: File): Promise<boolean> {
@@ -244,11 +246,13 @@ export function ImageField({
     setRetryFile(null)
     setProgress(0)
     try {
-      const { url } = await upload.mutateAsync({ file, purpose: kind, onProgress: setProgress })
+      // Drawn again on this device, so what the camera wrote beside the picture is not published with it.
+      const picture = await prepareImage(file, { quality: RESAVE_QUALITY, keepTransparency: kind === 'logo' })
+      const { url } = await upload.mutateAsync({ file: picture, purpose: kind, onProgress: setProgress })
       onChange(url)
       return true
     } catch (e) {
-      setUploadError(e instanceof Error && e.message ? e.message : copy.errors.upload)
+      setUploadError(e instanceof ImageReadError ? copy.errors.unreadable : e instanceof Error && e.message ? e.message : copy.errors.upload)
       if (canRetry(e)) setRetryFile(file)
       return false
     } finally {
@@ -268,12 +272,12 @@ export function ImageField({
       variant="outlined"
       startIcon={<Upload size={18} strokeWidth={1.75} aria-hidden="true" />}
       onClick={() => input.current?.click()}
-      disabled={disabled || upload.isPending}
-      aria-label={upload.isPending ? undefined : `${verb} ${text.label.toLowerCase()}`}
+      disabled={disabled || busy}
+      aria-label={busy ? undefined : `${verb} ${text.label.toLowerCase()}`}
       aria-describedby={error ? `${hintId} ${errorId}` : hintId}
       sx={{ ...touchTarget, flexShrink: 0 }}
     >
-      {upload.isPending ? copy.identity.uploading : verb}
+      {busy ? copy.identity.uploading : verb}
     </Button>
   )
   const hint = (
@@ -314,7 +318,7 @@ export function ImageField({
           {error}
         </FormHelperText>
       )}
-      {retryFile && !upload.isPending && (
+      {retryFile && !busy && (
         <Button variant="outlined" onClick={() => track(kind, send(retryFile))} disabled={disabled} sx={{ ...touchTarget, mt: 1 }}>
           {copy.identity.tryAgain}
         </Button>

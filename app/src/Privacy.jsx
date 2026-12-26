@@ -88,7 +88,7 @@ const Privacy = () => {
         <Section title="5. Contact">
           Email us at:
           <br />
-          <a href="mailto:support@shazapp.com">support@shazlo.store</a>
+          <a href="mailto:connect@shazlo.store">connect@shazlo.store</a>
         </Section>
       </Box>
     </Box>

@@ -43,12 +43,15 @@ export const reviewCopy = {
     updated: (changes: string) => `Status updated. ${changes}`,
     change: (title: string, state: string) => `${title}: ${state}.`,
     states: { waiting: 'in review', rejected: 'needs changes', approved: 'live' },
+    approvedHeld: 'approved',
   },
 
   decided: {
     title: 'Recently decided',
     sentBack: (when: string) => `Sent back ${when}`,
     live: (day: string) => `Approved ${day} · live in the app`,
+    // The seller's own application is still in review: nothing of theirs is in the app yet.
+    held: (day: string) => `Approved ${day} · goes live once your account is approved`,
     publishing: (day: string) => `Approved ${day} · publishing to the app`,
     reason: (text: string) => `“${text}”`,
     fix: 'Fix and resubmit',
@@ -62,6 +65,7 @@ export const reviewCopy = {
     emptyRejectedBody: 'If the review team needs changes, the item shows up here with the reason.',
     emptyApprovedTitle: 'Nothing approved yet',
     emptyApprovedBody: 'Approved items go live in the app within minutes and show up here.',
+    emptyApprovedHeldBody: 'Approved items show up here. They go live once your account is approved.',
   },
 
   nothing: {
@@ -77,6 +81,7 @@ export const reviewCopy = {
       { title: 'Reviewed', body: 'Usually within 24 hours, by the Shazlo team.' },
       { title: 'Live or sent back', body: 'Live items appear in the app within minutes. If something needs changes, we say why.' },
     ],
+    heldStep: { title: 'Approved or sent back', body: 'Approved items go live once your account is approved. If something needs changes, we say why.' },
     checksTitle: 'What we check',
     checks: ['Front, back and close-up photos', 'Price matches the tag (MRP)', 'Category and fabric are right', 'Nothing on the prohibited list'],
   },

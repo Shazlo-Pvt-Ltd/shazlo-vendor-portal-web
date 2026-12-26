@@ -24,6 +24,7 @@ SHELL_ERROR_CODES = [
     "weak_password",
     "unknown_role",
     "cannot_deactivate_self",
+    "cannot_reset_self",
     "last_super_admin",
     "admin_not_found",
 ]
@@ -47,8 +48,11 @@ SHELL_OPERATIONS = [
 # code that disappears from an endpoint or moves to another one must fail here, not in the shell.
 SIGNED_IN = {"401": {"unauthorized"}, "403": {"password_change_required"}}
 ADMIN_ONLY = {"401": {"unauthorized"}, "403": {"password_change_required", "forbidden"}}
+# What the body limit answers, on every operation that takes a body.
+BODY = {"408": {"request_timeout"}, "413": {"content_too_large"}}
 DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
     ("post", "/v1/auth/login"): {
+        **BODY,
         "401": {"invalid_credentials"},
         "422": {"validation_error"},
         "429": {"rate_limited"},
@@ -69,6 +73,7 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         "503": {"service_unavailable"},
     },
     ("post", "/v1/auth/change-password"): {
+        **BODY,
         "400": {"invalid_current_password"},
         # invalid_credentials: a concurrent password change or deactivation won the race.
         "401": {"unauthorized", "invalid_credentials"},
@@ -77,6 +82,7 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         "503": {"rate_limiter_unavailable"},
     },
     ("post", "/v1/auth/token"): {
+        **BODY,
         "400": {"unknown_audience", "audience_not_exchangeable"},
         "401": {"unauthorized"},
         "403": {"password_change_required", "audience_not_allowed"},
@@ -90,6 +96,7 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
     ("get", "/v1/admins"): {**ADMIN_ONLY, "422": {"validation_error"}},
     ("get", "/v1/admins/names"): {**SIGNED_IN, "422": {"validation_error"}},
     ("post", "/v1/admins"): {
+        **BODY,
         **ADMIN_ONLY,
         "409": {"email_taken"},
         "422": {"weak_password", "unknown_role", "validation_error"},
@@ -100,14 +107,17 @@ DOCUMENTED_ERRORS: dict[tuple[str, str], dict[str, set[str]]] = {
         "422": {"validation_error"},
     },
     ("patch", "/v1/admins/{admin_id}"): {
+        **BODY,
         **ADMIN_ONLY,
         "404": {"admin_not_found"},
         "409": {"cannot_deactivate_self", "last_super_admin"},
         "422": {"unknown_role", "validation_error"},
     },
     ("post", "/v1/admins/{admin_id}/reset-password"): {
+        **BODY,
         **ADMIN_ONLY,
         "404": {"admin_not_found"},
+        "409": {"cannot_reset_self"},
         "422": {"weak_password", "validation_error"},
     },
 }

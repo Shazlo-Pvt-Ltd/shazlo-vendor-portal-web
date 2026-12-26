@@ -57,7 +57,8 @@ function App() {
               {/* ✅ CRM subdomain routes */}
               <Route path="/" element={<CRMPanel />} />
               <Route path="/dashboard" element={<CRMPanel />} />
-              <Route path="/admin" element={<AdminPortal />} />
+              {/* Its API has no sign-in: only a dev server has the screen, a production build leaves it out. */}
+              {import.meta.env.DEV && <Route path="/admin" element={<AdminPortal />} />}
               <Route path="*" element={<Navigate to="/" replace />} />
             </>
           ) : (

@@ -77,7 +77,7 @@ Schedule, scope, definition of done and risks: `06-mvp-slice-and-migration.md`.
 | D5 | Identity | Separate vendor and admin accounts in the vendor-admin service |
 | D6 | Portal | React SPA; server-rendered fallback only if behind schedule |
 | D7 | Hosting | One small VM, Docker Compose, Cloudflare in front |
-| D8 | Repositories | `shaz` (app and Core); portal repo (frontend, vendor-admin backend, contracts) |
+| D8 | Repositories | Core repo (app and Core); portal repo (frontend, vendor-admin backend, contracts) |
 | D9 | Payments | Cash and UPI on delivery at launch; Razorpay in Core behind a switch |
 | D10 | Stock owner | Core |
 | D11 | Money flow for online payments | **Open (Q37)**: collect and pay out versus Razorpay Route |

@@ -57,7 +57,8 @@ DEVICE_TARGET=android bash .github/scripts/android-device-tests.sh
 **Safari 16.4** needs the Playwright of its time, in a folder of its own:
 
 ```sh
-npm install --prefix ~/old-playwright playwright-core@1.33.0
+cp -R .github/requirements/playwright-safari-16 ~/old-playwright
+npm ci --prefix ~/old-playwright --ignore-scripts
 node ~/old-playwright/node_modules/playwright-core/cli.js install webkit
 cd apps/vendor-portal && OLD_PLAYWRIGHT=~/old-playwright npx playwright test -c playwright.devices.config.ts --project=mac-safari older-safari
 ```
@@ -73,8 +74,9 @@ For an iPhone or iPad, start Appium with its XCUITest driver instead, and name a
 (`xcrun simctl list devices booted`). The first run builds Appium's helper app, which takes minutes.
 
 ```sh
-npx appium@4.1.0 driver install xcuitest
-npx appium@4.1.0 --port 4724 &
+cp -R .github/requirements/appium ~/appium
+npm ci --prefix ~/appium --ignore-scripts
+APPIUM_HOME=~/appium ~/appium/node_modules/.bin/appium --port 4724 &
 SAFARI_DRIVER=http://localhost:4724 SAFARI_UDID=<id> npx playwright test -c test/devices/playwright.safari.config.ts
 ```
 

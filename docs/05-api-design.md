@@ -425,17 +425,17 @@ The MVP keeps the **app on REST** at today's `/v1` routes on **core** and adds t
 | `feed` | `POST /v1/items/getinitial` |
 | `product` and lists | `GET /v1/items/getall` |
 | `swipeRecord` | `POST /v1/user/swipes` |
-| `closets`, `closetCreate`, `closetAddItem`, `closetJoin`, `closetLeave`, `closetRemoveItem`, `closetAddToCart` | `GET /v1/closets/<user_id>/`, `POST /v1/closets/create/`, `add-item/`, `add-collab`, `delete`, `delete-item`, `add-to-cart` |
-| `cart`, `cartAdd`, `cartRemove` | `GET /v1/cart/<user_id>/`, `POST /v1/cart/add/`, `POST /v1/cart/remove/` |
-| `addresses`, `addressSave` | `GET /v1/address/<user_id>/`, `POST /v1/address/` |
+| `closets`, `closetCreate`, `closetAddItem`, `closetJoin`, `closetLeave`, `closetRemoveItem`, `closetAddToCart` | The closet routes |
+| `cart`, `cartAdd`, `cartRemove` | The cart routes |
+| `addresses`, `addressSave` | The address routes |
 | `deviceRegister` | `POST /v1/user/register_fcm` |
-| `orders`, `order` | `GET /v1/order/user/<user_id>` becomes `GET /v1/orders/`, `GET /v1/orders/{id}/` |
+| `orders`, `order` | The order routes become `GET /v1/orders/`, `GET /v1/orders/{id}/` |
 | `orderPlace` | `POST /v1/order-db/` is retired; new `POST /v1/orders/` (a single core transaction) |
 | `orderCancel` | new `POST /v1/orders/{id}/cancel/` |
 | `publicConfig`, `serviceability` | new `GET /v1/public/config`, `GET /v1/serviceability` |
 | Razorpay webhook | new `POST /v1/webhooks/razorpay` (inactive while the switch is off) |
 
-In the MVP these routes also stop trusting `user_id` from the request body (the token identifies the user), which changes the request bodies; the app and core are released together. Vendor and admin routes have no legacy: they are new in the vendor-admin service.
+In the MVP the token identifies the user on these routes, which changes the request bodies; the app and core are released together. Vendor and admin routes have no legacy: they are new in the vendor-admin service.
 
 ## 11. Security checklist for the APIs
 

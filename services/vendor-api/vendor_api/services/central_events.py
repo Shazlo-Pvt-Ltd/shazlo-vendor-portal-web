@@ -54,7 +54,7 @@ from vendor_api.services.central_contract import (
     MAX_BODY_BYTES,
     InvalidEvent,
     contract,
-    is_contract_url,
+    is_website_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -180,12 +180,13 @@ def brand_profile_published(
         ):
             raise EventBuildError("an image of the brand page is not a ready file of the vendor")
     website = profile.website_url
-    if website is not None and not is_contract_url(website):
-        # Saved before the API checked the contract's `uri` format (it took any https:// address
-        # without spaces). The field is optional, so it is left out rather than refused: a page
-        # that cannot be built would block its approval and the reinstatement of its vendor.
+    if website is not None and not is_website_url(website):
+        # Saved before the API checked the contract's rule for it (it took any https:// address
+        # without spaces, then any `uri`). The field is optional, so it is left out rather than
+        # refused: a page that cannot be built would block its approval and the reinstatement of
+        # its vendor.
         logger.warning(
-            "a brand page's website is left out: it is not a valid URL",
+            "a brand page's website is left out: the contract does not take it",
             extra={"profile_id": str(profile.id), "vendor_id": str(vendor.id)},
         )
         website = None

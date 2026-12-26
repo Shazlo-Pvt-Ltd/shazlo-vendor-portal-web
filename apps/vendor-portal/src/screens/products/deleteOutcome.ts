@@ -51,12 +51,13 @@ export interface DeleteText {
   confirm: string | null
 }
 
-export function deleteText(name: string, outcome: DeleteOutcome, status: Schemas['ProductStatus']): DeleteText {
+/** `held`: the seller's account waits for approval, so nothing of it is in the app to leave. */
+export function deleteText(name: string, outcome: DeleteOutcome, status: Schemas['ProductStatus'], held = false): DeleteText {
   switch (outcome) {
     case 'removed':
       return { title: copy.removed.title(name), body: copy.removed.body, confirm: copy.removed.confirm }
     case 'archived':
-      return { title: copy.archived.title(name), body: copy.archived.body(status === 'approved'), confirm: copy.archived.confirm }
+      return { title: copy.archived.title(name), body: copy.archived.body(status === 'approved' && !held), confirm: copy.archived.confirm }
     case 'blocked':
       return { title: copy.blocked.title(name), body: copy.blocked.body, confirm: null }
     default:
@@ -65,12 +66,12 @@ export function deleteText(name: string, outcome: DeleteOutcome, status: Schemas
 }
 
 /** The words for archiving a selection: what happens to each kind of product in it. */
-export function bulkDeleteText(products: readonly Deletable[]): { title: string; body: string } {
+export function bulkDeleteText(products: readonly Deletable[], held = false): { title: string; body: string } {
   const outcomes = products.map(deleteOutcome)
   const blocked = outcomes.filter((o) => o === 'blocked').length
   const drafts = outcomes.some((o) => o === 'unknown' || o === 'removed')
   const archived = outcomes.some((o) => o === 'archived' || o === 'unknown')
-  const live = products.some((p, i) => p.status === 'approved' && outcomes[i] === 'archived')
+  const live = !held && products.some((p, i) => p.status === 'approved' && outcomes[i] === 'archived')
   const body = [archived && copy.bulk.archived, live && copy.bulk.live, drafts && copy.bulk.drafts, blocked > 0 && copy.bulk.blocked(blocked)].filter(Boolean).join(' ')
   return { title: copy.bulk.title(products.length, drafts), body }
 }

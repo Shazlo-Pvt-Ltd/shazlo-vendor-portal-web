@@ -997,6 +997,12 @@ describe('V-07 Product editor', () => {
     expect(screen.getByLabelText('Name')).toHaveAttribute('readonly')
   })
 
+  it('does not give an approved product the word Live while the seller’s own application is in review', { timeout: LONG }, async () => {
+    mockDb().vendors.find((v) => v.name === 'Kalki Studio')!.status = 'pending'
+    await renderApp({ route: route('KS-BDN-022') })
+    await waitFor(() => expect(statusText()).toHaveTextContent(/^Approved$/))
+  })
+
   it('shows a live product\'s changes in review against the live version', { timeout: LONG }, async () => {
     await renderApp({ route: route('KS-HCS-003') })
     const card = await findPart('Live in the app')

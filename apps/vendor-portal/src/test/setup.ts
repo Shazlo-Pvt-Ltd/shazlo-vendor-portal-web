@@ -10,7 +10,11 @@ import { afterEach } from 'vitest'
 configure({ asyncUtilTimeout: 5000 })
 
 // Testing Library only cleans up by itself when the test globals are on; they are not.
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  // A sign-out that a test's server never confirmed leaves a flag there (src/session/signOut.ts).
+  if (typeof window !== 'undefined') localStorage.clear()
+})
 
 // Node 25+ defines its own localStorage/sessionStorage globals (empty without --localstorage-file),
 // which hide jsdom's. Point both back at jsdom's storage, so tests can check nothing is written.

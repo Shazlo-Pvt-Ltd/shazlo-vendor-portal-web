@@ -21,6 +21,7 @@ from vendor_api.api.deps import (
     Limits,
     Sessions,
     current_vendor_user,
+    limit_store_writes,
 )
 from vendor_api.api.views import StoreDetailsOut, store_details_out
 from vendor_api.core.errors import FieldProblems
@@ -47,6 +48,7 @@ router = APIRouter(prefix="/vendor/store-details", tags=["store-details"])
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Current = Annotated[CurrentVendorUser, Depends(current_vendor_user)]
+WRITE_LIMIT = [Depends(limit_store_writes)]
 
 
 def get_store_details(request: Request) -> StoreDetailsService:
@@ -86,7 +88,7 @@ async def _save(
     return store_details_out(view)
 
 
-@router.put("/brand")
+@router.put("/brand", dependencies=WRITE_LIMIT)
 async def save_brand(
     body: BrandIn, response: Response, db: Db, service: Service, current: Current
 ) -> StoreDetailsOut:
@@ -95,7 +97,7 @@ async def save_brand(
     return await _save("brand", body, response, db, service, current)
 
 
-@router.put("/contact")
+@router.put("/contact", dependencies=WRITE_LIMIT)
 async def save_contact(
     body: ContactIn, response: Response, db: Db, service: Service, current: Current
 ) -> StoreDetailsOut:
@@ -103,7 +105,7 @@ async def save_contact(
     return await _save("contact", body, response, db, service, current)
 
 
-@router.put("/delivery")
+@router.put("/delivery", dependencies=WRITE_LIMIT)
 async def save_delivery(
     body: DeliveryIn, response: Response, db: Db, service: Service, current: Current
 ) -> StoreDetailsOut:
@@ -112,7 +114,7 @@ async def save_delivery(
     return await _save("delivery", body, response, db, service, current)
 
 
-@router.put("/returns")
+@router.put("/returns", dependencies=WRITE_LIMIT)
 async def save_returns(
     body: ReturnsIn, response: Response, db: Db, service: Service, current: Current
 ) -> StoreDetailsOut:
@@ -122,7 +124,7 @@ async def save_returns(
     return await _save("returns", body, response, db, service, current)
 
 
-@router.put("/payment")
+@router.put("/payment", dependencies=WRITE_LIMIT)
 async def save_payment(
     body: PaymentIn, response: Response, db: Db, service: Service, current: Current
 ) -> StoreDetailsOut:
@@ -130,7 +132,7 @@ async def save_payment(
     return await _save("payment", body, response, db, service, current)
 
 
-@router.put("/payout")
+@router.put("/payout", dependencies=WRITE_LIMIT)
 async def save_payout(
     body: PayoutIn,
     request: Request,
@@ -174,7 +176,7 @@ async def save_payout(
     return store_details_out(view)
 
 
-@router.put("/business")
+@router.put("/business", dependencies=WRITE_LIMIT)
 async def save_business(
     body: BusinessIn, response: Response, db: Db, service: Service, current: Current
 ) -> StoreDetailsOut:

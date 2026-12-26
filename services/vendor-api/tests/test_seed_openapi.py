@@ -200,6 +200,7 @@ def test_the_seed_command_only_runs_in_dev(
     monkeypatch.setenv("ENV", env)
     if env == "prod":
         for name, value in {
+            "DATABASE_URL": "postgresql://u:p@localhost/db?sslmode=verify-full",
             "EMAIL_BACKEND": "smtp",
             "SMTP_HOST": "smtp.provider.example",
             "PORTAL_BASE_URL": "https://vendors.shazlo.store",

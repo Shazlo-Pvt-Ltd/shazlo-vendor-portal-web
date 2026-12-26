@@ -19,6 +19,7 @@ from import_files import (
     product_xlsx,
     with_parts,
 )
+from shazlo_security.asgi import BodyLimitMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -516,12 +517,13 @@ async def test_a_file_over_the_size_limit_is_a_413_by_its_declared_length(
 
 
 async def test_a_body_that_does_not_declare_its_length_is_cut_off_while_it_streams(
-    tenants: Tenants, override: Callable[..., Settings]
+    tenants: Tenants, override: Callable[..., Settings], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tenants.api.app.state.settings = override(
         tenants.api.app.state.settings, import_max_bytes=2_000
     )
-    sent = 0
+    sent = read_by_route = 0
+    hang_up = BodyLimitMiddleware._hang_up
 
     async def chunks() -> AsyncIterator[bytes]:
         nonlocal sent
@@ -529,9 +531,16 @@ async def test_a_body_that_does_not_declare_its_length_is_cut_off_while_it_strea
             sent += 100
             yield b"x" * 100
 
+    async def after_the_answer(*args: Any) -> None:
+        nonlocal read_by_route
+        read_by_route = sent
+        await hang_up(*args)  # drops what still arrives
+
+    monkeypatch.setattr(BodyLimitMiddleware, "_hang_up", after_the_answer)
     response = await upload(tenants, tenants.a, chunks())
     assert response.status_code == 413
-    assert sent < 20_000  # it stopped reading long before the end
+    assert 0 < read_by_route < 20_000  # it stopped reading long before the end
+    assert response.headers["connection"] == "close"
 
 
 async def test_a_file_with_too_many_rows_is_a_422(

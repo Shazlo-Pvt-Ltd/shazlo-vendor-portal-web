@@ -77,6 +77,7 @@ describe('the word for a decision', () => {
     expect(decisionLabel(rejected, [again, rejected])).toBe('Sent back')
     const approved = item({ state: 'approved' })
     expect(decisionLabel(approved, [again, approved])).toBeUndefined()
+    expect(decisionLabel(approved, [approved], true)).toBe('Approved')
   })
 })
 
@@ -90,6 +91,7 @@ describe('decisions that arrive while the page is open', () => {
     const now = [item({ state: 'rejected' }), brand, item({ id: 'new', subject: { title: 'New kurta' }, state: 'waiting' })]
     expect(statusChanges(before, now)).toEqual(['Indigo kurta: needs changes.'])
     expect(statusChanges(before, [item({ state: 'approved' })])).toEqual(['Indigo kurta: live.'])
+    expect(statusChanges(before, [item({ state: 'approved' })], true)).toEqual(['Indigo kurta: approved.'])
     expect(statusChanges(new Map(), now)).toEqual([])
   })
 })

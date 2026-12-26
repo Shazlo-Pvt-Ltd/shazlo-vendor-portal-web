@@ -79,10 +79,11 @@ export interface Api<Paths extends object> {
 }
 
 // `getToken` supplies the bearer; on a 401, `renew` gets a fresh one once, shared by parallel calls.
+// A call is not sent again when `getOwner` (whose session it is) has changed since: it was made for someone else.
 // `onForbidden` hears every 403: the caller's roles may have changed under it.
 // Only identity-api needs cookies (its HttpOnly refresh cookie); other APIs use bearer tokens, and
 // sending credentials cross-origin would also require Access-Control-Allow-Credentials there.
-export function createApi<Paths extends object>({ baseUrl, getToken, renew, onForbidden, withCookies = false }: { baseUrl: string; getToken: () => string | null; renew?: () => Promise<boolean>; onForbidden?: (error: ApiError) => void; withCookies?: boolean }): Api<Paths> {
+export function createApi<Paths extends object>({ baseUrl, getToken, getOwner, renew, onForbidden, withCookies = false }: { baseUrl: string; getToken: () => string | null; getOwner?: () => string | null; renew?: () => Promise<boolean>; onForbidden?: (error: ApiError) => void; withCookies?: boolean }): Api<Paths> {
   const client = createClient<Paths>({ baseUrl, credentials: withCookies ? 'include' : 'same-origin' })
   client.use({
     onRequest({ request }) {
@@ -101,12 +102,14 @@ export function createApi<Paths extends object>({ baseUrl, getToken, renew, onFo
     }
   }
   async function call<T>(fn: (c: Client<Paths>) => Promise<Result<T>>, options: { renew?: boolean } = {}): Promise<T> {
+    const owner = getOwner?.()
+    const isOwners = () => getOwner?.() === owner
     let result = await send(fn)
-    if (result.response.status === 401 && renew && options.renew !== false && getToken()) {
+    if (result.response.status === 401 && renew && options.renew !== false && isOwners() && getToken()) {
       renewing ??= renew().finally(() => {
         renewing = null
       })
-      if (await renewing) result = await send(fn)
+      if ((await renewing) && isOwners()) result = await send(fn)
     }
     if (result.error !== undefined || !result.response.ok) {
       const error = toApiError(result.response, result.error)

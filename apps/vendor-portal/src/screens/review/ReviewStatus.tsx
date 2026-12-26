@@ -9,7 +9,7 @@ import { paths } from '../../app/paths'
 import { reviewCopy as copy } from '../../copy/review'
 import { srOnly } from '../../lib/a11y'
 import { formatCount } from '../../lib/format'
-import { useSession } from '../../session/AuthProvider'
+import { useHeld, useSession } from '../../session/AuthProvider'
 import { HowReviewWorks } from './HowReviewWorks'
 import { endVisit, previousVisit } from './lastVisit'
 import { DecidedCard, ListsSkeleton, WaitingCard } from './ReviewLists'
@@ -59,7 +59,10 @@ export default function ReviewStatus() {
   const decided = behind ? (decidedBefore.data?.items ?? []) : items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
   const oldest = useSummary().data?.oldest_waiting_hours ?? null
   const id = useId()
-  const lastLoginAt = useSession().user?.last_login_at
+  const { user } = useSession()
+  const lastLoginAt = user?.last_login_at
+  // Approved items of a seller whose own application is in review are not in the app yet.
+  const held = useHeld()
 
   // Main's "new since your last visit": decisions after the previous visit in this tab (or, on the
   // first one, after signing in) are marked. Leaving the page records this visit.
@@ -85,10 +88,10 @@ export default function ReviewStatus() {
   useEffect(() => {
     const now = reviews.data?.newest
     if (!now) return
-    const changes = statusChanges(seen.current, now)
+    const changes = statusChanges(seen.current, now, held)
     if (changes.length > 0) setAnnouncement(copy.announce.updated(changes.join(' ')))
     for (const item of now) seen.current.set(item.id, item.state)
-  }, [reviews.data])
+  }, [reviews.data, held])
 
   const select = (next: TabKey) => {
     setShown(STEP)
@@ -123,8 +126,8 @@ export default function ReviewStatus() {
   else
     panel = (
       <Stack spacing={{ xs: 2.5, md: 3 }}>
-        {tab !== 'rejected' && tab !== 'approved' && <WaitingCard items={waiting} total={counts?.waiting ?? waiting.length} compact={!desktop} />}
-        {tab !== 'waiting' && <DecidedCard items={decided} all={behind ? (decidedBefore.data?.newest ?? []) : reviews.data.newest} since={since} filter={tab} compact={!desktop} />}
+        {tab !== 'rejected' && tab !== 'approved' && <WaitingCard items={waiting} total={counts?.waiting ?? waiting.length} compact={!desktop} held={held} />}
+        {tab !== 'waiting' && <DecidedCard items={decided} all={behind ? (decidedBefore.data?.newest ?? []) : reviews.data.newest} since={since} filter={tab} compact={!desktop} held={held} />}
         {(reviews.data.older || (reviews.isPlaceholderData && shown > STEP)) && (
           <Button variant="outlined" onClick={() => setShown((n) => n + STEP)} disabled={reviews.isPlaceholderData} sx={{ ...touch, alignSelf: 'center' }}>
             {reviews.isPlaceholderData ? copy.olderLoading : copy.older}
@@ -180,7 +183,7 @@ export default function ReviewStatus() {
             )}
           </Box>
           <Box sx={{ minWidth: 0 }}>
-            <HowReviewWorks />
+            <HowReviewWorks held={held} />
           </Box>
         </Box>
       </Stack>

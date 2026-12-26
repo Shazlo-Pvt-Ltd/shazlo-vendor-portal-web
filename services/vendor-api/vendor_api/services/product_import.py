@@ -22,12 +22,16 @@ never half made.
 **Importing the same file again creates nothing new.** A product whose name the vendor already
 uses (letter case and spacing aside; archived products do not count) is reported as `unchanged`
 and left as it is. Imports of one vendor run one after the other, so two at once cannot both make
-the same product.
+the same product. One that waits for its turn holds no database connection, and after a minute it
+gives up with `409 import_in_progress`.
 """
 
+import asyncio
 import math
 import re
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -64,6 +68,17 @@ PRICE_COLUMNS = ("selling_price", "mrp")
 MAX_REPORTED_ERRORS = 500
 # A made product code that is already used (it is random) is tried again this often.
 _CODE_ATTEMPTS = 3
+# Imports that may write at the same time in one process. Each holds a database connection for as
+# long as its products take, so they may never use up the pool that every other request needs.
+WRITERS = 2
+# How long an import waits for its turn to write, and how often it asks.
+TURN_SECONDS = 60.0
+TURN_POLL_SECONDS = 0.25
+IMPORT_IN_PROGRESS = ApiError.kind(
+    409,
+    "import_in_progress",
+    "Another import is still being saved, so nothing was imported. Try again in a few minutes",
+)
 # The column a field of `CreateProductBody` came from, and what to say when its text is too long.
 BODY_FIELD_COLUMNS = {
     "title": "product_name",
@@ -287,7 +302,8 @@ def _colour(row: ImportRow, column: str, typed: str) -> str | None:
 
 def _other_colours(row: ImportRow, typed: list[str], main: str | None) -> list[str]:
     colours: list[str] = []
-    for part in typed:
+    # One more than allowed is enough to say there are too many.
+    for part in typed[: MAX_OTHER_COLOURS + 1]:
         colour = _colour(row, "other_colours", part)
         if colour is None:
             return []
@@ -342,6 +358,7 @@ class ProductImportService:
     def __init__(self, settings: Settings, products: ProductService) -> None:
         self._settings = settings
         self._products = products
+        self._writers = asyncio.Semaphore(WRITERS)
 
     async def run(
         self,
@@ -350,7 +367,11 @@ class ProductImportService:
         user_id: uuid.UUID,
         data: bytes,
         mode: ImportMode,
+        confirm_access: Callable[[], Awaitable[object]],
     ) -> ImportReport:
+        """`confirm_access` raises when the user or the vendor may no longer do this. It is asked
+        after every wait, right before the first use of the catalogue. No database connection is
+        held until then."""
         sheet = await run_in_threadpool(
             read_sheet,
             data,
@@ -368,21 +389,51 @@ class ProductImportService:
             committed=False,
             products=rows,
         )
-        if mode != ImportMode.VALIDATE:
-            # Held until the transaction ends: the next import of this vendor then sees what
-            # this one made.
-            await db.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                {"key": f"product-import:{vendor.id}"},
-            )
-        await self._mark_existing(db, vendor.id, rows)
-        creatable = [row for row in rows if row.status == "valid"]
-        stop = mode == ImportMode.ALL_OR_NOTHING and any(r.status == "rejected" for r in rows)
-        if mode != ImportMode.VALIDATE and creatable and not stop:
-            await self._create(db, vendor, user_id, creatable, atomic=mode != ImportMode.IMPORT)
-            report.committed = any(row.status == "created" for row in rows)
+        writes = mode != ImportMode.VALIDATE
+        async with self._turn(db, vendor.id) if writes else nullcontext():
+            await confirm_access()
+            await self._mark_existing(db, vendor.id, rows)
+            creatable = [row for row in rows if row.status == "valid"]
+            stop = mode == ImportMode.ALL_OR_NOTHING and any(r.status == "rejected" for r in rows)
+            if writes and creatable and not stop:
+                await self._create(db, vendor, user_id, creatable, atomic=mode != ImportMode.IMPORT)
+                report.committed = any(row.status == "created" for row in rows)
         self._finish(report)
         return report
+
+    @asynccontextmanager
+    async def _turn(self, db: AsyncSession, vendor_id: uuid.UUID) -> AsyncIterator[None]:
+        """The right to write: one import per vendor, on all processes, and WRITERS in this one.
+        The vendor's lock is held until the transaction ends, so the next import of this vendor sees
+        what this one made. The lock is asked for and never waited for: a waiting query would hold a
+        database connection."""
+        clock = asyncio.get_running_loop()
+        deadline = clock.time() + TURN_SECONDS
+        while True:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await self._writers.acquire()
+            except TimeoutError as error:
+                raise IMPORT_IN_PROGRESS from error
+            try:
+                locked = await db.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                    {"key": f"product-import:{vendor_id}"},
+                )
+                if locked:
+                    yield
+                # Gives the connection back (and the lock, when nothing was created).
+                await db.commit()
+            except BaseException:
+                await db.rollback()
+                raise
+            finally:
+                self._writers.release()
+            if locked:
+                return
+            if clock.time() >= deadline:
+                raise IMPORT_IN_PROGRESS
+            await asyncio.sleep(TURN_POLL_SECONDS)
 
     async def _mark_existing(
         self, db: AsyncSession, vendor_id: uuid.UUID, rows: list[ImportRow]

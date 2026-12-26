@@ -1,10 +1,14 @@
+import asyncio
+import logging
+import time
 import unicodedata
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -15,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 from redis.exceptions import RedisError
+from shazlo_security.cookies import read_cookie
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
 from shazlo_security.rate_limit import Check
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +36,7 @@ from vendor_api.core.errors import ApiError, FieldProblems, error_response
 from vendor_api.core.settings import Settings
 from vendor_api.core.validation import VisibleText
 from vendor_api.db.models import COMMISSION_MAX_BPS, Vendor, VendorUser
-from vendor_api.db.session import get_session
+from vendor_api.db.session import SessionFactory, get_session, get_session_factory
 from vendor_api.services.auth import (
     INVALID_CURRENT_PASSWORD,
     INVALID_REFRESH_TOKEN,
@@ -40,6 +45,7 @@ from vendor_api.services.auth import (
     AuthSession,
 )
 from vendor_api.services.credentials import CredentialService
+from vendor_api.services.email import EmailService, OutgoingEmail
 from vendor_api.services.signup import SignupData, SignupService
 from vendor_api.services.store_details import (
     BrandIn,
@@ -51,10 +57,18 @@ from vendor_api.services.store_details import (
 )
 
 # The refresh cookie. Host-only (no Domain attribute), so the browser sends it back only to this
-# service, and only to the auth endpoints. Its own name (identity-api's is `identity_refresh`)
-# as well, in case both are ever served from one host.
+# host. With `cookie_secure` its name has the `__Host-` prefix: browsers accept such a cookie only
+# from this host itself, over a secure connection, with Path=/ and no Domain, so a page on a
+# sibling subdomain cannot plant one of the same name (ADR 0009). It then goes to every path here,
+# but only the auth endpoints read it. Over plain local http (`COOKIE_SECURE=false`) browsers
+# refuse the prefix, so the plain name and the auth path are used.
+# Its own name (identity-api's is `identity_refresh`) as well, in case both are ever served from
+# one host.
 COOKIE_NAME = "vendor_refresh"
+HOST_COOKIE_NAME = f"__Host-{COOKIE_NAME}"
 COOKIE_PATH = "/v1/auth"
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -62,8 +76,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 KNOWN_LOGIN_PAIR_TTL_SECONDS = 30 * 24 * 3600
 
 Db = Annotated[AsyncSession, Depends(get_session)]
+TaskSessions = Annotated[SessionFactory, Depends(get_session_factory)]
 Sessions = Annotated[AuthService, Depends(get_sessions)]
-RefreshCookie = Annotated[str | None, Cookie(alias=COOKIE_NAME)]
 
 # ASCII only: the database stores emails lower-cased and checks that, and lower-casing a
 # non-ASCII address can differ between Python and Postgres. A plain addr-spec (dot-atom local
@@ -105,6 +119,27 @@ def get_credential_service(request: Request) -> CredentialService:
 
 
 Credentials = Annotated[CredentialService, Depends(get_credential_service)]
+
+
+async def _prepare_and_send(
+    endpoint: str,
+    open_session: SessionFactory,
+    emails: EmailService,
+    prepare: Callable[[AsyncSession], Awaitable[OutgoingEmail | None]],
+) -> None:
+    """Looks an address up, issues its link and sends it, all after the response has gone out, so
+    how long the answer took says nothing about the address. The caller has been told `202`
+    already, so a failure is logged and dropped, like a failed email."""
+    try:
+        async with open_session() as db:
+            outgoing = await prepare(db)
+    except Exception as error:
+        logger.error(
+            "email not prepared", extra={"endpoint": endpoint, "error": type(error).__name__}
+        )
+        return
+    if outgoing is not None:
+        await emails.deliver(outgoing.to, outgoing.template, outgoing.context)
 
 
 class Message(BaseModel):
@@ -211,6 +246,8 @@ class VerifyEmailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: str = Field(min_length=1, max_length=200)
+    # The password chosen at sign-up, used exactly as typed.
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
 class ResendRequest(BaseModel):
@@ -246,6 +283,7 @@ async def signup(
     (422 `price_rule_not_accepted`). A registered email gets the same answer, and an "you already
     have an account" email: nothing of it is changed.
     """
+    started = time.monotonic()
     no_store(response)
     settings = _settings(request)
     # Counted before anything else, and keyed on the address as typed, not on whether it is
@@ -282,6 +320,9 @@ async def signup(
         ),
     )
     emails.queue(background, outgoing)
+    # Everything is saved: the wait must not keep a database connection.
+    await db.rollback()
+    await asyncio.sleep(started + settings.signup_min_response_ms / 1000 - time.monotonic())
     return Message(message=SIGNUP_ACCEPTED)
 
 
@@ -294,11 +335,19 @@ async def verify_email(
     limits: Limits,
     ip: ClientIp,
 ) -> Response:
-    """Spends a verification token. An unknown, used or expired one is one generic 400."""
+    """Verifies the email with the emailed token and the password chosen at sign-up, so opening a
+    link cannot activate an account someone else made with the address.
+
+    A wrong password, and a token that is unknown, used or expired, are one generic
+    `400 invalid_token`; a wrong password does not spend the token. Someone who forgot the password
+    uses forgot-password, which also verifies the email."""
+    settings = _settings(request)
+    await limits.check("verify_email", [Check("ip", ip, settings.rate_limit_verify_email_ip)])
+    subject = await service.verification_subject(db, body.token)
     await limits.check(
-        "verify_email", [Check("ip", ip, _settings(request).rate_limit_verify_email_ip)]
+        "verify_email", [Check("user", subject, settings.rate_limit_verify_email_user)]
     )
-    await service.verify_email(db, body.token)
+    await service.verify_email(db, body.token, body.password)
     response = Response(status_code=204)
     no_store(response)
     return response
@@ -310,7 +359,7 @@ async def resend_verification(
     request: Request,
     response: Response,
     background: BackgroundTasks,
-    db: Db,
+    open_session: TaskSessions,
     service: Service,
     emails: Emails,
     limits: Limits,
@@ -330,7 +379,13 @@ async def resend_verification(
             ),
         ],
     )
-    emails.queue(background, await service.resend_verification(db, body.email))
+    background.add_task(
+        _prepare_and_send,
+        "resend_verification",
+        open_session,
+        emails,
+        lambda db: service.resend_verification(db, body.email),
+    )
     return Message(message=RESEND_ACCEPTED)
 
 
@@ -387,10 +442,29 @@ def vendor_summary(vendor: Vendor) -> VendorSummary:
 
 
 ORIGIN_NOT_ALLOWED = ApiError.kind(403, "origin_not_allowed", "Request origin is not allowed")
+# Sessions live in Redis: while it is down, a refresh cannot rotate and a logout cannot revoke.
+SESSIONS_UNAVAILABLE = ApiError.kind(503, "service_unavailable", "Service temporarily unavailable")
 
 
 def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
+
+def cookie_name(settings: Settings) -> str:
+    return HOST_COOKIE_NAME if settings.cookie_secure else COOKIE_NAME
+
+
+def cookie_path(settings: Settings) -> str:
+    return "/" if settings.cookie_secure else COOKIE_PATH
+
+
+def refresh_cookie(request: Request) -> str | None:
+    """The refresh token the browser sent. With `cookie_secure` only the `__Host-` cookie counts:
+    the plain name is ignored, never a fallback, because another host could have set it."""
+    return read_cookie(request.headers.getlist("cookie"), cookie_name(_settings(request)))
+
+
+RefreshCookie = Annotated[str | None, Depends(refresh_cookie)]
 
 
 def _request_origin(request: Request) -> str | None:
@@ -427,24 +501,40 @@ CookieOrigin = [Depends(require_allowed_origin)]
 
 def _set_cookie(response: Response, settings: Settings, session: AuthSession) -> None:
     response.set_cookie(
-        COOKIE_NAME,
+        cookie_name(settings),
         session.refresh.token,
         expires=session.refresh.expires_at,
-        path=COOKIE_PATH,
+        path=cookie_path(settings),
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
     )
+    _expire_plain_cookie(response, settings)
 
 
 def _clear_cookie(response: Response, settings: Settings) -> None:
+    # The same name, path and Secure as when it was set, or the browser ignores the deletion.
     response.delete_cookie(
-        COOKIE_NAME,
-        path=COOKIE_PATH,
+        cookie_name(settings),
+        path=cookie_path(settings),
         secure=settings.cookie_secure,
         httponly=True,
         samesite=settings.cookie_samesite,
     )
+    _expire_plain_cookie(response, settings)
+
+
+def _expire_plain_cookie(response: Response, settings: Settings) -> None:
+    """Has the browser drop the plain-named cookie of before the `__Host-` name. It is never
+    read again, so this only tidies up."""
+    if settings.cookie_secure:
+        response.delete_cookie(
+            COOKIE_NAME,
+            path=COOKIE_PATH,
+            secure=True,
+            httponly=True,
+            samesite=settings.cookie_samesite,
+        )
 
 
 def _session_response(
@@ -524,7 +614,7 @@ async def forgot_password(
     request: Request,
     response: Response,
     background: BackgroundTasks,
-    db: Db,
+    open_session: TaskSessions,
     credentials: Credentials,
     emails: Emails,
     limits: Limits,
@@ -541,7 +631,13 @@ async def forgot_password(
             Check("email", body.email.strip().lower(), settings.rate_limit_forgot_password_email),
         ],
     )
-    emails.queue(background, await credentials.forgot_password(db, body.email))
+    background.add_task(
+        _prepare_and_send,
+        "forgot_password",
+        open_session,
+        emails,
+        lambda db: credentials.forgot_password(db, body.email),
+    )
     return Message(message=RESET_ACCEPTED)
 
 
@@ -558,7 +654,9 @@ async def set_password(
     """Accepts an invite or a reset link with a new password.
 
     It activates an invited user, marks the email verified (the link proved it), spends the
-    token and ends every session of the user. A token that is unknown, used or expired is one
+    token and ends every session of the user. A reset by an owner whose email was never verified
+    also clears the store details given at sign-up, payout included: they are `missing` again. A
+    token that is unknown, used or expired is one
     generic `400 invalid_token`. It does not sign the user in: they log in with the new password.
     """
     await limits.check(
@@ -573,7 +671,17 @@ async def set_password(
     return response
 
 
-@router.post("/refresh", response_model=None, dependencies=CookieOrigin)
+@router.post(
+    "/refresh",
+    response_model=None,
+    dependencies=CookieOrigin,
+    responses={
+        503: {
+            "description": "`service_unavailable`: Redis, where sessions live, is down. The "
+            "cookie is kept: retry shortly."
+        }
+    },
+)
 async def refresh(
     request: Request,
     response: Response,
@@ -581,7 +689,7 @@ async def refresh(
     sessions: Sessions,
     limits: Limits,
     ip: ClientIp,
-    token: RefreshCookie = None,
+    token: RefreshCookie,
 ) -> SessionResponse | Response:
     settings = _settings(request)
     checks = [Check("ip", ip, settings.rate_limit_refresh_ip)]
@@ -597,7 +705,11 @@ async def refresh(
     try:
         if not token:
             raise INVALID_REFRESH_TOKEN
-        session = await sessions.refresh(db, token)
+        try:
+            session = await sessions.refresh(db, token)
+        except RedisError as error:
+            _log_sessions_unavailable("refresh", error)
+            raise SESSIONS_UNAVAILABLE from None
     except ApiError as error:
         # Answered here, so Starlette's handler never clears the traceback: an error object
         # raised again by every failed refresh would keep each request's frames.
@@ -606,21 +718,50 @@ async def refresh(
         no_store(failure)
         # A rejected token is of no further use: have the browser drop it. Not on a conflict:
         # the browser already holds the new cookie the concurrent request set, and clearing it
-        # here would log the user out.
-        if error.code != REFRESH_CONFLICT.code:
+        # here would log the user out. Nor while Redis is down: the token may be good, and the
+        # client retries with it.
+        if error.code not in (REFRESH_CONFLICT.code, SESSIONS_UNAVAILABLE.code):
             _clear_cookie(failure, settings)
         return failure
     return _session_response(response, settings, session)
 
 
-@router.post("/logout", status_code=204, dependencies=CookieOrigin)
-async def logout(request: Request, sessions: Sessions, token: RefreshCookie = None) -> Response:
-    if token:
-        await sessions.logout(token)
+@router.post(
+    "/logout",
+    status_code=204,
+    dependencies=CookieOrigin,
+    responses={
+        503: {
+            "description": "`service_unavailable`: Redis, where sessions live, is down, so the "
+            "session could not be ended. The cookie is cleared all the same."
+        }
+    },
+)
+async def logout(request: Request, sessions: Sessions, token: RefreshCookie) -> Response:
+    """Ends the cookie's session and clears the cookie. With Redis down the session cannot be
+    ended (it expires on its own): the answer is 503, and the cookie is cleared all the same."""
     response = Response(status_code=204)
+    if token:
+        try:
+            await sessions.logout(token)
+        except RedisError as error:
+            _log_sessions_unavailable("logout", error)
+            response = error_response(
+                request,
+                SESSIONS_UNAVAILABLE.status_code,
+                SESSIONS_UNAVAILABLE.code,
+                SESSIONS_UNAVAILABLE.message,
+            )
     no_store(response)
     _clear_cookie(response, _settings(request))
     return response
+
+
+def _log_sessions_unavailable(endpoint: str, error: RedisError) -> None:
+    # No traceback: every refresh hits this while Redis is down.
+    logger.warning(
+        "sessions unavailable", extra={"endpoint": endpoint, "error": type(error).__name__}
+    )
 
 
 @router.post("/change-password")

@@ -61,9 +61,12 @@ test('@phone a new brand signs up, confirms the email, fills the brand page and 
   await expect(page.getByRole('heading', { name: 'Application received' })).toBeVisible()
 
   await page.goto(linkIn(await emailTo(request, email, /verify your email/i), '/verify-email'))
-  await expect(page.getByRole('heading', { level: 1, name: /confirmed/i })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Confirm your email' })).toBeVisible()
   // The token is out of the address bar as soon as the page has read it.
   expect(new URL(page.url()).hash).toBe('')
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: 'Confirm my email' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Your email is confirmed' })).toBeVisible()
 
   await page.goto('/login')
   await page.getByLabel('Work email').fill(email)

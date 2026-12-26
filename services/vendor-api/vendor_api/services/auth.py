@@ -17,12 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
+    TokenPurpose,
     Vendor,
     VendorStatus,
     VendorUser,
     VendorUserRole,
     VendorUserStatus,
 )
+from vendor_api.services import auth_tokens
 from vendor_api.services.tokens import VendorTokens
 
 INVALID_CREDENTIALS = ApiError.kind(401, "invalid_credentials", "Invalid email or password")
@@ -147,7 +149,7 @@ class AuthService:
         await db.refresh(
             user,
             ["password_hash", "status", "email_verified_at", "session_version"],
-            with_for_update=True,
+            with_for_update={"key_share": True},
         )
         if user.password_hash != stored_hash or not user_may_sign_in(user):
             await db.rollback()
@@ -230,14 +232,20 @@ class AuthService:
         current_password: str,
         new_password: str,
     ) -> AuthSession:
-        """Sets a new password, ends every refresh family and starts one new session.
-
-        The access tokens already issued stay valid until they expire (at most 15 minutes).
-        """
+        """Sets a new password, ends every refresh family, every unused reset link and every access
+        token issued before (by moving the user's `session_version` on), and starts one new
+        session."""
+        # The version `current_vendor_user` checked the asking token against.
+        token_version = user.session_version
         # Locked until the commit: a reset, a disabling or another change that committed since
         # the request read the user is seen here, and none can come between this and the save.
-        await db.refresh(user, ["password_hash", "status", "session_version"], with_for_update=True)
-        if not user_may_sign_in(user):
+        await db.refresh(
+            user,
+            ["password_hash", "status", "session_version"],
+            with_for_update={"key_share": True},
+        )
+        # A moved `session_version` means the asking token was ended meanwhile.
+        if not user_may_sign_in(user) or user.session_version != token_version:
             raise INVALID_CREDENTIALS
         check = await self._passwords.verify_login(user.password_hash, current_password)
         if not check.ok:
@@ -255,6 +263,10 @@ class AuthService:
         user.password_hash = await self._passwords.hash(new_password)
         user.session_version += 1
         try:
+            # A reset link asked for earlier, perhaps by someone else, must not undo this change.
+            await auth_tokens.end_unused(
+                db, user.id, [TokenPurpose.RESET_PASSWORD], datetime.now(UTC)
+            )
             # Before the commit too: if Redis is down this fails and the change is rolled back,
             # instead of saving the new password with every old session still alive.
             await self._refresh_tokens.revoke_all(user.id)
@@ -288,5 +300,8 @@ class AuthService:
 
     def _access_token(self, user: VendorUser) -> IssuedToken:
         return self._tokens.issue(
-            user_id=user.id, vendor_id=user.vendor_id, role=VendorUserRole(user.role)
+            user_id=user.id,
+            vendor_id=user.vendor_id,
+            role=VendorUserRole(user.role),
+            session_version=user.session_version,
         )

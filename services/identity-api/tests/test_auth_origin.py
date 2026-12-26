@@ -12,6 +12,7 @@ from fakeredis import FakeAsyncRedis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from identity_api.api.auth import COOKIE_NAME, HOST_COOKIE_NAME
 from identity_api.app import create_app
 from identity_api.core.settings import Settings
 from identity_api.services.auth import INVALID_REFRESH_TOKEN, AuthSession
@@ -66,7 +67,7 @@ async def client(api_settings: Settings, auth: RecordingAuth) -> AsyncIterator[h
 
 
 def with_cookie(headers: dict[str, str]) -> dict[str, str]:
-    return {**headers, "Cookie": f"identity_refresh={TOKEN}"}
+    return {**headers, "Cookie": f"__Host-identity_refresh={TOKEN}"}
 
 
 @pytest.mark.parametrize("path", ["/v1/auth/refresh", "/v1/auth/logout"])
@@ -131,7 +132,7 @@ async def test_refresh_from_the_shell_passes_the_origin_check(
 
 def cookie_cleared(response: httpx.Response) -> bool:
     return any(
-        header.startswith("identity_refresh=") and "Max-Age=0" in header
+        header.startswith("__Host-identity_refresh=") and "Max-Age=0" in header
         for header in response.headers.get_list("set-cookie")
     )
 
@@ -160,3 +161,68 @@ async def test_logout_with_redis_down_is_a_503_and_still_clears_the_cookie(
     assert response.headers["cache-control"] == "no-store"
     assert cookie_cleared(response)
     assert auth.calls == [("logout", TOKEN)]
+
+
+# --- The cookie's name --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/v1/auth/refresh", "/v1/auth/logout"])
+async def test_a_plain_named_cookie_is_ignored_and_expired_when_cookies_are_secure(
+    client: httpx.AsyncClient, auth: RecordingAuth, path: str
+) -> None:
+    """Another host under the same parent domain can set the plain name, never the `__Host-` one."""
+    alone = {"Origin": ORIGIN, "Cookie": f"{COOKIE_NAME}=planted"}
+    both = {"Origin": ORIGIN, "Cookie": f"{HOST_COOKIE_NAME}={TOKEN}; {COOKIE_NAME}=planted"}
+    response = await client.post(path, headers=alone)
+    assert response.status_code == (401 if path.endswith("refresh") else 204)
+    assert auth.calls == []
+    await client.post(path, headers=both)
+    assert auth.calls == [(path.rsplit("/", 1)[1], TOKEN)]
+
+    # Browsers ignore a deletion whose attributes the name does not allow.
+    host, plain = response.headers.get_list("set-cookie")
+    assert host.startswith(f'{HOST_COOKIE_NAME}=""; ')
+    assert {"Max-Age=0", "Path=/", "Secure"} <= set(host.split("; "))
+    assert plain.startswith(f'{COOKIE_NAME}=""; ')
+    assert {"Max-Age=0", "Path=/v1/auth"} <= set(plain.split("; "))
+    assert "domain" not in f"{host}{plain}".lower()
+
+
+@pytest.mark.parametrize("path", ["/v1/auth/refresh", "/v1/auth/logout"])
+@pytest.mark.parametrize("space", [b"\xa0", b"\x85"], ids=["a0", "85"])
+async def test_a_name_that_only_resembles_the_host_cookie_is_ignored(
+    client: httpx.AsyncClient, auth: RecordingAuth, path: str, space: bytes
+) -> None:
+    """Browsers see no `__Host-` prefix in such a name, so another host may have set it."""
+    real = f"{HOST_COOKIE_NAME}={TOKEN}".encode()
+    planted = space + f"{HOST_COOKIE_NAME}=planted".encode()
+    origin = (b"Origin", ORIGIN.encode())
+    response = await client.post(path, headers=[origin, (b"Cookie", planted)])
+    assert response.status_code == (401 if path.endswith("refresh") else 204)
+    assert auth.calls == []
+    for cookies in (real + b"; " + planted, planted + b"; " + real):
+        auth.calls.clear()
+        await client.post(path, headers=[origin, (b"Cookie", cookies)])
+        assert auth.calls == [(path.rsplit("/", 1)[1], TOKEN)]
+
+
+async def test_without_secure_cookies_the_plain_name_is_used(
+    api_settings: Settings, auth: RecordingAuth, override: Callable[..., Settings]
+) -> None:
+    """Local http: browsers refuse the `__Host-` prefix without Secure."""
+    settings = override(api_settings, cookie_secure=False, cookie_samesite="strict")
+    redis = FakeAsyncRedis()
+    app = create_app(settings, readiness_checks={}, redis=redis)
+    app.state.auth = auth
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+    ) as http:
+        response = await http.post(
+            "/v1/auth/logout", headers={"Origin": ORIGIN, "Cookie": f"{COOKIE_NAME}={TOKEN}"}
+        )
+    await redis.aclose()
+    assert auth.calls == [("logout", TOKEN)]
+    (cleared,) = response.headers.get_list("set-cookie")
+    assert cleared.startswith(f'{COOKIE_NAME}=""; ')
+    assert {"Max-Age=0", "Path=/v1/auth"} <= set(cleared.split("; "))
+    assert "Secure" not in cleared

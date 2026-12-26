@@ -140,7 +140,7 @@ describe('the session against the API', () => {
     store.close()
   })
 
-  it('the password change’s own 401 renewal (it skips the client’s) also needs a token: none after a sign-out', async () => {
+  it('a 401 for a call made without a token renews nothing after a sign-out', async () => {
     let refreshes = 0
     server.use(
       http.post(`${BASE}/v1/auth/refresh`, () => {
@@ -152,7 +152,6 @@ describe('the session against the API', () => {
     const store = wire()
     await store.start()
     await store.logout()
-    // What useChangePassword (api/queries.ts) asks when its call is refused.
     expect(await handleUnauthorized()).toBe(false)
     expect(refreshes).toBe(1)
     expect(store.getSnapshot()).toMatchObject({ status: 'signedOut', signedOutByUser: true })

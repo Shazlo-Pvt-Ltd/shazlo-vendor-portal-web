@@ -7,29 +7,33 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
-from support import SELLER_ROLE, RecordingSender, sessions_as
+from support import SELLER_ROLE, RecordingSender, sessions_as, tasks_as
 
 from vendor_api.app import create_seller_app
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
     Commission,
     StoreDetails,
+    TokenPurpose,
     Vendor,
     VendorChangeEvent,
     VendorStatusEvent,
     VendorUser,
 )
-from vendor_api.db.session import async_url, get_session
+from vendor_api.db.session import async_url, get_session, get_session_factory
+from vendor_api.services import auth_tokens
 from vendor_api.services.commission import CommissionService
 from vendor_api.services.email import ConsoleEmailSender, EmailService, EmailTemplate
+from vendor_api.services.store_details import SECTION_COLUMNS
 
 PASSWORD = "correct horse battery"  # noqa: S105
 EMAIL = "asha@atelier.test"
@@ -95,6 +99,7 @@ async def api(api_settings: Settings, session: AsyncSession) -> AsyncIterator[Ap
     sender = RecordingSender(ConsoleEmailSender("https://vendors.test", show_links=False))
     app.state.emails = EmailService(sender, retry_delay_seconds=0)
     app.dependency_overrides[get_session] = sessions_as(session, SELLER_ROLE)
+    app.dependency_overrides[get_session_factory] = tasks_as(session, SELLER_ROLE)
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="https://vendors.test") as http:
         yield Api(http, app, sender)
@@ -624,3 +629,120 @@ async def test_a_sign_up_sent_again_after_a_timeout_changes_nothing(
     before = await counts(session)
     assert (await api.signup()).status_code == 202
     assert await counts(session) == before
+
+
+# --- an account made with someone else's address --------------------------------------------
+
+
+async def take_over(api: Api) -> dict[str, str]:
+    """The owner of the address, who never signed up, takes the account over with a reset link and
+    signs in with a password of their own."""
+    await api.http.post("/v1/auth/forgot-password", json={"email": EMAIL})
+    to, template, context = api.sender.sent[-1]
+    assert (to, template) == (EMAIL, EmailTemplate.PASSWORD_RESET)
+    new = "the real owner's password"
+    done = await api.http.post(
+        "/v1/auth/set-password", json={"token": context["token"], "password": new}
+    )
+    assert done.status_code == 204, done.text
+    login = await api.http.post("/v1/auth/login", json={"email": EMAIL, "password": new})
+    assert login.status_code == 200, login.text
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+async def test_a_reset_that_first_proves_the_address_clears_what_the_sign_up_saved(
+    api: Api, session: AsyncSession
+) -> None:
+    assert (await api.signup()).status_code == 202
+    headers = await take_over(api)
+
+    details = (await api.http.get("/v1/vendor/store-details", headers=headers)).json()
+    assert details["payout"] is None
+    assert details["business"] == {"legal_name": None, "gstin": None}
+    assert set(details["missing"]) == {
+        "brand",
+        "contact",
+        "delivery",
+        "returns",
+        "pay_on_delivery",
+        "payout",
+    }
+    (stored,) = await rows(session, StoreDetails)
+    emptied = [column for columns in SECTION_COLUMNS.values() for column in columns]
+    assert {column: getattr(stored, column) for column in emptied} == dict.fromkeys(emptied)
+    # SQL's NULL, not JSON's.
+    assert await session.scalar(select(StoreDetails.delivery.is_(None)))
+
+    cleared = [
+        event
+        for event in await rows(session, VendorChangeEvent)
+        if (event.detail or {}).get("cleared") == "email_not_verified_before_reset"
+    ]
+    assert {str(event.subject) for event in cleared} == set(SECTION_COLUMNS)
+    (user,) = await rows(session, VendorUser)
+    assert {event.actor_id for event in cleared} == {user.id}
+    # The owner is asked for the payout again before adding a product.
+    product = await api.http.post("/v1/vendor/products", json={"title": "Kurta"}, headers=headers)
+    assert (product.status_code, code_of(product)) == (409, "payout_required")
+
+
+async def test_a_reset_by_a_verified_owner_keeps_the_store_details(
+    api: Api, session: AsyncSession
+) -> None:
+    await api.signup()
+    verified = await api.http.post(
+        "/v1/auth/verify-email", json={"token": api.sender.tokens()[-1], "password": PASSWORD}
+    )
+    assert verified.status_code == 204
+    headers = await take_over(api)
+    details = (await api.http.get("/v1/vendor/store-details", headers=headers)).json()
+    assert details["payout"]["account_last4"] == ACCOUNT[-4:]
+    assert details["missing"] == []
+
+
+async def test_a_reset_that_fails_clears_nothing(
+    api: Api, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clearing is part of the reset's transaction."""
+    await api.signup()
+    await api.http.post("/v1/auth/forgot-password", json={"email": EMAIL})
+    before = len(await rows(session, VendorChangeEvent))
+
+    async def down(user_id: uuid.UUID) -> None:
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(api.app.state.sessions, "end_sessions_of_user", down)
+    failed = await api.http.post(
+        "/v1/auth/set-password",
+        json={"token": api.sender.tokens()[-1], "password": "the real owner's password"},
+    )
+    assert failed.status_code == 500
+    (stored,) = await rows(session, StoreDetails)
+    assert stored.payout_account_last4 == ACCOUNT[-4:]
+    assert len(await rows(session, VendorChangeEvent)) == before
+
+
+async def test_an_invited_owner_keeps_the_store_details_of_their_vendor(
+    api: Api, session: AsyncSession
+) -> None:
+    """An invite is not a sign-up by a stranger: the details were put there for this owner."""
+    await api.signup()
+    (user,) = await rows(session, VendorUser)
+    await session.execute(update(VendorUser).values(status="invited", password_hash=None))
+    token = auth_tokens.issue_token(
+        session, user.id, TokenPurpose.INVITE, datetime.now(UTC), timedelta(hours=1)
+    )
+    await session.commit()
+    done = await api.http.post(
+        "/v1/auth/set-password", json={"token": token, "password": "the owner's own password"}
+    )
+    assert done.status_code == 204
+    (stored,) = await rows(session, StoreDetails)
+    assert stored.payout_account_last4 == ACCOUNT[-4:]
+
+
+def test_the_sections_name_every_column_of_the_store_details() -> None:
+    """A column added later must be cleared as well."""
+    named = {column for columns in SECTION_COLUMNS.values() for column in columns}
+    others = {"vendor_id", "created_at", "updated_at", "updated_by"}
+    assert set(StoreDetails.__table__.columns.keys()) == named | others

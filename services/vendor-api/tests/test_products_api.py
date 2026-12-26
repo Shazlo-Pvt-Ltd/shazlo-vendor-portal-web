@@ -9,10 +9,15 @@ import httpx
 import pytest
 from conftest import Tenant, Tenants
 from factories import saved_asset, submittable_revision
+from fakeredis import FakeAsyncRedis, FakeServer
 from product_content import complete_store, photos
+from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from support import set_user
 
+from vendor_api.core.security import RATE_LIMIT_KEY_PREFIX, rate_limit_config
+from vendor_api.core.settings import Settings
 from vendor_api.db.models import (
     Asset,
     AssetKind,
@@ -858,3 +863,110 @@ async def test_every_endpoint_needs_a_vendor_token(tenants: Tenants) -> None:
     for call in calls:
         assert (await call).status_code == 401
     assert (await http.get(PATH, headers=bearer(tenants.admin_token))).status_code == 401
+
+
+# --- Limits and leftovers ------------------------------------------------------------------
+
+
+async def variants_of(session: AsyncSession, product_id: str) -> set[str]:
+    return set(
+        await session.scalars(
+            select(ProductVariant.sku).where(ProductVariant.product_id == uuid.UUID(product_id))
+        )
+    )
+
+
+async def test_variants_a_draft_drops_are_removed(tenants: Tenants, session: AsyncSession) -> None:
+    created = (await create(tenants, tenants.a)).json()
+    for n in range(4):
+        response = await put(
+            tenants, tenants.a, created["id"], variants=[variant(f"NEW-{n}", color=f"shade {n}")]
+        )
+        assert response.status_code == 200, response.text
+        assert await variants_of(session, created["id"]) == {f"NEW-{n}"}
+
+
+async def test_a_variant_a_submitted_version_lists_is_kept(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    product = await approved(session, tenants.a)
+    (live_id,) = await session.scalars(
+        select(ProductVariant.id).where(ProductVariant.product_id == product.id)
+    )
+    path = str(product.id)
+    first = await put(tenants, tenants.a, path, variants=[variant("L-1", size="L")])
+    assert first.status_code == 200, first.text
+    second = await put(tenants, tenants.a, path, variants=[variant("XL-1", size="XL")])
+    assert second.status_code == 200, second.text
+    assert await variants_of(session, path) == {"LIVE-01-M", "XL-1"}
+    # Listed again, it is still the variant the central app knows.
+    back = (await put(tenants, tenants.a, path, variants=LIVE_VARIANTS)).json()
+    assert back["working"]["variants"][0]["id"] == str(live_id)
+    # Archiving drops the unsent version, and with it what only that one listed.
+    await put(tenants, tenants.a, path, variants=[variant("XS-1", size="XS")])
+    assert (await delete(tenants, tenants.a, path)).status_code == 204
+    assert await variants_of(session, path) == {"LIVE-01-M"}
+
+
+async def test_product_changes_are_limited_per_user(
+    tenants: Tenants, override: Callable[..., Settings]
+) -> None:
+    tenants.api.app.state.settings = override(
+        tenants.api.app.state.settings, rate_limit_product_write_vendor="2/60"
+    )
+    created = (await create(tenants, tenants.a)).json()
+    assert (await put(tenants, tenants.a, created["id"])).status_code == 200
+    for refused in (
+        await create(tenants, tenants.a, "KURTA-02"),
+        await put(tenants, tenants.a, created["id"]),
+        await submit(tenants, tenants.a, created["id"]),
+        await delete(tenants, tenants.a, created["id"]),
+    ):
+        assert refused.status_code == 429
+        assert refused.json()["error"]["code"] == "rate_limited"
+        assert 0 < int(refused.headers["retry-after"]) <= 60
+    # Reading goes on, and so do the rest of the team and the other vendor.
+    assert (await get(tenants, tenants.a, created["id"])).status_code == 200
+    by_staff = await put(tenants, tenants.a, created["id"], token=tenants.a.staff_token)
+    assert by_staff.status_code == 200
+    assert (await create(tenants, tenants.b)).status_code == 201
+
+
+async def test_a_disabled_members_token_does_not_stop_the_owner_from_saving(
+    tenants: Tenants, session: AsyncSession, override: Callable[..., Settings]
+) -> None:
+    tenants.api.app.state.settings = override(
+        tenants.api.app.state.settings, rate_limit_product_write_vendor="2/60"
+    )
+    await set_user(session, tenants.a.staff, status="disabled")
+    old = [await create(tenants, tenants.a, token=tenants.a.staff_token) for _ in range(3)]
+    assert [response.status_code for response in old] == [401, 401, 429]
+    assert (await create(tenants, tenants.a)).status_code == 201
+
+
+async def test_a_token_ended_by_a_password_change_does_not_stop_its_user_from_saving(
+    tenants: Tenants, override: Callable[..., Settings]
+) -> None:
+    tenants.api.app.state.settings = override(
+        tenants.api.app.state.settings, rate_limit_product_write_vendor="2/60"
+    )
+    changed = await tenants.api.change_password(tenants.a.owner_token)
+    assert changed.status_code == 200
+    old = [await create(tenants, tenants.a) for _ in range(3)]
+    assert [response.status_code for response in old] == [401, 401, 429]
+    new_token = changed.json()["access_token"]
+    assert (await create(tenants, tenants.a, token=new_token)).status_code == 201
+
+
+async def test_products_are_saved_while_the_rate_limiter_is_down(tenants: Tenants) -> None:
+    server = FakeServer()
+    server.connected = False
+    dead = FakeAsyncRedis(server=server)
+    tenants.api.app.state.rate_limits = RateLimitGuard(
+        RedisRateLimiter(dead, RATE_LIMIT_KEY_PREFIX),
+        rate_limit_config(tenants.api.app.state.settings),
+    )
+    try:
+        assert (await create(tenants, tenants.a)).status_code == 201
+    finally:
+        await dead.aclose()

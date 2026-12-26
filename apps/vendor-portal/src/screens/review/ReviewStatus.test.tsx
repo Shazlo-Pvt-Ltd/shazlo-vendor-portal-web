@@ -132,6 +132,23 @@ describe('V-09 Review status: lists', () => {
     expect(coord).toHaveTextContent('Approved 20 Oct · live in the app')
   })
 
+  it('does not call an approved item live while the seller’s own application is in review', async () => {
+    kalki().status = 'pending'
+    const { user } = await renderApp({ route: '/review' })
+    const decided = await screen.findByRole('region', { name: 'Recently decided' })
+    await waitFor(() => expect(within(decided).getAllByRole('listitem')).toHaveLength(21))
+    const dupatta = rowOf(decided, 'Bandhani Silk Dupatta')
+    expect(dupatta).toHaveTextContent('Approved yesterday · goes live once your account is approved')
+    expect(within(dupatta).getByText('Approved')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^Notifications/ }))
+    const entry = await screen.findByRole('menuitem', { name: /^Bandhani Silk Dupatta is approved\. It goes live once your account is approved/ })
+    expect(within(entry).getByText('Approved')).toBeInTheDocument()
+    // Nowhere on the page: rows, pills, the bell's list or the steps.
+    expect(document.body).not.toHaveTextContent(/live in the app|is live|stays in the app|appear in the app|shoppers still see it/)
+    expect(document.querySelector('[data-status="live"]')).toBeNull()
+  })
+
   it('lists what was sent back even behind a big import', async () => {
     sendMany(db(), 120)
     await renderApp({ route: '/review?tab=rejected' })
