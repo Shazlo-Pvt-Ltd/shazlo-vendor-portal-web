@@ -213,6 +213,7 @@ Read from the environment (and `.env`). Names are the upper-case field names. Fu
 | `CENTRAL_API_URL` / `CENTRAL_SIGNING_KEY_ID` / `CENTRAL_SIGNING_SECRET` | unset | the central app's base URL (https outside dev), the id it knows our secret by, and the secret (at least 32 characters, never logged; `prod` refuses the development and test secrets written in the repository; see the key-rotation runbook). Every request carries a `v2=` HMAC over the timestamp, method, path, query and body, made by `shazlo_security.signing` ([contract](../../docs/adr/0003-contract/README.md#2-transport-and-signing)). The central app must accept `v2=` before this version is deployed |
 | `UPLOAD_MAX_BYTES` | `10485760` | largest image accepted (10 MiB; at most 100 MiB) |
 | `IMPORT_MAX_BYTES` / `IMPORT_MAX_ROWS` | `2097152` / `1000` | the largest bulk-import file (2 MiB; at most 20 MiB) and the most data rows (at most 5000) |
+| `CORE_API_URL` / `CORE_SIGNING_KEY_ID` / `CORE_SIGNING_SECRET` | unset | commands to Core (`services/core_client.py`): all three or none, same rules as the `CENTRAL_*` ones (https outside dev). No route uses them yet |
 | `RECONCILE_ENABLED` / `RECONCILE_AT` | `true` / `03:00` | the worker's nightly reconciliation with the central app, and its time of day (UTC, `HH:MM`) |
 | `RECONCILE_MAX_PENDING` | `1000` | the nightly reconciliation stops adding events, and `resync` waits, while more than this many events wait in the outbox (1 to 1,000,000) |
 

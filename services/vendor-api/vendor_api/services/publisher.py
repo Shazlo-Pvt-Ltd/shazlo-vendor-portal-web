@@ -34,12 +34,11 @@ minus 20% (so a hundred events that failed together do not all come back togethe
 
 import asyncio
 import contextlib
-import http.cookiejar
 import json
 import logging
 import random
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -55,6 +54,7 @@ from sqlalchemy.orm import aliased
 
 from vendor_api.db.models import OutboxEvent, OutboxEventLog, OutboxLogKind, OutboxStatus
 from vendor_api.services.central_events import PRODUCER, iso
+from vendor_api.services.signed_http import NoCookies, Signed, read_capped
 
 logger = logging.getLogger(__name__)
 
@@ -213,43 +213,6 @@ def parse_retry_after(value: str | None, now: datetime) -> float | None:
     return max(0.0, (moment - now).total_seconds())
 
 
-class _NoCookies(http.cookiejar.CookiePolicy):
-    """Refuses every cookie the central app sets and sends none: `httpx.AsyncClient` keeps cookies
-    between requests by default, and a `Set-Cookie` must not become a credential on later ones."""
-
-    netscape = True
-    rfc2965 = False
-    hide_cookie2 = False
-
-    def set_ok(self, cookie: http.cookiejar.Cookie, request: Any) -> bool:
-        return False
-
-    def return_ok(self, cookie: http.cookiejar.Cookie, request: Any) -> bool:
-        return False
-
-    def domain_return_ok(self, domain: str, request: Any) -> bool:
-        return False
-
-    def path_return_ok(self, path: str, request: Any) -> bool:
-        return False
-
-
-class _Signed(httpx.Auth):
-    """Signs each request as built, so what is signed is the method, path, query and body that
-    are sent."""
-
-    requires_request_body = True
-
-    def __init__(self, signer: RequestSigner) -> None:
-        self._signer = signer
-
-    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        request.headers.update(
-            self._signer.headers(request.method, request.url.raw_path, request.content)
-        )
-        yield request
-
-
 class CentralClient:
     """Sends one signed event. No redirects, no cookies, no proxy or `.netrc` credentials, and no
     credential of any kind except the signature."""
@@ -269,10 +232,10 @@ class CentralClient:
             timeout=httpx.Timeout(REQUEST_TIMEOUT),
             follow_redirects=False,
             trust_env=False,
-            auth=_Signed(signer),
+            auth=Signed(signer),
             transport=transport,
         )
-        self._http.cookies.jar.set_policy(_NoCookies())
+        self._http.cookies.jar.set_policy(NoCookies())
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -294,7 +257,7 @@ class CentralClient:
                         "GET", self._versions_url, params=params
                     ) as response:
                         status = response.status_code
-                        raw = await _read_capped(response, MAX_VERSIONS_BYTES)
+                        raw = await read_capped(response, MAX_VERSIONS_BYTES)
             except (TimeoutError, httpx.TimeoutException) as error:
                 raise CentralError("the central app did not answer the versions in time") from error
             except httpx.HTTPError as error:
@@ -339,16 +302,6 @@ class CentralClient:
         except httpx.HTTPError as error:
             return Answer(None, f"network error ({type(error).__name__})")
         return answer
-
-
-async def _read_capped(response: httpx.Response, limit: int) -> bytes | None:
-    """The whole body, or None when it is longer than `limit` (reading stops there)."""
-    received = bytearray()
-    async for chunk in response.aiter_bytes():
-        received += chunk
-        if len(received) > limit:
-            return None
-    return bytes(received)
 
 
 async def _read_answer(response: httpx.Response, now: datetime) -> Answer:
