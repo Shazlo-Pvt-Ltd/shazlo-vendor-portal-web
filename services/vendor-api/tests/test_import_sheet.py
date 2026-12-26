@@ -800,6 +800,34 @@ def test_text_in_very_many_pieces_is_refused_at_once(
     quickly_refused(book)
 
 
+@pytest.mark.parametrize("filler", ["<?a?>", "<!---->"])
+def test_the_comments_allowed_in_long_text_cost_little(
+    filler: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each one joins all the text before it again, so a thousand in 16 MB took ten seconds.
+    monkeypatch.setattr(import_sheet, "MAX_COMPRESSION_RATIO", 10_000)
+
+    def book(count: int) -> bytes:
+        xml = ("\U0001f600" + "a" * 15_500 + filler) * count
+        table = f'<sst xmlns="{MAIN_NS}">{xml}</sst>'
+        return with_shared_strings(xlsx_bytes([good_row()]), table.encode())
+
+    started = time.process_time()
+    assert read(book(import_sheet.MAX_COMMENTS), 1000).rows
+    assert time.process_time() - started < 1.0
+    quickly_refused(book(import_sheet.MAX_COMMENTS + 1))
+
+
+def test_very_many_namespace_prefixes_are_refused() -> None:
+    def book(count: int) -> bytes:
+        names = "".join(f'<b{i}:q xmlns:b{i}="x"/>' for i in range(count))
+        table = f'<sst xmlns="{MAIN_NS}"><si>{names}</si></sst>'
+        return with_shared_strings(xlsx_bytes([good_row()]), table.encode())
+
+    assert read(book(import_sheet.MAX_NAMES // 2)).rows
+    quickly_refused(book(import_sheet.MAX_NAMES + 1))
+
+
 def test_a_few_comments_and_cdata_in_every_string_are_read() -> None:
     row = {name: str(value) for name, value in good_row().items()}
     rows = [[f"{row.get(name, '')} {number}" for name in COLUMNS] for number in range(100)]

@@ -95,16 +95,16 @@ STRINGS_SLACK = 1_000
 MAX_ROW_CELLS = 1024
 ELEMENTS_PER_STRING = 4
 OTHER_ELEMENTS = 200_000
-# The comments and processing instructions of the workbook. ElementTree joins the text around each
-# one again, in time quadratic in their number: a 40 KB file with 400,000 between single letters
-# took two seconds, a 225 KB one minutes. Spreadsheet programs write almost none.
-MAX_COMMENTS = 1_000
+# The comments and processing instructions of the workbook. At each one ElementTree joins again all
+# the text before it, so the time is their number times that text: 400,000 between single letters
+# took two seconds, 1,000 in 16 MB of text ten. Spreadsheet programs write almost none.
+MAX_COMMENTS = 100
 # A namespace's name is built again for every element and attribute that is in it, so it is kept
 # short (those of Office files are under 100 characters).
 MAX_NAMESPACE_CHARS = 255
-# The different names of elements and attributes in one part. The parsers keep each of them, with
-# its namespace, until the part is read: a 760 KB file with 370,000 took a gigabyte of memory. A
-# real part has at most a few hundred.
+# The different names of elements and attributes in one part, and as many namespace prefixes. The
+# parsers keep each name, with its namespace, until the part is read: a 760 KB file with 370,000
+# took a gigabyte of memory. A real part has at most a few hundred.
 MAX_NAMES = 1_000
 # The longest attribute value of a part that is read. openpyxl hashes a protection password in time
 # quadratic in its length, and other code may do as badly with other attributes, so none may be
@@ -521,14 +521,17 @@ class _ElementCount:
     def new_part(self) -> None:
         self.depth = 0
         self.names: set[str] = set()
+        self.prefixes: set[str | None] = set()
         # The open `row` elements ([depth, cells so far]) and `si` elements (depth), innermost
         # last. The reader takes them wherever they are, so nesting them hides nothing.
         self.rows: list[list[int]] = []
         self.strings: list[int] = []
         self.format_depth: int | None = None
 
-    def namespace(self, _prefix: str | None, uri: str | None) -> None:
-        if uri is not None and len(uri) > MAX_NAMESPACE_CHARS:
+    def namespace(self, prefix: str | None, uri: str | None) -> None:
+        self.prefixes.add(prefix)
+        too_long = uri is not None and len(uri) > MAX_NAMESPACE_CHARS
+        if too_long or len(self.prefixes) > MAX_NAMES:
             raise invalid_file("This .xlsx file is not a normal spreadsheet")
 
     def start(self, name: str, attributes: list[str]) -> None:
