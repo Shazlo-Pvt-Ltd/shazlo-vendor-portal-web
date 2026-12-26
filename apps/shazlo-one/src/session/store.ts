@@ -58,7 +58,13 @@ type TabChannel = Pick<BroadcastChannel, 'postMessage' | 'close'> & { onmessage:
 
 export interface SessionDeps {
   /** `POST /v1/auth/refresh`, without the client's own 401 renewal. Throws `ApiError`. */
-  refresh: (signal: AbortSignal) => Promise<unknown>
+  /**
+   * `keepalive` is set while this tab holds no session (a page load): a reload then must not drop the
+   * answer, because the server has replaced the cookie by then and the next page would send the used
+   * one. Never otherwise: a browser does not cancel a keepalive request, so the late answer of a
+   * renewal given up here would still replace the next session's cookie.
+   */
+  refresh: (signal: AbortSignal, keepalive: boolean) => Promise<unknown>
   /** `POST /v1/auth/token` with this identity token. */
   exchange: (audience: string, accessToken: string) => Promise<unknown>
   /** `POST /v1/auth/logout`. The local session has already ended; a failure is remembered and tried again. */
@@ -520,7 +526,7 @@ export class SessionStore {
    */
   private async refreshWithConflictRetry(signal: AbortSignal, turn: Turn, conflict: { retryNextTurn: boolean }): Promise<SessionResponse | undefined> {
     const checked = async () => {
-      const session = await this.deps.refresh(signal)
+      const session = await this.deps.refresh(signal, this.token === null)
       if (!isSessionResponse(session)) throw badAnswer()
       return session
     }

@@ -25,14 +25,17 @@ describe('session restore and renewal', () => {
     fresh.session.close()
   })
 
-  it('asks the browser to finish the refresh though the page goes: its answer carries the only cookie that still works', async () => {
+  it('asks the browser to finish the refresh though the page goes only on a page load; a held session can still give it up', async () => {
     const fetched = vi.spyOn(globalThis, 'fetch')
     onTestFinished(() => fetched.mockRestore())
     const { context } = await signedIn()
-    fetched.mockClear()
-    expect(await context.session.renew()).toBe(true)
-    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true])
     context.session.close()
+    const fresh = createAppContext({ identityUrl: IDENTITY_URL, channel: null })
+    fetched.mockClear()
+    expect(await fresh.session.renew()).toBe(true)
+    expect(await fresh.session.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true, false])
+    fresh.session.close()
   })
 
   it('a call answered 401 after another admin signed in on the page is not sent again as them', async () => {

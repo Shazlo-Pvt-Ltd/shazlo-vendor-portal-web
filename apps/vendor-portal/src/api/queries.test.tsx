@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
+import { createVendorSessionStore } from '../session/vendorSession'
 import { validApplication } from '../test/fixtures'
 import { setupMockApi } from '../test/server'
 import { signInDemoUser } from '../test/session'
@@ -661,12 +662,17 @@ describe('too many product saves', () => {
 })
 
 describe('the refresh', () => {
-  it('a refresh is finished by the browser though the page goes: its answer carries the only cookie that still works', async () => {
+  it('is finished by the browser though the page goes only on a page load; a held session can still give it up', async () => {
     await signedIn()
+    const loading = createVendorSessionStore(() => {})
     const fetched = vi.spyOn(globalThis, 'fetch')
-    onTestFinished(() => fetched.mockRestore())
-    expect(await store!.renew()).toBe(true)
-    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true])
+    onTestFinished(() => {
+      fetched.mockRestore()
+      loading.close()
+    })
+    expect(await loading.renew()).toBe(true)
+    expect(await loading.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true, false])
   })
 })
 

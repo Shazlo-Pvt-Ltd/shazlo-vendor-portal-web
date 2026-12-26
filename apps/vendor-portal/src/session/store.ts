@@ -29,7 +29,13 @@ export interface SessionState {
 
 export interface SessionDeps {
   /** `POST /v1/auth/refresh`: the new session. Throws `ApiError` or `NetworkError`. */
-  refresh: (signal: AbortSignal) => Promise<SessionResponse>
+  /**
+   * `keepalive` is set while this tab holds no session (a page load): a reload then must not drop the
+   * answer, because the server has replaced the cookie by then and the next page would send the used
+   * one. Never otherwise: a browser does not cancel a keepalive request, so the late answer of a
+   * renewal given up here would still replace the next session's cookie.
+   */
+  refresh: (signal: AbortSignal, keepalive: boolean) => Promise<SessionResponse>
   /** `POST /v1/auth/logout`. The local session has already ended; a failure is remembered and tried again. */
   logout: (signal: AbortSignal) => Promise<void>
   /** Called when the session ends, to drop every cached answer of the previous user. */
@@ -485,7 +491,7 @@ export class SessionStore {
    */
   private async refreshWithConflictRetry(signal: AbortSignal, turn: Turn, conflict: { retryNextTurn: boolean }): Promise<SessionResponse | undefined> {
     try {
-      return await this.deps.refresh(signal)
+      return await this.deps.refresh(signal, this.token === null)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'refresh_conflict' && !conflict.retryNextTurn) {
         await new Promise((resolve) => setTimeout(resolve, this.deps.conflictWaitMs ?? 400))
@@ -494,7 +500,7 @@ export class SessionStore {
           conflict.retryNextTurn = true
           return undefined
         }
-        return await this.deps.refresh(signal)
+        return await this.deps.refresh(signal, this.token === null)
       }
       throw error
     }
