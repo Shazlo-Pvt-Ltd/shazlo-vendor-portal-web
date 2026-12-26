@@ -13,12 +13,13 @@ seller app's refresh store) and the same `OUTBOX_EVENTS_ENABLED`.
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
+from shazlo_security.asgi import BodyLimitMiddleware, SecurityHeadersMiddleware
 
 from vendor_api import __version__
 from vendor_api.api import health
@@ -111,8 +112,17 @@ def add_common_state(
 
 
 def add_middleware(
-    app: FastAPI, *, origins: list[str], credentials: bool, methods: list[str]
+    app: FastAPI,
+    *,
+    origins: list[str],
+    credentials: bool,
+    methods: list[str],
+    body_limits: Mapping[str, int | None] | None = None,
 ) -> None:
+    """`body_limits` is `BodyLimitMiddleware`'s `limits`: what needs more than the default."""
+    settings: Settings = app.state.settings
+    # Added first, so it runs inside CORS and the request ID: its refusals carry both.
+    app.add_middleware(BodyLimitMiddleware, limits=body_limits)
     # Middleware added last runs first: request ID wraps CORS so even CORS answers carry an ID.
     app.add_middleware(
         CORSMiddleware,
@@ -125,4 +135,5 @@ def add_middleware(
         expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
     )
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, production=settings.env == "prod")
     register_exception_handlers(app)

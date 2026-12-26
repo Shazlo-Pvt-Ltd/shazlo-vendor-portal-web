@@ -1,6 +1,7 @@
 import re
 import secrets
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -65,6 +66,10 @@ MAX_TRYON_PHOTOS = 5
 EXTRA_FULL = f"You can add up to {MAX_EXTRA_PHOTOS} extra photos."
 _CODE_UNSAFE = re.compile(r"[^A-Za-z0-9._/ -]+")
 _ATTEMPTS = 4
+# How the numbers after a taken variant code are looked up: a few at first, then more, in at most
+# this many queries of about this many codes. Past them the code gets a random end.
+_CODE_LOOKUPS = 5
+_CODES_PER_LOOKUP = 2000
 
 
 @dataclass(frozen=True)
@@ -488,6 +493,7 @@ class ProductService:
             await self._write_children(db, product, revision, content)
             product.version += 1
             await db.flush()
+            await self._drop_unused_variants(db, product)
             await db.commit()
             return product
 
@@ -613,6 +619,7 @@ class ProductService:
                 )
                 await db.execute(delete(Product).where(Product.id == product.id))
             else:
+                await self._drop_unused_variants(db, product)
                 product.status = ProductStatus.ARCHIVED
                 product.version += 1
                 if was_live and self._events is not None:
@@ -728,21 +735,16 @@ class ProductService:
             if taken:
                 raise SKU_TAKEN
         used = {*existing, *keys}
-        # The plain code of every size that needs one, looked up in one query.
-        plain = {
-            _variant_code(product.sku, item.size, 1).lower()
-            for item in content.variants
-            if item.sku is None and (item.size.lower(), item.color.lower()) not in looks
-        }
-        if plain:
-            used.update(
-                await db.scalars(
-                    select(ProductVariant.sku_key).where(
-                        ProductVariant.vendor_id == product.vendor_id,
-                        ProductVariant.sku_key.in_(plain),
-                    )
-                )
-            )
+        made = await self._free_codes(
+            db,
+            product,
+            [
+                item.size
+                for item in content.variants
+                if item.sku is None and (item.size.lower(), item.color.lower()) not in looks
+            ],
+            used,
+        )
         chosen: list[tuple[VariantInput, uuid.UUID]] = []
         new: list[dict[str, object]] = []
         for item in content.variants:
@@ -760,8 +762,7 @@ class ProductService:
             if found is not None:
                 chosen.append((item, found.id))
                 continue
-            sku = item.sku or await self._free_code(db, product, item.size, used)
-            used.add(sku.lower())
+            sku = item.sku or made[item.size].pop(0)
             variant_id = uuid.uuid4()  # ours, so the new variants can go in one statement
             new.append(
                 {
@@ -800,29 +801,62 @@ class ProductService:
                 )
             )
 
-    async def _free_code(
-        self, db: AsyncSession, product: Product, size: str, used: set[str]
-    ) -> str:
-        """`<product code>-<size>` (`-OS` for One size), numbered if that is already used. `used`
-        holds the codes known to be taken, the plain one among them if it is."""
-        code = _variant_code(product.sku, size, 1)
-        if code.lower() not in used:
-            return code
-        number = 2
-        while True:
-            code = _variant_code(product.sku, size, number)
-            number += 1
-            if code.lower() in used:
-                continue
+    async def _drop_unused_variants(self, db: AsyncSession, product: Product) -> None:
+        """Removes the variants no revision of the product lists any more (a draft dropped them
+        before it was ever submitted), so saving a draft again and again leaves nothing behind.
+        The product's row is locked and its revision rows are flushed."""
+        await db.execute(
+            delete(ProductVariant)
+            .where(
+                ProductVariant.product_id == product.id,
+                ~exists().where(ProductRevisionVariant.variant_id == ProductVariant.id),
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+    async def _free_codes(
+        self, db: AsyncSession, product: Product, sizes: list[str], used: set[str]
+    ) -> dict[str, list[str]]:
+        """A code for each of `sizes` (a size is there once for each colour), by size and in order:
+        `<product code>-<size>` (`-OS` for One size), numbered if that is already used. `used`
+        holds the codes known to be taken; what the vendor uses elsewhere is looked up for all the
+        sizes together, so the number of queries does not grow with it."""
+        made: dict[str, list[str]] = {size: [] for size in sizes}
+        missing = Counter(sizes)
+        taken = set(used)
+        first, count = 1, 1  # the plain code alone: it is nearly always free
+        for lookup in range(_CODE_LOOKUPS + 1):
+            if not missing:
+                return made
+            codes = {
+                size: [_variant_code(product.sku, size, n) for n in range(first, first + count)]
+                for size in missing
+            }
             with db.no_autoflush:
-                elsewhere = await db.scalar(
-                    select(ProductVariant.id).where(
-                        ProductVariant.vendor_id == product.vendor_id,
-                        ProductVariant.sku_key == code.lower(),
+                taken.update(
+                    await db.scalars(
+                        select(ProductVariant.sku_key).where(
+                            ProductVariant.vendor_id == product.vendor_id,
+                            ProductVariant.sku_key.in_(
+                                {code.lower() for group in codes.values() for code in group}
+                            ),
+                        )
                     )
                 )
-            if elsewhere is None:
-                return code
+            for size, group in codes.items():
+                for code in group:
+                    if missing[size] and code.lower() not in taken:
+                        made[size].append(code)
+                        taken.add(code.lower())
+                        missing[size] -= 1
+            missing = +missing  # only the sizes that still need some
+            first += count
+            count = min(10 * 4**lookup, _CODES_PER_LOOKUP // max(1, len(missing)))
+        for size, left in missing.items():
+            made[size] += [
+                _variant_code(product.sku, size, secrets.token_hex(4).upper()) for _ in range(left)
+            ]
+        return made
 
     async def _check_assets(
         self, db: AsyncSession, vendor_id: uuid.UUID, content: ProductContent
@@ -957,9 +991,9 @@ class ProductService:
         return RevisionView(revision, variants, images, review)
 
 
-def _variant_code(product_code: str, size: str, number: int) -> str:
+def _variant_code(product_code: str, size: str, number: int | str) -> str:
     part = "OS" if size == "One size" else _CODE_UNSAFE.sub("-", size).strip()
-    suffix = (f"-{part}" if part else "") + (f"-{number}" if number > 1 else "")
+    suffix = (f"-{part}" if part else "") + (f"-{number}" if number != 1 else "")
     return f"{product_code[: 64 - len(suffix)].rstrip()}{suffix}"
 
 

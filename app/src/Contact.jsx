@@ -167,7 +167,7 @@ function ContactPage() {
             <Box sx={{ mt: 4 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
                 <Email sx={{ mr: 2, color: "#F06292" }} />
-                <Typography variant="body1">support@shazlo.com</Typography>
+                <Typography variant="body1">connect@shazlo.store</Typography>
               </Box>
               <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
                 <Phone sx={{ mr: 2, color: "#F06292" }} />

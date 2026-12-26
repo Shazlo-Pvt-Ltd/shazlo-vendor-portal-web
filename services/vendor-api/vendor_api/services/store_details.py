@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from shazlo_security.passwords import MAX_PASSWORD_LENGTH
-from sqlalchemy import select
+from sqlalchemy import null, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +42,25 @@ Section = Literal["brand", "contact", "delivery", "returns", "payment", "payout"
 # Required topics in page order. `pay_on_delivery` is saved by the `payment` section; business
 # details are optional and never missing.
 TOPICS = ("brand", "contact", "delivery", "returns", "pay_on_delivery", "payout")
+# What each section stores.
+SECTION_COLUMNS: dict[Section, tuple[str, ...]] = {
+    "brand": ("sells", "city", "instagram_or_website"),
+    "contact": ("contact_name", "contact_phone", "contact_email"),
+    "delivery": ("delivery",),
+    "returns": ("return_window_days", "return_condition", "refund_days"),
+    "payment": ("pod_cash", "pod_upi"),
+    "payout": (
+        "payout_method",
+        "payout_secret",
+        "payout_key_id",
+        "payout_holder_name",
+        "payout_account_last4",
+        "payout_ifsc",
+        "payout_bank_name",
+        "payout_upi_masked",
+    ),
+    "business": ("legal_name", "gstin"),
+}
 OWNER_ONLY_SECTIONS = frozenset({"payout", "business"})
 
 # Payouts come before the catalogue: products are added only once the owner has said where the
@@ -504,8 +523,11 @@ class StoreDetailsService:
         if problems:
             raise FieldProblems(problems)
         await self.write(db, vendor.id, user_id, section, body)
+        # Read back before the commit: a read after it would open a new transaction, and hold its
+        # connection until the payout email is sent (the session closes after background tasks).
+        view = view_of(vendor, await self._row(db, vendor.id))
         await db.commit()
-        return view_of(vendor, await self._row(db, vendor.id))
+        return view
 
     async def write(
         self,
@@ -529,6 +551,54 @@ class StoreDetailsService:
                 detail=detail,
             )
         )
+        await db.flush()
+
+    async def clear_unproven(
+        self, db: AsyncSession, vendor_id: uuid.UUID, user_id: uuid.UUID
+    ) -> None:
+        """Empties every section saved at sign-up, with an audit event for each, in the caller's
+        transaction: the owner has just proven the address by a reset, and whoever signed up with
+        it never did (`CredentialService.set_password`). The topics are `missing` again.
+
+        The events are `saved` ones with the reason in `detail`: `cleared` is an action the
+        database lets the seller login write for size charts only (0018). For the same reason the
+        vendor's name and phone and a proposed commission stay; an admin reviews those.
+        """
+        row = await db.scalar(
+            select(StoreDetails)
+            .where(StoreDetails.vendor_id == vendor_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None:
+            return
+        saved = [
+            section
+            for section, columns in SECTION_COLUMNS.items()
+            if any(getattr(row, column) is not None for column in columns)
+        ]
+        if not saved:
+            return
+        # null(), not None: None would store JSON's null in `delivery`.
+        empty = {column: null() for section in saved for column in SECTION_COLUMNS[section]}
+        await db.execute(
+            update(StoreDetails)
+            .where(StoreDetails.vendor_id == vendor_id)
+            .values(**empty, updated_by=user_id)
+            .execution_options(synchronize_session=False)
+        )
+        db.expire(row)
+        for section in saved:
+            db.add(
+                VendorChangeEvent(
+                    vendor_id=vendor_id,
+                    subject=ChangeSubject(section),
+                    action="saved",
+                    actor_type=ActorType.VENDOR,
+                    actor_id=user_id,
+                    detail={"cleared": "email_not_verified_before_reset"},
+                )
+            )
         await db.flush()
 
     def _apply(

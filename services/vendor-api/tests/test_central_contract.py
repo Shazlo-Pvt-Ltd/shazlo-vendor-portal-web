@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from shazlo_security.signing import sign_v1, sign_v2
 
-from vendor_api.services.central_contract import Contract, contract, formats_in
+from vendor_api.services.central_contract import WEBSITE_URL, Contract, contract, formats_in
 
 CONTRACT = Path(__file__).resolve().parents[3] / "docs" / "adr" / "0003-contract"
 SCHEMAS = CONTRACT / "schemas"
@@ -243,6 +243,29 @@ def test_a_url_field_that_is_not_a_uri_is_refused(url: str) -> None:
     product = example("product.published")
     product["payload"]["images"][0]["url"] = url
     assert "payload.images.0.url" in contract().problems(product)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://shop.example@other.example/",
+        "https://user:pw@a.example/",
+        "https:///x",
+        "https://127.0.0.1/",
+        "https://localhost/",
+        "https://a.example:8443/",
+    ],
+)
+def test_a_website_that_is_not_a_plain_domain_is_refused(url: str) -> None:
+    brand = example("brand_profile.published")
+    brand["payload"]["website_url"] = url
+    assert "payload.website_url" in contract().problems(brand)
+
+
+def test_the_code_and_the_schema_have_one_rule_for_a_website() -> None:
+    schema = load(SCHEMAS / "brand_profile.published.schema.json")
+    payload = schema["allOf"][1]["properties"]["payload"]["properties"]
+    assert payload["website_url"]["pattern"] == WEBSITE_URL.pattern
 
 
 def test_the_contract_refuses_to_start_with_a_format_it_cannot_check(tmp_path: Path) -> None:

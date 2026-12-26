@@ -71,6 +71,8 @@ export function securityHeaders(options: HeaderOptions): Record<string, string> 
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
+    // A page that opened this one keeps no handle to it. Framed modules and noopener links are unaffected.
+    'Cross-Origin-Opener-Policy': 'same-origin',
     'Permissions-Policy': PERMISSIONS_POLICY,
   }
   if (options.mode === 'production') headers['Strict-Transport-Security'] = HSTS

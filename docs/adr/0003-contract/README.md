@@ -162,7 +162,8 @@ Money is always an **integer number of paise** (1 INR = 100 paise). Times are RF
 | `brand_name` | string | yes | |
 | `tagline` | string | no | At most 160 characters |
 | `about` | string | no | At most 4000 characters |
-| `logo_url`, `banner_url`, `website_url` | HTTPS URL | no | |
+| `logo_url`, `banner_url` | HTTPS URL | no | |
+| `website_url` | HTTPS URL | no | A domain name straight after `https://` (punycode for letters outside a-z): no user name, password, port or IP address |
 | `instagram_handle` | string | no | Without `@` |
 | `categories` | string[] | yes | At least one, unique |
 | `price_range` | `{ min_paise, max_paise }` | yes | `max_paise` is at least `min_paise` |
@@ -203,7 +204,7 @@ Each **variant**: `variant_id` (UUID), `sku`, `size` and `color` (optional), `pr
 
 ### `vendor.commission_changed`
 
-`vendor_id`, `commission_bps` (0 to 4000; 1500 is 15%), `effective_from` (when this rate came into force). The receiver uses the rate for new orders. The aggregate is `commission`, its id the vendor's, so its versions are separate from the vendor's status. Sent for any vendor with an agreed rate, whatever its status. **Proposed: the central app has not agreed it yet** (#179), and must accept it, and `aggregate_type=commission` on `/versions`, before the producer is deployed.
+`vendor_id`, `commission_bps` (0 to 4000; 1500 is 15%), `effective_from` (when this rate came into force). The receiver uses the rate for new orders. The aggregate is `commission`, its id the vendor's, so its versions are separate from the vendor's status. Sent only while the vendor is approved; a rate agreed before that, or during a suspension, is sent when the vendor is approved. **Proposed: the central app has not agreed it yet** (#179), and must accept it, and `aggregate_type=commission` on `/versions`, before the producer is deployed.
 
 ## 5. Delivery rules
 

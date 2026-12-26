@@ -23,6 +23,13 @@ from vendor_api.services.reconciliation import Scope
 EVENT = "vendor.commission_changed"
 
 
+@pytest.fixture
+async def tenants(tenants: Tenants, session: AsyncSession) -> Tenants:
+    """Vendor A approved: nothing is published for one that is not."""
+    await set_vendor_status(session, tenants.a.vendor, "approved")
+    return tenants
+
+
 async def events(session: AsyncSession) -> list[OutboxEvent]:
     rows = await session.scalars(
         select(OutboxEvent)
@@ -35,6 +42,15 @@ async def events(session: AsyncSession) -> list[OutboxEvent]:
 
 def rates(rows: list[OutboxEvent]) -> list[tuple[int, int]]:
     return [(row.version, row.payload["commission_bps"]) for row in rows]
+
+
+async def set_status(tenants: Tenants, action: str, **body: Any) -> None:
+    response = await tenants.api.http.post(
+        f"/v1/admin/vendors/{tenants.a.vendor.id}/{action}",
+        json=body,
+        headers={"Authorization": f"Bearer {tenants.admin_token}"},
+    )
+    assert response.status_code == 200, response.text
 
 
 async def set_to(tenants: Tenants, rate: int) -> None:
@@ -99,24 +115,37 @@ async def test_the_same_rate_is_sent_again_when_its_event_died(
     assert rates(await events(session)) == [(1, 1000), (2, 1000)]
 
 
-async def test_a_suspended_vendors_rate_is_still_sent(
+async def test_a_suspended_vendors_rate_waits_for_the_reinstatement(
     tenants: Tenants, session: AsyncSession
 ) -> None:
-    await set_vendor_status(session, tenants.a.vendor, "suspended")
+    await set_to(tenants, 1000)
+    await set_status(tenants, "suspend", reason="Quality complaints")
     await set_to(tenants, 900)
-    assert rates(await events(session)) == [(1, 900)]
+    assert rates(await events(session)) == [(1, 1000)]
+    await deliver(session, FakeCentral())
+    await session.commit()
+    nightly = await reconciler(session, FakeCentral()).reconcile()
+    assert nightly.written["commission"] == 0
+
+    await set_status(tenants, "approve", reason="Resolved")
+    assert rates(await events(session)) == [(1, 1000), (2, 900)]
+
+
+async def test_a_rate_agreed_before_approval_is_sent_with_the_approval(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await set_vendor_status(session, tenants.a.vendor, "pending")
+    await set_to(tenants, 1100)
+    assert await events(session) == []  # nothing is published for a vendor that is not approved
+    await set_status(tenants, "approve")
+    assert rates(await events(session)) == [(1, 1100)]
 
 
 async def test_approving_an_application_with_a_rate_sends_it(
     tenants: Tenants, session: AsyncSession
 ) -> None:
     await set_vendor_status(session, tenants.a.vendor, "pending")
-    response = await tenants.api.http.post(
-        f"/v1/admin/vendors/{tenants.a.vendor.id}/approve",
-        json={"commission_bps": 1500},
-        headers={"Authorization": f"Bearer {tenants.admin_token}"},
-    )
-    assert response.status_code == 200, response.text
+    await set_status(tenants, "approve", commission_bps=1500)
     assert rates(await events(session)) == [(1, 1500)]
 
 
@@ -203,6 +232,7 @@ async def committed(migrated_db: str) -> AsyncIterator[tuple[Any, uuid.UUID]]:
             product_type="apparel",
             price_min_paise=10_000,
             price_max_paise=90_000,
+            status="approved",
         )
         db.add(vendor)
         await db.commit()

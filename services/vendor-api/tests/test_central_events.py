@@ -274,13 +274,17 @@ def test_a_brand_page_without_images_or_extras_leaves_them_out() -> None:
         "https://bücher.de/",
         "https://shop.example.in/?filter[color]=red",
         "https://example.com/a|b",
+        "https://shop.example@other.example/",
+        "https://127.0.0.1/",
+        "https://[::1/",
+        "https:///x",
     ],
 )
 def test_a_stored_website_the_contract_refuses_is_left_out_with_a_warning(
     url: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Saved before the API checked `format: uri` (the old check took any https:// without
-    # spaces): the page must still publish, or reinstating its vendor would fail.
+    # Saved before the API checked the contract's rule (the old checks took any https:// without
+    # spaces, then any `uri`): the page must still publish, or reinstating its vendor would fail.
     snapshot = a_brand(website_url=url)
     with caplog.at_level(logging.WARNING, logger="vendor_api.services.central_events"):
         event = brand_profile_published(snapshot)

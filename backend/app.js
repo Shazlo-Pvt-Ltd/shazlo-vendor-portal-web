@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -24,6 +25,18 @@ const CATALOG_PATH = /^\/api\/upload\/products\/?$/i;
 // only when LEGACY_ADMIN_ENABLED=true (local development). Leave it unset on deployed services.
 export function legacyAdminEnabled(env = process.env) {
   return String(env.LEGACY_ADMIN_ENABLED ?? "").trim().toLowerCase() === "true";
+}
+
+// True on a hosted service: Render sets RENDER on its services, and a production host NODE_ENV.
+export function isDeployed(env = process.env) {
+  return Boolean(env.RENDER) || String(env.NODE_ENV ?? "").trim().toLowerCase() === "production";
+}
+
+// Whether a host name, as a URL or a Host header spells it, always means this machine. Compared
+// whole, never by prefix: localhost.example.com is somebody else's.
+function isLoopbackHost(hostname) {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || (isIPv4(host) && host.startsWith("127."));
 }
 
 // CORS_ORIGIN is a comma-separated list of allowed origins. Unset (undefined) keeps every origin
@@ -84,14 +97,25 @@ export function corsOrigins(env = process.env) {
 // "simple" request that a browser sends cross-origin without asking first, so on the legacy admin
 // and upload routes (no authentication) any site the developer visits could still make it upload
 // images or approve products. Refuse a browser request whose Origin is not listed, as the cors
-// package compares it (exactly). A request without an Origin (curl, a server) is not sent on a
-// page's behalf and passes.
+// package compares it (exactly). A request without an Origin (curl, a server, a page reading its own
+// origin) passes: localRequestsOnly below decides about those.
 function listedOriginsOnly(origins) {
   return (req, res, next) => {
     const origin = req.get("origin");
     if (origin === undefined || origins.includes(origin)) return next();
     res.status(403).json({ message: "This origin may not use the legacy admin routes" });
   };
+}
+
+// The legacy admin and upload routes answer this machine only. The peer address keeps other
+// computers out whatever interface the server listens on, and the Host header keeps out a site whose
+// name has been pointed at this machine. Both are read raw: req.ip and req.hostname follow
+// X-Forwarded-* headers when TRUST_PROXY is set.
+function localRequestsOnly(req, res, next) {
+  const peer = String(req.socket.remoteAddress ?? "").replace(/^::ffff:/i, "");
+  const host = /^(\[[^\]]*\]|[^:]*)(?::\d+)?$/.exec(req.headers.host ?? "")?.[1] ?? "";
+  if (isLoopbackHost(peer === "::1" ? "[::1]" : peer) && isLoopbackHost(host)) return next();
+  res.status(403).json({ message: "The legacy admin routes answer this machine only" });
 }
 
 // True when CORS_ORIGIN has text but no origin in it (for example "," or " , "), as opposed to unset.
@@ -104,7 +128,7 @@ export function corsOriginsEmpty(env = process.env) {
  * process lifecycle: tests use this same application with a disposable local MongoDB instance.
  *
  * @param {object} [options]
- * @param {object} [options.env] where TRUST_PROXY, LEGACY_ADMIN_ENABLED and CORS_ORIGIN are read; defaults to process.env
+ * @param {object} [options.env] where TRUST_PROXY, LEGACY_ADMIN_ENABLED, CORS_ORIGIN, RENDER and NODE_ENV are read; defaults to process.env
  * @param {object} [options.rateLimits] per-class `{ windowMs, limit }` overrides (lib/rateLimits.js)
  * @param {boolean|number|string[]} [options.trustProxy] Express `trust proxy`; defaults to env.TRUST_PROXY
  */
@@ -131,7 +155,22 @@ export function createApp({
       "LEGACY_ADMIN_ENABLED=true needs CORS_ORIGIN: the unauthenticated admin and upload routes would answer every website. List the origins you open the admin screens at (for example http://crm.localhost:5173)."
     );
   }
+  if (legacyAdminEnabled(env)) {
+    if (isDeployed(env)) {
+      throw new Error(
+        "LEGACY_ADMIN_ENABLED=true is for local development: the admin and upload routes have no authentication. Unset it on a deployed service (RENDER is set, or NODE_ENV is production)."
+      );
+    }
+    const remote = origins.find((origin) => !isLoopbackHost(new URL(origin).hostname));
+    if (remote) {
+      throw new Error(
+        `LEGACY_ADMIN_ENABLED=true is for local development, but CORS_ORIGIN contains "${remote}". List only origins on this machine (localhost, *.localhost, 127.0.0.1 or [::1]), or unset LEGACY_ADMIN_ENABLED. A LAN address does not work either.`
+      );
+    }
+  }
   app.use(cors(origins ? { origin: origins } : undefined));
+  // Before any body is read.
+  if (legacyAdminEnabled(env)) app.use(["/api/upload", "/api/admin"], localRequestsOnly, listedOriginsOnly(origins));
   // Small bodies everywhere (forms and admin actions), except the catalog upload. JSON only:
   // a urlencoded, multipart or text/plain body is one any website can make a visitor's browser
   // post without a CORS preflight, so CORS_ORIGIN could not keep other sites from filling the
@@ -141,9 +180,8 @@ export function createApp({
   app.use("/api/waitlist", createWaitlistRouter({ rateLimits }));
   app.use("/api", createBrandRouter({ rateLimits }));
   if (legacyAdminEnabled(env)) {
-    const fromListedOrigin = listedOriginsOnly(origins);
-    app.use("/api/upload", fromListedOrigin, createUploadRouter({ rateLimits }));
-    app.use("/api/admin", fromListedOrigin, createAdminRouter({ rateLimits }));
+    app.use("/api/upload", createUploadRouter({ rateLimits }));
+    app.use("/api/admin", createAdminRouter({ rateLimits }));
   }
 
   app.get("/api/health", (req, res) => {

@@ -546,6 +546,8 @@ const PRODUCT_SORTS = ['updated_desc', 'price_asc', 'price_desc', 'stock_asc'] a
 
 // ---- brand page ----------------------------------------------------------------------------------
 
+// The published contract's pattern (docs/adr/0003-contract, brand_profile.published website_url).
+const WEBSITE_URL = /^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,58}[A-Za-z0-9])(?:[/?#]|$)/
 const BRAND_FIELDS = ['brand_name', 'tagline', 'about', 'logo_asset_id', 'banner_asset_id', 'website_url', 'instagram_handle', 'categories', 'price_min_paise', 'price_max_paise', 'based_in']
 const HANDLE = /^[A-Za-z0-9._]{1,30}$/
 
@@ -568,7 +570,8 @@ function readBrand(db: MockDb, vendor: VendorRecord, body: Record<string, unknow
   const about = text('about', 4000)
   const basedIn = text('based_in', 120)
   const website = text('website_url', 500)
-  if (website && !/^https:\/\/\S+$/.test(website)) fields.website_url = 'Value error, must be an https:// address without spaces'
+  if (website && !/^https:\/\/\S+$/.test(website)) fields.website_url = 'Value error, must be an https:// address; spaces and other special characters must be %-encoded'
+  else if (website && !WEBSITE_URL.test(website)) fields.website_url = 'Value error, must be a domain name after https://, such as https://atelier.example/shop, without a user name, password, port or IP address'
   const handle = text('instagram_handle', 31)
   if (handle && !HANDLE.test(handle)) fields.instagram_handle = 'Value error, use 1 to 30 letters, digits, dots or underscores'
   const categories = Array.isArray(body.categories) ? body.categories.filter((c): c is string => typeof c === 'string').map((c) => c.trim()) : []
@@ -805,11 +808,15 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const read = await readJson(request)
       if (!read.ok) return badJson(db)
       const token = typeof read.body.token === 'string' ? read.body.token : ''
+      const fields: Record<string, string> = {}
+      for (const key of ['token', 'password']) if (typeof read.body[key] !== 'string' || read.body[key] === '') fields[key] = 'Field required'
+      if (hasErrors(fields)) return invalid(db, fields)
       const found = db.tokens.get(token)
-      if (!found || found.kind !== 'verify') return fail(db, 400, 'invalid_token', 'This link is not valid any more. Ask for a new one.')
+      const user = found?.kind === 'verify' ? db.users.find((u) => u.id === found.userId) : undefined
+      // One answer for a bad link and a wrong password, which does not spend the link.
+      if (!user || user.password !== read.body.password) return fail(db, 400, 'invalid_token', 'The password is wrong, or this link is invalid or has expired')
       db.tokens.delete(token)
-      const user = db.users.find((u) => u.id === found.userId)
-      if (user) user.verified = true
+      user.verified = true
       return noContent(db)
     })),
 
@@ -854,6 +861,8 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (!user || (isPendingInvite(user) && accountOf(db, user.email.toLowerCase()))) return fail(db, 400, 'invalid_token', 'This link is not valid any more. Ask for a new one.')
       db.tokens.delete(token)
       user.password = String(read.body.password)
+      // A reset that first proves an owner's address clears what the sign-up saved.
+      if (found.kind === 'reset' && user.role === 'owner' && !user.verified) db.stores.set(user.vendor_id, emptyStore())
       user.verified = true
       if (user.status === 'invited') user.status = 'active'
       // A new password ends every session of the user.

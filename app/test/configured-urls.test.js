@@ -34,11 +34,15 @@ describe('legacy admin API address', () => {
     expect(adminApiUrl('api/upload/images')).toBe('https://admin.example.test/api/upload/images')
   })
 
-  it('takes a clear-text address in development only', () => {
+  it('takes a clear-text address on a dev server', () => {
     const local = ['http', '//localhost:5000'].join(':')
     vi.stubEnv('VITE_ADMIN_API_URL', local)
     expect(adminApiUrl('/api/admin/sellers')).toBe(`${local}/api/admin/sellers`)
+  })
+
+  it('sends nothing from a production build, whatever the address', () => {
+    vi.stubEnv('VITE_ADMIN_API_URL', 'https://admin.example.test')
     vi.stubEnv('DEV', false)
-    expect(() => adminApiUrl('/api/admin/sellers')).toThrow('VITE_ADMIN_API_URL')
+    expect(() => adminApiUrl('/api/admin/sellers')).toThrow('dev server only')
   })
 })

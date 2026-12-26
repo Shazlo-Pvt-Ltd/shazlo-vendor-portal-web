@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.common import no_store
-from vendor_api.api.deps import CurrentVendorUser, current_vendor_user
+from vendor_api.api.deps import CurrentVendorUser, current_vendor_user, limit_store_writes
 from vendor_api.core.errors import ApiError
 from vendor_api.db.models import SizeChartGroup
 from vendor_api.db.session import get_session
@@ -74,7 +74,7 @@ async def get_size_chart(
     return size_chart_out(await charts.get(db, current.vendor.id, _group(group)))
 
 
-@router.put("/{group}")
+@router.put("/{group}", dependencies=[Depends(limit_store_writes)])
 async def save_size_chart(
     group: str, body: SizeChartIn, response: Response, db: Db, charts: Charts, current: Current
 ) -> SizeChartOut:

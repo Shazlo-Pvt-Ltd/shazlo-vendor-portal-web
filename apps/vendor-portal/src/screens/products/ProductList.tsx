@@ -9,7 +9,9 @@ import type { Schemas } from '../../api/model'
 import { useBulkProducts, useProducts } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { productsCopy as copy } from '../../copy/products'
+import { approvedWord } from '../../copy/status'
 import { formatCount } from '../../lib/format'
+import { useHeld } from '../../session/AuthProvider'
 import { useIsPhone } from '../../shell/layout'
 import type { DeleteOutcome } from './deleteOutcome'
 import { BulkBar, DeleteDialog, OutcomeBanner, RowMenu, type BulkAction, type BulkOutcome, type DeleteTarget } from './list/BulkBar'
@@ -66,6 +68,7 @@ function HeaderActions({ importTo, phone }: { importTo: ImportTo; phone: boolean
 }
 
 function StatusTabs({ value, counts, onChange }: { value: string; counts: Counts | undefined; onChange: (key: string) => void }) {
+  const held = useHeld()
   return (
     <Tabs
       value={value}
@@ -83,7 +86,7 @@ function StatusTabs({ value, counts, onChange }: { value: string; counts: Counts
           sx={{ minHeight: 44, px: 2, color: 'text.secondary', '&.Mui-selected': { color: neutral.ink } }}
           label={
             <span>
-              {tab.label}
+              {tab.key === 'approved' ? approvedWord(held) : tab.label}
               {counts && (
                 <>
                   {' '}
@@ -128,6 +131,7 @@ function Pagination({ page, shown, total, onPage }: { page: number; shown: numbe
 
 // Which empty state fits: a brand-new catalogue, a quiet tab, or filters that match nothing.
 function ListEmpty({ params, onClearFilters, onShowAll, importTo, phone }: { params: ListParams; onClearFilters: () => void; onShowAll: () => void; importTo: ImportTo; phone: boolean }) {
+  const held = useHeld()
   if (params.q || activeFilterCount(params) > 0) {
     return (
       <EmptyState
@@ -143,7 +147,7 @@ function ListEmpty({ params, onClearFilters, onShowAll, importTo, phone }: { par
     )
   }
   if (params.status) {
-    const tab = copy.emptyTab[params.status]
+    const tab = copy.emptyTab[params.status === 'approved' && held ? 'held' : params.status]
     return (
       <EmptyState
         illustration="box"
@@ -182,6 +186,7 @@ function NoProducts({ importTo, phone }: { importTo: ImportTo; phone: boolean })
 export default function ProductList({ importOpen }: { importOpen?: boolean }) {
   const desktop = useMediaQuery((t: Theme) => t.breakpoints.up('md'))
   const phone = useIsPhone()
+  const held = useHeld()
   const navigate = useNavigate()
   const location = useLocation()
   const { search } = location
@@ -343,7 +348,7 @@ export default function ProductList({ importOpen }: { importOpen?: boolean }) {
     <>
       <PageHeader
         title={copy.title}
-        subtitle={data ? copy.subtitle(data.counts.all, data.counts.approved) : query.isPending ? <Skeleton variant="text" width={240} component="span" sx={{ display: 'inline-block' }} /> : undefined}
+        subtitle={data ? copy.subtitle(data.counts.all, data.counts.approved, held) : query.isPending ? <Skeleton variant="text" width={240} component="span" sx={{ display: 'inline-block' }} /> : undefined}
         actions={noProducts ? undefined : <HeaderActions importTo={importTo} phone={phone} />}
       />
 

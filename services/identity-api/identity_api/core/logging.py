@@ -4,6 +4,11 @@ import sys
 from contextvars import ContextVar
 from datetime import UTC, datetime
 
+from shazlo_security.log_safety import format_exception
+
+# One line per committed admin change (services/admins.py).
+AUDIT_LOGGER = "identity_api.audit"
+
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 # Attributes every LogRecord has; anything else was passed through `extra=` and is logged too.
@@ -24,8 +29,8 @@ class JsonFormatter(logging.Formatter):
         for key, value in record.__dict__.items():
             if key not in _RESERVED and not key.startswith("_"):
                 entry[key] = value
-        if record.exc_info:
-            entry["exception"] = self.formatException(record.exc_info)
+        if record.exc_info and record.exc_info[1] is not None:
+            entry["exception"] = format_exception(record.exc_info[1])
         return json.dumps(entry, default=str)
 
 
@@ -35,6 +40,8 @@ def configure_logging(level: str = "INFO") -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level.upper())
+    # The audit lines are INFO, and a quieter LOG_LEVEL must not drop them.
+    logging.getLogger(AUDIT_LOGGER).setLevel(logging.INFO)
     # Route uvicorn's loggers through the root handler; the request middleware logs access lines.
     for name in ("uvicorn", "uvicorn.error"):
         logging.getLogger(name).handlers.clear()

@@ -1,6 +1,8 @@
 // Photos shrink on the device before they upload (spec §7): a 12-megapixel phone photo becomes about
 // 2000 px on its long side, so it uploads in seconds on a mobile connection and never hits the 10 MB
-// limit. The result is always a JPEG or a WebP, the types the upload accepts.
+// limit. The result is a JPEG or a WebP; a logo that may be see-through can stay a PNG. Every photo that can be
+// opened is drawn again, a small one too: what the camera wrote beside the picture, such as where it was
+// taken, stays on the device, and the picture is saved the right way up.
 //
 // The type comes from the file's first bytes, not its name or the browser's label: an iPhone photo
 // (HEIC) renamed to .jpg is still HEIC, and is converted like any other HEIC. Browsers that can open
@@ -10,11 +12,13 @@ import { garmentColour } from '@shazlo/ui'
 
 export const MAX_EDGE = 2000
 export const QUALITY = 0.8
+/** For a JPEG or WebP that needs no shrinking: it is saved a second time, so close to what it was. */
+export const RESAVE_QUALITY = 0.92
 /** What shows through a see-through photo once it is a JPEG. */
 export const MATTE = garmentColour.White
 
 export type ImageKind = 'jpeg' | 'png' | 'webp' | 'gif' | 'heic' | 'avif'
-type OutputKind = 'jpeg' | 'webp'
+type OutputKind = 'jpeg' | 'webp' | 'png'
 
 export const MIME: Record<ImageKind, string> = {
   jpeg: 'image/jpeg',
@@ -25,7 +29,7 @@ export const MIME: Record<ImageKind, string> = {
   avif: 'image/avif',
 }
 
-const EXTENSION: Record<OutputKind | 'png', string> = { jpeg: 'jpg', webp: 'webp', png: 'png' }
+const EXTENSION: Record<OutputKind, string> = { jpeg: 'jpg', webp: 'webp', png: 'png' }
 // Types the upload takes as they are, when no shrinking is needed.
 const UPLOADABLE: readonly ImageKind[] = ['jpeg', 'png', 'webp']
 
@@ -75,7 +79,7 @@ export function fitWithin(width: number, height: number, maxEdge = MAX_EDGE): { 
 }
 
 // "IMG_2231.HEIC" → "IMG_2231.jpg". A name without an extension gets one.
-export function renamed(name: string, kind: OutputKind | 'png'): string {
+export function renamed(name: string, kind: OutputKind): string {
   const base = name.replace(/\.[a-z0-9]{2,5}$/i, '') || 'photo'
   return `${base}.${EXTENSION[kind]}`
 }
@@ -86,7 +90,8 @@ export type Decoded = { width: number; height: number; source: CanvasImageSource
 // their own.
 export interface ImageTools {
   decode: (file: Blob) => Promise<Decoded>
-  encode: (image: Decoded, size: { width: number; height: number }, type: string, quality: number) => Promise<Blob | null>
+  /** `seeThrough` keeps the transparency of a PNG or WebP instead of putting it on {@link MATTE}. */
+  encode: (image: Decoded, size: { width: number; height: number }, type: string, quality: number, seeThrough: boolean) => Promise<Blob | null>
 }
 
 async function readHead(file: Blob, length = 32): Promise<Uint8Array> {
@@ -107,12 +112,14 @@ function relabel(file: File, kind: ImageKind | null): File {
   return new File([file], name, { type: MIME[kind], lastModified: file.lastModified })
 }
 
-function draw(canvas: OffscreenCanvas | HTMLCanvasElement, image: Decoded, width: number, height: number): boolean {
+function draw(canvas: OffscreenCanvas | HTMLCanvasElement, image: Decoded, width: number, height: number, seeThrough: boolean): boolean {
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
   if (!ctx) return false
   // A JPEG has no transparency: a see-through PNG goes on white, not black (the theme's white).
-  ctx.fillStyle = MATTE
-  ctx.fillRect(0, 0, width, height)
+  if (!seeThrough) {
+    ctx.fillStyle = MATTE
+    ctx.fillRect(0, 0, width, height)
+  }
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(image.source, 0, 0, width, height)
@@ -136,10 +143,10 @@ export function browserImageTools(): ImageTools | null {
       }
       return { width: bitmap.width, height: bitmap.height, source: bitmap, close: () => bitmap.close() }
     },
-    encode: async (image, { width, height }, type, quality) => {
+    encode: async (image, { width, height }, type, quality, seeThrough) => {
       if (offscreen) {
         const canvas = new OffscreenCanvas(width, height)
-        if (!draw(canvas, image, width, height)) return null
+        if (!draw(canvas, image, width, height, seeThrough)) return null
         try {
           return await canvas.convertToBlob({ type, quality })
         } catch {
@@ -149,18 +156,24 @@ export function browserImageTools(): ImageTools | null {
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
-      if (!draw(canvas, image, width, height)) return null
+      if (!draw(canvas, image, width, height, seeThrough)) return null
       return new Promise((resolve) => canvas.toBlob(resolve, type, quality))
     },
   }
 }
 
-export type PrepareOptions = { maxEdge?: number; quality?: number; tools?: ImageTools | null }
+export type PrepareOptions = {
+  maxEdge?: number
+  quality?: number
+  /** For a logo: a PNG stays a PNG, and transparency is kept. */
+  keepTransparency?: boolean
+  tools?: ImageTools | null
+}
 
-// The file to upload for a picked photo: shrunk to maxEdge on the long side and saved as a JPEG
-// (a WebP stays a WebP). A JPEG or WebP that is already small enough goes as it is. Throws
-// ImageReadError when the photo cannot be opened and the upload would not accept it either.
-export async function prepareImage(file: File, { maxEdge = MAX_EDGE, quality = QUALITY, tools = browserImageTools() }: PrepareOptions = {}): Promise<File> {
+// The file to upload for a picked photo: drawn at no more than maxEdge on the long side and saved as a
+// JPEG (a WebP stays a WebP, and with keepTransparency a PNG stays a PNG). Only a photo this browser cannot draw goes as it is. Throws ImageReadError
+// when the photo cannot be opened and the upload would not accept it either.
+export async function prepareImage(file: File, { maxEdge = MAX_EDGE, quality = QUALITY, keepTransparency = false, tools = browserImageTools() }: PrepareOptions = {}): Promise<File> {
   const kind = sniffImage(await readHead(file)) ?? kindFromType(file.type)
   if (!tools) return relabel(file, kind)
 
@@ -177,14 +190,15 @@ export async function prepareImage(file: File, { maxEdge = MAX_EDGE, quality = Q
 
   try {
     const size = fitWithin(image.width, image.height, maxEdge)
-    if (!size.scaled && (kind === 'jpeg' || kind === 'webp')) return relabel(file, kind)
-    const wanted: OutputKind = kind === 'webp' ? 'webp' : 'jpeg'
+    const saveAt = !size.scaled && (kind === 'jpeg' || kind === 'webp') ? Math.max(quality, RESAVE_QUALITY) : quality
+    const wanted: OutputKind = kind === 'webp' || (kind === 'png' && keepTransparency) ? kind : 'jpeg'
+    const encode = (as: OutputKind) => tools.encode(image, size, MIME[as], saveAt, keepTransparency && as !== 'jpeg')
     let out: OutputKind = wanted
-    let blob = await tools.encode(image, size, MIME[wanted], quality)
-    // A browser that cannot write WebP hands back a PNG instead: write a JPEG.
+    let blob = await encode(wanted)
+    // A browser that cannot write WebP hands back a PNG instead: write a JPEG, or for a logo the PNG.
     if (wanted === 'webp' && blob?.type !== MIME.webp) {
-      out = 'jpeg'
-      blob = await tools.encode(image, size, MIME.jpeg, quality)
+      out = keepTransparency ? 'png' : 'jpeg'
+      blob = await encode(out)
     }
     if (!blob || blob.type !== MIME[out]) {
       if (kind && UPLOADABLE.includes(kind)) return relabel(file, kind)

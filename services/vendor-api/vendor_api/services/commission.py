@@ -12,7 +12,7 @@ so a brand that changes its proposal meanwhile gets it reviewed again (`409 comm
 instead of approved unseen. The admin is always the token's subject.
 
 A rate that is approved or set writes `vendor.commission_changed` to the outbox in the same
-transaction (ADR 0003, #455).
+transaction (ADR 0003, #455), once the vendor is approved.
 """
 
 import uuid
@@ -37,6 +37,7 @@ from vendor_api.db.models import (
     VendorStatus,
 )
 from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.publishing_lock import lock_publishing
 
 NOTE_MIN = 10
 
@@ -265,9 +266,14 @@ class CommissionService:
         )
 
     async def _eligible_vendor(self, db: AsyncSession, vendor_id: uuid.UUID) -> None:
-        status = await db.scalar(select(Vendor.status).where(Vendor.id == vendor_id))
+        """Locks the vendor's row, then its publishing lock (the order of a status change), until
+        the decision commits: the rate is published by the status read here."""
+        status = await db.scalar(
+            select(Vendor.status).where(Vendor.id == vendor_id).with_for_update(key_share=True)
+        )
         if status is None:
             raise VENDOR_NOT_FOUND
+        await lock_publishing(db, [vendor_id])
         if status == VendorStatus.REJECTED:
             raise VENDOR_NOT_ELIGIBLE
 

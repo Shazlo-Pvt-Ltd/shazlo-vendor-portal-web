@@ -70,6 +70,33 @@ describe('Change password', () => {
     expect(sneha).toMatchObject({ must_change_password: false, password: NEW })
   })
 
+  it('stays signed out when the admin signs out before the server has answered', async () => {
+    const { user, router, context } = await open()
+    let answer = () => {}
+    const gate = new Promise<void>((resolve) => { answer = resolve })
+    let givenUp = false
+    server.use(http.post('*/v1/auth/change-password', async ({ request }) => {
+      await gate
+      // The mock keeps the browser's cookie itself: a browser takes none from a call it has given up.
+      givenUp = request.signal.aborted
+      return givenUp ? HttpResponse.error() : undefined
+    }))
+    await user.type(field('Temporary password'), TEMP)
+    await user.type(field('New password'), NEW)
+    await user.type(field('Confirm new password'), NEW)
+    await user.click(screen.getByRole('button', { name: 'Save password and continue' }))
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Shazlo One' })).toBeInTheDocument()
+    answer()
+    await waitFor(() => expect(givenUp).toBe(true))
+    await waitFor(() => expect(localStorage).toHaveLength(0))
+    expect(context.session.get()).toMatchObject({ status: 'signed_out', reason: 'signed_out' })
+    await act(() => context.session.retry())
+    expect(context.session.get().status).toBe('signed_out')
+    expect(router.state.location.pathname).toBe('/sign-in')
+    expect(screen.queryByText('Password saved')).toBeNull()
+  })
+
   it('checks the fields before sending', async () => {
     const { user, identityDb } = await open()
     await user.click(screen.getByRole('button', { name: 'Save password and continue' }))
@@ -161,6 +188,17 @@ describe('Change password, by choice', () => {
 })
 
 describe('Change password, with a temporary password', () => {
+  it('still works when the access token ran out while the page was open', async () => {
+    const { user, router, identityDb } = await open()
+    identityDb.access.clear()
+    await user.type(field('Temporary password'), TEMP)
+    await user.type(field('New password'), NEW)
+    await user.type(field('Confirm new password'), NEW)
+    await user.click(screen.getByRole('button', { name: 'Save password and continue' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.sneha)!.password).toBe(NEW)
+  })
+
   it('offers no way back until the password is changed', async () => {
     const { router } = await open()
     expect(screen.queryByRole('link', { name: 'Back to Home' })).toBeNull()

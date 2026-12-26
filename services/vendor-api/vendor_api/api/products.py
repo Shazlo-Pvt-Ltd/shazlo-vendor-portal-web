@@ -17,7 +17,7 @@ from pydantic_core import PydanticCustomError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.common import no_store
-from vendor_api.api.deps import CurrentVendorUser, current_vendor_user
+from vendor_api.api.deps import CurrentVendorUser, current_vendor_user, limit_product_writes
 from vendor_api.core.colours import MAX_OTHER_COLOURS, REPEATED, TOO_MANY, tidy_colour
 from vendor_api.core.validation import DatabaseText, MultilineText, VisibleText
 from vendor_api.db.models import Gender, ProductStatus
@@ -41,6 +41,7 @@ router = APIRouter(prefix="/vendor/products", tags=["products"])
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Current = Annotated[CurrentVendorUser, Depends(current_vendor_user)]
+WRITE_LIMIT = [Depends(limit_product_writes)]
 
 # Money is integer paise. The cap (about 10 billion rupees) only keeps absurd values out.
 MAX_PAISE = 1_000_000_000_000
@@ -568,7 +569,7 @@ async def list_products(
     )
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=WRITE_LIMIT)
 async def create_product(
     body: CreateProductBody, response: Response, db: Db, products: Products, current: Current
 ) -> ProductOut:
@@ -590,7 +591,7 @@ async def get_product(
     return product_out(await products.get(db, current.vendor.id, product_id))
 
 
-@router.put("/{product_id}")
+@router.put("/{product_id}", dependencies=WRITE_LIMIT)
 async def update_product(
     product_id: uuid.UUID,
     body: ProductContentBody,
@@ -610,7 +611,7 @@ async def update_product(
     return product_out(view)
 
 
-@router.post("/{product_id}/submit")
+@router.post("/{product_id}/submit", dependencies=WRITE_LIMIT)
 async def submit_product(
     product_id: uuid.UUID, response: Response, db: Db, products: Products, current: Current
 ) -> ProductOut:
@@ -622,7 +623,7 @@ async def submit_product(
     return product_out(await products.submit(db, current.vendor, current.user.id, product_id))
 
 
-@router.delete("/{product_id}", status_code=204)
+@router.delete("/{product_id}", status_code=204, dependencies=WRITE_LIMIT)
 async def delete_product(
     product_id: uuid.UUID, db: Db, products: Products, current: Current
 ) -> Response:

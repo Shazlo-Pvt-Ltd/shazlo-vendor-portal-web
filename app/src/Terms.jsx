@@ -73,7 +73,7 @@ const Terms = () => {
         <Section title="7. Contact">
           Email us at:
           <br />
-          <a href="mailto:legal@shazapp.com">legal@shazlo.store</a>
+          <a href="mailto:connect@shazlo.store">connect@shazlo.store</a>
         </Section>
       </Box>
     </Box>

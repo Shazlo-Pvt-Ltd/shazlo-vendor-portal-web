@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { suspendVendor } from './support/admin'
-import { E2E, uniqueEmail } from './support/env'
+import { E2E, PASSWORD, uniqueEmail } from './support/env'
 import { emailTo, linkIn } from './support/mail'
 import { fakeImageHost } from './support/photos'
 import { fillProduct } from './support/product'
@@ -109,7 +109,9 @@ test('a used or wrong verification link says so, and a wrong password does not s
   for (const link of [used, `${E2E.portalUrl}/verify-email#token=not-a-token`]) {
     await page.goto('about:blank')
     await page.goto(link)
-    await expect(page.getByRole('heading', { level: 1, name: 'This link has expired or was already used' })).toBeVisible()
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
+    await page.getByRole('button', { name: 'Confirm my email' }).click()
+    await expect(page.getByText('That password is not right, or this link has expired or was already used.')).toBeVisible()
   }
 
   for (const email of [seller.email, uniqueEmail('nobody')]) {

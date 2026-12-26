@@ -1,0 +1,9 @@
+{
+  "name": "shazlo-device-tests-appium",
+  "private": true,
+  "description": "Appium and its Safari driver for device-tests.yml, installed with npm ci from this folder's lockfile",
+  "devDependencies": {
+    "appium": "4.1.0",
+    "appium-xcuitest-driver": "13.13.1"
+  }
+}

@@ -29,9 +29,11 @@ export function useLogin() {
 
   async function submit(email: string, password: string): Promise<LoginResult> {
     try {
-      const answer = await login.mutateAsync({ body: { email, password } })
-      if (!isSessionResponse(answer)) return failure(OUR_SIDE)
-      session.signIn(answer)
+      await session.signInWith(async () => {
+        const answer = await login.mutateAsync({ body: { email, password } })
+        if (!isSessionResponse(answer)) throw new Error('The server sent an unexpected answer.')
+        return answer
+      })
       return { ok: true }
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'vendor_not_allowed') {

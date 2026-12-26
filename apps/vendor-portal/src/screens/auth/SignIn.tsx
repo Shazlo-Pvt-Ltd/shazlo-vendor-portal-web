@@ -21,6 +21,7 @@ import { checkEmail } from '../../lib/account'
 import { fieldProps } from '../../lib/forms'
 import { PasswordField } from '../../security/PasswordField'
 import { registerSensitiveReset } from '../../security/sensitiveState'
+import { useSession } from '../../session/AuthProvider'
 import { useCountdown } from '../../session/useCountdown'
 import { useLogin } from '../../session/useLogin'
 import { AuthLayout, AuthTitle } from './AuthLayout'
@@ -127,6 +128,7 @@ function WhySell() {
  */
 export default function SignIn() {
   const login = useLogin()
+  const { signOutUnconfirmed } = useSession()
   const location = useLocation()
   const navigate = useNavigate()
   const countdown = useCountdown()
@@ -161,6 +163,7 @@ export default function SignIn() {
       <Box component="form" noValidate onSubmit={onSubmit}>
         <Stack spacing={2.5}>
           {expired && !failure && <Banner tone="info" title={frameCopy.sessionEnded} />}
+          {signOutUnconfirmed && !failure && <Banner tone="warning" title={frameCopy.signOutUnconfirmed} />}
           {failure && <Banner tone="error" title={failure} />}
           {countdown.active && (
             <Banner

@@ -179,6 +179,17 @@ async def test_text_is_trimmed_and_a_pasted_handle_loses_its_at_sign(tenants: Te
         ({"website_url": 'https://atelier.example/"shop"'}, "website_url"),
         ({"website_url": "https://atelier.example/a%zz"}, "website_url"),
         ({"website_url": "https://ateliér.example"}, "website_url"),
+        # Shoppers open it: a domain name, and nothing before or after it that hides which.
+        ({"website_url": "https://shop.example@other.example/"}, "website_url"),
+        ({"website_url": "https://user:pw@atelier.example/"}, "website_url"),
+        ({"website_url": "https://@atelier.example/"}, "website_url"),
+        ({"website_url": "https:///shop"}, "website_url"),
+        ({"website_url": "https://127.0.0.1/"}, "website_url"),
+        ({"website_url": "https://[::1]/"}, "website_url"),
+        ({"website_url": "https://[::1/"}, "website_url"),
+        ({"website_url": "https://localhost/"}, "website_url"),
+        ({"website_url": "https://atelier.example:8443/"}, "website_url"),
+        ({"website_url": "https://atelier.example%2eother.example/"}, "website_url"),
         ({"instagram_handle": "has space"}, "instagram_handle"),
         ({"instagram_handle": "x" * 31}, "instagram_handle"),
         ({"categories": ["kurtas", "kurtas"]}, "categories"),
@@ -211,8 +222,18 @@ async def test_a_domain_outside_ascii_is_refused_with_how_to_write_it(tenants: T
     assert "ateliér" not in response.text  # an example, never what was sent
 
 
-async def test_a_website_with_a_query_and_encoded_characters_is_kept(tenants: Tenants) -> None:
-    url = "https://atelier.example/shop?ref=insta&q=a%20b#kurtas"
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://atelier.example/shop?ref=insta&q=a%20b#kurtas",
+        "https://atelier.example?ref=insta",
+        "https://market.example/@atelier.rao",
+        "https://market.example/shop?by=a@b",
+        "https://xn--bcher-kva.xn--p1ai/",
+        "https://www.Atelier-Rao.co.in",
+    ],
+)
+async def test_an_ordinary_website_is_kept_as_it_is(tenants: Tenants, url: str) -> None:
     response = await put(tenants, tenants.a, {**CONTENT, "website_url": url})
     assert response.status_code == 200, response.text
     assert response.json()["website_url"] == url

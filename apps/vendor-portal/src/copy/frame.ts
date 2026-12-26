@@ -43,6 +43,7 @@ export const frameCopy = {
     signingOut: 'Signing out…',
   },
   sessionEnded: 'Your session ended. Sign in again to carry on where you were.',
+  signOutUnconfirmed: 'We could not confirm your sign-out. Check your connection, then reload this page to finish it.',
   pending: {
     title: 'Your application is in review',
     body: 'You can set up your brand page now, and add products once your payout details are saved. Shoppers see nothing until we approve your store.',

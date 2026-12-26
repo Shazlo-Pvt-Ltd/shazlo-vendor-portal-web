@@ -11,6 +11,7 @@ export const authCopy = {
     forgot: 'Forgot your password?',
     forgotHelp: 'A super admin can reset it.',
     expired: 'Your session ended, so we signed you out. Sign in again to carry on.',
+    signOutUnconfirmed: 'We could not confirm your sign-out. Check your connection, then reload this page to finish it.',
     pitch: 'One place to run Shazlo',
     points: [
       { title: 'Every module in one place', body: 'Each module opens here under one sign-in, with the pages your role allows.' },

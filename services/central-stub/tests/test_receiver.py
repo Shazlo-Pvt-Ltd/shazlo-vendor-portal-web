@@ -266,10 +266,11 @@ def test_an_unknown_payload_field_is_a_422(field: str, sender: Sender, example: 
         "https://a.example/a b",
         'https://a.example/"x"',
         "https://a.example/%zz",
+        "https://shop.example@other.example/",
     ],
 )
 def test_a_url_that_is_not_a_uri_is_a_422(url: str, sender: Sender, example: Example) -> None:
-    # `format: uri` is checked (it needs rfc3986-validator), not only the https:// pattern.
+    # `format: uri` is checked (it needs rfc3986-validator), and a website is a plain domain.
     event = example("brand_profile.published")
     event["payload"]["website_url"] = url
     response = sender.post(event)

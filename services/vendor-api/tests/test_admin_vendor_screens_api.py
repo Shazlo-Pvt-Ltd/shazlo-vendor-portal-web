@@ -16,7 +16,7 @@ from factories import (
     saved_revision,
     submittable_revision,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import RecordingSender, record_emails
 
@@ -26,6 +26,7 @@ from vendor_api.db.models import (
     Vendor,
     VendorChangeEvent,
     VendorStatusEvent,
+    VendorUser,
 )
 from vendor_api.services.email import EmailTemplate
 
@@ -201,6 +202,89 @@ async def test_approving_agrees_the_commission_in_the_same_change(
         select(VendorChangeEvent.detail).where(VendorChangeEvent.vendor_id == vendor)
     )
     assert kept is not None and kept["agreement_ref"] == "signed_offline"
+
+
+async def owner_of(
+    session: AsyncSession, vendor_id: uuid.UUID, *, invited: bool = False
+) -> uuid.UUID:
+    """An owner who has not proved the email: signed up, or invited and yet to accept."""
+    owner = VendorUser(
+        vendor_id=vendor_id,
+        email=f"owner@{vendor_id}.test",
+        password_hash=None if invited else "x",
+        role="owner",
+        status="invited" if invited else "active",
+    )
+    session.add(owner)
+    await session.commit()
+    return owner.id
+
+
+async def test_an_applicant_is_not_approved_before_the_owner_proved_the_email(
+    tenants: Tenants, session: AsyncSession, emails: RecordingSender
+) -> None:
+    vendor = await applicant(session, "indigo")
+    owner = await owner_of(session, vendor)
+    path = f"/{vendor}/approve"
+    assert (await call(tenants, "GET", f"/{vendor}")).json()["owner_email_verified"] is False
+
+    refused = await call(tenants, "POST", path, {"commission_bps": 1200})
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "owner_email_unverified"
+    detail = (await call(tenants, "GET", f"/{vendor}")).json()
+    assert (detail["status"], detail["events"], detail["commission_events"]) == ("pending", [], [])
+    assert emails.sent == []
+
+    await session.execute(
+        update(VendorUser).where(VendorUser.id == owner).values(email_verified_at=T0)
+    )
+    await session.commit()
+    approved = await call(tenants, "POST", path, {"commission_bps": 1200})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["owner_email_verified"] is True
+
+
+async def test_a_rejection_does_not_get_an_applicant_past_the_email_rule(
+    tenants: Tenants, session: AsyncSession, emails: RecordingSender
+) -> None:
+    vendor = await applicant(session, "indigo")
+    owner = await owner_of(session, vendor)
+    rejected = await call(tenants, "POST", f"/{vendor}/reject", {"reason": "Not their own work."})
+    assert rejected.status_code == 200
+    emails.sent.clear()
+
+    refused = await call(tenants, "POST", f"/{vendor}/approve", {})
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "owner_email_unverified"
+    assert emails.sent == []
+    await session.execute(
+        update(VendorUser).where(VendorUser.id == owner).values(email_verified_at=T0)
+    )
+    await session.commit()
+    assert (await call(tenants, "POST", f"/{vendor}/approve", {})).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("status", "owner", "verified"),
+    [
+        ("pending", "invited", False),
+        ("pending", None, None),
+        ("suspended", "active", False),
+        ("rejected", "invited", False),
+    ],
+)
+async def test_who_can_be_approved_without_a_proven_email(
+    tenants: Tenants, session: AsyncSession, status: str, owner: str | None, verified: bool | None
+) -> None:
+    vendor = await applicant(session, "indigo", status=status)
+    if owner is not None:
+        await owner_of(session, vendor, invited=owner == "invited")
+    [row] = [v for v in (await listed(tenants))["items"] if v["id"] == str(vendor)]
+    assert row["owner_email_verified"] is verified
+    response = await call(tenants, "POST", f"/{vendor}/approve", {})
+    assert response.status_code == 200, response.text
 
 
 @pytest.mark.parametrize(

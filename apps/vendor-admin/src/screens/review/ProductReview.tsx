@@ -34,11 +34,12 @@ function Review({ id }: { id: string }) {
 
   const title = data?.submitted.title ?? ''
   const seller = data ? submitterOf(data.history, data.vendor.name) : ''
+  const held = data?.held ?? false
   const decision = useDecision({
     approve: useApproveReview(id, data?.version),
     reject: useRejectReview(id, data?.version),
     reload: () => void review.refetch(),
-    toasts: { approved: copy.toast.approved(title), sentBack: copy.toast.sentBack(title, seller) },
+    toasts: { approved: held ? copy.toast.approvedHeld(title) : copy.toast.approved(title), sentBack: copy.toast.sentBack(title, seller) },
   })
   const [sending, setSending] = useState(false)
   const checklist = useChecklist(copy.checks, data?.version)
@@ -65,7 +66,7 @@ function Review({ id }: { id: string }) {
       <QueueNav prev={data.prev} next={data.next} />
       <PageHeader title={title} status={pills} subtitle={copy.subtitle(data.vendor.name, data.sku, submittedLine(data.submitted_at))} />
       <Stack spacing={3}>
-        <DecisionResult decided={decided} decision={decision} history={data.history} next={data.next} seller={seller} where="product" />
+        <DecisionResult decided={decided} held={held} decision={decision} history={data.history} next={data.next} seller={seller} where="product" />
         <ReviewColumns
           main={
             <>
@@ -79,13 +80,13 @@ function Review({ id }: { id: string }) {
           }
           side={
             <>
-              {!decided && <DecisionCard checklist={checklist} withActions={!phone} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
+              {!decided && <DecisionCard checklist={checklist} held={held} withActions={!phone} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
               <HistoryCard history={data.history} />
             </>
           }
         />
       </Stack>
-      {phone && !decided && <DecisionBar checklist={checklist} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
+      {phone && !decided && <DecisionBar checklist={checklist} held={held} approving={decision.approving} onApprove={decision.approve} onSendBack={() => setSending(true)} />}
       <SendBackDialog open={sending && !decided} subject={title} reasons={reviewCopy.productReasons} onClose={() => setSending(false)} onSubmit={decision.sendBack} />
     </>
   )

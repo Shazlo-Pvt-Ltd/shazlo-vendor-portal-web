@@ -5,7 +5,8 @@ export const signedOut = [
   { name: 'apply', path: '/signup', heading: 'Apply to sell' },
   { name: 'set password', path: '/set-password#token=invite-kalki-demo', heading: 'Set your password' },
   { name: 'forgot password', path: '/forgot-password', heading: 'Reset your password' },
-  { name: 'used email link', path: '/verify-email#token=not-a-real-token', heading: 'This link has expired or was already used' },
+  { name: 'confirm email', path: '/verify-email#token=not-a-real-token', heading: 'Confirm your email' },
+  { name: 'used email link', path: '/verify-email', heading: 'This link has expired or was already used' },
 ]
 
 export const signedIn = [
