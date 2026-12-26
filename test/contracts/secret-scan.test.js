@@ -27,6 +27,12 @@ describe('secret-scan.yml', () => {
     expect(workflow).toContain('echo "log-opts=--diff-merges=remerge --text $range${paths:+ $paths}" >> "$GITHUB_OUTPUT"')
     expect(scans.join('\n')).toContain('--log-opts="$LOG_OPTS"')
   })
+
+  it('scans the text files gitleaks skips by name, and fails when git does', () => {
+    const step = workflow.slice(workflow.indexOf("- name: Scan the commits' SVG"))
+    expect(step).toContain('shell: bash')
+    expect(step).toContain(`git log --patch --text --diff-merges=remerge "$RANGE" -- \\\n            ':(icase)*.svg' ':(icase)*.pdf' ':(icase)*.gltf' ':(icase)*.bin' |\n            "$RUNNER_TEMP/gitleaks" stdin`)
+  })
 })
 
 // The step that chooses the commits, run as CI runs it. Bash on Windows may be another system's.
@@ -58,7 +64,7 @@ describe.skipIf(process.platform === 'win32')('the "Choose the commits to scan" 
 
   it('reads a pull request and a push in full', () => {
     const { base, merge } = commits
-    const options = `log-opts=--diff-merges=remerge --text ${base}..${merge}\n`
+    const options = `range=${base}..${merge}\nlog-opts=--diff-merges=remerge --text ${base}..${merge}\n`
     expect(run({ EVENT: 'pull_request', PR_BASE: base, PR_HEAD: merge })).toMatchObject({ status: 0, output: options })
     expect(run({ EVENT: 'push', PUSH_BEFORE: base, PUSH_AFTER: merge })).toMatchObject({ status: 0, output: options })
   })
@@ -66,8 +72,8 @@ describe.skipIf(process.platform === 'win32')('the "Choose the commits to scan" 
   it('leaves the two old binaries out of whole-history scans only', () => {
     const { merge } = commits
     const rest = '--full-history -- . :(exclude)app/public/shopping-bag.glb :(exclude)app/public/app-release.apk'
-    expect(run({ EVENT: 'schedule' }).output).toBe(`log-opts=--diff-merges=remerge --text --all ${rest}\n`)
-    expect(run({ EVENT: 'push', PUSH_BEFORE: '0'.repeat(40), PUSH_AFTER: merge }).output).toBe(`log-opts=--diff-merges=remerge --text ${merge} ${rest}\n`)
+    expect(run({ EVENT: 'schedule' }).output).toBe(`range=--all\nlog-opts=--diff-merges=remerge --text --all ${rest}\n`)
+    expect(run({ EVENT: 'push', PUSH_BEFORE: '0'.repeat(40), PUSH_AFTER: merge }).output).toBe(`range=${merge}\nlog-opts=--diff-merges=remerge --text ${merge} ${rest}\n`)
   })
 
   it('refuses a merge of more than two parents, which git cannot show', () => {
