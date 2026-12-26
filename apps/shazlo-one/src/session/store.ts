@@ -90,6 +90,8 @@ export const CHANGE_TIMEOUT_MS = 12_000
  * cookie already, and without the answer the next renewal would send the used one, which ends the session.
  */
 export const RENEWAL_TURN_MS = 2000
+/** How long a renewal may take in all; without it a server that never answers would leave a page load on its spinner. */
+export const REFRESH_TIMEOUT_MS = 15_000
 
 /** A module token this close to its end is replaced rather than handed out. */
 const MODULE_TOKEN_SKEW_MS = 10_000
@@ -498,7 +500,7 @@ export class SessionStore {
       if (stale()) return undefined
       const call = new AbortController()
       this.renewal = { call, turn }
-      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal, turn, conflict), call.signal)
+      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal, turn, conflict), call.signal, REFRESH_TIMEOUT_MS)
     }
     while (!stale()) {
       const wait = this.token === null ? { waitMs: PAGE_LOAD_WAIT_MS, late: 'run' as const } : { waitMs: SIGN_IN_WAIT_MS, late: 'throw' as const }

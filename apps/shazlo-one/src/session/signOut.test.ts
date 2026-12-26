@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/http'
 import { createTurns, SIGN_OUT_PENDING_KEY, TurnTimeoutError } from './signOut'
-import { CHANGE_TIMEOUT_MS, PAGE_LOAD_WAIT_MS, RENEWAL_TURN_MS, SIGN_IN_WAIT_MS, SIGN_OUT_TIMEOUT_MS } from './store'
+import { CHANGE_TIMEOUT_MS, PAGE_LOAD_WAIT_MS, REFRESH_TIMEOUT_MS, RENEWAL_TURN_MS, SIGN_IN_WAIT_MS, SIGN_OUT_TIMEOUT_MS } from './store'
 import { apiError, fakeChannels, fakeLocks, makeStore, sessionBody } from './testing'
 
 const offline = () => new ApiError(0, 'network_error', 'offline')
@@ -583,6 +583,31 @@ describe.each(ORDERINGS)('a renewal that stalls, %s', (_name, order) => {
     expect(service.calls).toEqual(['logout'])
     expect(leaving.get().signOutUnconfirmed ?? false).toBe(false)
     expect(await renewing).toBe(false)
+  })
+
+  it('is given up in the end: a signed-in tab tries again, and a page load offers to', async () => {
+    vi.useFakeTimers()
+    const tab = openTab()
+    await tab.start()
+    const { refresh } = service
+    const signals: AbortSignal[] = []
+    service.refresh = (signal?: AbortSignal) => {
+      signals.push(signal!)
+      return new Promise<never>(() => {})
+    }
+    const loaded = openTab()
+    const loading = loaded.start()
+    const renewing = tab.renew()
+    await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS)
+    await loading
+    expect(loaded.get().status).toBe('unavailable')
+    expect(await renewing).toBe(false)
+    expect(tab.get().status).toBe('signed_in')
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
+    service.refresh = refresh
+    service.calls = []
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(service.calls).toEqual(['refresh'])
   })
 
   it('holds a sign-in up for a moment only', async () => {
