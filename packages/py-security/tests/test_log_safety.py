@@ -195,6 +195,17 @@ def test_an_error_that_repeats_a_database_errors_message_is_withheld(
     assert "message withheld" in text
 
 
+@pytest.mark.parametrize("character", ["\t", "\xa0", "\u200b", "\U000e0001", "\\", "'\"", "\\n"])
+@pytest.mark.parametrize("write", [repr, ascii, lambda error: repr(repr(error))])
+def test_a_repr_that_escapes_the_value_is_recognised(
+    character: str, write: Callable[[Exception], str]
+) -> None:
+    failed = PostgresLikeError(f"invalid input: {VALUE}{character}.")
+    error = RuntimeError(f"could not save: {write(failed)}")
+    error.__cause__ = failed
+    assert VALUE not in format_exception(error)
+
+
 def test_an_error_whose_text_cannot_be_made_is_still_logged() -> None:
     class BrokenError(Exception):
         def __str__(self) -> str:

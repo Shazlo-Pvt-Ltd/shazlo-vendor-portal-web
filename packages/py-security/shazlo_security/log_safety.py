@@ -11,11 +11,17 @@ and so does an error raised with a database error's text in it: of those only th
 stack are logged.
 """
 
+import re
 import textwrap
 import traceback
 
 # Drivers whose messages can quote a value even where they carry no SQLSTATE.
 _DRIVERS = ("asyncpg", "psycopg", "sqlalchemy.dialects")
+# As repr writes them. Above 10ffff there is no character.
+_ESCAPE = re.compile(
+    r"\\(?:(?P<code>x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[0-9a-f]|10)[0-9a-f]{4})|(?P<char>.))",
+    re.DOTALL,
+)
 _CAUSE = "The above exception was the direct cause of the following exception:"
 _CONTEXT = "During handling of the above exception, another exception occurred:"
 
@@ -75,12 +81,27 @@ def _lines(error: BaseException) -> set[str]:
         text = str(error)
     except Exception:  # noqa: BLE001  # as Python's own traceback: a broken __str__ is no failure
         return set()
-    return {line.strip() for line in _unescaped(text).splitlines()} - {""}
+    return {line.strip() for line in text.splitlines()} - {""}
 
 
-def _unescaped(text: str) -> str:
-    """So that a message is also found in its repr."""
-    return text.replace("\\", "")
+def _unescaped(escape: re.Match[str]) -> str:
+    code, char = escape["code"], escape["char"]
+    if code:
+        return chr(int(code[1:], 16))
+    return {"n": "\n", "r": "\r", "t": "\t"}.get(char, char)
+
+
+def _readings(text: str) -> list[str]:
+    """The text, and what it says once each repr in it is undone, down to a repr of a repr of a
+    repr (not to the end: a crafted value could make that take minutes)."""
+    readings = [text]
+    for _ in range(3):
+        readings.append(_ESCAPE.sub(_unescaped, readings[-1]))
+    return readings
+
+
+def _repeats(text: str, quoted: set[str]) -> bool:
+    return any(line in reading for reading in _readings(text) for line in quoted)
 
 
 def _withheld(error: BaseException) -> set[int]:
@@ -91,8 +112,7 @@ def _withheld(error: BaseException) -> set[int]:
     quoted = {line for found in quoting.values() for line in _lines(found)}
     withheld = set(quoting)
     for key, found in every.items():
-        text = _unescaped("".join(traceback.format_exception_only(found)))
-        if any(line in text for line in quoted):
+        if _repeats("".join(traceback.format_exception_only(found)), quoted):
             withheld.add(key)
     return withheld
 
