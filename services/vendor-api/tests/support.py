@@ -123,6 +123,7 @@ def without_request_id(response: httpx.Response) -> Any:
 # app's role, and the worker's jobs as the worker's, so a right an app lacks fails here as it would
 # in a deployment, not only in production.
 SELLER_ROLE, ADMIN_ROLE, WORKER_ROLE = "vendor_seller", "vendor_admin", "vendor_worker"
+RECEIVER_ROLE = "vendor_receiver"
 
 
 @asynccontextmanager

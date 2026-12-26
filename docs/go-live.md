@@ -62,15 +62,15 @@ docker run --rm -e DATABASE_URL identity-api alembic upgrade head
 docker run --rm -e DATABASE_URL vendor-api alembic upgrade head
 ```
 
-### Step 4: separate logins for the three vendor processes
+### Step 4: separate logins for the four vendor processes
 
 Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different.
 
 ```sh
-docker run --rm -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
+docker run --rm -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD -e VENDOR_RECEIVER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
 ```
 
-It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. Each process then uses its own login in `DATABASE_URL`. identity-api has no such command.
+It creates `vendor_seller_app`, `vendor_admin_app`, `vendor_worker_app` and `vendor_receiver_app`. Each process then uses its own login in `DATABASE_URL`. identity-api has no such command.
 
 ### Step 5: keys
 
@@ -101,6 +101,7 @@ The password must be changed at the first sign-in. Do not run `seed-dev` in prod
 | Seller app | `vendor-api` (default command) | 8002 |
 | Admin app | `vendor-api`, `uvicorn vendor_api.admin_main:app --host 0.0.0.0 --port 8004 --no-proxy-headers`; point the healthcheck at 8004 | 8004 |
 | Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
+| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_SECRET_INBOUND`; point the healthcheck at 8005. **Private network only, never behind a public hostname** | 8005 |
 
 Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 

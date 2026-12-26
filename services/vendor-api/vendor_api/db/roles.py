@@ -1,10 +1,11 @@
-"""The database role each app logs in as (ADR 0011, migration 0012).
+"""The database role each app logs in as (ADR 0011, migrations 0012 and 0021).
 
-The seller app, the admin app and the worker share one database but log in as three users, each a
+The seller app, the admin app, the worker and the events app (`receiver`) share one database but
+log in as four users, each a
 member of one group role that holds only the table rights that app needs. The owner of the tables
 (who runs the migrations and the CLI) is none of them.
 
-`db-logins` (cli.py) creates the three users; `power_problems` says what a login can do that an
+`db-logins` (cli.py) creates the four users; `power_problems` says what a login can do that an
 app's login must not, so a deployment that forgot all this is caught (`/ready` in prod, and the
 worker refuses to start).
 """
@@ -13,14 +14,15 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-App = Literal["seller", "admin", "worker"]
-APPS: tuple[App, ...] = ("seller", "admin", "worker")
+App = Literal["seller", "admin", "worker", "receiver"]
+APPS: tuple[App, ...] = ("seller", "admin", "worker", "receiver")
 
-# The group roles of migration 0012. Nobody logs in as them.
+# The group roles of migrations 0012 and 0021. Nobody logs in as them.
 GROUP_ROLES: dict[App, str] = {
     "seller": "vendor_seller",
     "admin": "vendor_admin",
     "worker": "vendor_worker",
+    "receiver": "vendor_receiver",
 }
 
 MIN_PASSWORD_LENGTH = 16

@@ -20,6 +20,9 @@ class EmailTemplate(StrEnum):
     VENDOR_INFO_REQUESTED = "vendor_info_requested"
     # Told to the vendor's address whenever the payout destination changes (#381).
     PAYOUT_CHANGED = "payout_changed"
+    # Told to the seller when Core reports a new order, or one still waiting to be confirmed.
+    NEW_ORDER = "new_order"
+    CONFIRMATION_OVERDUE = "confirmation_overdue"
 
 
 class EmailContextError(ValueError):
@@ -48,6 +51,8 @@ _PATHS = {
     EmailTemplate.VENDOR_SUSPENDED: "/login",
     EmailTemplate.VENDOR_INFO_REQUESTED: "/login",
     EmailTemplate.PAYOUT_CHANGED: "/login",
+    EmailTemplate.NEW_ORDER: "/login",
+    EmailTemplate.CONFIRMATION_OVERDUE: "/login",
 }
 
 # The context each template takes: exactly these keys.
@@ -62,6 +67,9 @@ _KEYS: dict[EmailTemplate, frozenset[str]] = {
     EmailTemplate.VENDOR_INFO_REQUESTED: frozenset({"vendor_name", "message"}),
     # `destination` is already masked (bank, last four digits, IFSC; or a masked UPI ID).
     EmailTemplate.PAYOUT_CHANGED: frozenset({"vendor_name", "destination"}),
+    # The order's number only: an email never carries the customer's details.
+    EmailTemplate.NEW_ORDER: frozenset({"vendor_name", "order_number"}),
+    EmailTemplate.CONFIRMATION_OVERDUE: frozenset({"vendor_name", "order_number"}),
 }
 
 MAX_NAME_LENGTH = 100
@@ -237,6 +245,25 @@ def render(
             f"Shazlo will now pay {_one_line(context['destination'])}.",
             "If you made this change, there is nothing more to do.",
             "If it was not you, sign in, change your password and contact Shazlo support at once.",
+        ]
+        action = "Sign in"
+    elif template is EmailTemplate.NEW_ORDER:
+        vendor = _one_line(context["vendor_name"])
+        number = _one_line(context["order_number"])
+        subject = f"New order {number} on Shazlo"
+        paragraphs = [
+            f"{vendor} has a new order, {number}.",
+            "Sign in to the vendor portal. The order waits for you to confirm it.",
+        ]
+        action = "Sign in"
+    elif template is EmailTemplate.CONFIRMATION_OVERDUE:
+        vendor = _one_line(context["vendor_name"])
+        number = _one_line(context["order_number"])
+        subject = f"Order {number} is waiting to be confirmed"
+        paragraphs = [
+            f"{vendor} has not confirmed order {number} in time.",
+            "Sign in to the vendor portal and confirm it, or tell Shazlo support if you cannot "
+            "fulfil it.",
         ]
         action = "Sign in"
     else:

@@ -48,6 +48,7 @@ PUBLISHED_SIGNING_SECRETS = frozenset(
     {
         "central-stub-dev-secret-change-me-0123456789",
         "shazlo-contract-test-secret-not-for-production",
+        "internal-dev-secret-core-to-vendor-change-me",
     }
 )
 # OWASP's Argon2id settings, each as strong as the others (memory in KiB, passes; one lane):
@@ -281,6 +282,11 @@ class Settings(BaseSettings):
     reconcile_at: str = "03:00"
     reconcile_max_pending: int = Field(default=1000, ge=1, le=1_000_000)
 
+    # The secret Core signs its events with (docs/05-api-design.md section 8.1): one per
+    # direction, at least 32 characters. Only the events app reads it, and it refuses to start
+    # without one.
+    internal_hmac_secret_inbound: SecretStr | None = None
+
     @field_validator("reconcile_at")
     @classmethod
     def _check_reconcile_at(cls, value: str) -> str:
@@ -478,6 +484,23 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CENTRAL_PUBLISHING_ENABLED needs CENTRAL_API_URL, CENTRAL_SIGNING_KEY_ID and "
                 "CENTRAL_SIGNING_SECRET"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_internal_secret(self) -> Self:
+        secret = self.internal_hmac_secret_inbound
+        if secret is None or not secret.get_secret_value().strip():
+            self.internal_hmac_secret_inbound = None  # copied empty from .env.example: not set
+            return self
+        if len(secret.get_secret_value()) < MIN_HMAC_KEY_LENGTH:
+            raise ValueError(
+                f"INTERNAL_HMAC_SECRET_INBOUND must be at least {MIN_HMAC_KEY_LENGTH} characters"
+            )
+        if self.env == "prod" and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS:
+            raise ValueError(
+                "INTERNAL_HMAC_SECRET_INBOUND is a development secret from the repository: "
+                "generate one for prod"
             )
         return self
 

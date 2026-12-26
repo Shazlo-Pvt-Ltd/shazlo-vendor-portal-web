@@ -35,15 +35,26 @@ vendor-api is one package that runs as **two apps**, so the Vendor Portal and Sh
 - **Failures stay apart.** Stopping the admin app leaves the portal working; stopping the seller app leaves the Vendors module working. The shared Postgres is the one common failure: if it goes down both apps do, while Shazlo One's shell stays up (identity-api has its own database).
 - **Neither group of routers imports the other** (`tests/test_surface_boundaries.py`). What both need lives in `api/common.py` and `api/views.py`.
 
+### Events from Core (the events app)
+
+`vendor_api.events_main:app` (port 8005, `vendor-events-api` in compose) serves `POST /internal/v1/events`, `/health` and `/ready`, and nothing else. It builds the portal's read copy of orders (`vendor_orders`, `vendor_order_items`) and emails the seller about a new order and an overdue confirmation. The contract, signing and answers are in [`contracts/`](../../contracts/README.md).
+
+- **Never publish it.** Core reaches it on the private network. No public hostname or proxy rule may route to port 8005; the seller and admin apps do not have the route.
+- **Settings:** `DATABASE_URL` (its own login), `INTERNAL_HMAC_SECRET_INBOUND` (the secret Core signs with, at least 32 characters; Core calls it `INTERNAL_HMAC_SECRET_OUTBOUND`), the SMTP settings and `PORTAL_BASE_URL`, and the required `REDIS_URL` (unused).
+- **Repeated and late events are harmless:** event ids are stored once, and an order's status, version and times are worked out from everything received about it, also what arrived before the order.
+- **Account deletion:** `customer.deleted` blanks the name, phone and address, also on an order that arrives afterwards. Events themselves are not kept.
+- **Emails** are sent after the commit and retried in memory, like the other apps': a process that stops in between loses the email, not the order.
+
 ### One database, a login per app (migration 0012)
 
-The seller app, the admin app and the worker log in to the shared database as three users, each a member of one group role with only that app's table rights. The owner of the tables runs the migrations and the CLI and is none of them. So a bug or a break-in in one app cannot do what only another may: the admin app cannot read or change a seller's password or sign-in tokens, the seller app cannot decide a review, approve or publish its own products and brand page, mark an event sent or write the delivery log, the worker writes nothing but the outbox, and no app can truncate a table, disable a trigger or change the schema.
+The seller app, the admin app, the worker and the events app log in to the shared database as four users, each a member of one group role with only that app's table rights. The owner of the tables runs the migrations and the CLI and is none of them. So a bug or a break-in in one app cannot do what only another may: the admin app cannot read or change a seller's password or sign-in tokens, the seller app cannot decide a review, approve or publish its own products and brand page, mark an event sent or write the delivery log, the worker writes nothing but the outbox, and no app can truncate a table, disable a trigger or change the schema.
 
 | Login (default name) | Group role | Password from | Used by |
 |---|---|---|---|
 | `vendor_seller_app` | `vendor_seller` | `VENDOR_SELLER_DB_PASSWORD` | the seller app (`vendor-api`) |
 | `vendor_admin_app` | `vendor_admin` | `VENDOR_ADMIN_DB_PASSWORD` | the admin app (`vendor-admin-api`) |
 | `vendor_worker_app` | `vendor_worker` | `VENDOR_WORKER_DB_PASSWORD` | the worker (`vendor-worker`) |
+| `vendor_receiver_app` | `vendor_receiver` | `VENDOR_RECEIVER_DB_PASSWORD` | the events app (`vendor-events-api`) |
 | the owner (`POSTGRES_USER` locally) | | | `alembic`, the CLI (`vendor-cli`) |
 
 - **Make them** after migrating, as the owner: `python -m vendor_api.cli db-logins` (`--app seller` for one). It creates each login (or sets a new password), makes it a member of its group only, and refuses a login that already has more (superuser, create role, another app's group). Passwords come from the environment, never the command line, are at least 16 characters and **may only hold letters, digits and `- . _ ~`** (they go into each app's `DATABASE_URL`, where `@ / : ? # %` break the URL; `openssl rand -hex 24` is fine); db-logins refuses any other. `VENDOR_<APP>_DB_USER` renames a login. Run it after `alembic upgrade head`: before that it stops with "the database is not migrated at all ... run `alembic upgrade head`". **In production the owner needs `CREATEROLE`**, for both steps: migration `0012` creates the three group roles and `db-logins` creates the logins (a managed Postgres owner without it fails with `permission denied to create role`; grant it once, or create the group roles by hand and let `0012` skip them).

@@ -164,6 +164,46 @@ services:
     ports:
       - "127.0.0.1:${VENDOR_ADMIN_API_PORT:-8004}:8004"
 
+  # The events app: Core's signed events come in here (POST /internal/v1/events, docs/05-api-design.md
+  # section 8). Same image and database. It has no `ports:` on purpose: only containers on the
+  # Docker network reach it (http://vendor-events-api:8005), and nothing public may route to it.
+  vendor-events-api:
+    profiles: ["vendor", "full"]
+    build:
+      context: .
+      dockerfile: services/vendor-api/Dockerfile
+    command: ["uvicorn", "vendor_api.events_main:app", "--host", "0.0.0.0", "--port", "8005", "--no-proxy-headers"]
+    restart: unless-stopped
+    # The image's healthcheck asks port 8002, which this app does not use.
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health')"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    environment:
+      ENV: dev
+      # Its own login: writes the order copy and reads a vendor's name and email (migration 0021).
+      DATABASE_URL: postgresql+asyncpg://${VENDOR_RECEIVER_DB_USER:-vendor_receiver_app}:${VENDOR_RECEIVER_DB_PASSWORD:?set VENDOR_RECEIVER_DB_PASSWORD in .env (see .env.example)}@postgres:5432/vendor
+      # Unused by this app, but a required setting of the package.
+      REDIS_URL: redis://redis:6379/1
+      JWT_ISSUER: http://localhost:${VENDOR_API_PORT:-8002}
+      # The secret Core signs with (a development value, refused in prod).
+      INTERNAL_HMAC_SECRET_INBOUND: ${INTERNAL_HMAC_SECRET_INBOUND:-internal-dev-secret-core-to-vendor-change-me}
+      EMAIL_BACKEND: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURITY: none
+      PORTAL_BASE_URL: ${VENDOR_PORTAL_BASE_URL:-http://localhost:5174}
+
   # Delivers vendor-api's outbox to the central app (ADR 0003, section 5): the same image, one more
   # process. Idle (and saying so in its log) until CENTRAL_PUBLISHING_ENABLED=true in .env; then
   # start central-stub too (`--profile central`) to see the events arrive at http://localhost:8003.
@@ -201,7 +241,7 @@ services:
   #   docker compose run --rm vendor-cli                               # alembic upgrade head
   #   docker compose run --rm vendor-cli python -m vendor_api.cli db-logins
   #   docker compose run --rm vendor-cli python -m vendor_api.cli seed-dev
-  # db-logins makes (or re-passwords) the three logins from the VENDOR_*_DB_PASSWORD in .env.
+  # db-logins makes (or re-passwords) the four logins from the VENDOR_*_DB_PASSWORD in .env.
   vendor-cli:
     profiles: ["tools"]
     build:
@@ -235,6 +275,8 @@ services:
       VENDOR_ADMIN_DB_PASSWORD: ${VENDOR_ADMIN_DB_PASSWORD:-}
       VENDOR_WORKER_DB_USER: ${VENDOR_WORKER_DB_USER:-vendor_worker_app}
       VENDOR_WORKER_DB_PASSWORD: ${VENDOR_WORKER_DB_PASSWORD:-}
+      VENDOR_RECEIVER_DB_USER: ${VENDOR_RECEIVER_DB_USER:-vendor_receiver_app}
+      VENDOR_RECEIVER_DB_PASSWORD: ${VENDOR_RECEIVER_DB_PASSWORD:-}
 
   # Stands in for the central app (ADR 0003): receives the signed events vendor-api publishes.
   # See http://localhost:8003 for what it holds. Localhost only: its /_stub endpoints have no auth.

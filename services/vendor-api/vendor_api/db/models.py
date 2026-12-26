@@ -1361,3 +1361,141 @@ class VendorChangeEvent(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created_at()
+
+
+# --- The read copy of Core's orders (ADR 0008), written only by the events app ----------------
+
+
+class OrderStatus(StrEnum):
+    PLACED = "placed"
+    CONFIRMED = "confirmed"
+    SHIPPED = "shipped"
+    DELIVERED = "delivered"
+    CANCELLED = "cancelled"
+    RETURN_REQUESTED = "return_requested"
+    RETURNED = "returned"
+    REFUNDED = "refunded"
+
+
+class PaymentMethod(StrEnum):
+    COD = "cod"
+    UPI_ON_DELIVERY = "upi_on_delivery"
+    ONLINE = "online"
+
+
+class PaymentStatus(StrEnum):
+    PENDING = "pending"
+    PAID = "paid"
+    FAILED = "failed"
+    REFUNDED = "refunded"
+
+
+class InboxEvent(Base):
+    """Every event taken from Core, so a repeated one changes nothing. No payload is kept."""
+
+    __tablename__ = "inbox_events"
+    __table_args__ = (Index("ix_inbox_events_aggregate_id", "aggregate_id"),)
+
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    type: Mapped[str] = mapped_column(String(64))
+    # The order (the first one of a payment), or the customer of `customer.deleted`.
+    aggregate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    version: Mapped[int] = mapped_column(Integer)
+    received_at: Mapped[datetime] = _created_at()
+    processed_at: Mapped[datetime] = _created_at()  # applied in the same transaction
+
+
+class VendorOrderFact(Base):
+    """What one event said about one order, kept even before the order itself has arrived. The
+    order's changing columns are worked out from these (services/order_events.py)."""
+
+    __tablename__ = "vendor_order_facts"
+
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inbox_events.event_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    version: Mapped[int | None] = mapped_column(Integer)
+    to_status: Mapped[str | None] = mapped_column(String(24))
+    payment_status: Mapped[str | None] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(Text)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    overdue_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VendorDeletedCustomer(Base):
+    """Customers Core has deleted: an order of theirs that arrives later holds no details."""
+
+    __tablename__ = "vendor_deleted_customers"
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    received_at: Mapped[datetime] = _created_at()
+
+
+class VendorOrder(Base):
+    """The portal's read-only copy of one vendor's order. Core's ids and numbers, and the money
+    and commission exactly as Core recorded them."""
+
+    __tablename__ = "vendor_orders"
+    __table_args__ = (
+        CheckConstraint(_one_of("status", OrderStatus), name="status_values"),
+        CheckConstraint(_one_of("payment_status", PaymentStatus), name="payment_status_values"),
+        CheckConstraint(_one_of("payment_method", PaymentMethod), name="payment_method_values"),
+        CheckConstraint(
+            "subtotal_paise >= 0 AND delivery_fee_paise >= 0 AND total_paise >= 0 "
+            "AND commission_paise >= 0 AND vendor_net_paise >= 0",
+            name="money_not_negative",
+        ),
+        CheckConstraint("commission_bps BETWEEN 0 AND 10000", name="commission_bps_range"),
+        Index("ix_vendor_orders_vendor_id_status_placed_at", "vendor_id", "status", "placed_at"),
+        Index("ix_vendor_orders_customer_id", "customer_id"),
+    )
+
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    number: Mapped[str] = mapped_column(String(40), unique=True)
+    vendor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("vendors.id", ondelete="RESTRICT")
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(String(24))
+    payment_method: Mapped[str] = mapped_column(String(16))
+    payment_status: Mapped[str] = mapped_column(String(16))
+    subtotal_paise: Mapped[int] = mapped_column(BigInteger)
+    delivery_fee_paise: Mapped[int] = mapped_column(BigInteger)
+    total_paise: Mapped[int] = mapped_column(BigInteger)
+    commission_bps: Mapped[int] = mapped_column(Integer)
+    commission_paise: Mapped[int] = mapped_column(BigInteger)
+    vendor_net_paise: Mapped[int] = mapped_column(BigInteger)
+    # Personal: blanked when Core deletes the customer.
+    customer_name: Mapped[str | None] = mapped_column(String(200))
+    customer_phone: Mapped[str | None] = mapped_column(String(32))
+    address_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmation_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    shipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)
+
+
+class VendorOrderItem(Base):
+    __tablename__ = "vendor_order_items"
+
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("vendor_orders.order_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    title: Mapped[str] = mapped_column(String(300))
+    size: Mapped[str | None] = mapped_column(String(40))
+    color: Mapped[str | None] = mapped_column(String(60))
+    image_url: Mapped[str | None] = mapped_column(String(2000))
+    unit_price_paise: Mapped[int] = mapped_column(BigInteger)
+    quantity: Mapped[int] = mapped_column(Integer)

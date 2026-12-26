@@ -32,6 +32,12 @@ describe('docker-compose.yml', () => {
     expect(ports.filter((port) => !port.startsWith('127.0.0.1:'))).toEqual([])
   })
 
+  it('publishes no port of the app that takes Core\'s events', () => {
+    const service = compose.replace(/\r\n/g, '\n').split(/\n {2}(?=[a-z][\w-]*:\n)/).find((block) => block.startsWith('vendor-events-api:'))
+    expect(service).toContain('vendor_api.events_main:app')
+    expect(service).not.toMatch(/^\s+ports:/m)
+  })
+
   it('pins every image by digest beside its tag', () => {
     const images = [...compose.matchAll(/^\s+image:\s*(\S+)\s*$/gm)].map(([, image]) => image)
     expect(images.length).toBeGreaterThan(0)

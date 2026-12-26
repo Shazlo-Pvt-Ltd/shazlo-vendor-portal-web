@@ -1,0 +1,18 @@
+{
+  "event_id": "eeeeeeee-0000-4000-8000-000000000008",
+  "type": "order.status_changed",
+  "version": 2,
+  "occurred_at": "2026-12-01T12:00:00Z",
+  "producer": "core",
+  "payload": {
+    "order_id": "22222222-2222-4222-8222-222222222222",
+    "number": "SHZ-1002",
+    "vendor_id": "9b2f1c3e-0d4a-4c1e-8f6a-2b7d5e9a1c30",
+    "from_status": "placed",
+    "to_status": "cancelled",
+    "payment_status": "paid",
+    "reason": "Out of stock",
+    "occurred_at": "2026-12-01T12:00:00Z",
+    "version": 2
+  }
+}
