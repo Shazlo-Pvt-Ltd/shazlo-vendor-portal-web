@@ -18,6 +18,15 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   // Demo mode: the mock API runs in a service worker (src/mocks). See .env.example.
   const demo = env.VITE_MOCK_API === 'on'
+  // Opt-in, development only: VENDOR_API_PROXY_TARGET (for example http://localhost:8002) forwards the
+  // API paths from this dev server, so the portal and the API share one origin. Hosted previews need
+  // this because each preview host has its own access session, which a cross-origin fetch would not
+  // carry. Set VITE_VENDOR_API_URL to the portal's own origin when using it. Not prefixed with VITE_,
+  // so it never reaches the browser bundle.
+  const proxyTarget = process.env.VENDOR_API_PROXY_TARGET
+  const proxy = proxyTarget
+    ? Object.fromEntries(['/v1', '/.well-known'].map((path) => [path, { target: proxyTarget, xfwd: true }]))
+    : undefined
   return {
     plugins: [react(), demoOnlyWorker(demo)],
     build: {
@@ -27,6 +36,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5174,
       strictPort: true,
+      proxy,
       headers: securityHeaders({ apiOrigin: apiOrigin(env.VITE_VENDOR_API_URL, 'http://localhost:8002'), mode: 'development', demo }),
     },
     preview: {
