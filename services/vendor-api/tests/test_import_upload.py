@@ -13,6 +13,7 @@ from fakeredis import FakeAsyncRedis
 from fastapi import FastAPI
 from import_files import product_csv, product_row
 from redis.asyncio import Redis
+from shazlo_security.asgi import STREAMED_BODY_SECONDS
 from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from sqlalchemy import delete, insert, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -179,6 +180,12 @@ async def test_a_file_that_does_not_arrive_in_time_is_a_408(
     assert response.status_code == 408
     assert response.json()["error"]["code"] == "upload_timeout"
     assert seller.held == 0
+
+
+def test_the_routes_own_time_limit_ends_before_the_middlewares() -> None:
+    # The middleware's clock starts first, before the caller is checked: with equal limits its
+    # request_timeout always won, and upload_timeout (which the portal explains) was never sent.
+    assert product_import.READ_SECONDS <= STREAMED_BODY_SECONDS - 10
 
 
 @pytest.mark.parametrize("change", ["user", "vendor"])
