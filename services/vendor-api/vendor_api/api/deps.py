@@ -173,11 +173,15 @@ WRITE_LIMIT_SECONDS = 0.5
 async def _limit_writes(
     request: Request, limits: RateLimitGuard, claims: VendorClaims, endpoint: str, rule: RateRule
 ) -> None:
-    """The vendor is the signed token's, not the database's: the limits below are route
-    dependencies, which run first, so no database connection is held while Redis answers."""
+    """Counted per user and `session_version`, as the signed token names them: the limits below
+    are route dependencies, which run first, so no database connection is held while Redis
+    answers. Nothing has checked yet that the token still counts, so a wider count would let an
+    ended token (a disabled member's, or one from before a password change) use it up and lock
+    others, or the user themselves, out of saving."""
+    subject = f"{claims.user_id}:{claims.session_version}"
     try:
         async with asyncio.timeout(WRITE_LIMIT_SECONDS):
-            await limits.check(endpoint, [Check("vendor", str(claims.vendor_id), rule)])
+            await limits.check(endpoint, [Check("user", subject, rule)])
     except TimeoutError as error:
         settings = cast(Settings, request.app.state.settings)
         if endpoint in settings.rate_limit_fail_closed:
@@ -190,7 +194,7 @@ async def limit_product_writes(
     limits: Limits,
     claims: Annotated[VendorClaims, Depends(current_access_claims)],
 ) -> None:
-    """Counts a change to the vendor's products (`429 rate_limited` over the limit)."""
+    """Counts a user's change to products (`429 rate_limited` over the limit)."""
     rule = cast(Settings, request.app.state.settings).rate_limit_product_write_vendor
     await _limit_writes(request, limits, claims, "product_write", rule)
 
@@ -200,6 +204,6 @@ async def limit_store_writes(
     limits: Limits,
     claims: Annotated[VendorClaims, Depends(current_access_claims)],
 ) -> None:
-    """Counts a change to the vendor's store details or size charts (`429 rate_limited`)."""
+    """Counts a user's change to store details or size charts (`429 rate_limited`)."""
     rule = cast(Settings, request.app.state.settings).rate_limit_store_write_vendor
     await _limit_writes(request, limits, claims, "store_write", rule)

@@ -179,7 +179,7 @@ class SignupService:
                 VendorUser.status == VendorUserStatus.ACTIVE,
                 VendorUser.email_verified_at.is_(None),
             )
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         if user is None:
             return None

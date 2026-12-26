@@ -246,7 +246,7 @@ class TeamService:
         owner = await db.scalar(
             select(VendorUser)
             .where(VendorUser.vendor_id == vendor.id, VendorUser.role == VendorUserRole.OWNER)
-            .with_for_update()
+            .with_for_update()  # not key_share: the address, a key, may be corrected below
             .execution_options(populate_existing=True)
         )
         if owner is not None and owner.status != VendorUserStatus.INVITED:
@@ -393,7 +393,7 @@ class TeamService:
     ) -> VendorUser:
         user = await get_owned_or_404(db, VendorUser, user_id, vendor_id, USER_NOT_FOUND)
         if lock:
-            await db.refresh(user, with_for_update=True)
+            await db.refresh(user, with_for_update={"key_share": True})
         return user
 
 

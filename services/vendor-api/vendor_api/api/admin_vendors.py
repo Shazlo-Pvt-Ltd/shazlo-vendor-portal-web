@@ -434,6 +434,20 @@ async def list_vendor_products(
     )
 
 
+async def _changed_vendor(
+    db: AsyncSession,
+    vendor_id: uuid.UUID,
+    accounts: VendorAccountService,
+    commissions: CommissionService,
+) -> VendorDetailOut:
+    """The answer to a change that emails the vendor. It ends the transaction its reads opened:
+    the session closes only after the email is sent, and must not hold a connection until then."""
+    detail = await accounts.get_vendor(db, vendor_id)
+    out = detail_out(detail, await commissions.get(db, vendor_id))
+    await db.commit()  # nothing is written: it only gives the connection back
+    return out
+
+
 async def _change(
     action: VendorAction,
     vendor_id: uuid.UUID,
@@ -460,8 +474,7 @@ async def _change(
         commissions=commissions,
     )
     emails.queue(background, change.email)  # after the commit: nothing is sent for a rollback
-    detail = await accounts.get_vendor(db, vendor_id)
-    return detail_out(detail, await commissions.get(db, vendor_id))
+    return await _changed_vendor(db, vendor_id, accounts, commissions)
 
 
 @router.post("/{vendor_id}/approve")
@@ -514,8 +527,7 @@ async def request_vendor_info(
     no_store(response)
     email = await accounts.request_info(db, vendor_id, admin.id, body.message)
     emails.queue(background, email)
-    detail = await accounts.get_vendor(db, vendor_id)
-    return detail_out(detail, await commissions.get(db, vendor_id))
+    return await _changed_vendor(db, vendor_id, accounts, commissions)
 
 
 @router.post("/{vendor_id}/reject")

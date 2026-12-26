@@ -490,8 +490,9 @@ def test_downgrading_0019_keeps_vendors_that_have_no_product_type_or_prices(
 def test_0020_can_be_undone_and_redone_over_products_of_the_new_shape(
     alembic_config: Config, migrated_db: str
 ) -> None:
-    """An unfinished draft with 13 photos survives the downgrade in the old shape, and the
-    upgrade leaves photos from before with no slot and variants with no stock."""
+    """An unfinished draft with 13 photos and a submitted product with an inactive unpriced size
+    survive the downgrade in the old shape, and the upgrade leaves photos from before with no slot
+    and variants with no stock."""
     engine = create_engine(sync_url(migrated_db))
     try:
         with engine.begin() as connection:
@@ -545,6 +546,47 @@ def test_0020_can_be_undone_and_redone_over_products_of_the_new_shape(
                     ),
                     {"r": revision, "v": vendor, "a": asset, "n": position},
                 )
+            # A second product, submitted with an inactive size that has no price.
+            product = make("INSERT INTO products (vendor_id, sku) VALUES (:v, 'M-2')", v=vendor)
+            submitted = make(
+                "INSERT INTO product_revisions (product_id, vendor_id, version, title, category, "
+                "gender, created_by) VALUES (:p, :v, 1, 'Sent', 'kurtas', 'women', :u)",
+                p=product,
+                v=vendor,
+                u=user,
+            )
+            for size, price in (("M", 50_000), ("L", None)):
+                variant = make(
+                    "INSERT INTO product_variants (product_id, vendor_id, sku, size) "
+                    "VALUES (:p, :v, 'M-2-' || :s, :s)",
+                    p=product,
+                    v=vendor,
+                    s=size,
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO product_revision_variants (revision_id, variant_id, "
+                        "product_id, price_paise, is_active) VALUES (:r, :n, :p, :price, :active)"
+                    ),
+                    {
+                        "r": submitted,
+                        "n": variant,
+                        "p": product,
+                        "price": price,
+                        "active": price is not None,
+                    },
+                )
+            connection.execute(
+                text(
+                    "INSERT INTO product_images (revision_id, vendor_id, asset_id, position) "
+                    "VALUES (:r, :v, :a, 1)"
+                ),
+                {"r": submitted, "v": vendor, "a": asset},
+            )
+            connection.execute(
+                text("UPDATE product_revisions SET submitted_at = now() WHERE id = :r"),
+                {"r": submitted},
+            )
         try:
             command.downgrade(alembic_config, "0019")
             with engine.connect() as connection:
@@ -558,6 +600,21 @@ def test_0020_can_be_undone_and_redone_over_products_of_the_new_shape(
                 assert connection.execute(
                     text("SELECT category, gender FROM product_revisions WHERE id = :r"), mine
                 ).one() == ("uncategorised", "unisex")
+                # The submitted one lost its unpriced size, and is frozen again.
+                assert connection.execute(
+                    text(
+                        "SELECT price_paise, mrp_paise FROM product_revision_variants "
+                        "WHERE revision_id = :r"
+                    ),
+                    {"r": submitted},
+                ).all() == [(50_000, 50_000)]
+                assert connection.scalars(
+                    text(
+                        "SELECT tgenabled::text FROM pg_trigger WHERE tgname IN "
+                        "('product_images_protect_submitted', "
+                        "'product_revision_variants_protect_submitted')"
+                    )
+                ).all() == ["O", "O"]
         finally:
             command.upgrade(alembic_config, "head")
         with engine.connect() as connection:
