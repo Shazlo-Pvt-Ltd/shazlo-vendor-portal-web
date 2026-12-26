@@ -85,7 +85,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "size_charts": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "vendor_change_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "app_deployment_markers": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
-    # Core's events (migration 0021): the events app only. The web apps get SELECT on the orders
+    # Core's events (migration 0023): the events app only. The web apps get SELECT on the orders
     # when they first have a route that reads them.
     "inbox_events": {RECEIVER_ROLE: {R, C}},
     "vendor_order_facts": {RECEIVER_ROLE: {R, C}},

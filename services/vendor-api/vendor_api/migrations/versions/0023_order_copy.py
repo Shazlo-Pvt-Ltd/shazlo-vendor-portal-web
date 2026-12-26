@@ -1,6 +1,6 @@
 """the read copy of Core's orders, its event inbox and the events app's role (ADR 0008, 0011)
 
-Revision ID: 0022
+Revision ID: 0023
 Revises: 0021
 Create Date: 2026-12-26
 
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0022"
+revision: str = "0023"
 down_revision: str | None = "0021"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

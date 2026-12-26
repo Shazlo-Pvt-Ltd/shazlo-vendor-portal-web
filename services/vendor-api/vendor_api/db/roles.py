@@ -1,4 +1,4 @@
-"""The database role each app logs in as (ADR 0011, migrations 0012 and 0021).
+"""The database role each app logs in as (ADR 0011, migrations 0012 and 0023).
 
 The seller app, the admin app, the worker and the events app (`receiver`) share one database but
 log in as four users, each a
@@ -17,7 +17,7 @@ from typing import Any, Literal, Protocol
 App = Literal["seller", "admin", "worker", "receiver"]
 APPS: tuple[App, ...] = ("seller", "admin", "worker", "receiver")
 
-# The group roles of migrations 0012 and 0021. Nobody logs in as them.
+# The group roles of migrations 0012 and 0023. Nobody logs in as them.
 GROUP_ROLES: dict[App, str] = {
     "seller": "vendor_seller",
     "admin": "vendor_admin",

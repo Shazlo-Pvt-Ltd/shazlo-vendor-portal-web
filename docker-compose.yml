@@ -204,7 +204,7 @@ services:
         condition: service_healthy
     environment:
       ENV: dev
-      # Its own login: writes the order copy and reads a vendor's name and email (migration 0021).
+      # Its own login: writes the order copy and reads a vendor's name and email (migration 0023).
       DATABASE_URL: postgresql+asyncpg://${VENDOR_RECEIVER_DB_USER:-vendor_receiver_app}:${VENDOR_RECEIVER_DB_PASSWORD:?set VENDOR_RECEIVER_DB_PASSWORD in .env (see .env.example)}@postgres:5432/vendor
       # Unused by this app, but a required setting of the package.
       REDIS_URL: redis://redis:6379/1
