@@ -24,7 +24,7 @@ In Docker, build from the repository root, copy `packages/py-security` and add i
 
 - `PasswordConfig(time_cost, memory_cost_kib, parallelism)`: Argon2id cost. Defaults are the OWASP baseline; raising them rehashes on the next successful login.
 - `PasswordService(config)`: `hash`, and `verify_login(stored_hash | None, password)` which returns `PasswordCheck(ok, new_hash)`. An unknown account still pays for a full verification. The CPU-heavy calls run in a thread.
-- `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128. Besides the length it refuses the email address, a common password (`common_passwords.txt`, about 5,300 entries of 12 characters or more, matched in any letter case and without symbols at either end, and read once at import) and one that is only a very common word, the email's local part or Shazlo's name with digits or symbols, however it is separated; a longer phrase that contains such a word is fine. Call it when a password is set, never at login. The list is package data: a new data file must be named in `pyproject.toml`, or the wheel in the service images lacks it. Its source and license are at the top of the file.
+- `check_password(password, email=..., min_length=...)` raises `PasswordPolicyError`; `MAX_PASSWORD_LENGTH` is 128. Besides the length it refuses the email address, a common password (`common_passwords.txt`, about 5,300 entries of 12 characters or more, matched in any letter case and without symbols at either end, and read once at import), one with no letter or digit (of any script) or fewer than 4 different characters (letter case aside), and one that is only a very common word, the email's local part or Shazlo's name with digits or symbols, however it is separated; a longer phrase that contains such a word is fine. Call it when a password is set, never at login. The list is package data: a new data file must be named in `pyproject.toml`, or the wheel in the service images lacks it. Its source and license are at the top of the file.
 
 ## Cookies (`shazlo_security.cookies`)
 
@@ -76,7 +76,7 @@ Plain ASGI middleware for a service's apps:
 
 ## Logs (`shazlo_security.log_safety`)
 
-`format_exception(error)` is the traceback for a log line, with causes and group members, but without the messages of database errors, which can quote a whole row: those are logged as their type, SQLSTATE, table, column and constraint.
+`format_exception(error)` is the traceback for a log line, with causes and group members, but without the messages of database errors, which can quote a whole row: those are logged as their type, SQLSTATE, table, column and constraint. An error that a database error came from (a driver's codec quotes the value it cannot encode), or whose message or notes repeat a line of the message or notes of either, is logged as its type and stack only. A line shorter than 8 characters counts only as whole words, and the SQL statement in SQLAlchemy's message does not count. A message that repeats just part of such a line is not recognised, so never build one from a database error.
 
 ## Settings (`shazlo_security.settings_checks`)
 

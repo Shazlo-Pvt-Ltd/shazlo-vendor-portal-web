@@ -68,6 +68,39 @@ def test_rejects_a_common_password_in_any_letter_case(password: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "password",
+    [
+        " " * 12,
+        "!" * 12,
+        "\u200b" * 12,
+        "_" * 12,
+        "!@#$%^&*()_+",  # many symbols, but no letter or digit
+        "x" * 12,
+        "aAbBaAbBaAbB",  # two characters once folded
+        "abcabcabcabc",
+        "171-171-171-",
+        "  \u0905\u0905\u0905\u0905\u0905\u0905\u0905\u0905  ",
+    ],
+)
+def test_rejects_a_password_of_very_few_characters_or_of_symbols_only(password: str) -> None:
+    with pytest.raises(PasswordPolicyError, match="too common"):
+        check_password(password, email=EMAIL, min_length=12)
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        "\u0928\u0940\u0932 \u0914\u0930 \u092e\u0902\u091c\u093f\u0937\u094d\u0920\u093e",  # Hindi
+        "\u85cd\u8272\u306e\u7d72\u3068\u8d64\u3044\u6728\u7dbf\u306e\u5e03\u5730",  # Japanese
+        "!@#$%^&*()_7",
+        "abcd" * 3,
+    ],
+)
+def test_letters_of_any_script_and_four_characters_are_enough(password: str) -> None:
+    check_password(password, email=EMAIL, min_length=12)
+
+
+@pytest.mark.parametrize(
     ("password", "email"),
     [
         ("ashameena1234", "ashameena@atelier.test"),
