@@ -14,6 +14,7 @@ from product_content import complete_store, photos
 from shazlo_security.rate_limit import RateLimitGuard, RedisRateLimiter
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from support import set_user
 
 from vendor_api.core.security import RATE_LIMIT_KEY_PREFIX, rate_limit_config
 from vendor_api.core.settings import Settings
@@ -907,7 +908,7 @@ async def test_a_variant_a_submitted_version_lists_is_kept(
     assert await variants_of(session, path) == {"LIVE-01-M"}
 
 
-async def test_product_changes_are_limited_per_vendor(
+async def test_product_changes_are_limited_per_user(
     tenants: Tenants, override: Callable[..., Settings]
 ) -> None:
     tenants.api.app.state.settings = override(
@@ -917,16 +918,30 @@ async def test_product_changes_are_limited_per_vendor(
     assert (await put(tenants, tenants.a, created["id"])).status_code == 200
     for refused in (
         await create(tenants, tenants.a, "KURTA-02"),
-        await put(tenants, tenants.a, created["id"], token=tenants.a.staff_token),
+        await put(tenants, tenants.a, created["id"]),
         await submit(tenants, tenants.a, created["id"]),
         await delete(tenants, tenants.a, created["id"]),
     ):
         assert refused.status_code == 429
         assert refused.json()["error"]["code"] == "rate_limited"
         assert 0 < int(refused.headers["retry-after"]) <= 60
-    # Reading goes on, and so does the other vendor.
+    # Reading goes on, and so do the rest of the team and the other vendor.
     assert (await get(tenants, tenants.a, created["id"])).status_code == 200
+    by_staff = await put(tenants, tenants.a, created["id"], token=tenants.a.staff_token)
+    assert by_staff.status_code == 200
     assert (await create(tenants, tenants.b)).status_code == 201
+
+
+async def test_a_disabled_members_token_does_not_stop_the_owner_from_saving(
+    tenants: Tenants, session: AsyncSession, override: Callable[..., Settings]
+) -> None:
+    tenants.api.app.state.settings = override(
+        tenants.api.app.state.settings, rate_limit_product_write_vendor="2/60"
+    )
+    await set_user(session, tenants.a.staff, status="disabled")
+    old = [await create(tenants, tenants.a, token=tenants.a.staff_token) for _ in range(3)]
+    assert [response.status_code for response in old] == [401, 401, 429]
+    assert (await create(tenants, tenants.a)).status_code == 201
 
 
 async def test_products_are_saved_while_the_rate_limiter_is_down(tenants: Tenants) -> None:

@@ -574,7 +574,7 @@ async def test_ifsc_lookup_is_rate_limited_per_ip(tenants: Tenants) -> None:
     assert statuses[-1] == 429
 
 
-async def test_store_details_and_size_charts_share_a_limit_per_vendor(
+async def test_store_details_and_size_charts_share_a_limit_per_user(
     tenants: Tenants, override: Callable[..., Settings]
 ) -> None:
     tenants.api.app.state.settings = override(

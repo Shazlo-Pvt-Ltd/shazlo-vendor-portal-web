@@ -192,11 +192,13 @@ class Settings(BaseSettings):
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
-    # Saving products (create, edit, submit, delete) and store details or size charts. Far above
-    # what a team editing at once sends (the portal saves a second after typing stops), it only
-    # stops a runaway client from filling the database. Keep the windows short: the portal holds a
-    # refused product save until `Retry-After` and sends it again. Not fail-closed by default, so
-    # a Redis outage never stops a seller from saving.
+    # Saving products (create, edit, submit, delete) and store details or size charts. Counted per
+    # user, whatever the names say (they are kept for deployments that set them): it is counted
+    # before the token's user is read, so a disabled member's old token must spend no one else's
+    # allowance. Far above what a person editing sends (the portal saves a second after typing
+    # stops), it only stops a runaway client from filling the database. Keep the windows short:
+    # the portal holds a refused product save until `Retry-After` and sends it again. Not
+    # fail-closed by default, so a Redis outage never stops a seller from saving.
     rate_limit_product_write_vendor: Rule = RateRule(limit=300, window_seconds=60)
     rate_limit_store_write_vendor: Rule = RateRule(limit=60, window_seconds=60)
     # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
