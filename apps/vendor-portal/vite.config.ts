@@ -36,6 +36,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5174,
       strictPort: true,
+      allowedHosts: ['sb-195x1knnojv7.vercel.run'],
       proxy,
       headers: securityHeaders({ apiOrigin: apiOrigin(env.VITE_VENDOR_API_URL, 'http://localhost:8002'), mode: 'development', demo }),
     },
