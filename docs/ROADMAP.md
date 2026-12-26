@@ -64,7 +64,7 @@ These are used as reference only. None of the code is reused.
 ## Phases
 Each phase matches a milestone in this repo. The bullets are the proposed scope; the actual issues are filed when the phase starts.
 
-Status (2026-11-29): Phases 0 to 4 are delivered. Phase 5 (the vendor portal) is built on the real vendor-api in Build 2's design (#301); its browser tests against the real stack, with the accessibility checks (#223), are in `apps/vendor-portal/e2e-real`. Phase 6 (the Shazlo One shell) is built (#301), with browser tests against the real stack (#346). Phase 7 (its Vendors module) is built (#301); its queue, review and commission vendor, publishing and dashboard screens use vendor-api's admin routes. Phase 8 has not started. One decision is still open from Phase 4: the central-app team has not signed off [ADR 0003](adr/0003-central-app-publishing-contract.md), so it is still `proposed` (issue #179).
+Status (2026-12-26): Phases 0 to 4, 6 and 7 are delivered. Phase 5 (the vendor portal) is built on the real vendor-api in Build 2's design (#301); its browser tests against the real stack, with the accessibility checks (#223), are in `apps/vendor-portal/e2e-real`. Phases 6 (the Shazlo One shell) and 7 (its Vendors module) run on the real identity-api and vendor-api (#291), with browser tests against that stack (#346, #300); what is left around them is listed under each. Phase 8 has not started. One decision is still open from Phase 4: the central-app team has not signed off [ADR 0003](adr/0003-central-app-publishing-contract.md), so it is still `proposed` (issue #179).
 
 ### Phase 0: Foundation & security hygiene
 - Repo hygiene: untrack local env files and `node_modules`, fix `.gitignore`, and add `.env.example` files.
@@ -157,7 +157,7 @@ Planned scope:
 - Team (owner only: invite, resend, disable and enable staff) and account (profile, password change).
 
 ### Phase 6: Shazlo-One shell
-Status (2026-11-28): built. The shell in `apps/shazlo-one` is the one from Build 2 (#301), which replaced the first Phase 6 shell (#303 to #311 and #313) at the owner's choice; that shell's audited hardening (the session store, the module host's token handling, the protocol channel, the security headers and fail-closed settings, the return-to check, admin management) was ported into it. [ADR 0001](adr/0001-iframe-postmessage-protocol.md) records the decision. `apps/shazlo-one/README.md` describes what the app does today. Browser (Playwright) tests of the shell framing the real Vendors module against the real stack landed in #346 (`apps/shazlo-one/e2e`, CI workflow `e2e-shazlo-one.yml`). Still to do: #321, #322, #324 and the production module registry (#350).
+Status (2026-12-26): delivered. The shell in `apps/shazlo-one` is the one from Build 2 (#301), which replaced the first Phase 6 shell (#303 to #311 and #313) at the owner's choice; that shell's audited hardening (the session store, the module host's token handling, the protocol channel, the security headers and fail-closed settings, the return-to check, admin management) was ported into it. [ADR 0001](adr/0001-iframe-postmessage-protocol.md) records the decision. `apps/shazlo-one/README.md` describes what the app does today. Browser (Playwright) tests of the shell framing the real Vendors module against the real stack landed in #346 (`apps/shazlo-one/e2e`, CI workflow `e2e-shazlo-one.yml`). The production module registry (#350) goes with deployment (Phase 8, #444). [ADR 0001](adr/0001-iframe-postmessage-protocol.md) is still `proposed`.
 
 - Scaffold, admin login against identity-api, and session handling.
 - Module registry and a nav that only shows the modules an admin's roles allow.
@@ -169,7 +169,12 @@ Status (2026-11-28): built. The shell in `apps/shazlo-one` is the one from Build
 - Admin user management UI.
 
 ### Phase 7: Vendor admin module
-Status (2026-11-29): built (#301; #314, #318 to #320 and #327 to #330 in Build 2). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and calls vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The review queue (#294), review detail with reason codes (#295), the commission card (#297), the vendor list, vendor page and its actions (#296), publishing (#298), the dashboard's summary and bulk approve (#337) use `/v1/admin/*`. The shell's browser tests (#346) frame the module's queue and dashboard on the real stack; running the whole module end to end on the real services is #300.
+Status (2026-12-26): delivered (#301; #314, #318 to #320, #327 to #330, #337, #421, #431). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and every screen reads vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The shell's browser tests work through the module on the real stack (#346, #445, #300). Not built, each waiting on a decision:
+
+- the seller's size chart on a product review (#439);
+- comparing a resubmission with the version sent back, and the precision of a commission rate (#351);
+- changing the owner's email on approval, and the "own work" and blocked-sellers checks (#438);
+- the deciding admin's name in the module's histories, which say "Reviewer" (#446).
 
 - Scaffold. It accepts auth only through postMessage from the Shazlo-One origin and sets `Content-Security-Policy: frame-ancestors`.
 - Review queue with stats and filters.
