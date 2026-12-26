@@ -36,6 +36,7 @@ SCOPED_THROUGH_PARENT = {
     "review_events": "reviews",  # the audit trail of a review
     "outbox_event_log": "outbox_events",  # the attempts and retries of an event
     "product_revision_variants": "product_revisions",  # a revision's variant prices
+    "vendor_order_items": "vendor_orders",  # what was bought in an order
 }
 # Tables whose `vendor_id` is a second column of a key, because every query reaches them through
 # their parent: no index of their own is needed on `vendor_id`.
@@ -47,6 +48,10 @@ NO_VENDOR_INDEX_NEEDED = {
 # or about any vendor. Each needs a reason; a table of vendor data never goes here.
 PLATFORM_TABLES = {
     "app_deployment_markers": "per-app startup fingerprint for /ready (ADR 0011, #338)",
+    # Core's events (#457): written and read by the events app only, never by a vendor route.
+    "inbox_events": "the ids of the events taken from Core, no payload",
+    "vendor_order_facts": "order states by Core order id, known before the order has a vendor",
+    "vendor_deleted_customers": "customers Core has deleted",
 }
 TENANT_ROOT = "vendors"
 

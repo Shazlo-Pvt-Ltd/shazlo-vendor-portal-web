@@ -68,13 +68,13 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL vendor-api al
 
 ### Step 4: separate logins for the running services
 
-**The three vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different. The example passwords in `.env.example` are refused.
+**The four vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different. The example passwords in `.env.example` are refused.
 
 ```sh
-docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD -e VENDOR_RECEIVER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
 ```
 
-It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. It sends Postgres a SCRAM verifier, never the password; if your host accepts only clear-text passwords it stops with Postgres's reason (whether yours does is **not verified**). Each process then uses its own login in `DATABASE_URL`.
+It creates `vendor_seller_app`, `vendor_admin_app`, `vendor_worker_app` and `vendor_receiver_app`. It sends Postgres a SCRAM verifier, never the password; if your host accepts only clear-text passwords it stops with Postgres's reason (whether yours does is **not verified**). Each process then uses its own login in `DATABASE_URL`.
 
 **identity-api.** Create its login `identity_app` with an administrator login of the Postgres server, connected to the identity database (`psql`). `\password` asks for the password and sends only its hash:
 
@@ -122,6 +122,7 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 | Seller app | `vendor-api` (default command) | 8002 |
 | Admin app | `vendor-api`, `uvicorn vendor_api.admin_main:app --host 0.0.0.0 --port 8004 --no-proxy-headers`; point the healthcheck at 8004 | 8004 |
 | Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
+| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_SECRET_INBOUND`, a `DATABASE_URL` with the `vendor_receiver_app` login (`sslmode=verify-full`, as below) and the seller app's `REDIS_URL`, `JWT_ISSUER`, SMTP and `PORTAL_BASE_URL` settings; run it with the container limits below; point the healthcheck at 8005. **Private network only, never behind a public hostname** | 8005 |
 
 Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
 
