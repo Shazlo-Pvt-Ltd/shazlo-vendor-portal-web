@@ -101,7 +101,7 @@ def add_common_state(
     # The events are checked against the contract's schemas: read them now, so a missing schema
     # or a format nobody checks stops the app at startup, not at the first approval.
     contract()
-    app.state.commissions = CommissionService()
+    app.state.commissions = CommissionService(app.state.outbox_writer)
     app.state.readiness_checks = (
         readiness_checks
         if readiness_checks is not None

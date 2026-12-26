@@ -77,7 +77,7 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "outbox_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C, U}, WORKER_ROLE: {R, C, U, D}},
     "outbox_event_log": {ADMIN_ROLE: {R, C}, WORKER_ROLE: {R, C}},
     "store_details": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}},
-    "commissions": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
+    "commissions": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}, WORKER_ROLE: {R}},
     "size_charts": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "vendor_change_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "app_deployment_markers": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},

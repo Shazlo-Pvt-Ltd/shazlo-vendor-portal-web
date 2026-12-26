@@ -936,6 +936,8 @@ class OutboxAggregate(StrEnum):
     BRAND_PROFILE = "brand_profile"
     PRODUCT = "product"
     VENDOR = "vendor"
+    # A vendor's agreed commission rate (#455). Its id is the vendor's, its versions its own.
+    COMMISSION = "commission"
 
 
 class OutboxEventType(StrEnum):
@@ -944,6 +946,7 @@ class OutboxEventType(StrEnum):
     PRODUCT_PUBLISHED = "product.published"
     PRODUCT_UNPUBLISHED = "product.unpublished"
     VENDOR_STATUS_CHANGED = "vendor.status_changed"
+    VENDOR_COMMISSION_CHANGED = "vendor.commission_changed"
 
 
 class OutboxStatus(StrEnum):
@@ -983,12 +986,13 @@ class OutboxEvent(Base):
             "('brand_profile.published', 'brand_profile.unpublished')) "
             "OR (aggregate_type = 'product' AND event_type IN "
             "('product.published', 'product.unpublished')) "
-            "OR (aggregate_type = 'vendor' AND event_type = 'vendor.status_changed')",
+            "OR (aggregate_type = 'vendor' AND event_type = 'vendor.status_changed') "
+            "OR (aggregate_type = 'commission' AND event_type = 'vendor.commission_changed')",
             name="event_type_matches_aggregate",
         ),
-        # The aggregate of a vendor event is the vendor itself.
+        # The aggregate of a vendor or commission event is the vendor itself.
         CheckConstraint(
-            "aggregate_type <> 'vendor' OR aggregate_id = vendor_id",
+            "aggregate_type NOT IN ('vendor', 'commission') OR aggregate_id = vendor_id",
             name="vendor_event_is_about_the_vendor",
         ),
         CheckConstraint("version >= 1", name="version_positive"),

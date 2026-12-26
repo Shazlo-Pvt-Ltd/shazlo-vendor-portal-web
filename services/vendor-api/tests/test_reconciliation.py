@@ -305,6 +305,8 @@ class FakeCentral:
         for row in rows:
             if row.aggregate_type == "vendor":
                 state = PUBLISHED if row.payload.get("status") == "approved" else UNPUBLISHED
+            elif row.aggregate_type == "commission":
+                state = PUBLISHED
             else:
                 state = PUBLISHED if row.event_type.endswith(".published") else UNPUBLISHED
             current = self.held[row.aggregate_type].get(row.aggregate_id)

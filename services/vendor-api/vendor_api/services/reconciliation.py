@@ -26,7 +26,8 @@ never was gets nothing. It is also the first sync of a catalog published before 
 
 What is published (`wanted`): a vendor's brand page, when the vendor is approved and has a published
 profile; a product, when its vendor is approved and it has a live revision and is not archived; a
-vendor, when it is approved (`pending` vendors are not reported at all).
+vendor, when it is approved (`pending` vendors are not reported at all); a commission, whenever a
+rate is agreed, whatever the vendor's status.
 
 **Load.** Everything is done in chunks of 200 aggregates, each its own transaction, with a pause
 between them, and the run stops while more than `reconcile_max_pending` events wait in the outbox
@@ -55,6 +56,7 @@ from vendor_api.core.errors import ApiError
 from vendor_api.db.models import (
     BrandProfile,
     BrandProfileState,
+    Commission,
     OutboxEvent,
     Product,
     ProductStatus,
@@ -70,9 +72,11 @@ from vendor_api.services.central_events import (
     brand_profile_published,
     brand_profile_unpublished,
     load_brand_snapshot,
+    load_commission,
     load_product_snapshot,
     product_published,
     product_unpublished,
+    vendor_commission_changed,
     vendor_status_changed,
 )
 from vendor_api.services.outbox import OutboxWriter
@@ -82,7 +86,9 @@ logger = logging.getLogger(__name__)
 
 PUBLISHED = "published"
 UNPUBLISHED = "unpublished"
-AGGREGATE_TYPES = ("vendor", "brand_profile", "product")
+# `commission` is last: a central app that does not know it yet refuses the question, and by then
+# everything else has been repaired.
+AGGREGATE_TYPES = ("vendor", "brand_profile", "product", "commission")
 CHUNK = 200
 PAUSE_SECONDS = 1.0
 # A resync waiting for a full outbox to drain: how often it looks, and how long without the backlog
@@ -312,7 +318,8 @@ class Reconciler:
                 report.conflicts += len(events)
                 logger.warning("a chunk lost a race with a change", extra={"aggregate_type": kind})
                 return
-            report.written[kind] += len(events)
+            if events:
+                report.written[kind] += len(events)
 
     async def _has_room(self) -> bool:
         """Whether the outbox has room for another chunk. A resync waits for it to drain; a
@@ -350,7 +357,9 @@ class Reconciler:
         """Every aggregate of the type that should be shown."""
         async with self._sessions() as db:
             approved = Vendor.status == VendorStatus.APPROVED
-            if kind == "vendor":
+            if kind == "commission":
+                query = select(Commission.vendor_id).where(Commission.agreed_bps.is_not(None))
+            elif kind == "vendor":
                 query = select(Vendor.id).where(approved)
             elif kind == "brand_profile":
                 query = (
@@ -386,7 +395,7 @@ class Reconciler:
                 return [scope.product_id] if kind == "product" else []
             if scope.vendor_id is None:
                 return []
-            if kind in {"vendor", "brand_profile"}:
+            if kind in {"vendor", "brand_profile", "commission"}:
                 return [scope.vendor_id]
             return sorted(
                 await db.scalars(select(Product.id).where(Product.vendor_id == scope.vendor_id))
@@ -450,6 +459,13 @@ class Reconciler:
                         why,
                     )
                 )
+        elif kind == "commission":
+            for vendor_id in await db.scalars(
+                select(Commission.vendor_id).where(
+                    Commission.vendor_id.in_(ids), Commission.agreed_bps.is_not(None)
+                )
+            ):
+                found.append((vendor_id, vendor_id, PUBLISHED, 1, ""))
         else:
             counts = dict(
                 (
@@ -520,7 +536,7 @@ class Reconciler:
             if kind == "vendor":
                 shown = status == VendorStatus.APPROVED
             else:
-                shown = str(event_type).endswith(".published")
+                shown = kind == "commission" or str(event_type).endswith(".published")
             state[aggregate_id] = (
                 int(version),
                 PUBLISHED if shown else UNPUBLISHED,
@@ -543,6 +559,17 @@ class Reconciler:
                 status=vendor.status,
                 reason=vendor.status_reason,
                 changed_at=vendor.status_changed_at or vendor.created_at,
+                version=version,
+                occurred_at=now,
+            )
+        if facts.aggregate_type == "commission":
+            agreed = await load_commission(db, facts.aggregate_id)
+            if agreed is None:
+                raise EventBuildError("no rate is agreed")
+            return vendor_commission_changed(
+                facts.aggregate_id,
+                commission_bps=agreed[0],
+                effective_from=agreed[1],
                 version=version,
                 occurred_at=now,
             )

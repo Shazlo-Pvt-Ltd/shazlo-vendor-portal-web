@@ -26,7 +26,7 @@ The roadmap leaves the ingestion contract open ("endpoint, payload, auth") and s
 
 The central app exposes `POST /internal/v1/events`. The body is one event in a common envelope (`event_id`, `type`, `version`, `occurred_at`, `producer`, `aggregate`, `payload`).
 
-Five event types:
+Six event types:
 
 | Type | When |
 | --- | --- |
@@ -35,6 +35,7 @@ Five event types:
 | `product.published` | An admin approves a product (or a pending revision of one) |
 | `product.unpublished` | A product is withdrawn, archived, sent back to review, or the vendor is suspended |
 | `vendor.status_changed` | A vendor is approved, rejected or suspended |
+| `vendor.commission_changed` | A vendor's commission rate is approved or set (added for #455; agreement with the central app is pending, #179) |
 
 Events carry the **full state** of the aggregate, not a change. A missed or skipped event is repaired by the next one.
 

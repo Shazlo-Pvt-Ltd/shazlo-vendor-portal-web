@@ -1,0 +1,16 @@
+{
+  "event_id": "7c1d2e90-5a44-4f0e-b2a1-93d0c6f4a817",
+  "type": "vendor.commission_changed",
+  "version": 1,
+  "occurred_at": "2026-10-24T08:00:00Z",
+  "producer": "vendor-api",
+  "aggregate": {
+    "type": "commission",
+    "id": "3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10"
+  },
+  "payload": {
+    "vendor_id": "3f0c8a52-6b0e-4a8b-9c1d-2a7d5e9b1c10",
+    "commission_bps": 1500,
+    "effective_from": "2026-10-24T08:00:00Z"
+  }
+}

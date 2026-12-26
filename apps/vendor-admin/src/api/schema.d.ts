@@ -1979,7 +1979,7 @@ export interface operations {
             query?: {
                 /** @description Only events in this status */
                 status?: ("pending" | "sending" | "sent" | "dead") | null;
-                aggregate_type?: ("brand_profile" | "product" | "vendor") | null;
+                aggregate_type?: ("brand_profile" | "product" | "vendor" | "commission") | null;
                 vendor_id?: string | null;
                 /** @description waiting (not tried), retrying (tried, or being sent), failed (dead) or delivered (sent); with `status`, both apply */
                 state?: ("waiting" | "retrying" | "failed" | "delivered") | null;

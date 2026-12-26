@@ -3557,7 +3557,8 @@
                   "enum": [
                     "brand_profile",
                     "product",
-                    "vendor"
+                    "vendor",
+                    "commission"
                   ],
                   "type": "string"
                 },

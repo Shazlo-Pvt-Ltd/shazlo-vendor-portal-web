@@ -28,7 +28,7 @@ def digest(raw_body: bytes) -> str:
 def state_of(event: dict[str, Any]) -> str:
     """`published` or `unpublished` (the two values reconciliation reports)."""
     event_type: str = event["type"]
-    if event_type.endswith(".published"):
+    if event_type.endswith(".published") or event_type == "vendor.commission_changed":
         return PUBLISHED
     if event_type == "vendor.status_changed":
         return PUBLISHED if event["payload"]["status"] == "approved" else UNPUBLISHED

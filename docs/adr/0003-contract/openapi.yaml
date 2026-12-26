@@ -40,6 +40,7 @@ paths:
                 - $ref: './schemas/product.published.schema.json'
                 - $ref: './schemas/product.unpublished.schema.json'
                 - $ref: './schemas/vendor.status_changed.schema.json'
+                - $ref: './schemas/vendor.commission_changed.schema.json'
       responses:
         '200':
           description: The event was handled. Do not retry.
@@ -108,7 +109,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [brand_profile, product, vendor]
+            enum: [brand_profile, product, vendor, commission]
         - name: cursor
           in: query
           required: false

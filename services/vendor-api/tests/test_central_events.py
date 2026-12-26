@@ -38,6 +38,7 @@ from vendor_api.services.central_events import (
     load_product_snapshot,
     product_published,
     product_unpublished,
+    vendor_commission_changed,
     vendor_status_changed,
     vendor_status_version,
 )
@@ -564,12 +565,15 @@ def every_event() -> list[Any]:
         vendor_status_changed(
             VENDOR_ID, status="suspended", reason="Policy", changed_at=T, version=2, **fixed
         ),
+        vendor_commission_changed(
+            VENDOR_ID, commission_bps=1500, effective_from=T, version=1, **fixed
+        ),
     ]
 
 
 def test_no_built_event_has_stock_or_contact_fields() -> None:
     events = every_event()
-    assert len(events) == 5
+    assert len(events) == 6
     for event in events:
         assert scan(event.envelope()) == [], event.event_type
         text = event.body().decode()
