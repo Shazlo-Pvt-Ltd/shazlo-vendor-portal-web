@@ -40,8 +40,8 @@ let channels: ReturnType<typeof fakeChannels>
 const stores: Array<ReturnType<typeof makeStore>['store']> = []
 
 /** A tab of the browser, or the same tab after a reload. */
-function openTab() {
-  const { store } = makeStore({ refresh: (signal) => service.refresh(signal), logout: () => service.logout(), channel: channels() })
+function openTab(conflictWaitMs = 0) {
+  const { store } = makeStore({ conflictWaitMs, refresh: (signal) => service.refresh(signal), logout: () => service.logout(), channel: channels() })
   stores.push(store)
   return store
 }
@@ -509,6 +509,51 @@ describe.each(ORDERINGS)('a renewal and a password change, %s', (name, order) =>
     expect(service.calls).toEqual(['refresh', 'changed'])
     expect(tab.getAccessToken()).toBe('changed')
   })
+
+  it.runIf(name === 'with Web Locks')('that waits to try again after a 409 does so in a new turn, behind a change that came in between', async () => {
+    vi.useFakeTimers()
+    const { jar, change, answer, isCommitted } = slowChange()
+    const [tab, other] = [openTab(400), openTab()]
+    await tab.start()
+    await other.start()
+    jar.sent = []
+    const { refresh } = service
+    service.refresh = async () => {
+      service.refresh = refresh
+      await new Promise((resolve) => setTimeout(resolve, RENEWAL_TURN_MS - 200))
+      throw apiError(409, 'refresh_conflict')
+    }
+    const renewing = tab.renew()
+    await vi.advanceTimersByTimeAsync(0)
+    const taken = other.replaceSessionWith(change)
+    await vi.advanceTimersByTimeAsync(RENEWAL_TURN_MS + 500)
+    expect(isCommitted()).toBe(true)
+    // The change is not answered yet: the old cookie must not go out again.
+    expect(jar.sent).toEqual([])
+    answer()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await taken).toBe(true)
+    expect(await renewing).toBe(true)
+    expect(jar).toEqual({ cookie: 'changed', sent: ['changed'] })
+    expect(tab.getSnapshot().status).toBe('signedIn')
+  })
+
+  it.runIf(name === 'with Web Locks')('gives up after a second 409, also in a new turn', async () => {
+    vi.useFakeTimers()
+    const tab = openTab(400)
+    await tab.start()
+    let sent = 0
+    service.refresh = async () => {
+      sent += 1
+      await new Promise((resolve) => setTimeout(resolve, RENEWAL_TURN_MS - 200))
+      throw apiError(409, 'refresh_conflict')
+    }
+    const renewing = tab.renew()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await renewing).toBe(false)
+    expect(sent).toBe(2)
+    expect(tab.getSnapshot().status).toBe('signedIn')
+  })
 })
 
 describe.each(ORDERINGS)('a renewal that stalls, %s', (_name, order) => {
@@ -583,7 +628,7 @@ describe.each(ORDERINGS)('a sign-in that stalls, %s', (_name, order) => {
   })
 })
 
-describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (name, order) => {
+describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (_name, order) => {
   beforeEach(order)
 
   /** A service that rotates the cookie: a used one ends the session. `delayMs` holds back the answers, not the rotation. */
@@ -635,8 +680,7 @@ describe.each(ORDERINGS)('a renewal the server is slow to answer, %s', (name, or
     expect(tab.getAccessToken()).toBe('token-2')
   })
 
-  // Without Web Locks a renewal in another tab may have been sent with the new cookie, so it is left alone.
-  it.each(name === 'with Web Locks' ? ['here', 'in another tab'] : ['here'])('is given up once a password change %s has ended its session, so it cannot touch the new cookie', async (where) => {
+  it.each(['here', 'in another tab'])('is given up once a password change %s has ended its session, so it cannot touch the new cookie', async (where) => {
     vi.useFakeTimers()
     const jar = rotating()
     const [tab, other] = [openTab(), openTab()]

@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_LOGIN, DEMO_STAFF, REASONS } from '../mocks/db'
 import { decideCommission } from '../mocks/handlers'
 import type { SessionStore } from '../session/store'
+import { createVendorSessionStore } from '../session/vendorSession'
 import { validApplication } from '../test/fixtures'
 import { setupMockApi } from '../test/server'
 import { signInDemoUser } from '../test/session'
@@ -657,6 +658,151 @@ describe('too many product saves', () => {
     })
     expect(secondSaves).toHaveLength(2)
     expect(warns()).toBe(false)
+  })
+})
+
+describe('the refresh', () => {
+  it('is finished by the browser though the page goes only on a page load; a held session can still give it up', async () => {
+    await signedIn()
+    const loading = createVendorSessionStore(() => {})
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => {
+      fetched.mockRestore()
+      loading.close()
+    })
+    expect(await loading.renew()).toBe(true)
+    expect(await loading.renew()).toBe(true)
+    expect(fetched.mock.calls.map(([request]) => (request as Request).keepalive)).toEqual([true, false])
+  })
+})
+
+describe('a call that outlives its seller\'s session on this page', () => {
+  /** Holds one route until `open()`, then lets the mock (or `answer`) reply. Counts what came. */
+  function gate(method: 'get' | 'put' | 'post', path: string, answer?: () => Response) {
+    const held = { count: 0, open: () => {} }
+    const opened = new Promise<void>((resolve) => {
+      held.open = resolve
+    })
+    server.use(
+      http[method](`*${path}`, async () => {
+        held.count += 1
+        await opened
+        return answer?.() as undefined
+      }),
+    )
+    return held
+  }
+
+  /** Signs out and in as someone else, without a page load; the cache is cleared as AuthProvider does. */
+  async function handOver(queryClient: QueryClient) {
+    await act(async () => {
+      await store!.logout()
+      queryClient.clear()
+      await store!.signInWith(async () => (await getApiClient().POST('/v1/auth/login', { body: DEMO_STAFF })).data as never)
+    })
+    expect(store!.getSnapshot()).toMatchObject({ status: 'signedIn', role: 'staff' })
+  }
+
+  it('a save answered later leaves nothing in the next seller\'s cache', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const section = gate('put', '/v1/vendor/store-details/contact')
+    const proposal = gate('post', '/v1/vendor/commission/proposal')
+    const chart = gate('put', '/v1/vendor/size-charts/:group')
+    const kurta = bySku('KS-DAB-042')
+    const product = gate('put', `/v1/vendor/products/${kurta.id}`)
+    const { result } = renderHook(() => ({ section: useSaveStoreSection(), rate: useProposeCommission(), chart: useSaveSizeChart('tops'), product: useUpdateProduct(kurta.id) }), { wrapper })
+    let saves: Promise<unknown>
+    act(() => {
+      saves = Promise.allSettled([
+        result.current.section.mutateAsync({ section: 'contact', body: { name: 'A', phone: '9999999999', email: 'a@brand.test' } as never }),
+        result.current.rate.mutateAsync(1500),
+        result.current.chart.mutateAsync({ measurements: { M: { chest: 102 } }, photo_url: null } as never),
+        result.current.product.mutateAsync({ material: 'Cotton mul' }),
+      ])
+    })
+    const held = [section, proposal, chart, product]
+    await waitFor(() => expect(held.map((h) => h.count)).toEqual([1, 1, 1, 1]))
+    await handOver(queryClient)
+    for (const h of held) h.open()
+    await act(async () => void (await saves))
+    expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([])
+  })
+
+  it('a save of several steps stops before it writes into the next seller\'s account', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const { result } = renderHook(() => ({ page: useBrandPage(), save: useSaveBrandDraft(), submit: useSubmitBrandPage() }), { wrapper })
+    await waitFor(() => expect(result.current.page.isSuccess).toBe(true))
+    const written: string[] = []
+    server.use(
+      http.put('*/v1/vendor/brand-profile', () => void written.push('put')),
+      http.post('*/v1/vendor/brand-profile/submit', () => void written.push('submit')),
+    )
+    const draft = gate('get', '/v1/vendor/brand-profile')
+    let save: Promise<unknown>
+    let submit: Promise<unknown>
+    act(() => {
+      save = result.current.save.mutateAsync(result.current.page.data!.draft ?? result.current.page.data!.live!).catch((e: unknown) => e)
+      submit = result.current.submit.mutateAsync().catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(draft.count).toBe(2))
+    await handOver(queryClient)
+    draft.open()
+    await act(async () => {
+      expect(await save).toMatchObject({ status: 401, code: 'session_changed' })
+      expect(await submit).toMatchObject({ status: 401, code: 'session_changed' })
+    })
+    expect(written).toEqual([])
+  })
+
+  it('a photo sent to the image host meanwhile is not registered in the next seller\'s account', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const sign = gate('post', '/v1/vendor/assets/sign')
+    const registered: string[] = []
+    server.use(http.post('*/v1/vendor/assets', () => void registered.push('asset')))
+    const { result } = renderHook(() => useUploadImage(), { wrapper })
+    let upload: Promise<unknown>
+    act(() => {
+      upload = result.current.mutateAsync({ file: new File(['x'], 'logo.png', { type: 'image/png' }), purpose: 'logo' }).catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(sign.count).toBe(1))
+    await handOver(queryClient)
+    sign.open()
+    await act(async () => {
+      expect(await upload).toBeInstanceOf(Error)
+    })
+    expect(registered).toEqual([])
+  })
+
+  it('a screen that has gone writes nothing more for whoever signed in since', async () => {
+    const { queryClient, wrapper } = await signedIn()
+    const kurta = bySku('KS-DAB-042')
+    const screen = renderHook(() => useUpdateProduct(kurta.id), { wrapper })
+    const { mutateAsync } = screen.result.current
+    screen.unmount()
+    // Left by going to another page: the last edit is still saved.
+    await act(async () => {
+      expect(await mutateAsync({ material: 'Khadi' })).toMatchObject({ material: 'Khadi' })
+    })
+    await handOver(queryClient)
+    await expect(mutateAsync({ material: 'Linen' })).rejects.toMatchObject({ status: 401, code: 'session_changed' })
+  })
+
+  it.each([[401, 'unauthorized'], [403, 'vendor_not_allowed']])('a late %i %s is not repeated with the next seller\'s token and does not end their session', async (status, code) => {
+    const { queryClient, wrapper } = await signedIn()
+    const post = gate('post', '/v1/vendor/users', () => HttpResponse.json({ error: { code, message: code } }, { status }))
+    const { result } = renderHook(() => useInviteUser(), { wrapper })
+    let invite: Promise<unknown>
+    act(() => {
+      invite = result.current.mutateAsync('new@brand.test').catch((e: unknown) => e)
+    })
+    await waitFor(() => expect(post.count).toBe(1))
+    await handOver(queryClient)
+    post.open()
+    await act(async () => {
+      expect(await invite).toMatchObject({ status, code })
+    })
+    expect(post.count).toBe(1)
+    expect(store!.getSnapshot()).toMatchObject({ status: 'signedIn', role: 'staff' })
   })
 })
 

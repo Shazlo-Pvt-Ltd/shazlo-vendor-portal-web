@@ -60,6 +60,11 @@ export interface Turn {
 }
 export type InTurn = <T>(run: (turn: Turn) => Promise<T>, options: TurnOptions) => Promise<T>
 
+const webLocks = (): LockManager | undefined => (globalThis.navigator as { locks?: LockManager } | undefined)?.locks
+
+/** Whether a turn holds off the other tabs too, or, without Web Locks, only this page. */
+export const turnsCoverTabs = (): boolean => webLocks() !== undefined
+
 /**
  * Runs one request at a time, in the order they were asked for: across the browser's tabs where it has
  * Web Locks, otherwise within this page.
@@ -70,7 +75,7 @@ export function createTurns(name: string): InTurn {
 
   /** Resolves to the function that ends the turn, or null when the wait ran out. */
   const acquire = (waitMs: number, shared: boolean): Promise<(() => void) | null> => {
-    const locks = (globalThis.navigator as { locks?: LockManager } | undefined)?.locks
+    const locks = webLocks()
     return new Promise((resolve) => {
       if (locks) {
         const waiting = new AbortController()

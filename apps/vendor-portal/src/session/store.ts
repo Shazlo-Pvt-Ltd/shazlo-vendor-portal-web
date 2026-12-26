@@ -2,7 +2,7 @@ import type { components } from '../api/schema'
 import { ApiError, NetworkError } from '../api/errors'
 import { clearSensitiveState } from '../security/sensitiveState'
 import { clearDrafts } from './drafts'
-import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, TurnTimeoutError, type Turn } from './signOut'
+import { clearSignOutPending, createTurns, markSignOutPending, pendingSignOut, TurnTimeoutError, turnsCoverTabs, type Turn } from './signOut'
 
 type SessionResponse = components['schemas']['SessionResponse']
 
@@ -29,7 +29,13 @@ export interface SessionState {
 
 export interface SessionDeps {
   /** `POST /v1/auth/refresh`: the new session. Throws `ApiError` or `NetworkError`. */
-  refresh: (signal: AbortSignal) => Promise<SessionResponse>
+  /**
+   * `keepalive` is set while this tab holds no session (a page load): a reload then must not drop the
+   * answer, because the server has replaced the cookie by then and the next page would send the used
+   * one. Never otherwise: a browser does not cancel a keepalive request, so the late answer of a
+   * renewal given up here would still replace the next session's cookie.
+   */
+  refresh: (signal: AbortSignal, keepalive: boolean) => Promise<SessionResponse>
   /** `POST /v1/auth/logout`. The local session has already ended; a failure is remembered and tried again. */
   logout: (signal: AbortSignal) => Promise<void>
   /** Called when the session ends, to drop every cached answer of the previous user. */
@@ -310,9 +316,12 @@ export class SessionStore {
   /**
    * A new session, here or in another tab: a renewal whose turn was over before it carries the old cookie,
    * and its answer would replace or clear the new one. One still in its turn may have been sent after it.
+   * Without Web Locks a turn says nothing about another tab: one from before is then far likelier than one
+   * sent in the moment before the tab's message.
    */
-  private giveUpOldRenewal(): void {
-    if (this.renewal?.turn.over) this.renewal.call.abort()
+  private giveUpOldRenewal(inOtherTab = false): void {
+    const { renewal } = this
+    if (renewal && (renewal.turn.over || (inOtherTab && !turnsCoverTabs()))) renewal.call.abort()
   }
 
   /**
@@ -460,11 +469,12 @@ export class SessionStore {
    * turn, and it is then sent again. Undefined when the session ended or a newer one started here meanwhile.
    */
   private async refreshInTurn(stale: () => boolean): Promise<SessionResponse | undefined> {
+    const conflict = { retryNextTurn: false }
     const run = async (turn: Turn) => {
       if (stale()) return undefined
       const call = new AbortController()
       this.renewal = { call, turn }
-      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal), call.signal)
+      return this.untilGivenUp((signal) => this.refreshWithConflictRetry(signal, turn, conflict), call.signal)
     }
     while (!stale()) {
       const wait = this.token === null ? { waitMs: PAGE_LOAD_WAIT_MS, late: 'run' as const } : { waitMs: SIGN_IN_WAIT_MS, late: 'throw' as const }
@@ -474,15 +484,23 @@ export class SessionStore {
     return undefined
   }
 
-  /** `409 refresh_conflict`: another tab used the token a moment ago; its new cookie works. */
-  private async refreshWithConflictRetry(signal: AbortSignal): Promise<SessionResponse> {
+  /**
+   * `409 refresh_conflict`: another tab used the token a moment ago; its new cookie works. Tried once more,
+   * but not out of turn, where a password change may be replacing the cookie: then it asks for the next
+   * turn (undefined).
+   */
+  private async refreshWithConflictRetry(signal: AbortSignal, turn: Turn, conflict: { retryNextTurn: boolean }): Promise<SessionResponse | undefined> {
     try {
-      return await this.deps.refresh(signal)
+      return await this.deps.refresh(signal, this.token === null)
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'refresh_conflict') {
+      if (error instanceof ApiError && error.code === 'refresh_conflict' && !conflict.retryNextTurn) {
         await new Promise((resolve) => setTimeout(resolve, this.deps.conflictWaitMs ?? 400))
         if (signal.aborted) throw error
-        return await this.deps.refresh(signal)
+        if (turn.over) {
+          conflict.retryNextTurn = true
+          return undefined
+        }
+        return await this.deps.refresh(signal, this.token === null)
       }
       throw error
     }
@@ -553,7 +571,7 @@ export class SessionStore {
       this.settled = type === 'login' ? pendingSignOut() : null
     }
     if (type === 'logout') this.noteSignOut()
-    if (type === 'login') this.giveUpOldRenewal()
+    if (type === 'login') this.giveUpOldRenewal(true)
     if (type === 'logout' && this.state.status !== 'signedOut') {
       this.end({ expired: false, byUser: true })
     } else if (type === 'logout') {
