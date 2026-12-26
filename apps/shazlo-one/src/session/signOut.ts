@@ -65,7 +65,8 @@ export type InTurn = <T>(run: (turn: Turn) => Promise<T>, options: TurnOptions) 
  * Web Locks, otherwise within this page.
  */
 export function createTurns(name: string): InTurn {
-  let last: Promise<void> = Promise.resolve()
+  /** Without Web Locks: settles when the last turn asked for has ended; null when none is left. */
+  let last: Promise<void> | null = null
 
   /** Resolves to the function that ends the turn, or null when the wait ran out. */
   const acquire = (waitMs: number, shared: boolean): Promise<(() => void) | null> => {
@@ -90,7 +91,16 @@ export function createTurns(name: string): InTurn {
       const held = new Promise<void>((done) => {
         release = done
       })
-      last = before.then(() => held)
+      const ended = before ? before.then(() => held) : held
+      last = ended
+      void ended.then(() => {
+        if (last === ended) last = null
+      })
+      // Nobody to wait for, so no timer: after a computer's sleep it could go off before the turn is given.
+      if (before === null) {
+        resolve(release)
+        return
+      }
       const timer = setTimeout(() => {
         release()
         resolve(null)
