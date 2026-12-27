@@ -204,7 +204,7 @@ const IMAGE_TEXT = {
 } as const
 
 /** Told of every logo or cover on its way; resolves to whether it arrived. The page waits for them before it is sent. */
-export const ImageUploads = createContext<(upload: Promise<boolean>) => void>(() => {})
+export const ImageUploads = createContext<(kind: 'logo' | 'cover', upload: Promise<boolean>) => void>(() => {})
 
 // Logo or cover: a preview, what makes a good photo, and a button that opens the file picker.
 // Upload problems (wrong type, too large) show under the field.
@@ -264,7 +264,7 @@ export function ImageField({
     const file = event.target.files?.[0]
     // Clear the picker so choosing the same file again still triggers a change.
     if (input.current) input.current.value = ''
-    if (file) track(send(file))
+    if (file) track(kind, send(file))
   }
 
   const button: ReactNode = (
@@ -319,7 +319,7 @@ export function ImageField({
         </FormHelperText>
       )}
       {retryFile && !busy && (
-        <Button variant="outlined" onClick={() => track(send(retryFile))} disabled={disabled} sx={{ ...touchTarget, mt: 1 }}>
+        <Button variant="outlined" onClick={() => track(kind, send(retryFile))} disabled={disabled} sx={{ ...touchTarget, mt: 1 }}>
           {copy.identity.tryAgain}
         </Button>
       )}
