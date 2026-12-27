@@ -233,7 +233,7 @@ def test_db_logins_before_migrating_says_so(
     unmigrated_db: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", unmigrated_db)
-    for app in ("SELLER", "ADMIN", "WORKER"):
+    for app in ("SELLER", "ADMIN", "WORKER", "RECEIVER"):
         monkeypatch.setenv(f"VENDOR_{app}_DB_PASSWORD", secrets.token_urlsafe(24))
     assert cli.main(["db-logins"]) == 1
     err = capsys.readouterr().err
