@@ -1104,6 +1104,30 @@ describe('responses do not leak internals', () => {
     expect(response.headers.get('access-control-allow-origin')).toBe('*')
   })
 
+  // The app takes helmet's defaults, so a helmet upgrade can change what is sent without any change
+  // here. The whole set is listed: a header that changes, goes or appears is a decision to make.
+  it('sends exactly these security headers', async () => {
+    const response = await request('/api/health')
+    const sent = Object.fromEntries([...response.headers].filter(([name]) =>
+      !['access-control-allow-origin', 'connection', 'content-length', 'content-type', 'date', 'etag', 'keep-alive'].includes(name)))
+    expect(sent).toEqual({
+      'content-security-policy': "default-src 'self';base-uri 'self';font-src 'self' https: data:;form-action 'self';"
+        + "frame-ancestors 'self';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';"
+        + "style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-resource-policy': 'same-origin',
+      'origin-agent-cluster': '?1',
+      'referrer-policy': 'no-referrer',
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
+      'x-content-type-options': 'nosniff',
+      'x-dns-prefetch-control': 'off',
+      'x-download-options': 'noopen',
+      'x-frame-options': 'SAMEORIGIN',
+      'x-permitted-cross-domain-policies': 'none',
+      'x-xss-protection': '0',
+    })
+  })
+
   it('still answers a cross-origin preflight from an allowed origin', async () => {
     await withServer(createApp({ env: { CORS_ORIGIN: 'https://shazlo.store' } }), async (base) => {
       const response = await fetch(`${base}/api/waitlist/add`, {
