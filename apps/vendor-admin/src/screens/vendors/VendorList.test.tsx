@@ -329,6 +329,13 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     await waitFor(() => expect(shell.toasts()).toContainEqual({ level: 'error', message: 'This vendor’s status changed. Reload and try again.' }))
   })
 
+  it('caps a very long owner name, so it cannot push the other columns away', async () => {
+    const { db } = renderModule({ route: '/vendors' })
+    const owner = 'Kalakari'.repeat(25)
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.owner_name = owner
+    expect(await screen.findByText(owner, {}, { timeout: 10_000 })).toHaveStyle({ maxWidth: '240px', overflowWrap: 'anywhere' })
+  })
+
   it('exports the listed rows as a CSV file', async () => {
     const created: Blob[] = []
     vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {

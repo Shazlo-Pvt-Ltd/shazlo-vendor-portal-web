@@ -138,6 +138,7 @@ export const reviewCopy = {
       missingProduct: (names: string[]) => `Missing ${names.map(lowerFirst).join(', ')} ${names.length === 1 ? 'photo' : 'photos'}. Every product needs front, back, detail and worn photos.`,
       missingTryOn: (n: number) => `${n} of 5 try-on photos missing. Every product needs 5 photos of real people wearing it.`,
       none: 'No photos in this submission.',
+      failed: (name: string) => `${name} photo could not be loaded`,
     },
     compare: {
       sentBack: 'Compared with the version you sent back',
@@ -248,6 +249,7 @@ export const reviewCopy = {
       instagram: 'Instagram',
       website: 'Website',
     } satisfies Record<keyof M.BrandProfile, string>,
+    imageFailed: (name: string) => `${name} could not be loaded`,
     returnPolicies: { no_returns: 'No returns', '7_day': '7-day returns', '14_day': '14-day returns', '30_day': '30-day returns' } as Record<string, string>,
     dispatchTimes: { '1_2_days': 'Ships in 1–2 days', '2_3_days': 'Ships in 2–3 days', '3_5_days': 'Ships in 3–5 days', '5_7_days': 'Ships in 5–7 days' } as Record<string, string>,
   },
