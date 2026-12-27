@@ -2,6 +2,7 @@
 ask Core to change the order (ADR 0008) and record who asked."""
 
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from vendor_api.db.models import (
     VendorOrderAction,
     VendorOrderFact,
     VendorOrderItem,
+    VendorStatus,
 )
 from vendor_api.services.core_client import CoreClient
 
@@ -574,6 +576,44 @@ async def test_a_refund_core_only_accepted_has_no_state(
 
 
 @pytest.mark.parametrize(
+    "answer",
+    [
+        {"refund_id": "r1", "status": "processed"},
+        {"id": "rfnd_1", "status": "pending", "version": 1},
+    ],
+)
+async def test_an_accepted_refund_with_a_status_of_its_own_is_not_a_failure(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    session: AsyncSession,
+    answer: dict[str, Any],
+) -> None:
+    """Core's `202` may be any object: only one with all of an order's state is read as it."""
+    order_id = await make_order(tenants.a, "cancelled")
+    core.state = answer
+    response = await admin_do(tenants, order_id, "refund", {"amount_paise": 100, "reason": "x"})
+    assert response.status_code == 202, response.text
+    assert response.json() == {"id": str(order_id), "order": None}
+    assert [row.result for row in await recorded(session)] == ["requested", "done"]
+
+
+async def test_a_refund_answered_with_another_orders_state_is_not_reported_as_done(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    order_id = await make_order(tenants.a, "cancelled")
+    core.state = {
+        "order_id": str(uuid.uuid4()),
+        "status": "refunded",
+        "payment_status": "refunded",
+        "version": 3,
+    }
+    response = await admin_do(tenants, order_id, "refund", {"amount_paise": 100, "reason": "x"})
+    assert response.status_code == 503
+    assert (await recorded(session))[-1].result == "unconfirmed"
+
+
+@pytest.mark.parametrize(
     ("action", "body"),
     [
         ("refund", {"amount_paise": 0, "reason": "x"}),
@@ -583,6 +623,14 @@ async def test_a_refund_core_only_accepted_has_no_state(
         ("cancel", {"reason": ""}),
         ("delivery", {"courier_name": "x"}),
         ("deliver", {"note": "x", "status": "delivered"}),
+        ("refund", {"amount_paise": "100", "reason": "x"}),
+        ("refund", {"amount_paise": True, "reason": "x"}),
+        ("refund", {"amount_paise": 10**30, "reason": "x"}),
+        ("refund", {"amount_paise": 100, "reason": "x" * 1001}),
+        ("refund", {"amount_paise": 100, "reason": "x", "currency": "USD"}),
+        ("payment-collected", {"amount_paise": 1, "reference": "UPI\u202e1"}),
+        ("payment-collected", {"amount_paise": 1, "reference": "r" * 201}),
+        ("delivery", {"courier_name": "a\nb", "tracking_ref": "1"}),
     ],
 )
 async def test_bad_admin_input_never_reaches_core(
@@ -696,3 +744,133 @@ async def test_the_record_cannot_be_rewritten(
     await session.commit()
     with pytest.raises(DBAPIError, match="append-only|not allowed|cannot"):
         await session.execute(text("UPDATE vendor_order_actions SET action = 'ship'"))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["DELETE FROM vendor_order_actions", "TRUNCATE vendor_order_actions"],
+)
+async def test_the_record_cannot_be_emptied_even_by_its_owner(
+    session: AsyncSession, tenants: Tenants, make_order: Callable[..., Any], statement: str
+) -> None:
+    order_id = await make_order(tenants.a)
+    session.add(
+        VendorOrderAction(
+            command_id=uuid.uuid4(),
+            order_id=order_id,
+            vendor_id=tenants.a.vendor.id,
+            action="confirm",
+            actor_type="vendor",
+            actor_id=tenants.a.owner.id,
+            result="requested",
+        )
+    )
+    await session.commit()
+    with pytest.raises(DBAPIError, match="append-only"):
+        await session.execute(text(statement))
+
+
+# --- When our own side fails ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("refuse", "status"), [(None, 200), ((409, "payment_pending"), 409)])
+async def test_a_database_lost_after_core_answered_still_gives_cores_answer(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    refuse: tuple[int, str] | None,
+    status: int,
+) -> None:
+    """A database that cannot be reached raises `OSError`, not an `SQLAlchemyError`. The log
+    names the command by the id we made for it, never by what the caller sent."""
+    order_id = await make_order(tenants.a)
+    core.refuse = refuse
+    commit = session.commit
+
+    async def lost_after_core() -> None:
+        if core.received:
+            raise ConnectionRefusedError("the database went away")
+        await commit()
+
+    monkeypatch.setattr(session, "commit", lost_after_core)
+    with caplog.at_level(logging.ERROR, logger="vendor_api.services.order_actions"):
+        response = await admin_do(tenants, order_id, "cancel", {"reason": "asked"})
+    assert response.status_code == status, response.text
+    monkeypatch.undo()
+    (asked,) = await recorded(session)
+    assert asked.result == "requested"
+    (log,) = [r for r in caplog.records if r.name == "vendor_api.services.order_actions"]
+    assert log.__dict__["command_id"] == str(asked.command_id)
+    assert log.__dict__["result"] == ("refused" if refuse else "done")
+    assert str(order_id) not in str(log.__dict__)
+
+
+# --- Who else may not ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ended", ["disabled", "suspended"])
+async def test_a_disabled_member_or_a_suspended_vendor_cannot_act(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    session: AsyncSession,
+    ended: str,
+) -> None:
+    """Their access token is still in date."""
+    order_id = await make_order(tenants.a)
+    if ended == "disabled":
+        tenants.a.staff.status = "disabled"
+    else:
+        tenants.a.vendor.status = VendorStatus.SUSPENDED
+    await session.commit()
+    response = await seller_do(tenants, order_id, "confirm", token=tenants.a.staff_token)
+    assert response.status_code == (401 if ended == "disabled" else 403)
+    assert core.received == []
+    assert await recorded(session) == []
+
+
+async def test_a_browser_may_send_the_refunds_idempotency_key(tenants: Tenants) -> None:
+    origin = tenants.api.admin.state.settings.admin_cors_allowed_origins[0]
+    response = await tenants.api.http.options(
+        f"/v1/admin/orders/{uuid.uuid4()}/refund",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert "idempotency-key" in response.headers["Access-Control-Allow-Headers"].lower()
+
+
+async def test_text_that_cannot_be_stored_never_reaches_core(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    """A lone surrogate, which only an escape in the raw body can carry."""
+    order_id = await make_order(tenants.a)
+    for path, token in (
+        (f"/v1/vendor/orders/{order_id}/cancel", tenants.a.owner_token),
+        (f"/v1/admin/orders/{order_id}/cancel", tenants.admin_token),
+    ):
+        response = await tenants.api.http.post(
+            path,
+            content=rb'{"reason": "\ud800"}',
+            headers=bearer(token, **{"Content-Type": "application/json"}),
+        )
+        assert response.status_code == 422, path
+    assert core.received == []
+
+
+@pytest.mark.parametrize(
+    "query", ["limit=0", "limit=101", "offset=-1", "offset=100001", "status=anything"]
+)
+async def test_list_bounds(tenants: Tenants, query: str) -> None:
+    for path, token in (
+        ("/v1/vendor/orders", tenants.a.owner_token),
+        ("/v1/admin/orders", tenants.admin_token),
+    ):
+        response = await tenants.api.http.get(f"{path}?{query}", headers=bearer(token))
+        assert response.status_code == 422, path

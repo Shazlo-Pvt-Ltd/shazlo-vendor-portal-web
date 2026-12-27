@@ -555,6 +555,10 @@ def test_bulk_import_is_a_known_rate_limited_endpoint() -> None:
     assert make(rate_limit_fail_closed=["bulk_import"]).rate_limit_fail_closed == ["bulk_import"]
 
 
+def test_order_writes_are_a_known_rate_limited_endpoint() -> None:
+    assert make(rate_limit_fail_closed=["order_write"]).rate_limit_fail_closed == ["order_write"]
+
+
 def test_vendor_writes_are_limited_generously_and_fail_open() -> None:
     s = make()
     for rule in (s.rate_limit_product_write_vendor, s.rate_limit_store_write_vendor):

@@ -43,6 +43,7 @@ RATE_LIMITED_ENDPOINTS = frozenset(
         "bulk_import",
         "product_write",
         "store_write",
+        "order_write",
         "ifsc_lookup",
         "commission_proposal",
     }
@@ -203,9 +204,9 @@ class Settings(BaseSettings):
     # Not fail-closed by default, so a Redis outage never stops a seller from saving.
     rate_limit_product_write_vendor: Rule = RateRule(limit=300, window_seconds=60)
     rate_limit_store_write_vendor: Rule = RateRule(limit=60, window_seconds=60)
-    # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
     # Order actions (confirm, cancel, ship), per user (design 9, "others").
     rate_limit_order_write_vendor: Rule = RateRule(limit=120, window_seconds=60)
+    # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
     rate_limit_ifsc_lookup_ip: Rule = RateRule(limit=60, window_seconds=60)
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
     rate_limit_commission_proposal_vendor: Rule = RateRule(limit=10, window_seconds=3600)

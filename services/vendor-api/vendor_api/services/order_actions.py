@@ -7,6 +7,7 @@ The `requested` record is committed before Core is asked, so who tried is kept w
 next, and no database transaction is open while we wait for Core.
 """
 
+import contextlib
 import logging
 import uuid
 from collections.abc import Callable
@@ -14,7 +15,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, StrictInt, ValidationError
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.db.models import OrderStatus, PaymentStatus, VendorOrderAction
@@ -63,8 +63,12 @@ def order_state(order_id: uuid.UUID, answer: dict[str, Any]) -> OrderState:
 
 
 def refund_state(order_id: uuid.UUID, answer: dict[str, Any]) -> OrderState | None:
-    """A refund is only accepted (`202`): Core need not say what the order is now."""
-    return order_state(order_id, answer) if "status" in answer else None
+    """A refund is only accepted (`202`): Core need not say what the order is now, and may answer
+    with any object. Only one with every field of an order's state is read as it, so a refund's
+    own `status` does not report an accepted refund as a failure."""
+    if not _Answer.model_fields.keys() <= answer.keys():
+        return None
+    return order_state(order_id, answer)
 
 
 @dataclass(frozen=True)
@@ -113,13 +117,22 @@ async def ask_core[T](
         try:
             db.add(record(result, code=code))
             await db.commit()
-        except SQLAlchemyError:
-            # Core has answered: the caller must hear that, and the request is on record.
-            await db.rollback()
+        except Exception as error:
+            # Core has answered: the caller must hear that, and the request is on record. Any
+            # failure: an unreachable database raises `OSError`, not an `SQLAlchemyError`.
+            # The log names the command by our own id (its `requested` row has the order),
+            # never by the id in the caller's URL.
             logger.error(
                 "an order action's result was not recorded",
-                extra={"order_id": str(order_id), "result": result, "alert": True},
+                extra={
+                    "command_id": str(command_id),
+                    "result": result,
+                    "reason": type(error).__name__,
+                    "alert": True,
+                },
             )
+            with contextlib.suppress(Exception):
+                await db.rollback()
 
     db.add(record("requested", detail=detail or None))
     await db.commit()
