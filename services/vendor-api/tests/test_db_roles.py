@@ -48,6 +48,7 @@ from vendor_api.db.models import (
     ProductRevisionVariant,
     ProductVariant,
     Vendor,
+    VendorOrder,
     VendorStatus,
     VendorStatusEvent,
     VendorUser,
@@ -85,18 +86,25 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "size_charts": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "vendor_change_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "app_deployment_markers": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
-    # Core's events (migration 0023): the events app only. The web apps get SELECT on the orders
-    # when they first have a route that reads them.
+    # Core's events (migration 0023): the events app writes them. The web apps only read the
+    # orders (0024); the admin app reads single columns of vendor_orders (below).
     "inbox_events": {RECEIVER_ROLE: {R, C}},
-    "vendor_order_facts": {RECEIVER_ROLE: {R, C}},
+    "vendor_order_facts": {RECEIVER_ROLE: {R, C}, SELLER_ROLE: {R}},
     "vendor_deleted_customers": {RECEIVER_ROLE: {R, C}},
-    "vendor_orders": {RECEIVER_ROLE: {R, C, U}},
-    "vendor_order_items": {RECEIVER_ROLE: {R, C}},
+    "vendor_orders": {RECEIVER_ROLE: {R, C, U}, SELLER_ROLE: {R}},
+    "vendor_order_items": {RECEIVER_ROLE: {R, C}, SELLER_ROLE: {R}},
+    "vendor_order_actions": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
 }
 
 # Rights on single columns (the rest of the table stays out of reach).
 EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
     ("products", WORKER_ROLE): {("version", U), ("updated_at", U)},
+    # The order list, without the customer's name, phone and address.
+    ("vendor_orders", ADMIN_ROLE): {
+        (column.name, R)
+        for column in VendorOrder.__table__.columns
+        if column.name not in ("customer_name", "customer_phone", "address_snapshot")
+    },
     # Who to email about an order.
     ("vendors", RECEIVER_ROLE): {("id", R), ("name", R), ("email", R)},
     # Who a vendor's users are, for the vendor detail and the review queue; not their password.
@@ -109,7 +117,13 @@ EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
 }
 
 # The event logs only ever grow: on top of their triggers, nobody may change or delete a row.
-APPEND_ONLY = ("vendor_status_events", "review_events", "vendor_change_events", "outbox_event_log")
+APPEND_ONLY = (
+    "vendor_status_events",
+    "review_events",
+    "vendor_change_events",
+    "outbox_event_log",
+    "vendor_order_actions",
+)
 
 
 def event(

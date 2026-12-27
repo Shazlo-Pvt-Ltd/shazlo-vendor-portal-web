@@ -1505,3 +1505,41 @@ class VendorOrderItem(Base):
     image_url: Mapped[str | None] = mapped_column(String(2000))
     unit_price_paise: Mapped[int] = mapped_column(BigInteger)
     quantity: Mapped[int] = mapped_column(Integer)
+
+
+class VendorOrderAction(Base):
+    """Append-only record of what sellers and admins asked Core to do to an order, and how it
+    ended. One request writes two rows with one `command_id`: `requested` before Core is asked,
+    then `done`, `refused`, `unconfirmed` or `not_sent`. Core's own audit log has `X-Actor`.
+
+    No foreign key to `vendor_orders`: the copy can be dropped and built again, this cannot.
+    A trigger refuses UPDATE, DELETE and TRUNCATE; another limits what the seller login writes.
+    """
+
+    __tablename__ = "vendor_order_actions"
+    __table_args__ = (
+        CheckConstraint("actor_type IN ('admin', 'vendor')", name="actor_type_values"),
+        CheckConstraint(
+            "result IN ('requested', 'done', 'refused', 'unconfirmed', 'not_sent')",
+            name="result_values",
+        ),
+        Index("ix_vendor_order_actions_vendor_id_order_id", "vendor_id", "order_id"),
+        Index("ix_vendor_order_actions_order_id", "order_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    command_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    vendor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("vendors.id", ondelete="RESTRICT")
+    )
+    action: Mapped[str] = mapped_column(String(32))
+    actor_type: Mapped[str] = mapped_column(String(16))
+    # A vendor user's id, or an identity-api admin's (another database, so no foreign key).
+    actor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    result: Mapped[str] = mapped_column(String(16))
+    # Core's error code, when it refused.
+    code: Mapped[str | None] = mapped_column(String(64))
+    # What was asked (reason, amount, courier). Set on the `requested` row.
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[datetime] = _created_at()

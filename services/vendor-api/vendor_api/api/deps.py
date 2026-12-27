@@ -207,3 +207,13 @@ async def limit_store_writes(
     """Counts a user's change to store details or size charts (`429 rate_limited`)."""
     rule = cast(Settings, request.app.state.settings).rate_limit_store_write_vendor
     await _limit_writes(request, limits, claims, "store_write", rule)
+
+
+async def limit_order_writes(
+    request: Request,
+    limits: Limits,
+    claims: Annotated[VendorClaims, Depends(current_access_claims)],
+) -> None:
+    """Counts a user's order actions, each of which asks Core (`429 rate_limited`)."""
+    rule = cast(Settings, request.app.state.settings).rate_limit_order_write_vendor
+    await _limit_writes(request, limits, claims, "order_write", rule)

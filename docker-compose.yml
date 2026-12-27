@@ -120,6 +120,10 @@ services:
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       CLOUDINARY_ROOT_FOLDER: ${CLOUDINARY_ROOT_FOLDER:-shazlo-dev}
+      # Commands to Core (order changes, design 8.2). Empty means off: those routes answer 503.
+      CORE_API_URL: ${CORE_API_URL:-}
+      CORE_SIGNING_KEY_ID: ${CORE_SIGNING_KEY_ID:-}
+      CORE_SIGNING_SECRET: ${CORE_SIGNING_SECRET:-}
     ports:
       - "127.0.0.1:${VENDOR_API_PORT:-8002}:8002"
 
@@ -173,6 +177,10 @@ services:
       SMTP_PORT: "1025"
       SMTP_SECURITY: none
       PORTAL_BASE_URL: ${VENDOR_PORTAL_BASE_URL:-http://localhost:5174}
+      # Commands to Core (order changes, design 8.2). Empty means off: those routes answer 503.
+      CORE_API_URL: ${CORE_API_URL:-}
+      CORE_SIGNING_KEY_ID: ${CORE_SIGNING_KEY_ID:-}
+      CORE_SIGNING_SECRET: ${CORE_SIGNING_SECRET:-}
     ports:
       - "127.0.0.1:${VENDOR_ADMIN_API_PORT:-8004}:8004"
 
