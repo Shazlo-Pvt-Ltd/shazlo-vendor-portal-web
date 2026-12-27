@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from vendor_api.core.logging import configure_logging
 from vendor_api.core.settings import Settings, get_settings
-from vendor_api.db.roles import POWER_SQL, power_problems
+from vendor_api.db.roles import (
+    GROUP_ROLES,
+    GROUPS_SQL,
+    POWER_SQL,
+    group_problems,
+    power_problems,
+)
 from vendor_api.db.session import create_engine, create_sessionmaker
 from vendor_api.services.central_contract import contract
 from vendor_api.services.outbox import OutboxWriter
@@ -49,6 +55,7 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
     engine = create_engine(settings.database_url)
     if settings.env == "prod":
         await refuse_a_powerful_login(engine)
+        await refuse_another_apps_login(engine)
     client = CentralClient(settings.central_api_url, signer)
     try:
         logger.info("publisher started", extra={"key_id": signer.key_id})
@@ -77,6 +84,21 @@ async def refuse_a_powerful_login(engine: AsyncEngine) -> None:
     async with engine.connect() as connection:
         row = (await connection.execute(text(POWER_SQL))).mappings().one_or_none()
     problems = power_problems(row) if row is not None else ["is not a known role"]
+    if problems:
+        raise RuntimeError(
+            "the worker's database login "
+            + ", ".join(problems)
+            + ": give it the vendor_worker login (python -m vendor_api.cli db-logins)"
+        )
+
+
+async def refuse_another_apps_login(engine: AsyncEngine) -> None:
+    """In production the worker's login is in `vendor_worker` and no other app's group (ADR 0011,
+    as `/ready` checks for the web apps). The seller or admin app's login can do no more than it
+    should, so only this stops it before the first job fails for a missing right."""
+    async with engine.connect() as connection:
+        rows = await connection.exec_driver_sql(GROUPS_SQL, (list(GROUP_ROLES.values()),))
+        problems = group_problems("worker", set(rows.scalars()))
     if problems:
         raise RuntimeError(
             "the worker's database login "
