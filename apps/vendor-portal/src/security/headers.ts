@@ -98,7 +98,7 @@ export function securityHeaders(options: HeaderOptions): Record<string, string> 
     'Permissions-Policy': PERMISSIONS_POLICY,
   }
   // The demo's servers only, which hold nothing but made-up data: with this header, Safari on a new
-  // iOS simulator never activates the mock's service worker, and the portal stays blank (#494).
+  // iOS simulator never activates the mock's service worker, and the portal stays blank (issue 494).
   if (options.demo === true && options.mode !== 'production') {
     delete headers['Cross-Origin-Opener-Policy']
   }
