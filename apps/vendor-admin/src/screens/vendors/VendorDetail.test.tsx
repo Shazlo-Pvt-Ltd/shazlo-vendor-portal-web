@@ -490,6 +490,16 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('wraps a very long brand name in its dialogs', async () => {
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    const name = 'Kalakari'.repeat(25)
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.brand_name = name
+    await heading(name)
+    await user.click(screen.getByRole('button', { name: 'Suspend' }))
+    const dialog = await screen.findByRole('dialog', { name: `Suspend ${name}?` })
+    expect(within(dialog).getByRole('heading', { level: 2 })).toHaveStyle({ overflowWrap: 'anywhere' })
+  })
+
   it('stops a reason past 2000 characters in the dialog, in plain words, and sends nothing', async () => {
     let sent = 0
     server.use(http.post('*/v1/admin/vendors/:id/suspend', () => { sent += 1; return new HttpResponse(null, { status: 500 }) }))

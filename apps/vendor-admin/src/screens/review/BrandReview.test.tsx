@@ -1,5 +1,5 @@
 import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderModule, VENDOR_API_URL } from '../../test/render'
@@ -98,6 +98,12 @@ describe('A-07 Brand page review: an edit to a live page', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
     expect(screen.queryByText('We could not load this submission')).toBeNull()
     expect(screen.getByRole('heading', { level: 1, name: 'Nila Handloom · brand page' })).toBeInTheDocument()
+  })
+
+  it('says when the cover or logo address is dead', async () => {
+    await open(VENDOR_IDS.nila, 'Nila Handloom · brand page')
+    for (const cover of screen.getAllByRole('img', { name: 'Cover image' })) fireEvent.error(cover)
+    expect(screen.getAllByText('Cover image could not be loaded').length).toBeGreaterThan(0)
   })
 
   it('moves to the neighbours in the queue', async () => {
