@@ -151,7 +151,12 @@ async def _resync_scope(
 
 
 def _print_resync(report: Report) -> None:
-    kinds = {"vendor": "vendor status", "brand_profile": "brand page", "product": "product"}
+    kinds = {
+        "vendor": "vendor status",
+        "brand_profile": "brand page",
+        "product": "product",
+        "commission": "commission rate",
+    }
     detail = ", ".join(
         f"{report.written[k]} {name}" for k, name in kinds.items() if report.written[k]
     )

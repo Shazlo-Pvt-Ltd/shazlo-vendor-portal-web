@@ -2,7 +2,8 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -14,11 +15,13 @@ from support import ADMIN_ID, set_vendor_status
 from test_commission_api import NOTE, admin, propose
 from test_reconciliation import FakeCentral, deliver, reconciler
 
+from vendor_api.cli import _print_resync
 from vendor_api.db.models import ActorType, Commission, OutboxEvent, Vendor
 from vendor_api.db.session import async_url
-from vendor_api.services.commission import CommissionService, set_rate
+from vendor_api.services.central_events import iso, load_commission
+from vendor_api.services.commission import CommissionService, Terms, set_rate
 from vendor_api.services.outbox import OutboxWriter
-from vendor_api.services.reconciliation import Scope
+from vendor_api.services.reconciliation import Report, Scope
 
 EVENT = "vendor.commission_changed"
 
@@ -270,3 +273,99 @@ async def test_two_changes_at_once_get_two_versions(committed: tuple[Any, uuid.U
     assert [e.version for e in rows] == [1, 2]
     assert row is not None
     assert rows[-1].payload["commission_bps"] == row.agreed_bps  # the newest version is the truth
+
+
+# --- Since when the rate is in force ------------------------------------------------------------
+
+
+def to_rate(rate: int) -> Callable[[Terms], Terms]:
+    return lambda terms: set_rate(terms, rate, None)
+
+
+async def in_force_since(engine: Any, vendor_id: uuid.UUID) -> tuple[int, datetime]:
+    async with AsyncSession(engine) as db:
+        agreed = await load_commission(db, vendor_id)
+    assert agreed is not None
+    return agreed
+
+
+async def test_a_later_proposal_does_not_move_when_the_rate_came_into_force(
+    committed: tuple[Any, uuid.UUID],
+) -> None:
+    engine, vendor_id = committed
+    silent = CommissionService(OutboxWriter(False))  # a rate with no event yet
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        await silent.decide(db, vendor_id, ADMIN_ID, "set", to_rate(1000))
+    rate, since = await in_force_since(engine, vendor_id)
+
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        await silent.propose(db, vendor_id, uuid.uuid4(), 1200)
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        await silent.decide(db, vendor_id, ADMIN_ID, "set", to_rate(1000))  # the same rate again
+    assert await in_force_since(engine, vendor_id) == (rate, since)
+
+    async with AsyncSession(engine) as db:
+        await OutboxWriter(True).commission_changed(db, vendor_id)
+        await db.commit()
+        (event,) = await events(db)
+    assert event.payload["effective_from"] == iso(since)
+
+
+async def test_a_rate_that_comes_back_is_in_force_from_when_it_came_back(
+    committed: tuple[Any, uuid.UUID],
+) -> None:
+    engine, vendor_id = committed
+    service = CommissionService()
+    times = []
+    for rate in (1000, 900, 1000):
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            await service.decide(db, vendor_id, ADMIN_ID, "set", to_rate(rate))
+        times.append((await in_force_since(engine, vendor_id))[1])
+        if rate == 1000 and len(times) == 1:  # the later changes are made with no event
+            service = CommissionService(OutboxWriter(False))
+
+    assert times[0] < times[1] < times[2]
+
+
+async def test_a_rate_set_while_a_suspension_commits_is_not_published(
+    committed: tuple[Any, uuid.UUID],
+) -> None:
+    engine, vendor_id = committed
+
+    async def change() -> None:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            await CommissionService().decide(db, vendor_id, ADMIN_ID, "set", to_rate(1000))
+
+    async with engine.connect() as suspension:
+        await suspension.execute(
+            text("UPDATE vendors SET status = 'suspended' WHERE id = :v"), {"v": vendor_id}
+        )
+        task = asyncio.create_task(change())
+        done, _ = await asyncio.wait({task}, timeout=1)
+        assert not done  # the decision waits for the status
+        await suspension.commit()
+        await asyncio.wait_for(task, 30)
+
+    async with AsyncSession(engine) as db:
+        assert await events(db) == []
+
+
+async def test_no_writer_can_date_a_rate_itself(committed: tuple[Any, uuid.UUID]) -> None:
+    engine, vendor_id = committed
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        await CommissionService().decide(db, vendor_id, ADMIN_ID, "set", to_rate(1000))
+    _, since = await in_force_since(engine, vendor_id)
+
+    async with engine.begin() as connection:
+        await connection.execute(
+            text("UPDATE commissions SET agreed_at = '2000-01-01Z' WHERE vendor_id = :v"),
+            {"v": vendor_id},
+        )
+    assert (await in_force_since(engine, vendor_id))[1] == since
+
+
+def test_resync_says_how_many_rates_it_wrote(capsys: pytest.CaptureFixture[str]) -> None:
+    report = Report()
+    report.written.update({"vendor": 1, "commission": 2})
+    _print_resync(report)
+    assert "Wrote 3 event(s) (1 vendor status, 2 commission rate)." in capsys.readouterr().out

@@ -9,11 +9,16 @@ own, so a late status change is never taken for stale because a rate changed aft
 
 The worker may now read `commissions`: reconciliation and `resync` send the agreed rate.
 
+`commissions.agreed_at` is when the rate in force was agreed, which the event carries as
+`effective_from`: `updated_at` moves on every new proposal. A trigger keeps it, so no writer can
+set it or forget it; rates agreed before take it from the audit trail.
+
 The downgrade deletes the commission events: the old rules have no place for them.
 """
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0022"
@@ -55,9 +60,54 @@ def upgrade() -> None:
         "aggregate_type NOT IN ('vendor', 'commission') OR aggregate_id = vendor_id",
     )
     op.execute("GRANT SELECT ON commissions TO vendor_worker")
+    _keep_agreed_at()
+
+
+def _keep_agreed_at() -> None:
+    op.add_column("commissions", sa.Column("agreed_at", sa.DateTime(timezone=True)))
+    # The latest audit entry that changed the rate; a row without one keeps its last change.
+    op.execute(
+        """
+        UPDATE commissions AS c SET agreed_at = coalesce(
+            (SELECT max(e.created_at) FROM vendor_change_events AS e
+             WHERE e.vendor_id = c.vendor_id AND e.subject = 'commission'
+             AND e.detail -> 'from' -> 'agreed_bps'
+                 IS DISTINCT FROM e.detail -> 'to' -> 'agreed_bps'),
+            c.updated_at)
+        WHERE c.agreed_bps IS NOT NULL
+        """
+    )
+    # clock_timestamp(), not now(): the row is locked by then, so two changes are dated in the
+    # order they are made.
+    op.execute(
+        """
+        CREATE FUNCTION set_commission_agreed_at() RETURNS trigger
+        LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+        BEGIN
+            IF NEW.agreed_bps IS NULL THEN
+                NEW.agreed_at := NULL;
+            ELSIF TG_OP = 'INSERT' THEN
+                NEW.agreed_at := clock_timestamp();
+            ELSIF NEW.agreed_bps IS DISTINCT FROM OLD.agreed_bps THEN
+                NEW.agreed_at := clock_timestamp();
+            ELSE
+                NEW.agreed_at := OLD.agreed_at;
+            END IF;
+            RETURN NEW;
+        END
+        $$
+        """
+    )
+    op.execute(
+        "CREATE TRIGGER commissions_agreed_at BEFORE INSERT OR UPDATE ON commissions "
+        "FOR EACH ROW EXECUTE FUNCTION set_commission_agreed_at()"
+    )
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER commissions_agreed_at ON commissions")
+    op.execute("DROP FUNCTION set_commission_agreed_at()")
+    op.drop_column("commissions", "agreed_at")
     op.execute("REVOKE SELECT ON commissions FROM vendor_worker")
     op.execute("DELETE FROM outbox_events WHERE aggregate_type = 'commission'")
     _replace("aggregate_type_values", "aggregate_type IN ('brand_profile', 'product', 'vendor')")

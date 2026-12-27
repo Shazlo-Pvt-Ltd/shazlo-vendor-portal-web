@@ -1278,6 +1278,8 @@ class Commission(Base):
     agreed_bps: Mapped[int | None] = mapped_column(Integer)
     proposed_bps: Mapped[int | None] = mapped_column(Integer)
     note: Mapped[str | None] = mapped_column(Text)
+    # When `agreed_bps` was last changed. Set by a trigger (migration 0022), never by the app.
+    agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 

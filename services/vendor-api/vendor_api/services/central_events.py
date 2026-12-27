@@ -42,7 +42,6 @@ from vendor_api.db.models import (
     BrandProfile,
     BrandProfileState,
     Commission,
-    OutboxEvent,
     Product,
     ProductImage,
     ProductRevision,
@@ -494,21 +493,12 @@ async def load_product_snapshot(db: AsyncSession, product_id: uuid.UUID) -> Prod
 
 
 async def load_commission(db: AsyncSession, vendor_id: uuid.UUID) -> tuple[int, datetime] | None:
-    """The vendor's agreed rate and since when it is in force, or None if no rate is agreed. The
-    time is the one the last event for this same rate carried, so a repair says what the first event
-    did; for a rate with no such event, the commission row's last change."""
+    """The vendor's agreed rate and since when it is in force, or None if no rate is agreed."""
     row = await db.get(Commission, vendor_id, populate_existing=True)
     if row is None or row.agreed_bps is None:
         return None
-    last = await db.scalar(
-        select(OutboxEvent.payload)
-        .where(OutboxEvent.aggregate_type == "commission", OutboxEvent.aggregate_id == vendor_id)
-        .order_by(OutboxEvent.version.desc())
-        .limit(1)
-    )
-    if last is not None and last["commission_bps"] == row.agreed_bps:
-        return row.agreed_bps, datetime.fromisoformat(last["effective_from"])
-    return row.agreed_bps, row.updated_at
+    # `agreed_at` is filled for every agreed rate (a trigger): the fallback is for the type only.
+    return row.agreed_bps, row.agreed_at or row.updated_at
 
 
 async def vendor_status_version(db: AsyncSession, vendor_id: uuid.UUID, event_id: int) -> int:
