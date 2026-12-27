@@ -34,7 +34,7 @@ No GitHub workflow deploys anything. GitHub lists Vercel deployments from Octobe
 | Signing keys, payout key, rate-limit keys, database passwords | Whoever deploys | Make new ones; keep them in the host's secret store; back up the payout key (lose it and saved payout numbers cannot be opened) |
 | First super admin's email and password | Naman | Step 6 |
 | Central app address, key id and shared secret | Central app's owner, with Naman | Can wait: events queue until publishing is on |
-| Admin settings on GitHub (#422, #349) | A repository admin | Dependency graph, Dependabot alerts, branch rules. Secret scanning and push protection are listed in #286 |
+| Admin settings on GitHub (#422, #349) | A repository admin | Dependabot alerts, branch rules. Secret scanning and push protection are listed in #286 |
 
 ## 3. Deploy steps
 

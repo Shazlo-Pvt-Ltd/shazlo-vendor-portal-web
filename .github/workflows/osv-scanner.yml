@@ -2,8 +2,8 @@ name: osv-scanner
 
 # Reports every known vulnerability (OSV.dev) in the npm lockfiles and the Python services' and
 # packages' locked requirements to code scanning (Security > Code scanning, tool "osv-scanner").
-# A reporting job: it fails only when the scan itself cannot run. Pull requests are gated on
-# newly added vulnerable dependencies by dependency-review, not here.
+# A reporting job: it fails only when the scan itself cannot run; no job here gates a pull request
+# on the vulnerabilities it finds.
 on:
   pull_request:
   push:
