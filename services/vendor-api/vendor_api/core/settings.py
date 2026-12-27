@@ -518,6 +518,10 @@ class Settings(BaseSettings):
                 raise ValueError(f"{prefix}_SIGNING_KEY_ID: {error}") from None
         if url is not None:
             parts = urlsplit(url)
+            try:
+                _ = parts.port  # raises for one that is not a number up to 65535
+            except ValueError:
+                raise ValueError(f"{url_name} must be an http(s) URL") from None
             if parts.scheme not in {"http", "https"} or not parts.hostname:
                 raise ValueError(f"{url_name} must be an http(s) URL")
             if parts.scheme != "https" and self.env != "dev":

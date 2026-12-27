@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Self
+from urllib.parse import unquote
 
 import httpx
 from shazlo_security.signing import RequestSigner, SigningKey
@@ -156,8 +157,8 @@ class CoreClient:
     ) -> dict[str, Any]:
         """Sends one command and returns Core's JSON object. `actor` is `vendor_user:<id>` or
         `admin_user:<id>`; `path` starts `/internal/v1/`. Raises `CoreError`."""
-        if not path.startswith("/internal/v1/"):
-            raise ValueError("a command path starts with /internal/v1/")
+        if not _internal_path(path):
+            raise ValueError("a command path starts with /internal/v1/ and stays under it")
         headers = {
             "Content-Type": "application/json",
             "Idempotency-Key": idempotency_key or str(uuid.uuid4()),
@@ -205,10 +206,24 @@ class CoreClient:
                             )
                             raise _unavailable(True)
                         return answer
+                    if 200 <= status < 300 or status >= 500:
+                        # Any success or server failure may follow a change that was made.
+                        logger.error(
+                            "Core's answer was not one we know",
+                            extra={**context, "status": status, "alert": True},
+                        )
+                        raise _unavailable(True)
                     raise _refusal(status, raw, in_flight_before, context)
         except TimeoutError:
             logger.warning("Core did not answer in time", extra=context)
         raise _unavailable(unknown)
+
+
+def _internal_path(path: str) -> bool:
+    """Whether `path` reaches Core as written: `.` and `..` segments are resolved and a fragment
+    is dropped on the way, so an id holding one could reach a route outside `/internal/v1/`."""
+    segments = unquote(path.partition("?")[0]).split("/")
+    return path.startswith("/internal/v1/") and "#" not in path and not {".", ".."} & set(segments)
 
 
 def _json_object(raw: bytes | None) -> dict[str, Any] | None:

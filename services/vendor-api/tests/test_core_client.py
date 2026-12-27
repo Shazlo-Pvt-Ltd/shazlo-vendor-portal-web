@@ -364,3 +364,63 @@ def test_bad_core_settings_are_refused(
 ) -> None:
     with pytest.raises(ValidationError):
         override(settings, **{**CORE, **changes})
+
+
+# --- Answers that leave the outcome open, and addresses that leave the internal routes ------------
+
+
+@pytest.mark.parametrize("status", [201, 204, 501, 507, 520, 524])
+async def test_an_answer_that_may_have_applied_is_not_reported_as_unchanged(status: int) -> None:
+    async with client_for(lambda _: httpx.Response(status)) as client:
+        with pytest.raises(CoreError) as caught:
+            await set_stock(client)
+
+    assert (caught.value.status_code, caught.value.code) == (503, "service_unavailable")
+    assert caught.value.maybe_applied
+    assert "Nothing was changed" not in caught.value.message
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/internal/v1/orders/../../admin",
+        "/internal/v1/orders/..",
+        "/internal/v1/orders/%2E%2e/refund",
+        "/internal/v1/orders/./refund",
+        "/internal/v1/orders/1#/refund",
+    ],
+)
+async def test_a_path_that_would_be_rewritten_is_never_sent(path: str) -> None:
+    core = FakeCore()
+    async with client_for(core) as client:
+        with pytest.raises(ValueError):
+            await client.command("POST", path, {}, actor=ACTOR)
+    assert core.requests == []
+
+
+@pytest.mark.parametrize("name", ["core", "central"])
+@pytest.mark.parametrize("port", ["abc", "99999"])
+def test_an_address_with_an_impossible_port_stops_the_start(
+    settings: Settings, override: Callable[..., Settings], name: str, port: str
+) -> None:
+    changes = {
+        f"{name}_api_url": f"https://{name}.internal:{port}",
+        f"{name}_signing_key_id": "vendor-1",
+        f"{name}_signing_secret": SECRET,
+    }
+    with pytest.raises(ValidationError, match=f"{name.upper()}_API_URL"):
+        override(settings, **changes)
+
+
+async def test_many_commands_at_once_apply_one_of_them() -> None:
+    core = FakeCore()
+    async with client_for(core) as client:
+        results = await asyncio.gather(
+            *(set_stock(client, on_hand) for on_hand in range(6, 16)), return_exceptions=True
+        )
+
+    saved = [r for r in results if isinstance(r, InventoryState)]
+    refused = [r for r in results if isinstance(r, CoreError)]
+    assert (len(saved), len(refused), core.applied) == (1, 9, 1)
+    assert {r.code for r in refused} == {"version_conflict"}
+    assert len({r.headers["Idempotency-Key"] for r in core.requests}) == 10
