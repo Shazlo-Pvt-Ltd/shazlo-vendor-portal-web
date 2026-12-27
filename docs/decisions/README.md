@@ -90,7 +90,7 @@ The other decisions unblock only their own issue.
 
 ## Suggested build order
 
-First let the open pull requests land, in this order where it matters: #486, then #485 (renumber its migration, see #494), then #482, then #499. #481, #483, #484, #498 and #500 are independent of those.
+First let the open pull requests land, in this order where it matters: #486, then #485 (its migration must follow #486's `0022`, not `0021`, see #494), then #482, then #499. #481, #483, #484, #498 and #500 are independent of those.
 
 1. **Small and independent:** #478, #472, #449, #471, #442, #475, #351, #443, #439.
 2. **Behaviour and safety:** #473, #476, #438, #441, #468, #446.
