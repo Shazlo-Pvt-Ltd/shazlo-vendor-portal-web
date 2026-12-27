@@ -544,7 +544,7 @@ def test_a_relationship_named_by_many_sheets_is_worked_through_once(
         resolved.append(path)
         return normpath(path)
 
-    monkeypatch.setattr(import_sheet.posixpath, "normpath", counted)
+    monkeypatch.setattr(posixpath, "normpath", counted)
     read(data)
     assert resolved.count("xl/nowhere.xml") == 1
 
