@@ -5,6 +5,7 @@ good ones: binary junk, zip bombs, macros, XML entity tricks, formulas, huge fil
 """
 
 import io
+import posixpath
 import random
 import re
 import time
@@ -522,6 +523,30 @@ def test_many_sheets_with_one_long_relationship_are_refused_at_once(relationship
     sheets = f'<sheets xmlns:r="{REL_NS}">{"<sheet r:id='a'/>" * 55_000}'
     data = _edited(data, "xl/workbook.xml", b"<sheets>", sheets.encode())
     assert "no sheets" in quickly_refused(data).message
+
+
+def test_a_relationship_named_by_many_sheets_is_worked_through_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The same guard as above, without a stopwatch: a slow machine cannot fail it.
+    data = _edited(
+        xlsx_bytes([good_row()]),
+        "xl/_rels/workbook.xml.rels",
+        b"<Relationship ",
+        b'<Relationship Id="a" Type="worksheet" Target="nowhere.xml"/><Relationship ',
+    )
+    sheets = f'<sheets xmlns:r="{REL_NS}">{"<sheet r:id='a'/>" * 50}'
+    data = _edited(data, "xl/workbook.xml", b"<sheets>", sheets.encode())
+    resolved: list[str] = []
+    normpath = posixpath.normpath
+
+    def counted(path: str) -> str:
+        resolved.append(path)
+        return normpath(path)
+
+    monkeypatch.setattr(posixpath, "normpath", counted)
+    read(data)
+    assert resolved.count("xl/nowhere.xml") == 1
 
 
 @pytest.mark.parametrize("name", [SHEET, "xl/workbook.xml", "xl/styles.xml"])

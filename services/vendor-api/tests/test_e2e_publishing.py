@@ -223,7 +223,7 @@ def once_each_in_order(wire: Wire) -> None:
     # A vendor's page and its status are two aggregates that share the vendor's id.
     latest: dict[tuple[str, str], int] = {}
     for kind, aggregate, version, _ in wire.sent:
-        key = (kind.split(".")[0], aggregate)
+        key = ("commission" if "commission" in kind else kind.split(".")[0], aggregate)
         assert version > latest.get(key, 0), (key, version)
         latest[key] = version
 
@@ -305,6 +305,30 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
     assert (report.total, report.in_flight) == (0, 0)
     logs = list(await session.scalars(select(OutboxEventLog)))
     assert len(logs) == len(rows)  # one attempt each, all delivered the first time
+
+
+async def test_an_approved_commission_reaches_the_central_app_after_a_crash(
+    world: World, session: AsyncSession
+) -> None:
+    ids = await go_live(world, session)
+    central = Central(session)
+    assert await central.drain() == 3
+
+    response = await world.http.post(
+        f"/v1/admin/vendors/{ids.vendor}/commission/set",
+        json={"commission_bps": 1200},
+        headers=world.admin,
+    )
+    assert response.status_code == 200, response.text
+    # A worker sends it and dies before it writes the result.
+    (claimed,) = await central.publisher._claim(central.clock.now, 20)
+    assert (await central.client.send(claimed)).status == 200
+    central.clock.advance(seconds=150)
+    assert await central.publisher.maintain() == (1, 0)
+    assert await central.drain() == 1
+    assert central.wire.answers[-1] == "duplicate"
+    held = central.held("commission", ids.vendor)
+    assert (held.version, held.data["commission_bps"]) == (1, 1200)
 
 
 async def test_a_central_app_that_lost_its_data_is_repaired_by_reconciliation(
