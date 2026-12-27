@@ -1,13 +1,14 @@
 """Deployment mistakes that used to pass unnoticed (#338, ADR 0011).
 
 - the seller app and the admin app running with a different `REDIS_URL` or `OUTBOX_EVENTS_ENABLED`;
-- an app on the other app's database login (it passes the power check, then fails on requests);
+- an app or the worker on another one's database login (it passes the power check, then fails);
 - `db-logins` before `alembic upgrade head`;
 - a login password that breaks a `DATABASE_URL`.
 
 The pure rules are tested without a database; the rest needs Postgres like the other database tests.
 """
 
+import asyncio
 import secrets
 import uuid
 from collections.abc import AsyncIterator
@@ -17,10 +18,11 @@ import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
+from pydantic import SecretStr
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api import cli
+from vendor_api import cli, worker
 from vendor_api.api.health import default_readiness_checks
 from vendor_api.app_common import record_shared_settings
 from vendor_api.core.settings import Settings
@@ -208,6 +210,101 @@ async def test_the_admin_app_on_the_seller_login_is_not_ready(
             await connection.execute(f'DROP ROLE IF EXISTS "{user}"')
         finally:
             await connection.close()
+
+
+@pytest.mark.parametrize("app", ["seller", "admin"])
+async def test_the_worker_on_another_apps_login_refuses_to_start(
+    app: str, migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Neither login can do too much, so only the group tells it from the worker's own.
+    tag = uuid.uuid4().hex[:8]
+    user, password = f"t_{app}_{tag}", secrets.token_urlsafe(24)
+    monkeypatch.setenv("DATABASE_URL", migrated_db)
+    monkeypatch.setenv(f"VENDOR_{app.upper()}_DB_USER", user)
+    monkeypatch.setenv(f"VENDOR_{app.upper()}_DB_PASSWORD", password)
+    assert cli.main(["db-logins", "--app", app]) == 0
+    url = make_url(migrated_db).set(username=user, password=password)
+    engine = create_engine(url.render_as_string(hide_password=False))
+    try:
+        await worker.refuse_a_powerful_login(engine)
+        with pytest.raises(RuntimeError, match="is not a member of vendor_worker"):
+            await worker.refuse_another_apps_login(engine)
+    finally:
+        await engine.dispose()
+        connection = await asyncpg.connect(libpq_url(migrated_db))
+        try:
+            await connection.execute(f'DROP ROLE IF EXISTS "{user}"')
+        finally:
+            await connection.close()
+
+
+async def test_the_worker_starts_on_its_own_login(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tag = uuid.uuid4().hex[:8]
+    user, password = f"t_worker_{tag}", secrets.token_urlsafe(24)
+    monkeypatch.setenv("DATABASE_URL", migrated_db)
+    monkeypatch.setenv("VENDOR_WORKER_DB_USER", user)
+    monkeypatch.setenv("VENDOR_WORKER_DB_PASSWORD", password)
+    assert cli.main(["db-logins", "--app", "worker"]) == 0
+    url = make_url(migrated_db).set(username=user, password=password)
+    engine = create_engine(url.render_as_string(hide_password=False))
+    try:
+        await worker.refuse_another_apps_login(engine)
+    finally:
+        await engine.dispose()
+        connection = await asyncpg.connect(libpq_url(migrated_db))
+        try:
+            await connection.execute(f'DROP ROLE IF EXISTS "{user}"')
+        finally:
+            await connection.close()
+
+
+async def test_the_worker_login_that_also_joined_another_apps_group_is_refused(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # It has every right the worker needs, and the seller's too.
+    tag = uuid.uuid4().hex[:8]
+    user, password = f"t_both_{tag}", secrets.token_urlsafe(24)
+    monkeypatch.setenv("DATABASE_URL", migrated_db)
+    monkeypatch.setenv("VENDOR_WORKER_DB_USER", user)
+    monkeypatch.setenv("VENDOR_WORKER_DB_PASSWORD", password)
+    assert cli.main(["db-logins", "--app", "worker"]) == 0
+    url = make_url(migrated_db).set(username=user, password=password)
+    engine = create_engine(url.render_as_string(hide_password=False))
+    connection = await asyncpg.connect(libpq_url(migrated_db))
+    try:
+        await connection.execute(f'GRANT vendor_seller TO "{user}"')
+        with pytest.raises(RuntimeError, match="is a member of vendor_seller, the group of"):
+            await worker.refuse_another_apps_login(engine)
+    finally:
+        await engine.dispose()
+        try:
+            await connection.execute(f'DROP ROLE IF EXISTS "{user}"')
+        finally:
+            await connection.close()
+
+
+async def test_the_worker_in_production_checks_its_group_before_sending(
+    migrated_db: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Through `run`: the owner is in no group, and the power check is set aside to reach this one.
+    async def passes(engine: object) -> None:
+        return None
+
+    monkeypatch.setattr(worker, "refuse_a_powerful_login", passes)
+    prod = settings.model_copy(
+        update={
+            "env": "prod",
+            "database_url": migrated_db,
+            "central_publishing_enabled": True,
+            "central_api_url": "https://central.example.test",
+            "central_signing_key_id": "k1",
+            "central_signing_secret": SecretStr(secrets.token_urlsafe(48)),
+        }
+    )
+    with pytest.raises(RuntimeError, match="is not a member of vendor_worker"):
+        await asyncio.wait_for(worker.run(prod, asyncio.Event()), 30)
 
 
 async def test_the_owner_is_in_no_app_group(migrated_db: str, settings: Settings) -> None:
