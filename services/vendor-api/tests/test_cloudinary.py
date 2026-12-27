@@ -2,6 +2,8 @@
 
 import json
 import logging
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from typing import Any
 
 import httpx
@@ -9,6 +11,7 @@ import pytest
 
 from vendor_api.services.cloudinary import (
     CloudinaryClient,
+    ImageHostBusy,
     ImageHostError,
     delivery_url,
     sign_params,
@@ -115,6 +118,40 @@ async def test_any_other_answer_is_an_image_host_error(
     ):
         await api.describe("shazlo/x")
     assert SECRET not in caplog.text
+
+
+def reset_in(seconds: int) -> str:
+    return format_datetime(datetime.now(UTC) + timedelta(seconds=seconds), usegmt=True)
+
+
+@pytest.mark.parametrize("status", [420, 429])
+async def test_a_spent_hourly_quota_says_when_to_ask_again(status: int) -> None:
+    headers = {"X-FeatureRateLimit-Reset": reset_in(900)}
+    api, _ = client(lambda _: httpx.Response(status, headers=headers, json={}))
+    with pytest.raises(ImageHostBusy) as raised:
+        await api.describe("shazlo/x")
+    assert 880 <= raised.value.retry_after <= 900
+
+
+@pytest.mark.parametrize(
+    ("reset", "expected"),
+    [
+        (None, 3600),  # no header: the quota is hourly
+        ("", 3600),
+        ("soon", 3600),
+        ("Mon, 99 Foo 2026 99:99:99 GMT", 3600),
+        ("Mon, 01 Jan 2001 00:00:00 GMT", 1),  # already past
+        ("Fri, 01 Jan 2100 00:00:00 GMT", 3600),  # never more than the quota's own hour
+    ],
+)
+async def test_a_reset_time_that_cannot_be_used_still_gives_a_sane_wait(
+    reset: str | None, expected: int
+) -> None:
+    headers = {} if reset is None else {"X-FeatureRateLimit-Reset": reset}
+    api, _ = client(lambda _: httpx.Response(420, headers=headers, json={}))
+    with pytest.raises(ImageHostBusy) as raised:
+        await api.describe("shazlo/x")
+    assert raised.value.retry_after == expected
 
 
 async def test_a_network_failure_is_an_image_host_error() -> None:

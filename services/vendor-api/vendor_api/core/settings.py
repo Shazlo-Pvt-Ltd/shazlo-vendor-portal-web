@@ -182,15 +182,15 @@ class Settings(BaseSettings):
     rate_limit_change_password_user: Rule = RateRule(limit=5, window_seconds=900)
     # Signing an upload lets a user store a file at the provider, so it is limited per user.
     # Not fail-closed by default (a Redis outage should not stop uploads); add `asset_sign` to
-    # RATE_LIMIT_FAIL_CLOSED to make it so.
-    rate_limit_asset_sign_user: Rule = RateRule(limit=60, window_seconds=3600)
+    # RATE_LIMIT_FAIL_CLOSED to make it so. 600 an hour is about 65 products of 9 photos (#475).
+    rate_limit_asset_sign_user: Rule = RateRule(limit=600, window_seconds=3600)
     # Registering an uploaded image asks Cloudinary's Admin API what was stored, and that quota is
     # the whole account's: a pending asset answers 409 as often as it is asked. So the calls that
     # ask (not those for an image already registered) are limited per user, with room for every
     # signature a user may get and the portal's retries of each (up to 4). Like signing, it is not
     # fail-closed by default: an outage would otherwise strand every file uploaded meanwhile. Add
     # `asset_sign` and `asset_register` to RATE_LIMIT_FAIL_CLOSED to guard the quota instead.
-    rate_limit_asset_register_user: Rule = RateRule(limit=300, window_seconds=3600)
+    rate_limit_asset_register_user: Rule = RateRule(limit=2400, window_seconds=3600)
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)

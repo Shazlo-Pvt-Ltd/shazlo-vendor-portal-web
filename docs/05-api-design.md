@@ -409,7 +409,7 @@ Rules: events are add-only (adding a field is allowed; removing one needs a new 
 | `swipeRecord` | core | 300 per minute per user | `clientEventId` |
 | `orderPlace` | core | 10 per hour per user | `Idempotency-Key` (required), unique per customer |
 | Razorpay webhook | core | Provider IPs only plus signature | Event id |
-| Image presign | vendor-admin | 60 per hour per vendor | n/a |
+| Image presign | vendor-admin | 600 per hour per user | n/a |
 | Stock set | vendor-admin | 120 per minute per vendor | `expected_version` |
 | Internal API | both | 600 per minute per direction | Command key, `event_id` |
 | Others | each | 120 per minute per user | Optional `Idempotency-Key` |

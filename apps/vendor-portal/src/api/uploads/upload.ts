@@ -19,7 +19,7 @@ export type UploadStage = 'signing' | 'uploading' | 'registering'
  */
 export class UploadError extends Error {
   readonly retryable: boolean
-  /** vendor-api takes no more for now (429): the next file would be refused too. */
+  /** No more uploads for now (an hourly limit): the next file would be refused too. */
   readonly limited: boolean
   constructor(message: string, retryable: boolean, limited = false) {
     super(message)
@@ -133,6 +133,13 @@ function limitReached(retryAfter: number | undefined): UploadError {
   return new UploadError(`You have added many photos in the last hour. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, true, true)
 }
 
+/** The image host's hourly limit is the whole marketplace's, so it is not put down to this seller. */
+function imageHostFull(retryAfter: number | undefined): UploadError {
+  const minutes = retryAfter ? Math.ceil(retryAfter / 60) : 0
+  const when = minutes ? `in ${minutes} minute${minutes === 1 ? '' : 's'}` : 'later'
+  return new UploadError(`The image service is full for this hour. Try again ${when}.`, true, true)
+}
+
 function signFailure(error: unknown): UploadError {
   if (error instanceof ApiError) {
     if (error.status === 422) return new UploadError(error.message, false)
@@ -150,6 +157,7 @@ function registerFailure(error: unknown): UploadError {
     if (error.status === 404) return new UploadError('This upload could not be verified. Choose the image again.', false)
     if (error.status === 409) return new UploadError('The image host has not finished receiving the file. Try again.', true)
     if (error.status === 429) return limitReached(error.retryAfter)
+    if (error.code === 'image_host_busy') return imageHostFull(error.retryAfter)
   }
   if (error instanceof NetworkError) return new UploadError(error.message, true)
   return new UploadError('The image was uploaded but could not be saved. Please try again.', true)

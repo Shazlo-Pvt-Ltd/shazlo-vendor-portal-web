@@ -12,6 +12,7 @@ from vendor_api.db.scoped import scoped_select
 from vendor_api.services.cloudinary import (
     SIGNATURE_LIFETIME_SECONDS,
     ImageHost,
+    ImageHostBusy,
     ImageHostError,
     UploadedImage,
     delivery_url,
@@ -193,6 +194,14 @@ class AssetService:
                 await before_asking()
             try:
                 uploaded = await host.describe(asset.public_id)
+            except ImageHostBusy as error:
+                # Not the caller's own limit (429): the whole account's quota is spent.
+                raise ApiError(
+                    503,
+                    "image_host_busy",
+                    "The image service has reached its hourly limit. Try again later",
+                    headers={"Retry-After": str(error.retry_after)},
+                ) from error
             except ImageHostError as error:
                 raise IMAGE_HOST_UNAVAILABLE from error
             if uploaded is None:
