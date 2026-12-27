@@ -1121,6 +1121,27 @@ describe('V-07 Product editor', () => {
     expect(screen.getByLabelText('Material')).toHaveValue('Kala cotton')
   })
 
+  it('stays locked when "Load the latest" is pressed twice and neither read arrives', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-KAL-011') })
+    const path = `/v1/vendor/products/${record(db, 'KS-KAL-011').id}`
+    const conflict = { path, method: 'PUT', status: 409, code: 'version_conflict', message: 'This product changed after you opened it.' }
+    db.faults.push({ ...conflict }, { ...conflict })
+    await user.type(await screen.findByLabelText('Material'), 'Kala cotton')
+    const banner = await screen.findByText('This product was changed somewhere else (another tab or someone on your team), so your last change was not saved', {}, SAVED)
+    server.use(
+      http.get(`*${path}`, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        return HttpResponse.json({ error: { code: 'internal_error', message: 'Down' } }, { status: 500 })
+      }),
+    )
+    const again = within(banner.closest('[role="alert"]')!).getByRole('button', { name: 'Load the latest' })
+    await user.click(again)
+    await user.click(again)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 6000)))
+    expect(screen.getByRole('button', { name: 'Load the latest' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Material')).toHaveValue('Kala cotton')
+  })
+
   it('never shows a photo from an address that is not safe', { timeout: LONG }, async () => {
     const db = mockDb()
     const front = content(db, 'KS-AJR-014').images.find((i) => i.angle === 'front')!

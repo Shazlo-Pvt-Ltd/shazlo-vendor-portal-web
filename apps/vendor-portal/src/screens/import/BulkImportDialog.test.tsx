@@ -410,6 +410,59 @@ describe('V-08 Bulk import', { timeout: 60_000 }, () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
   })
 
+  // The sign call waits until released, so a photo stays on its way; each call is counted.
+  async function addPhotosSlowly(names: string[]) {
+    const app = await openWizard()
+    const { user, dialog } = app
+    await toUpload(user, dialog)
+    await upload(user, sheet(CLEAN_CSV))
+    await user.click(await within(dialog).findByRole('button', { name: 'Save 2 drafts' }))
+    await user.upload(await within(dialog).findByLabelText('Photo files'), names.map(jpeg))
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const signs = { count: 0 }
+    server.use(
+      http.post('*/v1/vendor/assets/sign', async () => {
+        signs.count += 1
+        await gate
+      }),
+    )
+    onTestFinished(() => release())
+    await user.click(within(dialog).getByRole('button', { name: names.length === 1 ? 'Add 1 photo' : `Add ${names.length} photos` }))
+    await waitFor(() => expect(signs.count).toBe(1))
+    return { ...app, signs, release: () => release() }
+  }
+
+  it('counts the photo on its way when asking, not only the ones in line', async () => {
+    const { user } = await addPhotosSlowly(['Khadi Clean Shirt - front.jpg'])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave bulk import?' })).toHaveTextContent('1 photo has not been added yet.')
+  })
+
+  it('stops asking once every photo has been added', async () => {
+    const { user, dialog, router, release } = await addPhotosSlowly(['Khadi Clean Shirt - front.jpg'])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await screen.findByRole('dialog', { name: 'Leave bulk import?' })
+    release()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Leave bulk import?' })).toBeNull())
+    expect(await within(dialog).findByText(/^1 photo added\./)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/products/import')
+  })
+
+  it('sends no more photos once the seller has left', async () => {
+    const { user, router, release, signs } = await addPhotosSlowly(['Khadi Clean Shirt - front.jpg', 'Khadi Clean Shirt - back.jpg', 'Chanderi Clean Kurta - front.jpg'])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    const ask = await screen.findByRole('dialog', { name: 'Leave bulk import?' })
+    expect(ask).toHaveTextContent('3 photos have not been added yet.')
+    await user.click(within(ask).getByRole('button', { name: 'Leave anyway' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/products'))
+    release()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1000)))
+    expect(signs.count).toBe(1)
+  })
+
   it('lets the seller skip photos and go to the drafts', async () => {
     const { user, dialog, router } = await openWizard()
     await toUpload(user, dialog)

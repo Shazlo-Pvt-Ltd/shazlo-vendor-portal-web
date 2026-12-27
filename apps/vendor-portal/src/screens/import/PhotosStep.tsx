@@ -1,7 +1,7 @@
 import { Box, Button, DialogActions, DialogContent, LinearProgress, Stack, Typography } from '@mui/material'
 import { Banner, brand, neutral, radius, status } from '@shazlo/ui'
 import { Images } from 'lucide-react'
-import { useRef, useState, type DragEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useAttachProductPhoto } from '../../api/queries'
 import { LeaveDialog } from '../../components/LeaveDialog'
 import { UploadError } from '../../api/uploads/upload'
@@ -73,6 +73,13 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
   const seq = useRef(0)
   // One run at a time, however fast "Add photos" is pressed.
   const busy = useRef(false)
+  // Leaving the step stops the photo on its way and the ones in line: the seller was told they are lost.
+  const leaving = useRef(new AbortController())
+  useEffect(() => {
+    const controller = new AbortController()
+    leaving.current = controller
+    return () => controller.abort()
+  }, [])
 
   const commit = (next: Entry[]) => {
     latest.current = next
@@ -98,17 +105,19 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
     busy.current = true
     setRunning(true)
     setPaused(null)
+    const { signal } = leaving.current
     try {
       for (;;) {
         const next = latest.current.find((e) => e.state === 'waiting')
-        if (!next) break
+        if (!next || signal.aborted) break
         try {
           patch(next.key, { state: 'preparing' })
           const file = await prepareImage(next.file)
           patch(next.key, { state: 'uploading' })
-          await attach.mutateAsync({ productId: next.product.id, file, angle: next.angle })
+          await attach.mutateAsync({ productId: next.product.id, file, angle: next.angle, signal })
           patch(next.key, { state: 'done' })
         } catch (error) {
+          if (signal.aborted) break
           // No more for now: the rest would be refused one by one, so they stay ready to add.
           if (error instanceof UploadError && error.limited) {
             patch(next.key, { state: 'waiting', error: null })
@@ -138,7 +147,13 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
   const waiting = entries.filter((e) => e.state === 'waiting').length
   const done = entries.filter((e) => e.state === 'done').length
   // The photos are only in this tab until they are sent, and the wizard cannot be opened again for these drafts.
-  const guard = useLeaveGuard(waiting > 0 || running)
+  const unsent = entries.filter((e) => e.state === 'waiting' || e.state === 'preparing' || e.state === 'uploading').length
+  const guard = useLeaveGuard(unsent > 0)
+  // They can all be added while the question is open: then there is nothing left to ask about.
+  const { blocked, stay } = guard
+  useEffect(() => {
+    if (blocked && unsent === 0) stay()
+  }, [blocked, unsent, stay])
   const failed = entries.filter((e) => e.state === 'failed').length
   const started = entries.some((e) => e.state !== 'waiting')
   const finished = started && !running && waiting === 0
@@ -326,7 +341,7 @@ export function PhotosStep({ products, onViewDrafts }: { products: Draft[]; onVi
           </Button>
         )}
       </DialogActions>
-      <LeaveDialog open={guard.blocked} title={copy.leaveTitle} reasons={[copy.leaveWaiting(waiting)]} onStay={guard.stay} onLeave={guard.leave} />
+      <LeaveDialog open={guard.blocked} title={copy.leaveTitle} reasons={[copy.leaveWaiting(unsent)]} onStay={guard.stay} onLeave={guard.leave} />
     </>
   )
 }
