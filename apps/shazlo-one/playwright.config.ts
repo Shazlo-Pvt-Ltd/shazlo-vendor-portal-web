@@ -15,6 +15,8 @@ import { E2E } from './e2e/support/env'
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
+  // The slow-3G session runs on built apps, by playwright.slow.config.ts.
+  testIgnore: '**/slow3g.spec.ts',
   // One worker: the tests share one stack and identity-api's per-address rate limits; each makes its own admin.
   workers: 1,
   fullyParallel: false,
