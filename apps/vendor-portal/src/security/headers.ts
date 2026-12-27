@@ -21,7 +21,8 @@ export interface HeaderOptions {
   /**
    * Demo mode (`VITE_MOCK_API=on`, dev and preview only): the mock service worker passes every
    * request it does not answer on with fetch(), which its own policy checks against connect-src,
-   * so connect-src also allows the app itself. Ignored in production.
+   * so connect-src also allows the app itself, and Cross-Origin-Opener-Policy is left out (see
+   * securityHeaders). Ignored in production.
    */
   demo?: boolean
 }
@@ -95,6 +96,11 @@ export function securityHeaders(options: HeaderOptions): Record<string, string> 
     // A page that opened this one keeps no handle to it. Framed modules and noopener links are unaffected.
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Permissions-Policy': PERMISSIONS_POLICY,
+  }
+  // The demo's servers only, which hold nothing but made-up data: with this header, Safari on a new
+  // iOS simulator never activates the mock's service worker, and the portal stays blank (#494).
+  if (options.demo === true && options.mode !== 'production') {
+    delete headers['Cross-Origin-Opener-Policy']
   }
   if (options.mode === 'production') {
     headers['Strict-Transport-Security'] = HSTS
