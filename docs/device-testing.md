@@ -80,6 +80,11 @@ APPIUM_HOME=~/appium ~/appium/node_modules/.bin/appium --port 4724 &
 SAFARI_DRIVER=http://localhost:4724 SAFARI_UDID=<id> npx playwright test -c test/devices/playwright.safari.config.ts
 ```
 
+The portal's demo servers send no `Cross-Origin-Opener-Policy`: with it, Safari on a new simulator
+never activated the mock API's service worker, so pages stayed blank for about 15 minutes (#494).
+Production and `vercel.json` send it, so these runs do not test the portal with that header, and no
+run here shows how a real iPhone treats it.
+
 ## When it fails
 
 The message names the screen, the rule, the control and the size, for example

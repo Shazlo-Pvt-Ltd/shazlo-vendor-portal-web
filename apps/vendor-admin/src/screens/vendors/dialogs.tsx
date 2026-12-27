@@ -72,7 +72,7 @@ export function ReasonDialog({ open, title, body, label, confirm, pending, max =
   return (
     <Dialog open={open} onClose={busy ? undefined : onCancel} aria-labelledby={titleId} aria-describedby={bodyId} maxWidth="sm" fullWidth fullScreen={phone}>
       <form noValidate onSubmit={submit}>
-        <DialogTitle id={titleId} variant="h2" component="h2" sx={{ pb: 1 }}>
+        <DialogTitle id={titleId} variant="h2" component="h2" sx={{ pb: 1, overflowWrap: 'anywhere' }}>
           {title}
         </DialogTitle>
         <DialogContent>
@@ -104,7 +104,7 @@ export function ConfirmDialog({ open, title, body, confirm, pendingLabel, pendin
   const bodyId = useId()
   return (
     <Dialog open={open} onClose={pending ? undefined : onCancel} aria-labelledby={titleId} aria-describedby={bodyId} maxWidth="xs" fullWidth>
-      <DialogTitle id={titleId} variant="h2" component="h2" sx={{ pb: 1 }}>
+      <DialogTitle id={titleId} variant="h2" component="h2" sx={{ pb: 1, overflowWrap: 'anywhere' }}>
         {title}
       </DialogTitle>
       <DialogContent>

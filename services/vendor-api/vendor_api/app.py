@@ -22,6 +22,7 @@ from vendor_api.api import (
     commission,
     health,
     jwks,
+    orders,
     product_import,
     products,
     public,
@@ -31,7 +32,7 @@ from vendor_api.api import (
     team,
     vendor,
 )
-from vendor_api.app_common import add_common_state, add_middleware, new_app
+from vendor_api.app_common import add_common_state, add_core_client, add_middleware, new_app
 from vendor_api.core.security import (
     RATE_LIMIT_KEY_PREFIX,
     key_ring_config,
@@ -136,6 +137,7 @@ def create_seller_app(
     )
     app.state.signup = SignupService(settings, app.state.passwords, app.state.store_details)
     app.state.size_charts = SizeChartService()
+    add_core_client(app, settings)
 
     # Credentials on: the refresh token is the HttpOnly refresh cookie (api/auth.py).
     add_middleware(
@@ -167,5 +169,6 @@ def create_seller_app(
     v1.include_router(public.router)
     v1.include_router(commission.router)
     v1.include_router(size_charts.router)
+    v1.include_router(orders.router)
     app.include_router(v1)  # seller routers are added here; admin routers go in admin_app.py
     return app

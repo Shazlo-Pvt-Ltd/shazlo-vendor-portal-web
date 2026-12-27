@@ -32,7 +32,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
-from support import ADMIN_ROLE, SELLER_ROLE, WORKER_ROLE, as_role
+from support import ADMIN_ROLE, RECEIVER_ROLE, SELLER_ROLE, WORKER_ROLE, as_role
 
 from vendor_api import cli, worker
 from vendor_api.api.health import default_readiness_checks
@@ -48,6 +48,7 @@ from vendor_api.db.models import (
     ProductRevisionVariant,
     ProductVariant,
     Vendor,
+    VendorOrder,
     VendorStatus,
     VendorStatusEvent,
     VendorUser,
@@ -56,7 +57,7 @@ from vendor_api.db.models import (
 from vendor_api.db.roles import GROUP_ROLES, POWER_SQL, PUBLISHED_PASSWORDS, power_problems
 from vendor_api.db.session import async_url, libpq_url
 
-ROLES = (SELLER_ROLE, ADMIN_ROLE, WORKER_ROLE)
+ROLES = (SELLER_ROLE, ADMIN_ROLE, WORKER_ROLE, RECEIVER_ROLE)
 R, C, U, D = "SELECT", "INSERT", "UPDATE", "DELETE"
 
 # The rights each app has today. A change here is a change to what an app may do: make it in a
@@ -81,15 +82,31 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "outbox_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C, U}, WORKER_ROLE: {R, C, U, D}},
     "outbox_event_log": {ADMIN_ROLE: {R, C}, WORKER_ROLE: {R, C}},
     "store_details": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}},
-    "commissions": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
+    "commissions": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}, WORKER_ROLE: {R}},
     "size_charts": {SELLER_ROLE: {R, C, U, D}, ADMIN_ROLE: {R}, WORKER_ROLE: {R}},
     "vendor_change_events": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
     "app_deployment_markers": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R, C, U}},
+    # Core's events (migration 0023): the events app writes them. The web apps only read the
+    # orders (0024); the admin app reads single columns of vendor_orders (below).
+    "inbox_events": {RECEIVER_ROLE: {R, C}},
+    "vendor_order_facts": {RECEIVER_ROLE: {R, C}, SELLER_ROLE: {R}},
+    "vendor_deleted_customers": {RECEIVER_ROLE: {R, C}},
+    "vendor_orders": {RECEIVER_ROLE: {R, C, U}, SELLER_ROLE: {R}},
+    "vendor_order_items": {RECEIVER_ROLE: {R, C}, SELLER_ROLE: {R}},
+    "vendor_order_actions": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
 }
 
 # Rights on single columns (the rest of the table stays out of reach).
 EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
     ("products", WORKER_ROLE): {("version", U), ("updated_at", U)},
+    # The order list, without the customer's name, phone and address.
+    ("vendor_orders", ADMIN_ROLE): {
+        (column.name, R)
+        for column in VendorOrder.__table__.columns
+        if column.name not in ("customer_name", "customer_phone", "address_snapshot")
+    },
+    # Who to email about an order.
+    ("vendors", RECEIVER_ROLE): {("id", R), ("name", R), ("email", R)},
     # Who a vendor's users are, for the vendor detail and the review queue; not their password.
     # A new column of vendor_users stays hidden from admins until a migration grants it.
     ("vendor_users", ADMIN_ROLE): {
@@ -100,7 +117,13 @@ EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
 }
 
 # The event logs only ever grow: on top of their triggers, nobody may change or delete a row.
-APPEND_ONLY = ("vendor_status_events", "review_events", "vendor_change_events", "outbox_event_log")
+APPEND_ONLY = (
+    "vendor_status_events",
+    "review_events",
+    "vendor_change_events",
+    "outbox_event_log",
+    "vendor_order_actions",
+)
 
 
 def event(
@@ -296,6 +319,16 @@ async def test_the_roles_are_the_ones_the_cli_and_checks_use() -> None:
         (SELLER_ROLE, "CREATE TABLE stolen (id int)"),
         (ADMIN_ROLE, "ALTER TABLE reviews DISABLE TRIGGER ALL"),
         (WORKER_ROLE, "DROP TABLE outbox_event_log"),
+        # The web apps cannot forge or change an order; the events app touches nothing else.
+        (SELLER_ROLE, "UPDATE vendor_orders SET status = 'delivered'"),
+        (ADMIN_ROLE, "DELETE FROM inbox_events"),
+        (WORKER_ROLE, "SELECT * FROM vendor_orders"),
+        (RECEIVER_ROLE, "SELECT phone FROM vendors"),
+        (RECEIVER_ROLE, "UPDATE vendors SET email = 'x'"),
+        (RECEIVER_ROLE, "SELECT * FROM vendor_users"),
+        (RECEIVER_ROLE, "SELECT * FROM store_details"),
+        (RECEIVER_ROLE, "DELETE FROM vendor_orders"),
+        (RECEIVER_ROLE, "DELETE FROM inbox_events"),
     ],
 )
 async def test_an_app_is_refused_what_is_not_its_job(
@@ -970,7 +1003,7 @@ async def logins(
     """Three throwaway login names and passwords for db-logins. Roles belong to the whole server,
     so they are dropped after the test."""
     tag = uuid.uuid4().hex[:8]
-    names = {app: f"t_{app}_{tag}" for app in ("seller", "admin", "worker")}
+    names = {app: f"t_{app}_{tag}" for app in ("seller", "admin", "worker", "receiver")}
     passwords = {app: secrets.token_urlsafe(24) for app in names}
     monkeypatch.setenv("DATABASE_URL", migrated_db)
     for app in names:
@@ -1092,9 +1125,9 @@ async def test_db_logins_never_sends_a_password(
     assert cli.main(["db-logins"]) == 0  # CREATE ROLE
     assert cli.main(["db-logins"]) == 0  # ALTER ROLE
     with_password = [statement for statement in statements if " PASSWORD " in statement]
-    assert len(with_password) == 6
+    assert len(with_password) == 8
     assert all("PASSWORD 'SCRAM-SHA-256$" in statement for statement in with_password)
-    for app in ("seller", "admin", "worker"):
+    for app in ("seller", "admin", "worker", "receiver"):
         assert not [statement for statement in statements if logins[app] in statement]
         await (await connect_as(migrated_db, logins[f"{app}_user"], logins[app])).close()
 
@@ -1135,7 +1168,7 @@ def example_passwords() -> dict[str, str]:
 
 
 def test_the_example_passwords_are_the_published_ones() -> None:
-    assert len(example_passwords()) == 3
+    assert len(example_passwords()) == 4
     assert set(example_passwords().values()) == PUBLISHED_PASSWORDS
 
 

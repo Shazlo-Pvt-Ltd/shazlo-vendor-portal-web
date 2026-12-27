@@ -137,7 +137,7 @@ local-development steps above against the real compose file. Test results and co
 GitHub Actions artifacts for 14 days.
 
 Security scanning runs alongside them: CodeQL (`security-extended`, including the workflow files),
-dependency review and gitleaks on every pull request, OSV-Scanner and pip-audit on every pull request
+gitleaks on every pull request, OSV-Scanner and pip-audit on every pull request
 and weekly, zizmor and actionlint on workflow changes, and OpenSSF Scorecard weekly. Findings go to
 Security > Code scanning or the run summary. What each one checks, when it fails a pull request and
 how to triage or allowlist a finding are in [docs/security-scanning.md](docs/security-scanning.md).

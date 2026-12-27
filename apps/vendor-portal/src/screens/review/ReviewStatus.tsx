@@ -52,8 +52,9 @@ export default function ReviewStatus() {
   const counts = reviews.data?.counts
   const items = reviews.data?.items ?? []
   const waiting = items.filter((r) => r.state === 'waiting')
-  // On All, a big import in the queue can fill the page: the latest decisions are then read on their own.
-  const behind = tab === 'all' && !reviews.data?.reading && waiting.length === items.length && counts !== undefined && counts.rejected + counts.approved > 0
+  // On All, a big import in the queue can take most of the page: the latest decisions are then read on their own.
+  const inPage = items.length - waiting.length
+  const behind = tab === 'all' && !reviews.data?.reading && counts !== undefined && inPage < Math.min(STEP, counts.rejected + counts.approved)
   const decidedBefore = useReviews('decided', STEP, behind)
   const decided = behind ? (decidedBefore.data?.items ?? []) : items.filter((r) => r.state !== 'waiting' && (tab === 'all' || r.state === tab))
   const oldest = useSummary().data?.oldest_waiting_hours ?? null

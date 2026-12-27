@@ -90,6 +90,7 @@ def test_the_image_and_compose_start_without_uvicorns_proxy_headers() -> None:
     assert {command[1] for command in commands} == {
         "vendor_api.main:app",
         "vendor_api.admin_main:app",
+        "vendor_api.events_main:app",
     }
     assert [proxy_headers(command) for command in commands] == [False] * len(commands)
 

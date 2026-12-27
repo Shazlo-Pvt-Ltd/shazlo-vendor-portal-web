@@ -4,10 +4,8 @@ What scans this repository in GitHub Actions, when, where the results appear, an
 finding. Every action is pinned to the full commit SHA of a released tag, and every downloaded
 binary is checked against the SHA-256 published with its release. Every job declares its own
 `permissions` (except apps-ci's `audit`, which keeps that workflow's read-only default), and none
-needs a secret or depends on Dependabot alerts or GitHub secret scanning being enabled.
-`dependency-review` does need the repository's **Dependency graph** (Settings > Code security):
-without it, that job fails on every pull request with "Dependency review is not supported on this
-repository".
+needs a secret or depends on the Dependency graph, Dependabot alerts or GitHub secret scanning
+being enabled.
 
 **Pull requests from forks** run these workflows too, but GitHub gives them a read-only token, and
 an upload to code scanning needs `security-events: write`. So on a fork's pull request `osv-scanner`
@@ -18,10 +16,14 @@ repository and open the pull request from there.
 
 ## What runs
 
+Nothing checks what a pull request *adds* before it is merged, neither a new vulnerable dependency
+nor a GPL or AGPL licence: `dependency-review` did, but needs the Dependency graph, which is off
+for this repository, so it was removed. `npm audit`, OSV-Scanner and pip-audit still report known
+vulnerabilities.
+
 | Workflow (job) | Tool | Runs on | Fails the run when | Results |
 |---|---|---|---|---|
 | `codeql.yml` (`Analyze (actions)`, `Analyze (javascript-typescript)`, `Analyze (python)`) | CodeQL, `security-extended` queries | every PR, push to `main`, Mondays 03:30 UTC | never by itself; the `review_CI/CD` ruleset blocks merging a PR that adds a medium-or-higher CodeQL alert | Security > Code scanning, PR annotations |
-| `dependency-review.yml` | GitHub dependency review | every PR | the PR adds a dependency with a high or critical vulnerability (any scope), or a runtime dependency under GPL or AGPL | job log and run summary |
 | `osv-scanner.yml` | OSV-Scanner | every PR, push to `main`, Mondays 04:00 UTC | the scan cannot run (findings are reported, not failed) | Security > Code scanning (tool `osv-scanner`), run summary |
 | `pip-audit.yml` (`pip-audit (<project>)`) | pip-audit | every PR, push to `main`, Mondays 04:15 UTC | a PR that changes a Python `pyproject.toml` or `requirements*.txt` leaves a known vulnerability; otherwise it reports only | job log and run summary |
 | `secret-scan.yml` (`gitleaks`) | gitleaks | every PR (its commits), push to `main` (the pushed commits), Mondays 04:30 UTC (all history, all branches); each time also every file as it is | the allowlist test fails, or a secret is found that `.gitleaks.toml` does not allow | job log (values redacted) |
@@ -49,8 +51,6 @@ What each one covers:
 - **CodeQL** reads the TypeScript/JavaScript and Python source and the workflow files. The
   `security-extended` suite adds lower-precision security queries to the default ones (for example
   log injection, partial server-side request forgery, and code injection in workflows).
-- **dependency-review** compares the dependency graph of the PR's base and head, so only what the
-  PR adds can fail it. A dependency that is already on `main` never does.
 - **OSV-Scanner** reads `package-lock.json`, `app/package-lock.json`, `backend/package-lock.json` and
   the device tests' tools in `.github/requirements/*/package-lock.json`, and each Python project's hash-locked `requirements.txt` (what a service's image installs) and
   `requirements-dev.txt` (what CI installs). An alert names the project by its lock's path.
@@ -84,12 +84,6 @@ from the release's checksums file.
 with the reason ("False positive" or "Used in tests") and a comment saying why; the dismissal is
 recorded and the ruleset then lets the PR merge. Do not disable a query for the whole repository
 to get one PR through.
-
-**dependency-review failure.** Pick a version without the vulnerability (the summary shows the
-first patched version). If none exists and the risk is accepted, add the advisory to
-`allow-ghsas` in `dependency-review.yml` with a comment saying why and until when. For a licence
-failure, choose another package; an exception for one package goes in
-`allow-dependencies-licenses` (as a purl) with a comment saying why.
 
 **OSV-Scanner or pip-audit finding.** Update the package (for npm, `npm update <pkg>` or a
 Dependabot PR; for Python, raise the lower bound in `pyproject.toml`, then relock with the fixed
@@ -134,12 +128,7 @@ repository setting (branch protection, code review) are fixed in Settings, not i
 
 ## Repository settings
 
-`dependency-review` needs one of them:
-
-- **Dependency graph**: the dependency review API it calls compares the graphs of the PR's base
-  and head, and answers only when the graph is enabled.
-
-The other workflows deliberately do not depend on these settings, but enabling them in Settings >
+The workflows deliberately do not depend on repository settings, but enabling these in Settings >
 Code security adds coverage the workflows cannot give:
 
 - **Dependabot alerts** and **Dependabot security updates**: alerts for vulnerable dependencies on

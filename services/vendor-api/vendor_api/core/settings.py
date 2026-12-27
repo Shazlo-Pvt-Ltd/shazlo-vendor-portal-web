@@ -43,6 +43,7 @@ RATE_LIMITED_ENDPOINTS = frozenset(
         "bulk_import",
         "product_write",
         "store_write",
+        "order_write",
         "ifsc_lookup",
         "commission_proposal",
     }
@@ -62,6 +63,7 @@ PUBLISHED_SIGNING_SECRETS = frozenset(
     {
         "central-stub-dev-secret-change-me-0123456789",
         "shazlo-contract-test-secret-not-for-production",
+        "internal-dev-secret-core-to-vendor-change-me",
     }
 )
 # OWASP's Argon2id settings, each as strong as the others (memory in KiB, passes; one lane):
@@ -180,15 +182,15 @@ class Settings(BaseSettings):
     rate_limit_change_password_user: Rule = RateRule(limit=5, window_seconds=900)
     # Signing an upload lets a user store a file at the provider, so it is limited per user.
     # Not fail-closed by default (a Redis outage should not stop uploads); add `asset_sign` to
-    # RATE_LIMIT_FAIL_CLOSED to make it so.
-    rate_limit_asset_sign_user: Rule = RateRule(limit=60, window_seconds=3600)
+    # RATE_LIMIT_FAIL_CLOSED to make it so. 600 an hour is about 65 products of 9 photos (#475).
+    rate_limit_asset_sign_user: Rule = RateRule(limit=600, window_seconds=3600)
     # Registering an uploaded image asks Cloudinary's Admin API what was stored, and that quota is
     # the whole account's: a pending asset answers 409 as often as it is asked. So the calls that
     # ask (not those for an image already registered) are limited per user, with room for every
     # signature a user may get and the portal's retries of each (up to 4). Like signing, it is not
     # fail-closed by default: an outage would otherwise strand every file uploaded meanwhile. Add
     # `asset_sign` and `asset_register` to RATE_LIMIT_FAIL_CLOSED to guard the quota instead.
-    rate_limit_asset_register_user: Rule = RateRule(limit=300, window_seconds=3600)
+    rate_limit_asset_register_user: Rule = RateRule(limit=2400, window_seconds=3600)
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
@@ -202,6 +204,8 @@ class Settings(BaseSettings):
     # Not fail-closed by default, so a Redis outage never stops a seller from saving.
     rate_limit_product_write_vendor: Rule = RateRule(limit=300, window_seconds=60)
     rate_limit_store_write_vendor: Rule = RateRule(limit=60, window_seconds=60)
+    # Order actions (confirm, cancel, ship), per user (design 9, "others").
+    rate_limit_order_write_vendor: Rule = RateRule(limit=120, window_seconds=60)
     # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
     rate_limit_ifsc_lookup_ip: Rule = RateRule(limit=60, window_seconds=60)
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
@@ -324,6 +328,11 @@ class Settings(BaseSettings):
     reconcile_enabled: bool = True
     reconcile_at: str = "03:00"
     reconcile_max_pending: int = Field(default=1000, ge=1, le=1_000_000)
+
+    # The secret Core signs its events with (docs/05-api-design.md section 8.1): one per
+    # direction, at least 32 characters. Only the events app reads it, and it refuses to start
+    # without one.
+    internal_hmac_secret_inbound: SecretStr | None = None
 
     @field_validator("reconcile_at")
     @classmethod
@@ -577,6 +586,23 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CENTRAL_PUBLISHING_ENABLED needs CENTRAL_API_URL, CENTRAL_SIGNING_KEY_ID and "
                 "CENTRAL_SIGNING_SECRET"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_internal_secret(self) -> Self:
+        secret = self.internal_hmac_secret_inbound
+        if secret is None or not secret.get_secret_value().strip():
+            self.internal_hmac_secret_inbound = None  # copied empty from .env.example: not set
+            return self
+        if len(secret.get_secret_value()) < MIN_HMAC_KEY_LENGTH:
+            raise ValueError(
+                f"INTERNAL_HMAC_SECRET_INBOUND must be at least {MIN_HMAC_KEY_LENGTH} characters"
+            )
+        if self.env == "prod" and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS:
+            raise ValueError(
+                "INTERNAL_HMAC_SECRET_INBOUND is a development secret from the repository: "
+                "generate one for prod"
             )
         return self
 

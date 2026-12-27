@@ -11,7 +11,7 @@
 
 **Service tags:** every endpoint is tagged **core** (Django, `api.shazlo.store`) or **vendor-admin** (FastAPI, `vendor-api.shazlo.store`). Internal routes are tagged **internal**.
 
-> **Status note (2026-11-19).** What `services/vendor-api` serves today differs from the vendor-admin routes below. There is no `/api` prefix: vendor sign-in and sessions are `/v1/auth/*` (`signup`, `verify-email`, `login`, `refresh`, `logout`, `change-password`, `forgot-password`, `set-password`; `set-password` takes the place of `accept-invite` and the password reset), the portal API is `/v1/vendor/*` and the admin API is `/v1/admin/*`. Admin sign-in is not in vendor-api: admins sign in at identity-api (`/v1/auth/*`, `/v1/me`, `/v1/admins`), and `/v1/admin/*` accepts only identity-api tokens ([ADR 0009](adr/0009-auth-model.md)). The refresh token is an `HttpOnly` cookie, not a body field; the long lists (products, submissions, reviews, vendors, outbox) use `limit` and `offset` and return `total`; errors are `{"error": {"code", "message", "request_id", "details"?}}`. Products are edited with `PUT`, submitted with `POST .../submit` and archived with `DELETE`; images are two calls (`/v1/vendor/assets/sign`, `/v1/vendor/assets`); the bulk import is `POST /v1/vendor/products/import`. For the admin outbox, `GET /v1/admin/outbox`, `GET /v1/admin/outbox/{id}`, `POST /v1/admin/outbox/{id}/retry` and `GET /v1/admin/outbox/stats` exist, and the resync is the command `python -m vendor_api.cli resync`, not an endpoint. Orders, returns, payouts, stock and the public vendor application are not built. The committed reference is [`services/vendor-api/openapi.json`](../services/vendor-api/openapi.json), and [the vendor-api README](../services/vendor-api/README.md#endpoints) lists every endpoint.
+> **Status note (2026-11-19).** What `services/vendor-api` serves today differs from the vendor-admin routes below. There is no `/api` prefix: vendor sign-in and sessions are `/v1/auth/*` (`signup`, `verify-email`, `login`, `refresh`, `logout`, `change-password`, `forgot-password`, `set-password`; `set-password` takes the place of `accept-invite` and the password reset), the portal API is `/v1/vendor/*` and the admin API is `/v1/admin/*`. Admin sign-in is not in vendor-api: admins sign in at identity-api (`/v1/auth/*`, `/v1/me`, `/v1/admins`), and `/v1/admin/*` accepts only identity-api tokens ([ADR 0009](adr/0009-auth-model.md)). The refresh token is an `HttpOnly` cookie, not a body field; the long lists (products, submissions, reviews, vendors, outbox) use `limit` and `offset` and return `total`; errors are `{"error": {"code", "message", "request_id", "details"?}}`. Products are edited with `PUT`, submitted with `POST .../submit` and archived with `DELETE`; images are two calls (`/v1/vendor/assets/sign`, `/v1/vendor/assets`); the bulk import is `POST /v1/vendor/products/import`. For the admin outbox, `GET /v1/admin/outbox`, `GET /v1/admin/outbox/{id}`, `POST /v1/admin/outbox/{id}/retry` and `GET /v1/admin/outbox/stats` exist, and the resync is the command `python -m vendor_api.cli resync`, not an endpoint. Orders are built (#458, see 5.5); returns, payouts, stock and the public vendor application are not. The committed reference is [`services/vendor-api/openapi.json`](../services/vendor-api/openapi.json), and [the vendor-api README](../services/vendor-api/README.md#endpoints) lists every endpoint.
 
 ## 1. Surfaces
 
@@ -300,6 +300,8 @@ Valid rows become `draft` products; stock columns in the CSV are applied through
 
 `delivered` and "payment collected" are set by an admin (calls core) in the MVP and by the courier webhook in the target. A vendor who does not confirm within 4 business hours is reminded (core emits `order.confirmation_overdue`, vendor-admin emails), then core auto-cancels the order (decided).
 
+*As built in vendor-api (#458):* the paths are under `/v1`, lists take `limit` and `offset`, and the returns routes are not built (no event carries a return's id). Core's answer to an order command is read as `{order_id, status, payment_status, version}`; a refund's `202` may omit all but a JSON object. Core has to confirm both.
+
 ## 6. Admin API (REST, vendor-admin) `[MVP]`
 
 Role `admin` only, using an **admin token** (audience `vendor`, separate accounts from vendor users). Every action writes an `audit_log` row. Admin accounts are created by an engineer. SQLAdmin offers screens for vendors, products, users and audit; **order operations are portal admin pages that call this API, which calls core**.
@@ -407,7 +409,7 @@ Rules: events are add-only (adding a field is allowed; removing one needs a new 
 | `swipeRecord` | core | 300 per minute per user | `clientEventId` |
 | `orderPlace` | core | 10 per hour per user | `Idempotency-Key` (required), unique per customer |
 | Razorpay webhook | core | Provider IPs only plus signature | Event id |
-| Image presign | vendor-admin | 60 per hour per vendor | n/a |
+| Image presign | vendor-admin | 600 per hour per user | n/a |
 | Stock set | vendor-admin | 120 per minute per vendor | `expected_version` |
 | Internal API | both | 600 per minute per direction | Command key, `event_id` |
 | Others | each | 120 per minute per user | Optional `Idempotency-Key` |

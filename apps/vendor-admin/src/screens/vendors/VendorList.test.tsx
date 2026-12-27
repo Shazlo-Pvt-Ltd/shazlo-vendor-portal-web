@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderModule } from '../../test/render'
 import { server } from '../../test/server'
 import { isSecondary, isSemibold } from '../../test/style'
+import { setViewport } from '../../test/viewport'
 
 type Rendered = ReturnType<typeof renderModule>
 type User = Rendered['user']
@@ -327,6 +328,23 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
     await user.click(screen.getByRole('menuitem', { name: 'Reactivate' }))
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reactivate vendor' }))
     await waitFor(() => expect(shell.toasts()).toContainEqual({ level: 'error', message: 'This vendor’s status changed. Reload and try again.' }))
+  })
+
+  it('caps a very long owner name, so it cannot push the other columns away', async () => {
+    const { db } = renderModule({ route: '/vendors' })
+    const owner = 'Kalakari'.repeat(25)
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.owner_name = owner
+    expect(await screen.findByText(owner, {}, { timeout: 10_000 })).toHaveStyle({ maxWidth: '240px', overflowWrap: 'anywhere' })
+  })
+
+  it('wraps a very long owner name on a phone card', async () => {
+    setViewport(390)
+    const { db } = renderModule({ route: '/vendors' })
+    const owner = 'Kalakari'.repeat(25)
+    db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.owner_name = owner
+    const phone = await screen.findByText(db.vendors.find((v) => v.id === VENDOR_IDS.kalki)!.phone, {}, { timeout: 10_000 })
+    expect(phone.parentElement).toHaveTextContent(owner)
+    expect(phone.parentElement).toHaveStyle({ overflowWrap: 'anywhere' })
   })
 
   it('exports the listed rows as a CSV file', async () => {

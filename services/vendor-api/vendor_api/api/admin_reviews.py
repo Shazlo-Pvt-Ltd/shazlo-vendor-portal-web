@@ -268,7 +268,10 @@ async def list_reviews(
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> ReviewPageOut:
     """The queue: what vendors have submitted, filterable and paged. Pending reviews come oldest
-    first, so the one that has waited longest is on top; other statuses come newest first."""
+    first, so the one that has waited longest is on top; other statuses come newest first.
+
+    No screen calls this (Shazlo One reads `/v1/admin/queue`): it is for the CI end-to-end job
+    and for operators following the runbooks, who find the review to approve with it."""
     no_store(response)
     page = await queue.list_reviews(
         db,

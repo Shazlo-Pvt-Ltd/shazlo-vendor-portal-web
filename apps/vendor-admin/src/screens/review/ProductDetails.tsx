@@ -4,6 +4,7 @@ import { GitCompareArrows, IndianRupee, Ruler, Shirt, Tags } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type * as M from '../../api/model'
 import { CardTitle } from '../../components/CardTitle'
+import { Picture } from '../../components/Picture'
 import { reviewCopy } from '../../copy/review'
 import { formatCount, formatINR } from '../../lib/format'
 import { usePhone } from '../../lib/responsive'
@@ -373,7 +374,16 @@ export function SizeChartCard({ chart }: { chart: NonNullable<Version['size_char
         <Typography variant="body2" color="textSecondary" sx={{ mb: 1.5 }}>
           {c.forTypePhoto(chart.product_type)}
         </Typography>
-        <Box component="img" src={chart.url} alt={c.photoAlt(chart.product_type)} sx={{ display: 'block', width: '100%', maxWidth: 320, borderRadius: `${radius.card}px`, border: `1px solid ${neutral.line}` }} />
+        <Picture
+          src={chart.url}
+          alt={c.photoAlt(chart.product_type)}
+          sx={{ display: 'block', width: '100%', maxWidth: 320, borderRadius: `${radius.card}px`, border: `1px solid ${neutral.line}` }}
+          fallback={
+            <Typography variant="body2" sx={{ color: status.error }}>
+              {copy.photos.failed(c.title)}
+            </Typography>
+          }
+        />
       </SectionCard>
     )
   }

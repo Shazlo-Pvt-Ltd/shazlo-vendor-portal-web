@@ -14,7 +14,7 @@ import pytest
 import vendor_api
 from vendor_api.core.errors import ApiError
 
-SKIPPED = {"vendor_api.main", "vendor_api.admin_main"}
+SKIPPED = {"vendor_api.main", "vendor_api.admin_main", "vendor_api.events_main"}
 
 
 def depth(traceback: TracebackType | None) -> int:
