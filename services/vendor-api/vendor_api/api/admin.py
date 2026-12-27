@@ -37,6 +37,9 @@ class AdminMe(BaseModel):
 @router.get("/me")
 async def me(response: Response, admin: Reviewer) -> AdminMe:
     """The admin behind the token: the id and the roles in it. Nothing is looked up, because
-    admins live in identity-api; this is the first admin endpoint and a check for Phase 3."""
+    admins live in identity-api.
+
+    No screen calls this: it is for CI, runbooks and operators, to check that an identity-api
+    token is accepted here and that the seller app does not serve the admin routes."""
     no_store(response)
     return AdminMe(id=admin.id, roles=sorted(admin.roles))
