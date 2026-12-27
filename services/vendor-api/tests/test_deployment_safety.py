@@ -260,6 +260,31 @@ async def test_the_worker_starts_on_its_own_login(
             await connection.close()
 
 
+async def test_the_worker_login_that_also_joined_another_apps_group_is_refused(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # It has every right the worker needs, and the seller's too.
+    tag = uuid.uuid4().hex[:8]
+    user, password = f"t_both_{tag}", secrets.token_urlsafe(24)
+    monkeypatch.setenv("DATABASE_URL", migrated_db)
+    monkeypatch.setenv("VENDOR_WORKER_DB_USER", user)
+    monkeypatch.setenv("VENDOR_WORKER_DB_PASSWORD", password)
+    assert cli.main(["db-logins", "--app", "worker"]) == 0
+    url = make_url(migrated_db).set(username=user, password=password)
+    engine = create_engine(url.render_as_string(hide_password=False))
+    connection = await asyncpg.connect(libpq_url(migrated_db))
+    try:
+        await connection.execute(f'GRANT vendor_seller TO "{user}"')
+        with pytest.raises(RuntimeError, match="is a member of vendor_seller, the group of"):
+            await worker.refuse_another_apps_login(engine)
+    finally:
+        await engine.dispose()
+        try:
+            await connection.execute(f'DROP ROLE IF EXISTS "{user}"')
+        finally:
+            await connection.close()
+
+
 async def test_the_worker_in_production_checks_its_group_before_sending(
     migrated_db: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
