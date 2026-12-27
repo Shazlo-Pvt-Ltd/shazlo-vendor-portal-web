@@ -514,10 +514,10 @@ def test_the_upload_size_limit_has_sane_bounds(size: int) -> None:
 
 def test_asset_registration_is_limited_per_user_and_fails_open_like_signing() -> None:
     # Each registration may cost a call to the image host's account-wide Admin API quota. The
-    # budget covers a user's signatures (60 an hour) and the portal's retries of each (up to 4).
+    # budget covers a user's signatures (600 an hour) and the portal's retries of each (up to 4).
     s = make()
     rule = s.rate_limit_asset_register_user
-    assert (rule.limit, rule.window_seconds) == (300, 3600)
+    assert (rule.limit, rule.window_seconds) == (2400, 3600)
     assert "asset_register" not in s.rate_limit_fail_closed
     both = make(rate_limit_fail_closed=["asset_sign", "asset_register"])
     assert both.rate_limit_fail_closed == ["asset_sign", "asset_register"]
@@ -527,7 +527,7 @@ def test_asset_sign_is_a_known_rate_limited_endpoint() -> None:
     s = make(rate_limit_fail_closed=["asset_sign"])
     assert s.rate_limit_fail_closed == ["asset_sign"]
     assert (s.rate_limit_asset_sign_user.limit, s.rate_limit_asset_sign_user.window_seconds) == (
-        60,
+        600,
         3600,
     )
 
