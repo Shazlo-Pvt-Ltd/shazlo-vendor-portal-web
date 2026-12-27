@@ -74,6 +74,25 @@ describe('the hourly limit', () => {
   })
 })
 
+describe("the image host's own hourly limit", () => {
+  const busy = (retryAfter?: number) => {
+    const register = vi.fn(async (): Promise<never> => { throw new ApiError({ status: 503, code: 'image_host_busy', message: 'The image service has reached its hourly limit', retryAfter }) })
+    return { register, deps: fakeDeps({ register }).deps }
+  }
+
+  it.each([
+    [1800, 'The image service is full for this hour. Try again in 30 minutes.'],
+    [20, 'The image service is full for this hour. Try again in 1 minute.'],
+    [undefined, 'The image service is full for this hour. Try again later.'],
+  ])('stops the photos still waiting and says when (%s seconds)', async (retryAfter, message) => {
+    const { register, deps } = busy(retryAfter)
+    const error = await failure(uploadImage(image(), 'product_image', { signal: signal(), deps }))
+    expect(error).toMatchObject({ name: 'UploadError', message, retryable: true, limited: true })
+    // Asking again only spends more of the quota.
+    expect(register).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('uploadImage', () => {
   it('signs, sends with progress, registers, and returns the ready asset', async () => {
     const { deps, calls } = fakeDeps()
