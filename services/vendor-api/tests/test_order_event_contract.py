@@ -73,6 +73,18 @@ async def test_what_the_schema_requires_the_receiver_requires(
     assert response.status_code == 422, f"{event_type} without {where}.{field} was taken"
 
 
+async def test_the_largest_order_the_schema_allows_is_taken(receiver: Receiver) -> None:
+    event = changed("order-placed")
+    item = event["payload"]["items"][0]
+    # The longest text in an Indian script, escaped as `json.dumps` sends it by default, and the
+    # longest address of a photo.
+    item.update(title="क" * 300, size="क" * 40, color="क" * 60)
+    item["image_url"] = "https://images.test/" + "a" * 1980
+    event["payload"]["items"] = [item] * 200
+    assert list(validator("order.placed").iter_errors(event)) == []
+    assert await receiver.status_of(event) == "accepted"
+
+
 async def test_fields_the_schema_does_not_require_may_be_left_out(receiver: Receiver) -> None:
     event = changed("order-placed")
     del event["payload"]["confirmation_due_at"]

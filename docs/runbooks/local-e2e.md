@@ -58,7 +58,8 @@ curl -fsS localhost:8001/ready; curl -fsS localhost:8002/ready; curl -fsS localh
 The seeded admin must change the password at the first sign-in (Shazlo One asks; identity-api refuses a
 token exchange until then). The demo seller is `owner@demo-brand.test`.
 
-The vendor apps log in as their own users (`vendor_seller_app`, `vendor_admin_app`, `vendor_worker_app`),
+The vendor apps log in as their own users (`vendor_seller_app`, `vendor_admin_app`, `vendor_worker_app`,
+`vendor_receiver_app` for the events app, which takes Core's order events and is never published),
 each with only its table rights; their passwords are the `VENDOR_*_DB_PASSWORD` in `.env`. To see what
 one may not do:
 

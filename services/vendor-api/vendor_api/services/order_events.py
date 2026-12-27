@@ -16,6 +16,7 @@ add-only). Personal details go into `vendor_orders` and nowhere else, and are ne
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -54,6 +55,19 @@ def _no_nul(value: str) -> str:
 
 
 _NO_NUL = AfterValidator(_no_nul)
+
+
+def _has_utc(value: datetime) -> datetime:
+    # The database holds UTC, and a time at either end of the calendar may have no UTC form: it
+    # would be a 500, which Core sends again, instead of a refusal.
+    try:
+        value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("is outside the calendar in UTC") from None
+    return value
+
+
+Moment = Annotated[AwareDatetime, AfterValidator(_has_utc)]
 Text300 = Annotated[str, Field(min_length=1, max_length=300), _NO_NUL]
 Blankable300 = Annotated[str, Field(min_length=0, max_length=300), _NO_NUL]
 Text100 = Annotated[str, Field(min_length=1, max_length=100), _NO_NUL]
@@ -108,8 +122,8 @@ class OrderPlaced(BaseModel):
     payment_method: PaymentMethod
     payment_status: PaymentStatus
     status: OrderStatus
-    placed_at: AwareDatetime
-    confirmation_due_at: AwareDatetime | None = None
+    placed_at: Moment
+    confirmation_due_at: Moment | None = None
     version: Version
 
 
@@ -121,7 +135,7 @@ class OrderStatusChanged(BaseModel):
     to_status: OrderStatus
     payment_status: PaymentStatus
     reason: Blankable1000 | None = None
-    occurred_at: AwareDatetime
+    occurred_at: Moment
     version: Version
 
 
@@ -135,7 +149,7 @@ class PaymentChanged(BaseModel):
 class ConfirmationOverdue(BaseModel):
     order_id: uuid.UUID
     vendor_id: uuid.UUID
-    due_at: AwareDatetime
+    due_at: Moment
 
 
 class CustomerDeleted(BaseModel):
@@ -431,7 +445,8 @@ def _project(order: VendorOrder, facts: Iterable[VendorOrderFact]) -> None:
     for status, column in _REACHED_AT.items():
         times = [f.occurred_at for f in steps if f.to_status == status and f.occurred_at]
         setattr(order, column, min(times, default=None))
-    reasons = [f.reason for f in steps if f.to_status == OrderStatus.CANCELLED]
+    # Core's snapshot of an order carries no reason: sent again, it must not erase the one given.
+    reasons = [f.reason for f in steps if f.to_status == OrderStatus.CANCELLED and f.reason]
     order.cancel_reason = reasons[-1] if reasons else None
 
 

@@ -23,8 +23,9 @@ from vendor_api.core.settings import Settings, get_settings
 from vendor_api.db.session import create_engine, create_sessionmaker
 from vendor_api.services.email import EmailService, build_sender
 
-# Core's events are one order each: far below this.
-EVENT_MAX_BYTES = 256 * 1024
+# Core's events are one order each, mostly far below this. The longest order the contract allows
+# (200 lines, every text at its longest, escaped) is close to 1 MB and must not be refused.
+EVENT_MAX_BYTES = 1024 * 1024
 
 
 @asynccontextmanager

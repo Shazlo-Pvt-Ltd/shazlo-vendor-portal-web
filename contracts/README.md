@@ -26,4 +26,4 @@ Core to vendor direction. A timestamp more than 60 seconds off, or a bad signatu
 | `200 {"status": "stale"}` | The order already holds this `version` or a later one |
 | `401 unauthenticated` | Signature, sender or timestamp refused |
 | `422` (`validation_error`, `unknown_event_type`, `unknown_vendor`, `vendor_mismatch`) | Nothing stored; send it again once fixed |
-| `413`, `5xx` | Nothing stored; `413` is a body over 256 KB |
+| `413`, `5xx` | Nothing stored; `413` is a body over 1 MB (1,048,576 bytes) |

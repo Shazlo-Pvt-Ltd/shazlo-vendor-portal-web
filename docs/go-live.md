@@ -26,7 +26,7 @@ No GitHub workflow deploys anything. GitHub lists Vercel deployments from Octobe
 | What | Who | Notes |
 |---|---|---|
 | Create new credentials | Owner of the Atlas, Cloudinary and Render accounts (Naman to confirm who) | Steps in #286 |
-| Hosting for four processes (identity-api, seller app, admin app, worker) and three static sites | Naman | Not chosen ([roadmap](ROADMAP.md), open items). Each front end has a `vercel.json` |
+| Hosting for five processes (identity-api, seller app, admin app, worker, and the events app on a private network) and three static sites | Naman | Not chosen ([roadmap](ROADMAP.md), open items). Each front end has a `vercel.json` |
 | Domains, with HTTPS | Naman | Six addresses: three sites, three APIs. The portal and seller API must be **same-site** (share a parent domain), and so must Shazlo One and identity-api, or the `SameSite=Strict` sign-in cookie is not sent. Shazlo One and the Vendors module must be on different origins |
 | Postgres 16 and Redis 7 | Naman | Redis with a password, persistence and no public port. The vendor database owner needs `CREATEROLE` |
 | Email provider (SMTP) | Naman | `starttls` or `ssl`. The sender address must be one the provider lets you use |
@@ -114,7 +114,7 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 
 `DATABASE_URL` is the identity database's owner login here. The command prints an `identity_api.audit` line for the admin it creates; keep it with the service's log. The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
 
-### Step 7: start the four processes
+### Step 7: start the processes
 
 | Process | Image and command | Port |
 |---|---|---|
@@ -124,7 +124,7 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 | Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
 | Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_SECRET_INBOUND`, a `DATABASE_URL` with the `vendor_receiver_app` login (`sslmode=verify-full`, as below) and the seller app's `REDIS_URL`, `JWT_ISSUER`, SMTP and `PORTAL_BASE_URL` settings; run it with the container limits below; point the healthcheck at 8005. **Private network only, never behind a public hostname** | 8005 |
 
-Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
+Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on every one of them.
 
 Run every container with the limits the local stack and CI run with: no Linux capabilities, no way to gain rights, and a read-only filesystem with only `/tmp` writable. With `docker run`:
 

@@ -120,12 +120,12 @@ async def test_nothing_is_parsed_before_the_signature(receiver: Receiver) -> Non
 
 
 async def test_a_body_over_the_limit_is_refused(receiver: Receiver) -> None:
-    body = b" " * (256 * 1024 + 1)
+    body = b" " * (1024 * 1024 + 1)
     assert (await receiver.post(body, headers(body))).status_code == 413
 
 
 async def test_every_answer_carries_the_security_headers(receiver: Receiver) -> None:
-    large = b" " * (256 * 1024 + 1)
+    large = b" " * (1024 * 1024 + 1)
     for response in (
         await receiver.send(example("order-placed")),
         await receiver.post(b"{}", {}),
@@ -281,6 +281,25 @@ async def test_versions_only_move_forward(receiver: Receiver, session: AsyncSess
     assert order.confirmed_at is not None and order.shipped_at is not None
 
 
+@pytest.mark.parametrize(("version", "status"), [(2, "stale"), (9, "accepted")])
+async def test_a_re_sent_order_keeps_the_cancel_reason(
+    receiver: Receiver, session: AsyncSession, version: int, status: str
+) -> None:
+    await receiver.status_of(example("order-placed-online"))
+    await receiver.status_of(example("order-cancelled"))
+    # Core's snapshot of the order carries no reason. Its id sorts last among the facts, which is
+    # what decides between two of the same version.
+    again = changed(
+        "order-placed-online",
+        event_id="ffffffff-ffff-4fff-bfff-ffffffffffff",
+        status="cancelled",
+        version=version,
+    )
+    assert await receiver.status_of(again) == status
+    (order,) = (await tables(session))["vendor_orders"]
+    assert (order["status"], order["cancel_reason"]) == ("cancelled", "Out of stock")
+
+
 FIRST_ORDER = [
     "order-placed",
     "order-confirmation-overdue",
@@ -418,6 +437,25 @@ async def test_a_payload_version_that_differs_from_the_envelopes_is_refused(
     event = changed("order-placed")
     event["version"] = 2
     assert (await receiver.send(event)).status_code == 422
+
+
+@pytest.mark.parametrize("moment", ["0001-01-01T00:00:00+05:30", "9999-12-31T23:59:59-12:00"])
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("order-placed", "placed_at"),
+        ("order-placed", "confirmation_due_at"),
+        ("order-confirmed", "occurred_at"),
+        ("order-confirmation-overdue", "due_at"),
+    ],
+)
+async def test_a_time_with_no_utc_equivalent_is_refused(
+    receiver: Receiver, session: AsyncSession, name: str, field: str, moment: str
+) -> None:
+    # Well-formed, but outside the calendar once moved to UTC: a 500 would be retried for good.
+    response = await receiver.send(changed(name, **{field: moment}))
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "validation_error")
+    assert await nothing_stored(session)
 
 
 @pytest.mark.parametrize("body", [b"", b"[]", b"{", b"null", b"\xff", b"[" * 100_000])
