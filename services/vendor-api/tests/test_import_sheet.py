@@ -520,7 +520,8 @@ def test_many_sheets_with_one_long_relationship_are_refused_at_once(relationship
         b"<Relationship ",
         f'<Relationship Id="a" {relationship}/><Relationship '.encode(),
     )
-    sheets = f'<sheets xmlns:r="{REL_NS}">{"<sheet r:id='a'/>" * 55_000}'
+    # Past the 250 sheets the reader tries, and few enough that parsing them is not what is timed.
+    sheets = f'<sheets xmlns:r="{REL_NS}">{"<sheet r:id='a'/>" * 1_000}'
     data = _edited(data, "xl/workbook.xml", b"<sheets>", sheets.encode())
     assert "no sheets" in quickly_refused(data).message
 
