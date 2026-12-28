@@ -264,7 +264,7 @@ function SectionForm({ topic, details, panel }: { topic: Topic; details: Schemas
           />
         </Box>
       )}
-      <StickyFooter>
+      <StickyFooter phoneOnly>
         <Button type="submit" variant="contained" size="large" disabled={save.isPending || wait.active} sx={touch}>
           {save.isPending ? copy.section.saving : copy.section.save}
         </Button>

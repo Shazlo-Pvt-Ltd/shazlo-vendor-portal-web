@@ -81,14 +81,26 @@ export function RestAtBottom() {
  *   scrolling); browsers without visualViewport (iOS before 13) leave it behind the keyboard until the
  *   keyboard closes; a keyboard shorter than 120 px (a hardware keyboard's accessory bar) is ignored.
  * - One yellow (contained) button per screen: put the main action here and nowhere else on the page.
+ * - `phoneOnly`: a bar on phones only. On tablets and laptops the buttons sit under the last field, at
+ *   the form's right edge, with no strip (as on Change password). For a short form in a narrow column
+ *   (the store forms, Payouts), where a strip wider than the form and short of the page edge belongs
+ *   to neither (#471). Long step-by-step tasks such as the product editor keep the bar everywhere.
  */
-export function StickyFooter({ children, label }: { children: ReactNode; label?: string }) {
+export function StickyFooter({ children, label, phoneOnly = false }: { children: ReactNode; label?: string; phoneOnly?: boolean }) {
   const mode = useNavMode()
   const { fullScreen } = useTaskState()
   const keyboard = useKeyboardInset()
   const phone = mode === 'phone'
   const overTabBar = phone && !fullScreen
   const gutter = GUTTER[mode]
+
+  if (phoneOnly && !phone) {
+    return (
+      <Box role={label ? 'region' : undefined} aria-label={label} data-form-actions="" sx={{ display: 'flex', gap: 1.5, alignItems: 'center', justifyContent: 'flex-end', mt: 3 }}>
+        {children}
+      </Box>
+    )
+  }
 
   // Matches the shell's space under the page (PAGE_END in ./layout.ts), so the bar can cancel it.
   const pageEnd = overTabBar ? '32px' : phone ? `calc(24px + ${SAFE_BOTTOM})` : '64px'

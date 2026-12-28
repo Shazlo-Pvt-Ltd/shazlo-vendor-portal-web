@@ -310,6 +310,18 @@ function PlainScreen() {
   )
 }
 
+function ShortFormScreen() {
+  return (
+    <form>
+      <h1>Short form</h1>
+      <input aria-label="Field" />
+      <StickyFooter phoneOnly>
+        <Button variant="contained">Save</Button>
+      </StickyFooter>
+    </form>
+  )
+}
+
 function renderShell(path: string, width: number) {
   return renderPortal({
     route: path,
@@ -325,6 +337,7 @@ function renderShell(path: string, width: number) {
         children: [
           { path: 'steps', element: <StepScreen />, handle: { back: { to: '/', label: 'Home' } } },
           { path: 'plain', element: <PlainScreen /> },
+          { path: 'short', element: <ShortFormScreen /> },
         ],
       },
     ],
@@ -360,5 +373,24 @@ describe('useFullScreenTask and StickyFooter', () => {
     expect(await screen.findByRole('navigation', { name: 'Seller sections' })).toBeInTheDocument()
     const footer = screen.getByRole('button', { name: 'Next' }).closest('[data-sticky-footer]') as HTMLElement
     expect(footer).toHaveStyle({ position: 'sticky', bottom: '0px' })
+  })
+
+  it.each([
+    ['tablet', TABLET],
+    ['laptop', LAPTOP],
+  ])('has no strip on a %s for a short form: Save sits under it, at its right edge (#471)', async (_, width) => {
+    renderShell('/short', width)
+    const save = await screen.findByRole('button', { name: 'Save' })
+    expect(save.closest('[data-sticky-footer]')).toBeNull()
+    const actions = save.closest('[data-form-actions]') as HTMLElement
+    expect(actions).toHaveStyle({ display: 'flex', justifyContent: 'flex-end' })
+    expect(getComputedStyle(actions).position).not.toBe('sticky')
+    expect(getComputedStyle(actions).borderTopStyle).not.toBe('solid')
+  })
+
+  it('keeps the bar for a short form on a phone (#471)', async () => {
+    renderShell('/short', PHONE)
+    const footer = (await screen.findByRole('button', { name: 'Save' })).closest('[data-sticky-footer]') as HTMLElement
+    expect(footer).toHaveStyle({ position: 'sticky' })
   })
 })

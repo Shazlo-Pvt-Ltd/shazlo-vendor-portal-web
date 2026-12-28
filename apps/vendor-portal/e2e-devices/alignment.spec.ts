@@ -77,6 +77,23 @@ test.describe('laptops and tablets', () => {
     expect(Math.abs(field.height - button.height)).toBeLessThanOrEqual(1)
   })
 
+  // #471: no strip on a laptop or tablet. Save sits under the form and ends where the form ends.
+  for (const width of [768, 1024, 1180, 1280, 1440]) {
+    for (const path of ['/store/details/contact', '/payouts']) {
+      test(`Save on ${path} lines up with the form it saves at ${width} px, with no strip`, async ({ page }) => {
+        await at(page, width, 900, path)
+        const main = page.getByRole('main')
+        await expect(main.locator('[data-sticky-footer]')).toHaveCount(0)
+        const save = main.getByRole('button', { name: 'Save', exact: true })
+        const form = await box(save.locator('xpath=ancestor::form[1]'))
+        const button = await box(save)
+        expect(Math.abs(button.x + button.width - (form.x + form.width))).toBeLessThanOrEqual(1)
+        // Under the fields, inside the form.
+        expect(button.y + button.height).toBeLessThanOrEqual(form.y + form.height + 1)
+      })
+    }
+  }
+
   test('a store section that does not exist has one way back, not two', async ({ page }) => {
     await at(page, 1280, 800, '/store/details/nothing')
     await expect(page.getByRole('main').getByRole('link', { name: 'Back to Store details' })).toHaveCount(1)
