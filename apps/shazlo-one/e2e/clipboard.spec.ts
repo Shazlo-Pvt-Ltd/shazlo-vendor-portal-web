@@ -8,6 +8,9 @@ import { openModule, seedWork, signInReviewer } from './support/work'
 // Only a real browser enforces the frame's permissions policy, so this is checked here.
 test('Copy payload puts the payload on the clipboard, and the module cannot read it back', async ({ page, context, request }) => {
   const work = seedWork()
+  // Headless Chromium refuses every clipboard write until the browser's own permission is given to the
+  // page's origin (a desktop Chrome allows it on a click). The frame's permissions policy still applies.
+  await context.grantPermissions(['clipboard-write'], { origin: E2E.shellUrl })
   const reviewer = await signInReviewer(page, request, 'clipboard')
   const frame = await openModule(page, `/publishing?status=failed&event=${work.failed_event_id}`)
   await frame.getByRole('button', { name: 'Copy payload' }).click()
@@ -28,8 +31,8 @@ test('Copy payload puts the payload on the clipboard, and the module cannot read
     await site.close()
   }
 
-  // Even with the browser's own permission given to the module's origin, the frame may not read.
-  await context.grantPermissions(['clipboard-read'], { origin: E2E.moduleUrl })
+  // Even with the browser's own permission to read, the frame may not.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E.shellUrl })
   await page.bringToFront()
   const module = await (await moduleIframe(page).elementHandle())!.contentFrame()
   const read = await module!.evaluate(() => navigator.clipboard.readText().then(() => 'read', (error: Error) => error.name))
