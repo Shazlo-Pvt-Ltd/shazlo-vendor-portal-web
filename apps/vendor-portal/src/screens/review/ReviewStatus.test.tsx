@@ -278,8 +278,8 @@ describe('V-09 Review status: what is new', () => {
     await waitFor(() => expect(within(decided).getAllByRole('listitem')).toHaveLength(21))
     expect(screen.queryByText('New since your last visit')).toBeNull()
 
-    await user.click(within(sidebar()).getByRole('link', { name: 'Overview' }))
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    await user.click(within(sidebar()).getByRole('link', { name: 'Home' }))
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
     vi.setSystemTime(NOW.getTime() + 10 * MINUTE)
     decide(db(), { productId: bySku('KS-DAB-040').id }, { approve: true })
     decide(db(), { productId: bySku('KS-PIK-027').id }, { approve: false, reason: 'Show the dupatta too.' })
@@ -294,7 +294,7 @@ describe('V-09 Review status: what is new', () => {
 
   it('marks decisions made after signing in on the first visit', async () => {
     const { user } = await renderApp({ route: '/' })
-    await screen.findByRole('heading', { level: 1, name: 'Overview' })
+    await screen.findByRole('heading', { level: 1, name: 'Home' })
     vi.setSystemTime(NOW.getTime() + 5 * MINUTE)
     decide(db(), { productId: bySku('KS-DAB-040').id }, { approve: true })
     await user.click(within(sidebar()).getByRole('link', { name: /^Review status/ }))

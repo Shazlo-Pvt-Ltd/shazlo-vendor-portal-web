@@ -65,9 +65,13 @@ function Figures({ summary, desktop }: { summary: ReturnType<typeof useSummary>;
       ) : (
         FIGURES.map(({ status, text: usual }) => {
           const text = status === 'approved' && held ? copy.stats.held : usual
-          const n = summary.data.products[status]
+          // "In review" is the menu's and Review status's number: it counts changes to live
+          // products too, so it opens the list that shows those.
+          const waiting = status === 'pending_review'
+          const n = waiting ? summary.data.reviews_waiting : summary.data.products[status]
+          const href = waiting ? `${paths.review}?tab=waiting` : `${paths.products}?status=${status}`
           const baseline = status === 'rejected' && n === 0 ? copy.stats.sentBack.baselineNone : text.baseline
-          return <StatFigure key={status} label={text.label} value={formatCount(n)} baseline={baseline} href={`${paths.products}?status=${status}`} linkComponent={RouterLink} />
+          return <StatFigure key={status} label={text.label} value={formatCount(n)} baseline={baseline} href={href} linkComponent={RouterLink} />
         })
       )}
     </Box>

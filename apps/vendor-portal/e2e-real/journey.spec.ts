@@ -4,9 +4,8 @@ import { E2E, PASSWORD, uniqueEmail } from './support/env'
 import { emailTo, linkIn } from './support/mail'
 import { fakeImageHost, file } from './support/photos'
 
-test('@phone a new brand signs up, confirms the email, fills the brand page and is approved', async ({ page, request }, testInfo) => {
+test('@phone a new brand signs up, confirms the email, fills the brand page and is approved', async ({ page, request }) => {
   test.slow()
-  const phone = testInfo.project.name === 'mobile'
   const email = uniqueEmail('journey')
   const brand = `Journey ${email.split('@')[0]!.slice(8)}`.slice(0, 40)
   const step = (title: string) => expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
@@ -74,7 +73,7 @@ test('@phone a new brand signs up, confirms the email, fills the brand page and 
   const me = page.waitForResponse((r) => r.url().endsWith('/v1/vendor/me') && r.ok())
   await page.getByRole('button', { name: 'Sign in' }).click()
   const vendorId = ((await (await me).json()) as { vendor: { id: string } }).vendor.id
-  await expect(page.getByRole('heading', { level: 1, name: phone ? 'Home' : 'Overview' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
 
   await fakeImageHost(page, email)
   await page.goto('/brand')

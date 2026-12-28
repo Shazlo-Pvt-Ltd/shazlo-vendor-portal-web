@@ -112,7 +112,7 @@ describe('Home on phones: counts', () => {
     await renderApp({ viewport: 'mobile' })
     const counts = await region('Your products')
     expect(await within(counts).findByRole('link', { name: 'Live 18' }, SLOW)).toHaveAttribute('href', '/products?status=approved')
-    expect(within(counts).getByRole('link', { name: 'In review 4' })).toHaveAttribute('href', '/products?status=pending_review')
+    expect(within(counts).getByRole('link', { name: 'In review 5' })).toHaveAttribute('href', '/review?tab=waiting')
     expect(within(counts).getByRole('link', { name: 'Drafts 3' })).toHaveAttribute('href', '/products?status=draft')
     // Rows, not the desktop figure tiles.
     expect(screen.queryByRole('group', { name: 'Live on Shazlo' })).toBeNull()

@@ -2,7 +2,6 @@
 export const shellCopy = {
   sectionsLabel: 'Seller sections',
   mobileLabel: 'Main',
-  overview: 'Overview',
   home: 'Home',
   brand: 'Brand page',
   products: 'Products',

@@ -143,7 +143,7 @@ describe('Payouts page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/payouts'), SLOW)
     const nav = await screen.findByRole('navigation', { name: 'Seller sections' }, SLOW)
     expect(await screen.findByText('Save these before you add products', {}, SLOW)).toBeInTheDocument()
-    await user.click(within(nav).getByRole('link', { name: 'Overview' }))
+    await user.click(within(nav).getByRole('link', { name: 'Home' }))
     expect(await screen.findByRole('heading', { name: 'Nothing reviewed yet' }, SLOW)).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/')
   })
