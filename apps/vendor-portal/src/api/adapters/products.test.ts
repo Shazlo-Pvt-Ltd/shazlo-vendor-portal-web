@@ -114,6 +114,14 @@ describe('productFromApi', () => {
     expect(p.history.map((h) => h.event)).toEqual(['rejected', 'submitted', 'created'])
   })
 
+  it('marks changes to a live product that were sent back', () => {
+    const live = revision({ id: 'rev-1', state: 'live', submitted_at: T0, review: { status: 'approved', reason: null, reason_code: null, decided_at: T1 } })
+    const working = revision({ id: 'rev-2', version: 2, state: 'rejected', submitted_at: T1, review: { status: 'rejected', reason: 'Back photo is missing.', reason_code: 'photos', decided_at: T2 } })
+    expect(productFromApi(product({ status: 'approved', live, working }))).toMatchObject({ edit_sent_back: true, edit_in_review: false })
+    // Never live: it is the product itself that needs changes.
+    expect(productFromApi(product({ status: 'rejected', working })).edit_sent_back).toBe(false)
+  })
+
   it('reads an approved product from its live revision', () => {
     const live = revision({ state: 'live', submitted_at: T1, review: { status: 'approved', reason: null, reason_code: null, decided_at: T2 } })
     const p = productFromApi(product({ status: 'approved', live, working: null }))
@@ -405,6 +413,7 @@ describe('list rows', () => {
       thumbnail_url: 'https://res.cloudinary.com/x/front.jpg',
       updated_at: T1,
       edit_in_review: true,
+      edit_sent_back: false,
       publishing: false,
     })
   })
@@ -412,6 +421,14 @@ describe('list rows', () => {
   it('a change that is still being edited is not "in review"', () => {
     expect(summaryFromApi({ ...row, working_state: 'editing' }).edit_in_review).toBe(false)
     expect(summaryFromApi({ ...row, status: 'draft' }).edit_in_review).toBe(false)
+  })
+
+  it('marks a live product whose changes were sent back, and only a live one', () => {
+    expect(summaryFromApi({ ...row, working_state: 'rejected' })).toMatchObject({ status: 'approved', edit_sent_back: true, edit_in_review: false })
+    expect(summaryFromApi({ ...row, status: 'rejected', working_state: 'rejected' }).edit_sent_back).toBe(false)
+    for (const working_state of ['editing', 'in_review', 'withdrawn', null] as const) {
+      expect(summaryFromApi({ ...row, working_state }).edit_sent_back).toBe(false)
+    }
   })
 
   it('reads odd values safely', () => {

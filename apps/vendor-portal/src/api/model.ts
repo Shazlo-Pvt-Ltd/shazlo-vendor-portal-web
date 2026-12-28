@@ -252,6 +252,8 @@ export interface ProductSummary {
   thumbnail_url: string | null
   updated_at: string
   edit_in_review: boolean
+  /** Changes to a live product were sent back; the live version stays on sale. */
+  edit_sent_back: boolean
   /** Approved but not yet on the store; vendor-api has no such state, so always false. */
   publishing: boolean
 }
@@ -311,6 +313,8 @@ export interface Product {
   updated_at: string
   /** A change to a live product is waiting for review; the live version stays on sale. */
   edit_in_review: boolean
+  /** Changes to a live product were sent back and are not yet reworked. */
+  edit_sent_back: boolean
   /** What shoppers see now, beside the version being changed (the editor's revision card); null until one is approved. */
   live: ProductVersion | null
   /** The version being edited or reviewed; null when there is none (a live product nobody is changing). */

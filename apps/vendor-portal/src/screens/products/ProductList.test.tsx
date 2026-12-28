@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DEMO_STAFF, type MockDb } from '../../mocks/db'
+import { decide } from '../../mocks/handlers'
 import { renderApp } from '../../test/render'
 import { setupMockApi } from '../../test/server'
 
@@ -470,6 +471,26 @@ describe('V-06 Products', SLOW, () => {
     expect(screen.getByRole('main')).not.toHaveTextContent(/\blive\b/i)
   })
 
+  it('says a live product’s changes were sent back, without counting it under Needs changes', async () => {
+    const db = mockDb()
+    decide(db, { productId: bySku(db, 'KS-HCS-003').id }, { approve: false, reason: 'Back photo is missing.' })
+    const { user } = await renderApp({ route: '/products' })
+    const table = await waitForRows(10)
+    expect(within(row(table, 'Handloom Cotton Shirt — Rust')).getByText('Live · Changes sent back')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Live 18' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Needs changes 2' }))
+    await waitFor(() => expect(within(screen.getByRole('table')).queryByText('Handloom Cotton Shirt — Rust')).toBeNull())
+  })
+
+  it('calls it approved, not live, while the seller’s own application is in review', async () => {
+    const db = mockDb()
+    db.vendors.find((v) => v.name === 'Kalki Studio')!.status = 'pending'
+    decide(db, { productId: bySku(db, 'KS-HCS-003').id }, { approve: false, reason: 'Back photo is missing.' })
+    await renderApp({ route: '/products' })
+    const table = await waitForRows(10)
+    expect(within(row(table, 'Handloom Cotton Shirt — Rust')).getByText('Approved · Changes sent back')).toBeInTheDocument()
+  })
+
   it('says why the approved tab is empty while the seller’s own application is in review', async () => {
     mockDb().vendors.find((v) => v.name === 'Kalki Studio')!.status = 'pending'
     for (const p of mockDb().products) if (p.status === 'approved') p.status = 'archived'
@@ -677,6 +698,14 @@ describe('V-06 Products on phones', SLOW, () => {
     expect(within(main).getByText('Easier on a laptop')).toBeInTheDocument()
     await user.click(within(card).getByRole('link'))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/products/${bySku(db, 'KS-AJR-014').id}`))
+  })
+
+  it('says on the card that a live product’s changes were sent back', async () => {
+    const db = mockDb()
+    decide(db, { productId: bySku(db, 'KS-HCS-003').id }, { approve: false, reason: 'Back photo is missing.' })
+    await renderApp({ route: '/products', viewport: 'mobile' })
+    const list = await screen.findByRole('list', { name: 'Products' })
+    await waitFor(() => expect(within(list).getByText('Live · Changes sent back')).toBeInTheDocument())
   })
 
   it('keeps search in view and moves the other filters into a drawer', async () => {
