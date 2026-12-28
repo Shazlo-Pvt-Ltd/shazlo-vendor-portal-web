@@ -2,7 +2,7 @@ import { Box, Button, IconButton, ListItemIcon, Menu, MenuItem, Stack, Typograph
 import { Banner, neutral, PageHeader, radius } from '@shazlo/ui'
 import { Archive, MoreHorizontal, Trash2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useForm, useWatch } from 'react-hook-form'
+import { useForm, useFormState, useWatch } from 'react-hook-form'
 import { Link as RouterLink, useNavigate } from 'react-router'
 import { ApiError } from '../../../api/errors'
 import { ColourName } from '../../../components/ColourSwatch'
@@ -107,6 +107,8 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const [defaultValues] = useState(() => toValues(product))
   const [resolver] = useState(() => editorResolver(product?.status === 'approved'))
   const form = useForm<EditorValues>({ defaultValues, resolver, mode: 'onSubmit' })
+  const { errors: priceErrors } = useFormState({ control: form.control, name: ['price', 'mrp'] })
+  const priceShowsError = Boolean(priceErrors.price || priceErrors.mrp)
   const { control, getValues, trigger } = form
   const values = useWatch({ control }) as EditorValues
 
@@ -423,7 +425,10 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   if (!current) {
     saveNote = creating.busy ? <SaveStatus component="span" state="saving" savedAt={null} /> : isRefused ? <SaveStatus component="span" state="invalid" savedAt={null} /> : creating.failedFor !== null ? <Box component="span" sx={{ color: 'error.main' }}>{copy.save.createFailed}</Box> : null
   } else if (locked === null) {
-    saveNote = <SaveStatus component="span" state={autosave.state} savedAt={autosave.savedAt} />
+    // A price that fails its checks is never sent (toInput keeps the saved one), so while its error
+    // shows the note must not say "Saved" (#442). A connection failure keeps its own words.
+    const saveState = priceShowsError && autosave.state !== 'error' ? 'invalid' : autosave.state
+    saveNote = <SaveStatus component="span" state={saveState} savedAt={autosave.savedAt} />
   }
   const joined = (...parts: ReactNode[]) => {
     const kept = parts.filter(Boolean)

@@ -100,7 +100,7 @@ export function createApi<Paths extends object>({ baseUrl, getToken, renew, with
     try {
       return await fn(client)
     } catch {
-      throw new ApiError(0, 'network_error', 'You seem to be offline. Check your connection and try again.')
+      throw new ApiError(0, 'network_error', 'We could not reach Shazlo. Check your connection, or try again in a minute.')
     }
   }
   async function call<T>(fn: (c: Client<Paths>) => Promise<Result<T>>): Promise<T> {

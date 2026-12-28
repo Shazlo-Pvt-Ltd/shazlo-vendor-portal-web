@@ -6,7 +6,7 @@ type Sent = { review_id: string; version: number }[]
 
 const products = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, review_id: `r${i}`, version: 1 }))
 const approvedAll = (reviews: Sent) => ({ results: reviews.map((r) => ({ review_id: r.review_id, outcome: 'approved' as const, code: null, message: null, at: '2026-12-24T10:00:00Z' })) })
-const offline = () => new ApiError(0, 'network_error', 'You seem to be offline. Check your connection and try again.')
+const offline = () => new ApiError(0, 'network_error', 'We could not reach Shazlo. Check your connection, or try again in a minute.')
 
 describe('approveInBatches', () => {
   it('sends the review ids and versions, never the product ids, at most 100 at a time, one after another', async () => {

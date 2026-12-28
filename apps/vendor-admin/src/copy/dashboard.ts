@@ -72,7 +72,7 @@ export const dashboardCopy = {
     open: 'Open publishing',
     failedBanner: {
       title: (n: number) => `${plural(n, 'event', 'events')} did not reach the app`,
-      body: 'Failed events retry on their own. You can also retry them now on the publishing page.',
+      body: 'Failed events retry a few times on their own, then wait for you. You can also retry them now on the publishing page.',
       action: 'See failed events',
     },
   },

@@ -211,6 +211,8 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
     const card = region('Publishing to the app')
     const warning = within(card).getByRole('alert')
     expect(warning).toHaveTextContent(dashboardCopy.publishing.failedBanner.title(publishing.failed))
+    // After the last attempt an event waits for someone to press Retry (#442).
+    expect(warning).toHaveTextContent('Failed events retry a few times on their own, then wait for you.')
     expect(within(warning).getByRole('link', { name: 'See failed events' })).toHaveAttribute('href', '/publishing?status=failed')
     expect(within(card).getByRole('link', { name: 'Open publishing' })).toHaveAttribute('href', '/publishing')
   })
