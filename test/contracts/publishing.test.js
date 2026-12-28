@@ -31,7 +31,9 @@ describe('the contract files', () => {
 
   it.each(cases)('names $name after the event type it holds', ({ name, example }) => {
     expect(example.type).toBe(name)
-    expect(name.startsWith(`${example.aggregate.type}.`)).toBe(true)
+    // A commission is its own aggregate, though its event is named after the vendor.
+    const aggregate = name === 'vendor.commission_changed' ? 'commission' : name.split('.')[0]
+    expect(example.aggregate.type).toBe(aggregate)
   })
 
   it('lists every event type in the envelope, and only those', () => {

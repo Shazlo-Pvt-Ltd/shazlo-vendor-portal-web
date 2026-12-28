@@ -2,7 +2,9 @@
 and counts; the products; the checks and histories; approving with a rate; asking for more
 information."""
 
+import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,21 +16,28 @@ from factories import (
     saved_profile,
     saved_review,
     saved_revision,
+    saved_user,
+    saved_vendor,
     submittable_revision,
 )
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 from support import RecordingSender, record_emails
 
+from vendor_api.core.errors import ApiError
 from vendor_api.db.models import (
     Commission,
     StoreDetails,
     Vendor,
     VendorChangeEvent,
+    VendorStatus,
     VendorStatusEvent,
     VendorUser,
 )
+from vendor_api.db.session import async_url
 from vendor_api.services.email import EmailTemplate
+from vendor_api.services.vendor_accounts import VendorAccountService, VendorAction
 
 VENDORS = "/v1/admin/vendors"
 T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
@@ -493,3 +502,72 @@ async def test_a_vendor_without_a_product_type_or_prices_reads_as_null(
 
     old = await applicant(session, "old")
     assert (await call(tenants, "GET", f"/{old}")).json()["price_rule_accepted_at"] is None
+
+
+# --- Real transactions: two admins on one vendor at the same moment ---------------------
+
+
+class NoSessions:
+    async def end_sessions_of_vendor(self, db: AsyncSession, vendor_id: uuid.UUID) -> int:
+        return 0
+
+
+@pytest.fixture
+async def applicants(migrated_db: str) -> AsyncIterator[Any]:
+    """An engine whose sessions really commit, and ten applicants, removed again afterwards."""
+    engine = create_async_engine(async_url(migrated_db), poolclass=NullPool)
+    ids: list[uuid.UUID] = []
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        for _ in range(10):
+            slug = f"race-{uuid.uuid4().hex[:8]}"
+            vendor = await saved_vendor(db, slug=slug, email=f"{slug}@race.test")
+            await saved_user(db, vendor, email=f"u-{slug}@race.test", email_verified_at=T0)
+            ids.append(vendor.id)
+        await db.commit()
+    try:
+        yield engine, ids
+    finally:
+        async with engine.begin() as connection:
+            # Audit rows are append-only by trigger: the test's own go with triggers off.
+            await connection.execute(text("SET LOCAL session_replication_role = replica"))
+            for model in (VendorStatusEvent, VendorUser):
+                await connection.execute(delete(model).where(model.vendor_id.in_(ids)))
+            await connection.execute(delete(Vendor).where(Vendor.id.in_(ids)))
+        await engine.dispose()
+
+
+async def act_as_an_admin(engine: Any, vendor_id: uuid.UUID, action: VendorAction) -> str:
+    service = VendorAccountService(NoSessions())
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        await db.execute(text("SET ROLE vendor_admin"))
+        await db.commit()
+        try:
+            await service.change_status(
+                db,
+                vendor_id,
+                uuid.uuid4(),
+                action,
+                "Not their own work.",
+                # What the vendor page sends: the status it showed.
+                expected=VendorStatus.PENDING,
+            )
+        except ApiError as error:
+            return error.code
+    return "done"
+
+
+async def test_two_admins_deciding_one_applicant_at_once_decide_it_once(applicants: Any) -> None:
+    engine, ids = applicants
+    for vendor_id in ids:
+        found = await asyncio.gather(
+            act_as_an_admin(engine, vendor_id, VendorAction.APPROVE),
+            act_as_an_admin(engine, vendor_id, VendorAction.REJECT),
+        )
+        assert sorted(found) == ["done", "invalid_status_transition"]
+    async with AsyncSession(engine) as db:
+        decided = await db.scalar(
+            select(func.count())
+            .select_from(VendorStatusEvent)
+            .where(VendorStatusEvent.vendor_id.in_(ids))
+        )
+    assert decided == len(ids)

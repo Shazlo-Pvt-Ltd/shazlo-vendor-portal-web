@@ -42,3 +42,7 @@ Option 1.
 
 - Core's commerce code needs a different team or release rhythm: extract it as a third service (the module boundary `orders` inside Core is kept clean for this).
 - Razorpay Route (automatic vendor splits) is adopted: payout logic may need a dedicated module or service.
+
+## Proposed addendum (2026-12-27): how vendors are paid
+
+Proposed by Claude at suryaraj09's request, not yet confirmed by the people #463 names: Shazlo collects and pays vendors from a monthly statement; Razorpay Route is not used. The payout day and the tax treatment are open. See [the decision](../decisions/orders-and-payouts.md#463-how-vendors-are-paid).

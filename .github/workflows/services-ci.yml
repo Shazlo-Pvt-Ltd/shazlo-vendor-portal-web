@@ -45,7 +45,7 @@ jobs:
           --health-retries 10
       # The end-to-end tests of identity-api and vendor-api need a real Redis (the packages use fakeredis). They empty database 1, never 0.
       redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        image: redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
         ports:
           - 6379:6379
         options: >-
@@ -224,6 +224,24 @@ jobs:
             status=$(curl -s -o /dev/null -w '%{http_code}' "$url")
             test "$status" = 404 || { echo "$url answered $status, not 404"; exit 1; }
           done
+      # Core's events (#457): the events app is on the Docker network only, and neither published
+      # app has its route.
+      - name: The events app is reachable only inside the network
+        run: |
+          for url in localhost:8002/internal/v1/events localhost:8004/internal/v1/events; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url" -d '{}')
+            test "$status" = 404 || { echo "$url answered $status, not 404"; exit 1; }
+          done
+          docker compose --profile vendor exec -T vendor-events-api python -c "
+          import urllib.error, urllib.request
+          urllib.request.urlopen('http://127.0.0.1:8005/ready')
+          try:
+              urllib.request.urlopen('http://127.0.0.1:8005/internal/v1/events', data=b'{}')
+          except urllib.error.HTTPError as error:
+              assert error.code == 401, error.code
+          else:
+              raise AssertionError('an unsigned event was taken')
+          "
       # The seeded admin must change the seed password before identity-api exchanges its token.
       - name: The seeded admin sets a new password
         run: |

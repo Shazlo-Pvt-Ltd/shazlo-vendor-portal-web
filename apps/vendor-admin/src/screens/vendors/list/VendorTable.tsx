@@ -105,7 +105,8 @@ export function VendorTable({ items, fetching, onOpen, onMenu }: Props) {
         header: copy.owner,
         cell: ({ row }) => (
           <>
-            <Typography variant="body1" component="div" sx={{ whiteSpace: 'nowrap' }}>
+            {/* One line, up to a cap: a very long name wraps instead of pushing the other columns away. */}
+            <Typography variant="body1" component="div" sx={{ width: 'max-content', maxWidth: 240, overflowWrap: 'anywhere' }}>
               {row.original.owner_name}
             </Typography>
             <Typography variant="mono" component="div" color="textSecondary" sx={{ whiteSpace: 'nowrap' }}>

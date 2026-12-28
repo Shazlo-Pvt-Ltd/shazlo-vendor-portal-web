@@ -1,0 +1,15 @@
+{
+  "event_id": "eeeeeeee-0000-4000-8000-000000000009",
+  "type": "payment.refunded",
+  "version": 1,
+  "occurred_at": "2026-12-01T13:00:00Z",
+  "producer": "core",
+  "payload": {
+    "order_ids": [
+      "22222222-2222-4222-8222-222222222222"
+    ],
+    "amount_paise": 304700,
+    "reference": "rfnd_example1",
+    "occurred_at": "2026-12-01T13:00:00Z"
+  }
+}

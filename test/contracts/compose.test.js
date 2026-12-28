@@ -32,6 +32,12 @@ describe('docker-compose.yml', () => {
     expect(ports.filter((port) => !port.startsWith('127.0.0.1:'))).toEqual([])
   })
 
+  it('publishes no port of the app that takes Core\'s events', () => {
+    const service = compose.replace(/\r\n/g, '\n').split(/\n {2}(?=[a-z][\w-]*:\n)/).find((block) => block.startsWith('vendor-events-api:'))
+    expect(service).toContain('vendor_api.events_main:app')
+    expect(service).not.toMatch(/^\s+ports:/m)
+  })
+
   it('pins every image by digest beside its tag', () => {
     const images = [...compose.matchAll(/^\s+image:\s*(\S+)\s*$/gm)].map(([, image]) => image)
     expect(images.length).toBeGreaterThan(0)
@@ -46,7 +52,7 @@ describe('docker-compose.yml', () => {
     expect(hardened).toMatch(/^ {2}tmpfs: \["\/tmp:/m)
     const services = compose.slice(compose.indexOf('\nservices:\n')).split(/\n(?= {2}[a-z][a-z-]*:\n)/).slice(1)
     const built = services.filter((service) => /^ {4}build:$/m.test(service))
-    expect(built).toHaveLength(6)
+    expect(built).toHaveLength(7)
     for (const service of built) {
       const name = service.trim().split(':')[0]
       expect({ name, hardened: /^ {4}<<: \*hardened$/m.test(service) }).toEqual({ name, hardened: true })

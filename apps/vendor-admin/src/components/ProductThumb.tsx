@@ -1,6 +1,7 @@
 import { Box } from '@mui/material'
 import { neutral, radius } from '@shazlo/ui'
-import { ImageIcon } from 'lucide-react'
+import { ImageIcon, ImageOff } from 'lucide-react'
+import { Picture } from './Picture'
 
 // Product photo for lists. Decorative (the title sits next to it), so alt is empty.
 export function ProductThumb({ src, size = 40 }: { src: string | null | undefined; size?: number }) {
@@ -18,7 +19,11 @@ export function ProductThumb({ src, size = 40 }: { src: string | null | undefine
         color: neutral.lineStrong,
       }}
     >
-      {src ? <Box component="img" src={src} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : <ImageIcon size={Math.round(size * 0.4)} strokeWidth={1.25} aria-hidden="true" />}
+      {src ? (
+        <Picture src={src} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} fallback={<ImageOff size={Math.round(size * 0.4)} strokeWidth={1.25} aria-hidden="true" />} />
+      ) : (
+        <ImageIcon size={Math.round(size * 0.4)} strokeWidth={1.25} aria-hidden="true" />
+      )}
     </Box>
   )
 }

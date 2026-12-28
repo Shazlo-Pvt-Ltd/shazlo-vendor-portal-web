@@ -133,6 +133,8 @@ export const importCopy = {
     choose: 'choose photos',
     chooseFolder: 'Choose a folder',
     inputLabel: 'Photo files',
+    leaveTitle: 'Leave bulk import?',
+    leaveWaiting: (n: number) => (n === 1 ? '1 photo has not been added yet.' : `${n} photos have not been added yet.`),
     folderLabel: 'Folder of photos',
     matchedTitle: (n: number) => `${photos(n)} matched`,
     matchedLabel: 'Matched photos',

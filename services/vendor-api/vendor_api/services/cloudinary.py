@@ -8,8 +8,11 @@ dimensions.
 
 import hashlib
 import logging
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 from urllib.parse import quote
 
@@ -23,10 +26,23 @@ API_HOST = "https://api.cloudinary.com"
 DELIVERY_HOST = "https://res.cloudinary.com"
 # Cloudinary refuses a signed upload whose timestamp is older than an hour.
 SIGNATURE_LIFETIME_SECONDS = 3600
+# The Admin API quota is counted by the hour. Once it is spent Cloudinary answers 420 (429 is read
+# the same way) and says in this header when the count starts again.
+QUOTA_STATUSES = (420, 429)
+QUOTA_RESET_HEADER = "X-FeatureRateLimit-Reset"
+QUOTA_WINDOW_SECONDS = 3600
 
 
 class ImageHostError(Exception):
     """The image host could not be asked (down, refused our credentials, or answered nonsense)."""
+
+
+class ImageHostBusy(ImageHostError):
+    """The account's hourly Admin API quota is spent: no file can be asked about until it resets."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("the image host's hourly quota is spent")
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -89,6 +105,9 @@ class CloudinaryClient:
             raise ImageHostError("could not reach the image host") from error
         if response.status_code == 404:
             return None
+        if response.status_code in QUOTA_STATUSES:
+            logger.error("cloudinary's hourly quota is spent (%s)", response.status_code)
+            raise ImageHostBusy(_seconds_until(response.headers.get(QUOTA_RESET_HEADER)))
         if response.status_code != 200:
             # 401/403 means our credentials are wrong: an operator problem, not the vendor's.
             logger.error("cloudinary describe answered %s", response.status_code)
@@ -110,6 +129,16 @@ class CloudinaryClient:
                 logger.warning("cloudinary delete answered %s", response.status_code)
         except httpx.HTTPError:
             logger.warning("cloudinary delete failed", exc_info=True)
+
+
+def _seconds_until(reset: str | None) -> int:
+    """Seconds until the time in `reset` (an HTTP date), from 1 to the quota's hour; the whole
+    hour when it is missing or unreadable."""
+    try:
+        wait = parsedate_to_datetime(reset or "") - datetime.now(UTC)
+    except (TypeError, ValueError, OverflowError):
+        return QUOTA_WINDOW_SECONDS
+    return min(max(math.ceil(wait.total_seconds()), 1), QUOTA_WINDOW_SECONDS)
 
 
 def _parse(body: Any) -> UploadedImage:

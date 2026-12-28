@@ -26,7 +26,7 @@ No GitHub workflow deploys anything. GitHub lists Vercel deployments from Octobe
 | What | Who | Notes |
 |---|---|---|
 | Create new credentials | Owner of the Atlas, Cloudinary and Render accounts (Naman to confirm who) | Steps in #286 |
-| Hosting for four processes (identity-api, seller app, admin app, worker) and three static sites | Naman | Not chosen ([roadmap](ROADMAP.md), open items). Each front end has a `vercel.json` |
+| Hosting for five processes (identity-api, seller app, admin app, worker, and the events app on a private network) and three static sites | Naman | Not chosen ([roadmap](ROADMAP.md), open items). Each front end has a `vercel.json` |
 | Domains, with HTTPS | Naman | Six addresses: three sites, three APIs. The portal and seller API must be **same-site** (share a parent domain), and so must Shazlo One and identity-api, or the `SameSite=Strict` sign-in cookie is not sent. Shazlo One and the Vendors module must be on different origins |
 | Postgres 16 and Redis 7 | Naman | Redis with a password, persistence and no public port. The vendor database owner needs `CREATEROLE` |
 | Email provider (SMTP) | Naman | `starttls` or `ssl`. The sender address must be one the provider lets you use |
@@ -34,7 +34,7 @@ No GitHub workflow deploys anything. GitHub lists Vercel deployments from Octobe
 | Signing keys, payout key, rate-limit keys, database passwords | Whoever deploys | Make new ones; keep them in the host's secret store; back up the payout key (lose it and saved payout numbers cannot be opened) |
 | First super admin's email and password | Naman | Step 6 |
 | Central app address, key id and shared secret | Central app's owner, with Naman | Can wait: events queue until publishing is on |
-| Admin settings on GitHub (#422, #349) | A repository admin | Dependency graph, Dependabot alerts, branch rules. Secret scanning and push protection are listed in #286 |
+| Admin settings on GitHub (#422, #349) | A repository admin | Dependabot alerts, branch rules. Secret scanning and push protection are listed in #286 |
 
 ## 3. Deploy steps
 
@@ -68,13 +68,13 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL vendor-api al
 
 ### Step 4: separate logins for the running services
 
-**The three vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different. The example passwords in `.env.example` are refused.
+**The four vendor processes.** Still as the owner of the vendor database. Passwords: at least 16 characters of letters, digits and `- . _ ~` (for example `openssl rand -hex 24`), all different. The example passwords in `.env.example` are refused.
 
 ```sh
-docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
+docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e DATABASE_URL -e VENDOR_SELLER_DB_PASSWORD -e VENDOR_ADMIN_DB_PASSWORD -e VENDOR_WORKER_DB_PASSWORD -e VENDOR_RECEIVER_DB_PASSWORD vendor-api python -m vendor_api.cli db-logins
 ```
 
-It creates `vendor_seller_app`, `vendor_admin_app` and `vendor_worker_app`. It sends Postgres a SCRAM verifier, never the password; if your host accepts only clear-text passwords it stops with Postgres's reason (whether yours does is **not verified**). Each process then uses its own login in `DATABASE_URL`.
+It creates `vendor_seller_app`, `vendor_admin_app`, `vendor_worker_app` and `vendor_receiver_app`. It sends Postgres a SCRAM verifier, never the password; if your host accepts only clear-text passwords it stops with Postgres's reason (whether yours does is **not verified**). Each process then uses its own login in `DATABASE_URL`.
 
 **identity-api.** Create its login `identity_app` with an administrator login of the Postgres server, connected to the identity database (`psql`). `\password` asks for the password and sends only its hash:
 
@@ -114,7 +114,7 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 
 `DATABASE_URL` is the identity database's owner login here. The command prints an `identity_api.audit` line for the admin it creates; keep it with the service's log. The password must be changed at the first sign-in. Do not run `seed-dev` in production (it refuses).
 
-### Step 7: start the four processes
+### Step 7: start the processes
 
 | Process | Image and command | Port |
 |---|---|---|
@@ -122,8 +122,9 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 | Seller app | `vendor-api` (default command) | 8002 |
 | Admin app | `vendor-api`, `uvicorn vendor_api.admin_main:app --host 0.0.0.0 --port 8004 --no-proxy-headers`; point the healthcheck at 8004 | 8004 |
 | Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
+| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_SECRET_INBOUND`, a `DATABASE_URL` with the `vendor_receiver_app` login (`sslmode=verify-full`, as below) and the seller app's `REDIS_URL`, `JWT_ISSUER`, SMTP and `PORTAL_BASE_URL` settings; run it with the container limits below; point the healthcheck at 8005. **Private network only, never behind a public hostname** | 8005 |
 
-Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on all four.
+Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on every one of them.
 
 Run every container with the limits the local stack and CI run with: no Linux capabilities, no way to gain rights, and a read-only filesystem with only `/tmp` writable. With `docker run`:
 
@@ -241,7 +242,7 @@ Each is built with `npm run build` in its folder (the repository is an npm works
 ### Rolling back
 
 - **Code:** redeploy the previous images and front-end builds. Whether older code runs on a newer database is **not verified**, so test it before relying on it.
-- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. `0020` drops product colours, stock and photo slots, and the photos past the tenth. `0021` changes only checks: undoing it loses no data but weakens the freeze on submitted products.
+- **Database:** take a backup before every `alembic upgrade head`, and restore it rather than downgrade. `alembic downgrade` drops columns and tables with their data. For example, vendor-api `0019` drops the brand page's `based_in` and the price-rule acceptance and fills empty sign-up fields with placeholders; `0011` drops store details, commissions and size charts; `0008` drops the outbox; `downgrade base` removes everything in both services. `0020` drops product colours, stock and photo slots, and the photos past the tenth. `0021` changes only checks: undoing it loses no data but weakens the freeze on submitted products. `0022` lets the outbox hold commission events; undoing it deletes those events and the dates the rates were agreed.
 - **Publishing:** set `CENTRAL_PUBLISHING_ENABLED=false` and restart the worker; events keep queueing. After restoring a database, see "Resyncing" in the [runbook](runbooks/central-publishing.md).
 
 ## 5. Known limits at launch

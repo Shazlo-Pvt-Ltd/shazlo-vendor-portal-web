@@ -1,5 +1,6 @@
 import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderModule, VENDOR_API_URL } from '../../test/render'
@@ -556,6 +557,20 @@ describe('A-05 Product review: other kinds of submission', () => {
     await screen.findByRole('heading', { level: 1, name: 'Mirror-Work Potli Bag' }, { timeout: 10_000 })
     expect(within(screen.getByRole('region', { name: 'Photos' })).getByText('No photos in this submission.')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Photos' })).getByText('0 photos')).toBeInTheDocument()
+  })
+
+  it('says when a photo address is dead, instead of leaving an empty frame', async () => {
+    await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    const photos = screen.getByRole('region', { name: 'Photos' })
+    const large = within(photos).getByRole('img', { name: `Front photo of ${AJRAKH}` })
+    fireEvent.error(large)
+    expect(within(photos).getByText('Front photo could not be loaded')).toBeInTheDocument()
+    const thumb = within(photos).getByRole('button', { name: 'Show back photo' })
+    fireEvent.error(thumb.querySelector('img')!)
+    expect(thumb.querySelector('img')).toBeNull()
+    // Another photo is tried in its turn.
+    await userEvent.click(within(photos).getByRole('button', { name: 'Show detail photo' }))
+    expect(within(photos).getByRole('img', { name: `Detail photo of ${AJRAKH}` })).toBeInTheDocument()
   })
 
   it('opens for a vendor that was suspended after it submitted', async () => {

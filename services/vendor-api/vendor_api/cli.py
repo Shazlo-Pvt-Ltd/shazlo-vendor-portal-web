@@ -151,7 +151,12 @@ async def _resync_scope(
 
 
 def _print_resync(report: Report) -> None:
-    kinds = {"vendor": "vendor status", "brand_profile": "brand page", "product": "product"}
+    kinds = {
+        "vendor": "vendor status",
+        "brand_profile": "brand page",
+        "product": "product",
+        "commission": "commission rate",
+    }
     detail = ", ".join(
         f"{report.written[k]} {name}" for k, name in kinds.items() if report.written[k]
     )
@@ -280,6 +285,8 @@ def _send_test_email(to: str, template: EmailTemplate) -> None:
             "vendor_name": "Atelier",
             "destination": "the bank account ending 4821 (HDFC Bank, IFSC HDFC0001234)",
         },
+        EmailTemplate.NEW_ORDER: {"vendor_name": "Atelier", "order_number": "TEST-1"},
+        EmailTemplate.CONFIRMATION_OVERDUE: {"vendor_name": "Atelier", "order_number": "TEST-1"},
     }
     context = contexts[template]
     try:

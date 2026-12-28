@@ -1,0 +1,241 @@
+"""Admins' order routes (`/v1/admin/orders`, design 6). The list leaves out the customer's name,
+phone and address, which the admin login cannot read. The admin who acts is the token's `sub`.
+"""
+
+import uuid
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
+from sqlalchemy import func, select
+
+from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
+from vendor_api.api.common import Db, no_store
+from vendor_api.core.errors import ApiError
+from vendor_api.core.validation import MultilineText, Trimmed, VisibleText
+from vendor_api.db.models import OrderStatus, PaymentMethod, PaymentStatus, VendorOrder
+from vendor_api.services.order_actions import (
+    Actor,
+    OrderState,
+    ask_core,
+    order_state,
+    refund_state,
+)
+
+router = APIRouter(
+    prefix="/admin/orders", tags=["admin-orders"], dependencies=[Depends(reviewer_dependency)]
+)
+
+ORDER_NOT_FOUND = ApiError.kind(404, "not_found", "This order was not found.")
+
+Reason = Annotated[MultilineText, Trimmed]
+Name = Annotated[VisibleText, Trimmed]
+Amount = Annotated[StrictInt, Field(ge=1, le=1_000_000_000_000)]
+
+
+def _example(**values: JsonValue) -> ConfigDict:
+    return ConfigDict(json_schema_extra={"examples": [values]})
+
+
+class DeliverOrderRequest(AdminRequest):
+    model_config = _example(note="Handed to the customer.")
+
+    note: Reason | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class AdminCancelOrderRequest(AdminRequest):
+    model_config = _example(reason="The customer asked us to.")
+
+    reason: Reason = Field(min_length=1, max_length=1000)
+
+
+class PaymentCollectedRequest(AdminRequest):
+    model_config = _example(amount_paise=105_000, reference="UPI 4021")
+
+    amount_paise: Amount
+    reference: Name = Field(min_length=1, max_length=200)
+
+
+class DeliveryDetailsRequest(AdminRequest):
+    model_config = _example(courier_name="Delhivery", tracking_ref="AB123456")
+
+    courier_name: Name = Field(min_length=1, max_length=100)
+    tracking_ref: Name = Field(min_length=1, max_length=100)
+
+
+class RefundOrderRequest(AdminRequest):
+    model_config = _example(amount_paise=105_000, reason="Arrived damaged.")
+
+    amount_paise: Amount
+    reason: Reason = Field(min_length=1, max_length=1000)
+
+
+class AdminOrderOut(BaseModel):
+    id: uuid.UUID
+    number: str
+    vendor_id: uuid.UUID
+    status: OrderStatus
+    payment_method: PaymentMethod
+    payment_status: PaymentStatus
+    total_paise: int
+    placed_at: datetime
+    confirmation_due_at: datetime | None
+
+
+class AdminOrderPageOut(BaseModel):
+    items: list[AdminOrderOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class RefundAcceptedOut(BaseModel):
+    id: uuid.UUID
+    # Null when Core only took the refund in and did not report the order.
+    order: OrderState | None
+
+
+@router.get("")
+async def list_all_orders(
+    response: Response,
+    db: Db,
+    status: OrderStatus | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> AdminOrderPageOut:
+    """Every vendor's orders from the copy, newest first."""
+    no_store(response)
+    # Named columns: the admin login has no right on the customer's.
+    query = select(
+        VendorOrder.order_id.label("id"),
+        VendorOrder.number,
+        VendorOrder.vendor_id,
+        VendorOrder.status,
+        VendorOrder.payment_method,
+        VendorOrder.payment_status,
+        VendorOrder.total_paise,
+        VendorOrder.placed_at,
+        VendorOrder.confirmation_due_at,
+    )
+    count = select(func.count(VendorOrder.order_id))
+    if status is not None:
+        query = query.where(VendorOrder.status == status)
+        count = count.where(VendorOrder.status == status)
+    total = await db.scalar(count)
+    rows = await db.execute(
+        query.order_by(VendorOrder.placed_at.desc(), VendorOrder.order_id)
+        .limit(limit)
+        .offset(offset)
+    )
+    items = [AdminOrderOut.model_validate(dict(row)) for row in rows.mappings()]
+    return AdminOrderPageOut(items=items, total=total or 0, limit=limit, offset=offset)
+
+
+async def _vendor_of(db: Db, order_id: uuid.UUID) -> uuid.UUID:
+    vendor_id = await db.scalar(
+        select(VendorOrder.vendor_id).where(VendorOrder.order_id == order_id)
+    )
+    if vendor_id is None:
+        raise ORDER_NOT_FOUND
+    return vendor_id
+
+
+async def _ask(
+    request: Request,
+    db: Db,
+    admin: Reviewer,
+    order_id: uuid.UUID,
+    action: str,
+    body: BaseModel,
+) -> OrderState:
+    return await ask_core(
+        db,
+        request.app.state.core,
+        order_id=order_id,
+        vendor_id=await _vendor_of(db, order_id),
+        actor=Actor("admin", admin.id),
+        action=action,
+        read=order_state,
+        detail=body.model_dump(exclude_none=True),
+    )
+
+
+@router.post("/{order_id}/deliver")
+async def deliver_order(
+    order_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    db: Db,
+    admin: Reviewer,
+    body: DeliverOrderRequest,
+) -> OrderState:
+    no_store(response)
+    return await _ask(request, db, admin, order_id, "deliver", body)
+
+
+@router.post("/{order_id}/cancel")
+async def admin_cancel_order(
+    order_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    db: Db,
+    admin: Reviewer,
+    body: AdminCancelOrderRequest,
+) -> OrderState:
+    no_store(response)
+    return await _ask(request, db, admin, order_id, "cancel", body)
+
+
+@router.post("/{order_id}/payment-collected")
+async def record_payment_collected(
+    order_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    db: Db,
+    admin: Reviewer,
+    body: PaymentCollectedRequest,
+) -> OrderState:
+    """Cash or UPI collected on delivery."""
+    no_store(response)
+    return await _ask(request, db, admin, order_id, "payment-collected", body)
+
+
+@router.post("/{order_id}/delivery")
+async def record_delivery_details(
+    order_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    db: Db,
+    admin: Reviewer,
+    body: DeliveryDetailsRequest,
+) -> OrderState:
+    no_store(response)
+    return await _ask(request, db, admin, order_id, "delivery", body)
+
+
+@router.post("/{order_id}/refund", status_code=202)
+async def refund_order(
+    order_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    db: Db,
+    admin: Reviewer,
+    body: RefundOrderRequest,
+    idempotency_key: Annotated[uuid.UUID, Header(alias="Idempotency-Key")],
+) -> RefundAcceptedOut:
+    """Send one new `Idempotency-Key` per refund meant, and the same one to try it again: Core
+    then pays it once."""
+    no_store(response)
+    state = await ask_core(
+        db,
+        request.app.state.core,
+        order_id=order_id,
+        vendor_id=await _vendor_of(db, order_id),
+        actor=Actor("admin", admin.id),
+        action="refund",
+        read=refund_state,
+        detail=body.model_dump(),
+        idempotency_key=f"refund:{order_id}:{idempotency_key}",
+    )
+    return RefundAcceptedOut(id=order_id, order=state)

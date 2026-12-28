@@ -26,7 +26,8 @@
         "brand_profile.unpublished",
         "product.published",
         "product.unpublished",
-        "vendor.status_changed"
+        "vendor.status_changed",
+        "vendor.commission_changed"
       ]
     },
     "version": {
@@ -53,7 +54,8 @@
           "enum": [
             "brand_profile",
             "product",
-            "vendor"
+            "vendor",
+            "commission"
           ]
         },
         "id": {

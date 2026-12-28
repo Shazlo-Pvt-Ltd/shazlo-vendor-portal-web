@@ -1,4 +1,4 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { MAX_MESSAGE_BYTES, PROTOCOL, PROTOCOL_VERSION, TOAST_LEVELS, TOKEN_REQUEST_REASONS } from './constants'
 import { modulePath } from './manifest'
@@ -45,8 +45,8 @@ const anyPath = fc.oneof(
 )
 
 describe('isModulePath (fuzzed)', () => {
-  it('never lets an accepted path leave the module, whether the shell or the module resolves it', () => {
-    fc.assert(
+  it('never lets an accepted path leave the module, whether the shell or the module resolves it', async () => {
+    await fc.assert(
       fc.property(anyPath, (path) => {
         if (!isModulePath(path)) return
         // The shell appends it to the module's base path on its own origin...
@@ -60,8 +60,8 @@ describe('isModulePath (fuzzed)', () => {
     )
   })
 
-  it('accepts only bounded strings that start with one slash, with no backslash, whitespace or control character', () => {
-    fc.assert(
+  it('accepts only bounded strings that start with one slash, with no backslash, whitespace or control character', async () => {
+    await fc.assert(
       fc.property(anyPath, (path) => {
         if (!isModulePath(path)) return
         expect(path.length).toBeGreaterThan(0)
@@ -74,8 +74,8 @@ describe('isModulePath (fuzzed)', () => {
     )
   })
 
-  it('agrees with the manifest and summary schema, and never throws on any value', () => {
-    fc.assert(
+  it('agrees with the manifest and summary schema, and never throws on any value', async () => {
+    await fc.assert(
       fc.property(fc.oneof(anyPath, fc.anything()), (value) => {
         expect(modulePath.safeParse(value).success).toBe(isModulePath(value))
       }),
@@ -92,8 +92,8 @@ describe('assertExactOrigin (fuzzed)', () => {
     fc.anything(),
   )
 
-  it('either refuses with a ProtocolConfigError or returns one exact https origin (http only for loopback in development)', () => {
-    fc.assert(
+  it('either refuses with a ProtocolConfigError or returns one exact https origin (http only for loopback in development)', async () => {
+    await fc.assert(
       fc.property(candidate, fc.boolean(), (origin, development) => {
         let result: string
         try {
@@ -120,7 +120,7 @@ describe('assertExactOrigin (fuzzed)', () => {
 describe('isWithinSizeLimit (fuzzed)', () => {
   const encoder = new TextEncoder()
 
-  it('measures plain JSON exactly, in UTF-8 bytes', () => {
+  it('measures plain JSON exactly, in UTF-8 bytes', async () => {
     // Any Unicode text, and limits that often fall between the JSON's length in characters and in
     // bytes: the one range where counting characters instead of bytes would let a message through.
     const valueAndLimit = fc.jsonValue({ stringUnit: 'grapheme' }).chain((value) => {
@@ -128,7 +128,7 @@ describe('isWithinSizeLimit (fuzzed)', () => {
       const bytes = encoder.encode(json).length
       return fc.tuple(fc.constant(value), fc.oneof(fc.integer({ min: 0, max: 4096 }), fc.integer({ min: Math.max(0, json.length - 2), max: bytes + 2 })))
     })
-    fc.assert(
+    await fc.assert(
       fc.property(valueAndLimit, ([value, limit]) => {
         const json = JSON.stringify(value)
         const expected = json === undefined || encoder.encode(json).length <= limit
@@ -138,8 +138,8 @@ describe('isWithinSizeLimit (fuzzed)', () => {
     )
   })
 
-  it('never throws, whatever it is given', () => {
-    fc.assert(
+  it('never throws, whatever it is given', async () => {
+    await fc.assert(
       fc.property(fc.anything({ withMap: true, withSet: true, withBigInt: true, withTypedArray: true, withSparseArray: true }), (value) => {
         expect(typeof isWithinSizeLimit(value, MAX_MESSAGE_BYTES)).toBe('boolean')
       }),
@@ -212,9 +212,9 @@ describe('message parsing (fuzzed)', () => {
   it.each([
     ['parseModuleToShell', parseModuleToShell, ['error', 'logout', 'ready', 'title', 'toast', 'token:request']],
     ['parseShellToModule', parseShellToModule, ['auth', 'error', 'navigate']],
-  ] as const)('%s never throws, and what it accepts is clean and reads back the same', (_name, parse, expected) => {
+  ] as const)('%s never throws, and what it accepts is clean and reads back the same', async (_name, parse, expected) => {
     const accepted = new Set<string>()
-    fc.assert(
+    await fc.assert(
       fc.property(message, (data) => {
         const result = parse(data, options)
         if (result.ok) accepted.add(result.message.type)
@@ -240,8 +240,8 @@ describe('message parsing (fuzzed)', () => {
     expect([...accepted].sort()).toEqual(expected)
   })
 
-  it('survives hostile objects: throwing getters and revoked proxies are just bad messages', () => {
-    fc.assert(
+  it('survives hostile objects: throwing getters and revoked proxies are just bad messages', async () => {
+    await fc.assert(
       fc.property(envelope, fc.constantFrom('protocol', 'v', 'type', 'id', 'sentAt', 'payload'), (data, key) => {
         const hostile = { ...data }
         Object.defineProperty(hostile, key, {
@@ -263,7 +263,7 @@ describe('message parsing (fuzzed)', () => {
 })
 
 describe('parseSummary (fuzzed)', () => {
-  it('never throws, and every link in a summary it accepts stays inside the module', () => {
+  it('never throws, and every link in a summary it accepts stays inside the module', async () => {
     const summaryLike = fc.record(
       {
         v: fc.oneof(fc.constant(1), fc.integer()),
@@ -289,7 +289,7 @@ describe('parseSummary (fuzzed)', () => {
       },
       { requiredKeys: ['v', 'badge', 'sections'] },
     )
-    fc.assert(
+    await fc.assert(
       fc.property(fc.oneof(summaryLike, fc.anything()), (raw) => {
         const summary = parseSummary(raw)
         for (const item of summary?.activity?.items ?? []) {
