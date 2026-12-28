@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.admin import reviewer_dependency
 from vendor_api.api.common import no_store
-from vendor_api.api.size_charts import Charts, SizeChartOut, chart_group, size_chart_out
+from vendor_api.api.views import Charts, SizeChartOut, chart_group, size_chart_out
 from vendor_api.db.models import Vendor
 from vendor_api.db.session import get_session
 from vendor_api.services.vendor_accounts import VENDOR_NOT_FOUND
