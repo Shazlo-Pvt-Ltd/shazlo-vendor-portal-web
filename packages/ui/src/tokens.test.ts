@@ -20,6 +20,11 @@ describe('tokens meet WCAG AA', () => {
     }
   })
 
+  it('secondary text on the empty image placeholder; tertiary ink is not AA there', () => {
+    expect(contrastRatio(neutral.inkSecondary, neutral.placeholder)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(neutral.inkTertiary, neutral.placeholder)).toBeLessThan(4.5)
+  })
+
   it('wine on amber and off-white on navy, including contained button hover', () => {
     expect(contrastRatio(brand.wine, brand.amber)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(brand.wine, theme.palette.primary.dark)).toBeGreaterThanOrEqual(4.5)
