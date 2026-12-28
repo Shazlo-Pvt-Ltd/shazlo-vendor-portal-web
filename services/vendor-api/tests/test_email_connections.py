@@ -2,6 +2,7 @@
 pool: the session closes only after the background tasks, so a transaction still open then would
 keep its connection for as long as the mail server stalls."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
 from fastapi.routing import APIRoute
+from order_events_support import PATH, SECRET, changed, example, headers
 from shazlo_security.passwords import PasswordService
 from sqlalchemy import text, update
 from sqlalchemy.pool import QueuePool
@@ -27,11 +29,13 @@ from test_isolation_structure import api_routers
 from test_signup_api import SIGNUP
 
 from vendor_api.admin_app import create_admin_app
+from vendor_api.api import internal_events
 from vendor_api.app import create_seller_app
 from vendor_api.core.security import password_config
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import Vendor, VendorStatus, VendorUserRole
 from vendor_api.db.session import create_engine, create_sessionmaker
+from vendor_api.events_app import create_events_app
 from vendor_api.services.email import EmailService, EmailTemplate
 
 SELLER, ADMIN = "/v1/vendor", "/v1/admin/vendors/{vendor_id}"
@@ -216,10 +220,48 @@ async def test_no_connection_is_held_while_the_email_is_sent(shop: Shop, request
     assert shop.sent == [(request_.template, 0)]
 
 
+async def test_no_connection_is_held_while_an_events_email_is_sent(
+    shop: Shop, settings: Settings, override: Callable[..., Settings]
+) -> None:
+    app = create_events_app(
+        override(settings, internal_hmac_secret_inbound=SECRET), readiness_checks={}
+    )
+    app.state.sessionmaker = shop.api.app.state.sessionmaker
+    app.state.emails = shop.api.app.state.emails
+    order_id = str(uuid.uuid4())
+    event = changed(
+        "order-placed",
+        vendor_id=shop.names["vendor_id"],
+        order_id=order_id,
+        number=f"SHZ-{order_id[:8]}",
+        customer_id=str(uuid.uuid4()),
+    )
+    assert event["type"] == example("order-placed")["type"]
+    body = json.dumps(event).encode()
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://vendor-events") as http:
+            response = await http.post(PATH, content=body, headers=headers(body))
+        assert response.status_code == 200, response.text
+        assert shop.sent == [(EmailTemplate.NEW_ORDER, 0)]
+    finally:
+        # Committed, unlike the other order tests: removed here.
+        async with shop.api.app.state.sessionmaker() as db:
+            await db.execute(text("SET LOCAL session_replication_role = replica"))
+            for table in ("vendor_order_items", "vendor_orders", "vendor_order_facts"):
+                await db.execute(text(f"DELETE FROM {table} WHERE order_id = :o"), {"o": order_id})  # noqa: S608
+            await db.execute(
+                text("DELETE FROM inbox_events WHERE event_id = :e"), {"e": event["event_id"]}
+            )
+            await db.commit()
+
+
 def test_every_route_with_background_work_is_covered() -> None:
     with_background = {
         (method, f"/v1{route.path}")
         for router in api_routers()
+        # The events app's router, with its own prefix: the test above.
+        if router is not internal_events.router
         for route in router.routes
         if isinstance(route, APIRoute) and route.dependant.background_tasks_param_name
         for method in route.methods or ()

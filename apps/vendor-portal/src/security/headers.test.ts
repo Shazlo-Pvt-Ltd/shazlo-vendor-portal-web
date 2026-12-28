@@ -110,6 +110,18 @@ describe('the other headers', () => {
     }
   })
 
+  // Safari on a new iOS simulator never activates the mock's service worker for a page that sends
+  // Cross-Origin-Opener-Policy, so the demo drew nothing there (#494).
+  it('leaves the opener policy off the demo servers only', () => {
+    for (const mode of ['preview', 'development'] as const) {
+      const demo = securityHeaders({ apiOrigin: API, mode, demo: true })
+      expect(demo).not.toHaveProperty('Cross-Origin-Opener-Policy')
+      // Nothing else goes with it.
+      expect(Object.keys(demo)).toEqual(Object.keys(securityHeaders({ apiOrigin: API, mode })).filter((name) => name !== 'Cross-Origin-Opener-Policy'))
+    }
+    expect(securityHeaders({ apiOrigin: API, mode: 'production', demo: true })['Cross-Origin-Opener-Policy']).toBe('same-origin')
+  })
+
   it('leaves HSTS out of preview and development, which run over http', () => {
     expect(securityHeaders({ apiOrigin: API, mode: 'preview' })['Strict-Transport-Security']).toBeUndefined()
     expect(securityHeaders({ apiOrigin: API, mode: 'development' })['Strict-Transport-Security']).toBeUndefined()

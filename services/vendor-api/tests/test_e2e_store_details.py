@@ -192,5 +192,9 @@ async def test_store_details_commission_and_size_charts_end_to_end(
     )
     # Sign-up's brand and contact, the sections, four commission steps and the chart.
     assert audited == 2 + len(SECTIONS) + 4 + 1
-    events = (await session.scalars(select(OutboxEvent.event_type))).all()
-    assert all("commission" not in t and "payout" not in t for t in events)
+    events = (await session.scalars(select(OutboxEvent))).all()
+    assert all("payout" not in e.event_type and ACCOUNT not in str(e.payload) for e in events)
+    # One commission event, for the approval, with the agreed rate and nothing else (#455).
+    (commission,) = [e for e in events if e.event_type == "vendor.commission_changed"]
+    assert commission.payload["commission_bps"] == 1200
+    assert set(commission.payload) == {"vendor_id", "commission_bps", "effective_from"}

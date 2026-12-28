@@ -1,6 +1,6 @@
 import { ThemeProvider } from '@mui/material'
 import { neutral, theme } from '@shazlo/ui'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -228,5 +228,13 @@ describe('Size chart, when the server has one for the vendor', () => {
     const chart = screen.getByRole('region', { name: 'Size chart' })
     expect(within(chart).getByRole('img', { name: 'The brand’s size chart for shirts' })).toBeInTheDocument()
     expect(within(chart).getByText('Used for all their shirts. A photo of their own chart.')).toBeInTheDocument()
+  })
+
+  it('says when the size chart photo is gone', () => {
+    show(<SizeChartCard chart={{ kind: 'photo', product_type: 'Shirts', url: 'https://img.test/gone.jpg' }} />)
+    const chart = screen.getByRole('region', { name: 'Size chart' })
+    fireEvent.error(within(chart).getByRole('img'))
+    expect(within(chart).queryByRole('img')).toBeNull()
+    expect(within(chart).getByText('Size chart photo could not be loaded')).toBeInTheDocument()
   })
 })

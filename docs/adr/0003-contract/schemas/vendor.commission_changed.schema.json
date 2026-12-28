@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shazlo.store/central-ingest/v1/vendor.commission_changed.schema.json",
+  "title": "vendor.commission_changed",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "vendor.commission_changed"
+        },
+        "aggregate": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "commission"
+            }
+          }
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vendor_id",
+            "commission_bps",
+            "effective_from"
+          ],
+          "properties": {
+            "vendor_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "commission_bps": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4000
+            },
+            "effective_from": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

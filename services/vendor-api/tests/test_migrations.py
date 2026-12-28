@@ -691,3 +691,89 @@ def test_0021_can_be_undone_and_redone(alembic_config: Config, migrated_db: str)
         assert set(_pins(engine).values()) == {pinned}
     finally:
         engine.dispose()
+
+
+def test_0022_dates_the_agreed_rates_and_can_be_undone_over_commission_events(
+    alembic_config: Config, migrated_db: str
+) -> None:
+    """A rate agreed before the upgrade is in force since its audit entry, not since a later
+    proposal touched the row. The downgrade deletes the commission events and their history."""
+    engine = create_engine(sync_url(migrated_db))
+    slugs = ["mig-0022-audited", "mig-0022-bare"]
+    ids = "SELECT id FROM vendors WHERE slug = ANY(:slugs)"
+    try:
+        command.downgrade(alembic_config, "0021")
+        with engine.begin() as connection:
+            audited, bare = [
+                connection.scalar(
+                    text(
+                        "INSERT INTO vendors (name, slug, email, phone, contact_name, "
+                        "product_type, price_min_paise, price_max_paise) VALUES ('V', :s, "
+                        "CAST(:e AS text), '1', 'c', 'apparel', 0, 0) RETURNING id"
+                    ),
+                    {"s": slug, "e": f"{slug}@mig.test"},
+                )
+                for slug in slugs
+            ]
+            for vendor_id in (audited, bare):
+                connection.execute(
+                    text(
+                        "INSERT INTO commissions (vendor_id, state, agreed_bps, proposed_bps, "
+                        "updated_at) VALUES (:v, 'proposed', 1200, 900, '2026-06-01Z')"
+                    ),
+                    {"v": vendor_id},
+                )
+            for action, before, when in (
+                ("set", "null", "2026-01-01Z"),
+                ("proposed", "1200", "2026-06-01Z"),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO vendor_change_events (vendor_id, subject, action, "
+                        "actor_type, detail, created_at) VALUES (:v, 'commission', :a, 'system', "
+                        "jsonb_build_object('from', jsonb_build_object('agreed_bps', "
+                        "CAST(:before AS jsonb)), 'to', jsonb_build_object('agreed_bps', 1200)), "
+                        "CAST(:at AS timestamptz))"
+                    ),
+                    {"v": audited, "a": action, "before": before, "at": when},
+                )
+        command.upgrade(alembic_config, "head")
+        query = text("SELECT agreed_at::date::text FROM commissions WHERE vendor_id = :v")
+        with engine.begin() as connection:
+            assert connection.scalar(query, {"v": audited}) == "2026-01-01"
+            assert connection.scalar(query, {"v": bare}) == "2026-06-01"
+            event_id = connection.scalar(
+                text(
+                    "INSERT INTO outbox_events (vendor_id, aggregate_type, aggregate_id, "
+                    "event_type, version, payload) VALUES (:v, 'commission', :v, "
+                    "'vendor.commission_changed', 1, '{}') RETURNING id"
+                ),
+                {"v": audited},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO outbox_event_log (event_id, kind, outcome) "
+                    "VALUES (:e, 'attempt', '200')"
+                ),
+                {"e": event_id},
+            )
+        command.downgrade(alembic_config, "0021")
+        with engine.connect() as connection:
+            left = text("SELECT count(*) FROM outbox_events WHERE aggregate_type = 'commission'")
+            assert connection.scalar(left) == 0
+        columns = {c["name"] for c in inspect(engine).get_columns("commissions")}
+        assert "agreed_at" not in columns
+    finally:
+        command.upgrade(alembic_config, "head")
+        with engine.begin() as connection:
+            # The audit trail refuses deletes by trigger.
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            for table in ("outbox_events", "vendor_change_events", "commissions"):
+                connection.execute(
+                    text(f"DELETE FROM {table} WHERE vendor_id IN ({ids})"),  # noqa: S608
+                    {"slugs": slugs},
+                )
+            connection.execute(
+                text("DELETE FROM vendors WHERE slug = ANY(:slugs)"), {"slugs": slugs}
+            )
+        engine.dispose()

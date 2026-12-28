@@ -672,3 +672,4 @@ class VendorAccountService:
             await events.unpublish_vendor(db, vendor.id, "rejected_after_publish", at)
         else:
             await events.republish_vendor(db, vendor.id, at)
+            await events.commission_changed(db, vendor.id)  # a rate agreed while it waited

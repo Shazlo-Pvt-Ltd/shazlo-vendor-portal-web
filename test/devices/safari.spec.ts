@@ -26,12 +26,42 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => void (await safari?.close()))
 
+/**
+ * What a page that draws nothing is doing (#494): whether it loaded and ran its script, how far the
+ * demo's mock worker got, and whether that worker and its Cache Storage still answer.
+ */
+async function state() {
+  await safari.run(`
+    const asked = (window.__state = { registrations: 'no answer', caches: 'no answer', workerReply: 'no answer' })
+    const workers = navigator.serviceWorker
+    if (!workers) return
+    workers.addEventListener('message', (event) => (asked.workerReply = event.data?.type))
+    workers.startMessages()
+    workers.getRegistrations().then((all) => {
+      asked.registrations = all.map((r) => ({ scope: r.scope, installing: r.installing?.state, waiting: r.waiting?.state, active: r.active?.state }))
+      all[0]?.active?.postMessage('INTEGRITY_CHECK_REQUEST')
+    }, (error) => (asked.registrations = String(error)))
+    window.caches?.keys().then((keys) => (asked.caches = keys), (error) => (asked.caches = String(error)))
+  `)
+  await new Promise((resolve) => setTimeout(resolve, 3_000))
+  return safari.run(`return {
+    readyState: document.readyState,
+    visibility: document.visibilityState,
+    msSinceNavigation: Math.round(performance.now()),
+    elementsInRoot: document.getElementById('root')?.childElementCount,
+    controller: navigator.serviceWorker?.controller?.scriptURL ?? null,
+    ...window.__state,
+    loaded: performance.getEntriesByType('resource').map((r) => r.name.replace(location.origin, '') + ' ' + Math.round(r.startTime) + '-' + Math.round(r.responseEnd) + ' ms'),
+  }`)
+}
+
 test.afterEach(async () => {
   const testInfo = test.info()
   if (!safari || testInfo.status === testInfo.expectedStatus) return
   await safari.enter(null)
   await writeFile(testInfo.outputPath('page.png'), await safari.screenshot())
   console.log(`${testInfo.title} failed on: ${JSON.stringify(await safari.run('return { at: location.href, words: document.body.innerText.slice(0, 600) }'))}`)
+  console.log(`${testInfo.title} state: ${JSON.stringify(await state())}`)
 })
 
 const measureHere = () => safari.run<LayoutIssue[]>(`return (${measure.toString()})(arguments[0])`, measureInput({ touch: ios, iosZoom: ios }))

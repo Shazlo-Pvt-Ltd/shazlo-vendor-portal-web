@@ -7,6 +7,7 @@ import { ApiError } from '../../api/http'
 import { useApproveReview, useBrandReview, useRejectReview } from '../../api/queries'
 import type * as M from '../../api/model'
 import { CardTitle } from '../../components/CardTitle'
+import { Picture } from '../../components/Picture'
 import { reviewCopy } from '../../copy/review'
 import { usePhone } from '../../lib/responsive'
 import { decisionPill, queuePill } from '../../lib/status'
@@ -34,7 +35,7 @@ export default function BrandReview() {
 
 function Thumb({ url, alt }: { url: string | null; alt: string }) {
   if (!url) return <>{copy.changes.noImage}</>
-  return <Box component="img" src={url} alt={alt} sx={{ display: 'block', width: 160, maxWidth: '100%', aspectRatio: '8 / 3', objectFit: 'cover', borderRadius: `${radius.control}px`, border: `1px solid ${neutral.line}` }} />
+  return <Picture src={url} alt={alt} fallback={<>{copy.imageFailed(alt)}</>} sx={{ display: 'block', width: 160, maxWidth: '100%', aspectRatio: '8 / 3', objectFit: 'cover', borderRadius: `${radius.control}px`, border: `1px solid ${neutral.line}` }} />
 }
 
 function valueOf(field: Field, profile: Profile, when: 'before' | 'after'): ReactNode {

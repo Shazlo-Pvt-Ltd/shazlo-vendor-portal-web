@@ -3,7 +3,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from time import monotonic
-from typing import cast
+from typing import Literal, cast
 
 import asyncpg
 from fastapi import APIRouter, Request
@@ -84,8 +84,14 @@ async def _check(request: Request) -> tuple[int, dict[str, object]]:
         # For monitoring only: it never changes the status (an alert on `dead` or on the age of
         # the oldest due event is the monitor's job). Null when it could not be read, and not
         # even tried while Postgres is failing: it would only add a second timeout to the probe.
-        "outbox": await _outbox(request) if statuses.get("postgres", "ok") == "ok" else None,
+        "outbox": await _outbox(request) if _reads_outbox(request, statuses) else None,
     }
+
+
+def _reads_outbox(request: Request, statuses: dict[str, str]) -> bool:
+    # The events app's login may not read the outbox.
+    web_app = getattr(request.app.state, "web_app", None)
+    return web_app != "receiver" and statuses.get("postgres", "ok") == "ok"
 
 
 async def _outbox(request: Request) -> dict[str, int | None] | None:
@@ -115,7 +121,7 @@ async def _run(name: str, check: ReadinessCheck) -> tuple[str, str]:
 
 
 def default_readiness_checks(
-    settings: Settings, app: WebApp | None = None
+    settings: Settings, app: WebApp | Literal["receiver"] | None = None
 ) -> dict[str, ReadinessCheck]:
     async def postgres() -> None:
         dsn = libpq_url(settings.database_url)
@@ -165,8 +171,8 @@ def default_readiness_checks(
     async def shared_settings() -> None:
         # ADR 0011: REDIS_URL and OUTBOX_EVENTS_ENABLED must match the other app's. Compared
         # with the row the other app wrote at its startup (deployment_marker.py).
-        if app is None:
-            raise RuntimeError("the readiness check needs the app it runs in")
+        if app is None or app == "receiver":
+            raise RuntimeError("the readiness check needs the web app it runs in")
         dsn = libpq_url(settings.database_url)
         connection = await asyncpg.connect(dsn, timeout=CHECK_TIMEOUT_SECONDS)
         try:
@@ -182,6 +188,12 @@ def default_readiness_checks(
             raise RuntimeError("; ".join(problems))
 
     checks: dict[str, ReadinessCheck] = {"postgres": postgres, "redis": redis}
+    if app == "receiver":  # the events app: no Redis, and nothing it shares with the web apps
+        del checks["redis"]
+        if settings.env == "prod":
+            checks["database_role"] = database_role
+            checks["app_group"] = app_group
+        return checks
     if settings.env == "prod":
         checks["database_role"] = database_role
         if app is not None:

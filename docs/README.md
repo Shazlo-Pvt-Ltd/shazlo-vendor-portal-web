@@ -42,6 +42,7 @@ Where the code and the design documents use different names, the code is right:
 | 08 | [Service split](08-service-split.md) | Core and Vendor-admin: the boundary rule, what changed in the redraw, builder checklist |
 | - | [Core build and migration plan](core-build-plan.md) | The month-long plan to build Core in `shazlo-server`, migrate the old data, then migrate the app |
 | - | [Open questions](open-questions.md) | Decisions the team still has to make, each with a default |
+| - | [Decisions for open issues](decisions/README.md) | What is proposed for each open "Decide" issue, its status and build order |
 | - | [Decision records](adr/) | Why the big choices were made |
 | - | [Roadmap](ROADMAP.md) | The phases of this repository's rewrite and which are delivered |
 | - | [Going live](go-live.md) | What is left before deploying, the deploy steps, checks and rollback |

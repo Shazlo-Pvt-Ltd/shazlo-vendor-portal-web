@@ -463,6 +463,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vendor/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Orders
+         * @description The vendor's orders, newest first.
+         */
+        get: operations["list_orders_v1_vendor_orders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Order */
+        get: operations["get_order_v1_vendor_orders__order_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{order_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Order */
+        post: operations["cancel_order_v1_vendor_orders__order_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{order_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Order
+         * @description `placed` to `confirmed`. Core refuses an unpaid online order (`409 payment_pending`).
+         */
+        post: operations["confirm_order_v1_vendor_orders__order_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{order_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Order History
+         * @description The statuses Core has reported for the order, in Core's order (its `version`).
+         */
+        get: operations["get_order_history_v1_vendor_orders__order_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vendor/orders/{order_id}/ship": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ship Order
+         * @description `confirmed` to `shipped`; the courier details are optional.
+         */
+        post: operations["ship_order_v1_vendor_orders__order_id__ship_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/vendor/products": {
         parameters: {
             query?: never;
@@ -1073,6 +1187,16 @@ export interface components {
             /** Legal Name */
             legal_name?: string | null;
         };
+        /**
+         * CancelOrderRequest
+         * @example {
+         *       "reason": "This size is out of stock."
+         *     }
+         */
+        CancelOrderRequest: {
+            /** Reason */
+            reason: string;
+        };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
             /** Current Password */
@@ -1397,6 +1521,165 @@ export interface components {
              */
             status: string;
         };
+        /** OrderAddressOut */
+        OrderAddressOut: {
+            /** City */
+            city: string;
+            /** Landmark */
+            landmark?: string | null;
+            /** Line1 */
+            line1: string;
+            /** Line2 */
+            line2?: string | null;
+            /** Pincode */
+            pincode?: string | null;
+            /** State */
+            state?: string | null;
+        };
+        /** OrderDetailOut */
+        OrderDetailOut: {
+            address: components["schemas"]["OrderAddressOut"] | null;
+            /** Cancel Reason */
+            cancel_reason: string | null;
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Commission Bps */
+            commission_bps: number;
+            /** Commission Paise */
+            commission_paise: number;
+            /** Confirmation Due At */
+            confirmation_due_at: string | null;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Customer Name */
+            customer_name: string | null;
+            /** Customer Phone */
+            customer_phone: string | null;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Delivery Fee Paise */
+            delivery_fee_paise: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["OrderItemOut"][];
+            /** Number */
+            number: string;
+            payment_method: components["schemas"]["PaymentMethod"];
+            payment_status: components["schemas"]["PaymentStatus"];
+            /**
+             * Placed At
+             * Format: date-time
+             */
+            placed_at: string;
+            /** Shipped At */
+            shipped_at: string | null;
+            status: components["schemas"]["OrderStatus"];
+            /** Subtotal Paise */
+            subtotal_paise: number;
+            /** Total Paise */
+            total_paise: number;
+            /** Vendor Net Paise */
+            vendor_net_paise: number;
+            /** Version */
+            version: number;
+        };
+        /** OrderHistoryEntryOut */
+        OrderHistoryEntryOut: {
+            /** At */
+            at: string | null;
+            /** Reason */
+            reason: string | null;
+            status: components["schemas"]["OrderStatus"];
+        };
+        /** OrderHistoryOut */
+        OrderHistoryOut: {
+            /** Events */
+            events: components["schemas"]["OrderHistoryEntryOut"][];
+        };
+        /** OrderItemOut */
+        OrderItemOut: {
+            /** Color */
+            color: string | null;
+            /** Image Url */
+            image_url: string | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Size */
+            size: string | null;
+            /** Title */
+            title: string;
+            /** Unit Price Paise */
+            unit_price_paise: number;
+            /**
+             * Variant Id
+             * Format: uuid
+             */
+            variant_id: string;
+        };
+        /** OrderPageOut */
+        OrderPageOut: {
+            /** Items */
+            items: components["schemas"]["OrderSummaryOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * OrderState
+         * @description The order as Core reported it in answer to a command.
+         */
+        OrderState: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            payment_status: components["schemas"]["PaymentStatus"];
+            status: components["schemas"]["OrderStatus"];
+            /** Version */
+            version: number;
+        };
+        /**
+         * OrderStatus
+         * @enum {string}
+         */
+        OrderStatus: "placed" | "confirmed" | "shipped" | "delivered" | "cancelled" | "return_requested" | "returned" | "refunded";
+        /** OrderSummaryOut */
+        OrderSummaryOut: {
+            /** Confirmation Due At */
+            confirmation_due_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            payment_method: components["schemas"]["PaymentMethod"];
+            payment_status: components["schemas"]["PaymentStatus"];
+            /**
+             * Placed At
+             * Format: date-time
+             */
+            placed_at: string;
+            status: components["schemas"]["OrderStatus"];
+            /** Total Paise */
+            total_paise: number;
+            /** Vendor Net Paise */
+            vendor_net_paise: number;
+        };
         /** PaymentIn */
         PaymentIn: {
             /** Cash */
@@ -1404,6 +1687,16 @@ export interface components {
             /** Upi */
             upi: boolean;
         };
+        /**
+         * PaymentMethod
+         * @enum {string}
+         */
+        PaymentMethod: "cod" | "upi_on_delivery" | "online";
+        /**
+         * PaymentStatus
+         * @enum {string}
+         */
+        PaymentStatus: "pending" | "paid" | "failed" | "refunded";
         /** PayoutIn */
         PayoutIn: {
             /** Account Number */
@@ -1743,6 +2036,20 @@ export interface components {
             password: string;
             /** Token */
             token: string;
+        };
+        /**
+         * ShipOrderRequest
+         * @example {
+         *       "courier_name": "Delhivery",
+         *       "tracking_ref": "AB123456"
+         *     }
+         * @example {}
+         */
+        ShipOrderRequest: {
+            /** Courier Name */
+            courier_name?: string | null;
+            /** Tracking Ref */
+            tracking_ref?: string | null;
         };
         /**
          * SignRequest
@@ -2787,6 +3094,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    list_orders_v1_vendor_orders_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["OrderStatus"] | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_order_v1_vendor_orders__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_order_v1_vendor_orders__order_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_order_v1_vendor_orders__order_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_order_history_v1_vendor_orders__order_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderHistoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ship_order_v1_vendor_orders__order_id__ship_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ShipOrderRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -1,7 +1,7 @@
 import unicodedata
 from typing import Annotated
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, BeforeValidator
 from pydantic_core import PydanticCustomError
 
 
@@ -12,6 +12,14 @@ def _without_nul(value: str) -> str:
 
 
 DatabaseText = Annotated[str, AfterValidator(_without_nul)]
+
+
+def _trimmed(value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
+# Surrounding space is dropped before the length limits are checked.
+Trimmed = BeforeValidator(_trimmed)
 
 # Unicode categories refused in text people type: controls (NUL, bell, escape...), format
 # characters (bidirectional overrides that make "LLP‮evil" read differently, zero-width

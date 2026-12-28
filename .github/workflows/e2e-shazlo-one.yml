@@ -2,8 +2,8 @@ name: e2e-shazlo-one
 
 # The Shazlo One shell's browser tests (apps/shazlo-one/e2e) against the real stack from
 # docker-compose.yml: identity-api, vendor-api's admin app (vendor-admin-api) and seller app,
-# vendor-worker, Postgres, Redis and Mailpit. The shell and the Vendors module run as Vite dev servers
-# that Playwright starts. apps/shazlo-one/README.md, "End-to-end tests", has the same steps for a
+# vendor-worker, Postgres, Redis and Mailpit. Playwright starts the shell and the Vendors module: Vite dev
+# servers, then built apps for the slow-3G session. apps/shazlo-one/README.md, "End-to-end tests", has the same steps for a
 # laptop. Not a required check: on a pull request it runs only when something it exercises changes;
 # it runs on every push to main.
 on:

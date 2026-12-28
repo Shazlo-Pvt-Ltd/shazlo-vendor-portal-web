@@ -1,8 +1,9 @@
 import { Box, Stack, Typography } from '@mui/material'
-import { brand, fontFamily, neutral } from '@shazlo/ui'
-import { Clock, MapPin, RotateCcw, type LucideIcon } from 'lucide-react'
+import { brand, fontFamily, neutral, status } from '@shazlo/ui'
+import { Clock, ImageOff, MapPin, RotateCcw, type LucideIcon } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import type * as M from '../../api/model'
+import { Picture } from '../../components/Picture'
 import { reviewCopy } from '../../copy/review'
 
 const copy = reviewCopy.brand
@@ -45,13 +46,33 @@ export function PhonePreview({ heading, brandName, profile, note }: { heading: s
         </Box>
         <Box sx={{ pb: 2.5 }}>
           <Box sx={{ aspectRatio: '8 / 3', bgcolor: neutral.placeholder }}>
-            {profile.cover_url && <Box component="img" src={profile.cover_url} alt={copy.preview.cover} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+            {profile.cover_url && (
+              <Picture
+                src={profile.cover_url}
+                alt={copy.preview.cover}
+                sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                fallback={
+                  <Typography variant="body2" sx={{ height: '100%', display: 'grid', placeItems: 'center', px: 2, textAlign: 'center', color: status.error }}>
+                    {copy.imageFailed(copy.fields.cover_url)}
+                  </Typography>
+                }
+              />
+            )}
           </Box>
           <Box sx={{ px: 2, mt: '-28px' }}>
             {/* Positioned, so the logo paints over the cover photo it overlaps. */}
             <Box sx={{ position: 'relative', width: 56, height: 56, borderRadius: '50%', overflow: 'hidden', display: 'grid', placeItems: 'center', bgcolor: brand.cream, color: brand.brown, border: `3px solid ${neutral.surface}` }}>
               {profile.logo_url ? (
-                <Box component="img" src={profile.logo_url} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                <Picture
+                  src={profile.logo_url}
+                  alt=""
+                  sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  fallback={
+                    <Box component="span" role="img" aria-label={copy.imageFailed(copy.fields.logo_url)} sx={{ display: 'flex', color: status.error }}>
+                      <ImageOff size={20} strokeWidth={1.5} aria-hidden="true" />
+                    </Box>
+                  }
+                />
               ) : (
                 <Box component="span" aria-hidden="true" sx={{ fontFamily: fontFamily.display, fontSize: 18, lineHeight: 1 }}>
                   {initials(brandName)}

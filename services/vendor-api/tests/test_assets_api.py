@@ -18,7 +18,7 @@ from vendor_api.core.security import RATE_LIMIT_KEY_PREFIX, rate_limit_config
 from vendor_api.core.settings import Settings
 from vendor_api.db.models import Asset
 from vendor_api.services.assets import AssetService
-from vendor_api.services.cloudinary import ImageHostError, UploadedImage, sign_params
+from vendor_api.services.cloudinary import ImageHostBusy, ImageHostError, UploadedImage, sign_params
 
 SIGN = "/v1/vendor/assets/sign"
 REGISTER = "/v1/vendor/assets"
@@ -35,11 +35,14 @@ class FakeHost:
     asked: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
     down: bool = False
+    busy_for: int | None = None
 
     async def describe(self, public_id: str) -> UploadedImage | None:
         self.asked.append(public_id)
         if self.down:
             raise ImageHostError("down")
+        if self.busy_for is not None:
+            raise ImageHostBusy(self.busy_for)
         return self.stored.get(public_id)
 
     async def delete(self, public_id: str) -> None:
@@ -501,6 +504,24 @@ async def test_an_image_host_that_is_down_is_a_502_and_the_asset_stays_pending(
     assert (await asset_row(session, public_id)).status == "pending"
 
     host.down = False
+    assert (await register(uploads, uploads.a, public_id)).status_code == 201
+
+
+async def test_a_spent_image_host_quota_is_a_503_that_says_when_and_loses_nothing(
+    uploads: Tenants, host: FakeHost, session: AsyncSession
+) -> None:
+    # The quota is the whole account's, so this is not the caller's own limit (429).
+    public_id = await signed_id(uploads, uploads.a)
+    host.upload(public_id)
+    host.busy_for = 1234
+    response = await register(uploads, uploads.a, public_id)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "image_host_busy"
+    assert response.headers["retry-after"] == "1234"
+    assert host.deleted == []
+    assert (await asset_row(session, public_id)).status == "pending"
+
+    host.busy_for = None
     assert (await register(uploads, uploads.a, public_id)).status_code == 201
 
 

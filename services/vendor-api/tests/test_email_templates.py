@@ -29,6 +29,11 @@ CONTEXTS: dict[EmailTemplate, dict[str, object]] = {
         "vendor_name": "Atelier Rao",
         "destination": "the bank account ending 4821 (HDFC Bank, IFSC HDFC0001234)",
     },
+    EmailTemplate.NEW_ORDER: {"vendor_name": "Atelier Rao", "order_number": "SHZ-1001"},
+    EmailTemplate.CONFIRMATION_OVERDUE: {
+        "vendor_name": "Atelier Rao",
+        "order_number": "SHZ-1001",
+    },
 }
 PATHS = {
     EmailTemplate.VERIFY_EMAIL: "/verify-email",
@@ -40,6 +45,8 @@ PATHS = {
     EmailTemplate.VENDOR_SUSPENDED: "/login",
     EmailTemplate.VENDOR_INFO_REQUESTED: "/login",
     EmailTemplate.PAYOUT_CHANGED: "/login",
+    EmailTemplate.NEW_ORDER: "/login",
+    EmailTemplate.CONFIRMATION_OVERDUE: "/login",
 }
 
 
