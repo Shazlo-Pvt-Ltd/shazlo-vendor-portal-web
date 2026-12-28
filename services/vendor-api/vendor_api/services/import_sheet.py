@@ -416,10 +416,14 @@ def _first_worksheet(parts: "_Parts", workbook_name: str) -> tuple[str | None, b
             from_1904 = element.get("date1904", "0") not in ("", "0", "f", "false")
         elif _local_name(element) == "sheets":
             sheets = list(element)
+    # Each relationship is worked through once, however many sheets name it: one long target or
+    # type, gone through again for every sheet, took seconds.
+    tried: set[str] = set()
     for sheet in sheets[:MAX_SHEETS]:
         rel_id = sheet.get(f"{{{REL_NS}}}id")
-        if not rel_id:
+        if not rel_id or rel_id in tried:
             continue
+        tried.add(rel_id)
         rel = relationships[rel_id]
         target = rel.get("Target", "")
         if target.startswith("/"):

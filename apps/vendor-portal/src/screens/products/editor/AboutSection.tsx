@@ -79,7 +79,7 @@ function MainColour({ form, readOnly, problem, idPrefix }: { form: Form; readOnl
 
 // Up to 2 other colours, each its own field with a picker and a way to take it away again. With
 // none yet, only the button to add one.
-function OtherColours({ form, readOnly, idPrefix }: { form: Form; readOnly: boolean; idPrefix: string }) {
+function OtherColours({ form, readOnly, idPrefix, refused }: { form: Form; readOnly: boolean; idPrefix: string; refused?: string }) {
   const { control, getValues, setValue } = form
   const others = useWatch({ control, name: 'otherColours' })
   const { check, recheck } = useColourChecks(form)
@@ -133,7 +133,7 @@ function OtherColours({ form, readOnly, idPrefix }: { form: Form; readOnly: bool
                 label={copy.otherColour(index + 1)}
                 value={field.value ?? ''}
                 readOnly={readOnly}
-                error={fieldState.error?.message}
+                error={fieldState.error?.message ?? (index === 0 ? refused : undefined)}
                 pickLabel={copy.pickShade(copy.otherColour(index + 1))}
                 removeLabel={copy.removeColour(index + 1)}
                 onRemove={() => removeAt(index)}
@@ -159,7 +159,7 @@ function OtherColours({ form, readOnly, idPrefix }: { form: Form; readOnly: bool
 
 // About the product: name, who it is for, type, colours, material and description (spec §7).
 // Problems show only after the seller tries to send it for review, and go once fixed.
-export const AboutSection = memo(function AboutSection({ form, readOnly, problems, idPrefix, plain }: { form: Form; readOnly: boolean; problems: Problems; idPrefix: string; plain?: boolean }) {
+export const AboutSection = memo(function AboutSection({ form, readOnly, problems, idPrefix, plain, refusedColours }: { refusedColours?: string; form: Form; readOnly: boolean; problems: Problems; idPrefix: string; plain?: boolean }) {
   const { control, register } = form
   const text = (name: 'material' | 'description') => {
     const { ref, ...field } = register(name)
@@ -184,7 +184,7 @@ export const AboutSection = memo(function AboutSection({ form, readOnly, problem
           )}
         />
         <MainColour form={form} readOnly={readOnly} problem={problems.main_colour} idPrefix={idPrefix} />
-        <OtherColours form={form} readOnly={readOnly} idPrefix={idPrefix} />
+        <OtherColours refused={refusedColours} form={form} readOnly={readOnly} idPrefix={idPrefix} />
         <TextField {...text('material')} label={copy.material} error={Boolean(problems.material)} helperText={problems.material ?? copy.materialHint} slotProps={{ input: { readOnly }, htmlInput: { autoComplete: 'off', maxLength: LIMITS.material } }} />
         <TextField
           {...text('description')}

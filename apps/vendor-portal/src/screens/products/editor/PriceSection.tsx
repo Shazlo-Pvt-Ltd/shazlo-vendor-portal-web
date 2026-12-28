@@ -42,7 +42,7 @@ function YouReceive({ pricePaise, invalid, commission }: { pricePaise: number | 
   )
 }
 
-export const PriceSection = memo(function PriceSection({ form, readOnly, live, commission, problems, idPrefix, plain }: { form: UseFormReturn<EditorValues>; readOnly: boolean; live: boolean; commission: Schemas['Commission'] | null; problems: Problems; idPrefix: string; plain?: boolean }) {
+export const PriceSection = memo(function PriceSection({ form, readOnly, live, commission, problems, idPrefix, plain, refusedMrp }: { refusedMrp?: string; form: UseFormReturn<EditorValues>; readOnly: boolean; live: boolean; commission: Schemas['Commission'] | null; problems: Problems; idPrefix: string; plain?: boolean }) {
   const { register, control, getFieldState, trigger } = form
   const { errors } = useFormState({ control, name: ['mrp', 'price'] })
   const [mrp, price, sizes] = useWatch({ control, name: ['mrp', 'price', 'sizes'] })
@@ -63,13 +63,14 @@ export const PriceSection = memo(function PriceSection({ form, readOnly, live, c
     htmlInput: { inputMode: 'decimal', autoComplete: 'off', style: { fontVariantNumeric: 'tabular-nums' } },
   } as const
   const sellingError = errors.price?.message ?? problems.price_paise
+  const mrpError = errors.mrp?.message ?? refusedMrp
 
   return (
     <EditorSection title={copy.title} plain={plain}>
       <Stack spacing={2.5}>
         <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' } }}>
           <TextField {...money('price')} label={copy.selling} error={Boolean(sellingError)} helperText={sellingError ?? copy.sellingHint} slotProps={slot} />
-          <TextField {...money('mrp')} label={copy.mrp} error={Boolean(errors.mrp)} helperText={errors.mrp?.message ?? copy.mrpHint} slotProps={slot} />
+          <TextField {...money('mrp')} label={copy.mrp} error={Boolean(mrpError)} helperText={mrpError ?? copy.mrpHint} slotProps={slot} />
         </Box>
         {!readOnly && !invalid && priceWaitsForSize({ price, mrp, sizes }) && (
           <Typography variant="body2" role="status">

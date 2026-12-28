@@ -11,7 +11,8 @@ The rules are pure functions on `Terms`, so they are tested without a database;
 so a brand that changes its proposal meanwhile gets it reviewed again (`409 commission_changed`)
 instead of approved unseen. The admin is always the token's subject.
 
-Commission is not published to the central app: ADR 0003 has no event for it yet.
+A rate that is approved or set writes `vendor.commission_changed` to the outbox in the same
+transaction (ADR 0003, #455), once the vendor is approved.
 """
 
 import uuid
@@ -35,6 +36,8 @@ from vendor_api.db.models import (
     VendorChangeEvent,
     VendorStatus,
 )
+from vendor_api.services.outbox import OutboxWriter
+from vendor_api.services.publishing_lock import lock_publishing
 
 NOTE_MIN = 10
 
@@ -164,6 +167,9 @@ def as_http(error: CommissionRuleError) -> Exception:
 
 
 class CommissionService:
+    def __init__(self, writer: OutboxWriter | None = None) -> None:
+        self._writer = writer or OutboxWriter(True)
+
     async def get(self, db: AsyncSession, vendor_id: uuid.UUID) -> CommissionView:
         row = await db.scalar(
             select(Commission)
@@ -243,6 +249,9 @@ class CommissionService:
                 },
             )
         )
+        if after.state == CommissionState.AGREED:  # approved or set
+            await db.flush()
+            await self._writer.commission_changed(db, vendor_id)
 
     async def propose(
         self, db: AsyncSession, vendor_id: uuid.UUID, user_id: uuid.UUID, rate_bps: int
@@ -257,9 +266,14 @@ class CommissionService:
         )
 
     async def _eligible_vendor(self, db: AsyncSession, vendor_id: uuid.UUID) -> None:
-        status = await db.scalar(select(Vendor.status).where(Vendor.id == vendor_id))
+        """Locks the vendor's row, then its publishing lock (the order of a status change), until
+        the decision commits: the rate is published by the status read here."""
+        status = await db.scalar(
+            select(Vendor.status).where(Vendor.id == vendor_id).with_for_update(key_share=True)
+        )
         if status is None:
             raise VENDOR_NOT_FOUND
+        await lock_publishing(db, [vendor_id])
         if status == VendorStatus.REJECTED:
             raise VENDOR_NOT_ELIGIBLE
 

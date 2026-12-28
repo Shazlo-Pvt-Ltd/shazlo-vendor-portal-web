@@ -75,7 +75,7 @@ The shell no longer has a vendor client, vendor types, vendor Home cards or the 
 - Tests build both apps over one session and one Redis (`tests/support.py`), so a whole flow (a vendor submits, an admin approves) still runs in one test.
 - Two committed OpenAPI documents instead of one; `python -m vendor_api.cli export-openapi` writes both and `--check` checks both.
 - Two settings must match across the apps (`REDIS_URL`, `OUTBOX_EVENTS_ENABLED`). Each app writes a fingerprint of both (never the URL) into `app_deployment_markers` at startup (migration 0014); in production `/ready` fails in either app if the other's differs, and logs it at startup. The startup never refuses to run, because a rolling change of Redis restarts the apps one at a time. For the same reason a deploy is gated on `/health`, never on `/ready`: during such a change both apps report not ready until both have restarted.
-- In production `/ready` also checks that each app logs in as its own group (`app_group`), and the migration and `db-logins` need an owner with `CREATEROLE` (migration 0012 creates the group roles). `db-logins` refuses to run before the migrations and refuses a password that is not URL-safe.
+- In production `/ready` also checks that each app logs in as its own group (`app_group`), the worker refuses to start on a login that is not in its own group alone, and the migration and `db-logins` need an owner with `CREATEROLE` (migration 0012 creates the group roles). `db-logins` refuses to run before the migrations and refuses a password that is not URL-safe.
 
 **Follow-ups:**
 
@@ -94,3 +94,7 @@ The shell no longer has a vendor client, vendor types, vendor Home cards or the 
 - **One login for both apps.** Simpler to run, but either app could then do everything the other can, down to dropping a table. The per-app logins cost a migration, a CLI command and three passwords.
 - **A new `vendor-admin-api` audience.** It needs a coordinated change to identity-api's `AUDIENCE_ROLES`, the shell's registry and vendor-api, and buys nothing while only the admin app verifies identity-api tokens.
 - **Navigation in the shell's registry instead of a module manifest.** Renaming a module page would then need a shell release, and the shell's config would hold the module's routes.
+
+## Addendum (2026-12-26): a fourth deployable for Core's events (#457)
+
+`POST /internal/v1/events` runs as its own app (`vendor_api.events_main:app`, port 8005) with its own group role, `vendor_receiver`. The design keeps `/internal/*` off the internet by having the proxy answer 404 on public hostnames; this repository holds no proxy configuration, and the seller and admin apps are both public. A separate app that is never published does not depend on a proxy rule, and its login keeps the order copy read-only for the public apps (ADR 0008): neither can write an order.

@@ -227,7 +227,9 @@ async def list_outbox(
         Literal["pending", "sending", "sent", "dead"] | None,
         Query(description="Only events in this status"),
     ] = None,
-    aggregate_type: Annotated[Literal["brand_profile", "product", "vendor"] | None, Query()] = None,
+    aggregate_type: Annotated[
+        Literal["brand_profile", "product", "vendor", "commission"] | None, Query()
+    ] = None,
     vendor_id: Annotated[uuid.UUID | None, Query()] = None,
     state: Annotated[
         OutboxState | None,
@@ -263,7 +265,10 @@ async def list_outbox(
 @router.get("/stats")
 async def get_stats(response: Response, db: Db) -> OutboxStatsOut:
     """How many events are `pending`, `sending` and `dead`, and how long the oldest due one has
-    waited (also on `/ready`, for monitoring)."""
+    waited (also on `/ready`, for monitoring).
+
+    No screen calls this (the outbox list carries its own `counts`): it is for operators and
+    monitoring holding an admin token (docs/runbooks/central-publishing.md)."""
     no_store(response)
     stats = await outbox_stats(db, datetime.now(UTC))
     return OutboxStatsOut(

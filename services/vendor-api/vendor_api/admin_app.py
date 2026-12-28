@@ -15,6 +15,7 @@ from vendor_api.api import (
     admin,
     admin_commission,
     admin_module_summary,
+    admin_orders,
     admin_outbox,
     admin_queue,
     admin_reviews,
@@ -23,7 +24,7 @@ from vendor_api.api import (
     admin_vendors,
     health,
 )
-from vendor_api.app_common import add_common_state, add_middleware, new_app
+from vendor_api.app_common import add_common_state, add_core_client, add_middleware, new_app
 from vendor_api.core.security import refresh_token_config
 from vendor_api.core.settings import Settings, get_settings
 from vendor_api.services.admin_queue import AdminQueueService
@@ -77,6 +78,7 @@ def create_admin_app(
     app.state.outbox_admin = OutboxAdminService()
     app.state.size_charts = SizeChartService()
     app.state.admin_summary = AdminSummaryService()
+    add_core_client(app, settings)
     # The seller app's refresh store (same Redis, same `vendor:` prefix): suspending or rejecting
     # a vendor ends its sessions there.
     app.state.refresh_tokens = RefreshTokenStore(app.state.redis, refresh_token_config(settings))
@@ -104,5 +106,6 @@ def create_admin_app(
     v1.include_router(admin_outbox.router)
     v1.include_router(admin_summary.router)
     v1.include_router(admin_module_summary.router)
+    v1.include_router(admin_orders.router)
     app.include_router(v1)
     return app

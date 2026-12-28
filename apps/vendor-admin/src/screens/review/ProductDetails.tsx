@@ -4,6 +4,7 @@ import { GitCompareArrows, IndianRupee, Ruler, Shirt, Tags } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type * as M from '../../api/model'
 import { CardTitle } from '../../components/CardTitle'
+import { Picture } from '../../components/Picture'
 import { reviewCopy } from '../../copy/review'
 import { formatCount, formatINR } from '../../lib/format'
 import { usePhone } from '../../lib/responsive'
@@ -368,7 +369,16 @@ export function SizesCard({ version }: { version: Version }) {
 export function SizeChartCard({ chart }: { chart: NonNullable<Version['size_chart']> }) {
   const c = copy.sizeChart
   const photo = (url: string) => (
-    <Box component="img" src={url} alt={c.photoAlt(chart.product_type)} sx={{ display: 'block', width: '100%', maxWidth: 320, borderRadius: `${radius.card}px`, border: `1px solid ${neutral.line}` }} />
+    <Picture
+      src={url}
+      alt={c.photoAlt(chart.product_type)}
+      sx={{ display: 'block', width: '100%', maxWidth: 320, borderRadius: `${radius.card}px`, border: `1px solid ${neutral.line}` }}
+      fallback={
+        <Typography variant="body2" sx={{ color: status.error }}>
+          {copy.photos.failed(c.title)}
+        </Typography>
+      }
+    />
   )
   if (chart.kind === 'photo') {
     return (

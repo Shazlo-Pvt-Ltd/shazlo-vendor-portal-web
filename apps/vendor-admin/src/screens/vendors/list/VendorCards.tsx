@@ -74,7 +74,7 @@ function VendorCard({ vendor, onMenu }: { vendor: Vendor; onMenu: (anchor: HTMLE
           {`${copy.since} ${formatDate(vendor.since)}`}
         </Typography>
       </Stack>
-      <Typography variant="body2" component="div" sx={{ mt: 1.25 }}>
+      <Typography variant="body2" component="div" sx={{ mt: 1.25, overflowWrap: 'anywhere' }}>
         {vendor.owner_name}
         <Typography variant="mono" component="span" color="textSecondary" sx={{ ml: 1, whiteSpace: 'nowrap' }}>
           {vendor.phone}

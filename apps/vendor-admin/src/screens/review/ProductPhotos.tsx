@@ -4,6 +4,7 @@ import { ImageOff, Images } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import type * as M from '../../api/model'
 import { CardTitle } from '../../components/CardTitle'
+import { Picture } from '../../components/Picture'
 import { reviewCopy, type Slot } from '../../copy/review'
 import { srOnly } from '../../lib/a11y'
 
@@ -69,7 +70,7 @@ function Thumb({ photo, selected, onSelect }: { photo: Shown; selected: boolean;
         '&.Mui-focusVisible': { outline: `2px solid ${neutral.ink}`, outlineOffset: 2 },
       }}
     >
-      <Box component="img" src={photo.url} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      <Picture src={photo.url} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} fallback={<ImageOff size={20} strokeWidth={1.5} color={status.error} aria-hidden="true" />} />
       {photo.isNew && <NewTag id={tagId} />}
     </ButtonBase>
   )
@@ -137,7 +138,16 @@ export function ProductPhotos({ title, version, compareTo }: { title: string; ve
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2.5} sx={{ alignItems: 'flex-start' }}>
         <Box sx={{ width: { xs: '100%', sm: 280 }, maxWidth: 360, flexShrink: 0, aspectRatio: '4 / 5', borderRadius: `${radius.card}px`, overflow: 'hidden', bgcolor: neutral.placeholder, display: 'grid', placeItems: 'center', color: neutral.inkSecondary }}>
           {current ? (
-            <Box component="img" src={current.url} alt={copy.alt(current.name, title)} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+            <Picture
+              src={current.url}
+              alt={copy.alt(current.name, title)}
+              sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              fallback={
+                <Typography variant="body2" sx={{ px: 2, textAlign: 'center', color: status.error }}>
+                  {copy.failed(current.name)}
+                </Typography>
+              }
+            />
           ) : (
             <Typography variant="body2">{copy.none}</Typography>
           )}

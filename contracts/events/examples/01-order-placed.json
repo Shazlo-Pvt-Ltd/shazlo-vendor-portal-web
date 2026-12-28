@@ -1,0 +1,47 @@
+{
+  "event_id": "eeeeeeee-0000-4000-8000-000000000001",
+  "type": "order.placed",
+  "version": 1,
+  "occurred_at": "2026-12-06T00:00:00Z",
+  "producer": "core",
+  "payload": {
+    "order_id": "11111111-1111-4111-8111-111111111111",
+    "number": "SHZ-1001",
+    "vendor_id": "9b2f1c3e-0d4a-4c1e-8f6a-2b7d5e9a1c30",
+    "customer_id": "3c0f7a52-6d8e-4b1a-9f2c-5a7e1d4b8c60",
+    "customer_name": "Priya Example",
+    "customer_phone": "+919800000001",
+    "address": {
+      "line1": "12 Sample Lane",
+      "line2": null,
+      "landmark": "Near the park",
+      "city": "Pune",
+      "state": "Maharashtra",
+      "pincode": "411001"
+    },
+    "items": [
+      {
+        "product_id": "aaaaaaaa-0000-4000-8000-000000000001",
+        "variant_id": "bbbbbbbb-0000-4000-8000-000000000001",
+        "title": "Block-print kurta",
+        "size": "M",
+        "color": "Indigo",
+        "image_url": "https://images.example/kurta.jpg",
+        "unit_price_paise": 149900,
+        "quantity": 2
+      }
+    ],
+    "subtotal_paise": 299800,
+    "delivery_fee_paise": 4900,
+    "total_paise": 304700,
+    "commission_bps": 1500,
+    "commission_paise": 44970,
+    "vendor_net_paise": 254830,
+    "payment_method": "cod",
+    "payment_status": "pending",
+    "status": "placed",
+    "placed_at": "2026-12-01T10:00:00Z",
+    "confirmation_due_at": "2026-12-02T10:00:00Z",
+    "version": 1
+  }
+}

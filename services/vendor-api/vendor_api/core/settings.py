@@ -43,6 +43,7 @@ RATE_LIMITED_ENDPOINTS = frozenset(
         "bulk_import",
         "product_write",
         "store_write",
+        "order_write",
         "ifsc_lookup",
         "commission_proposal",
     }
@@ -62,6 +63,7 @@ PUBLISHED_SIGNING_SECRETS = frozenset(
     {
         "central-stub-dev-secret-change-me-0123456789",
         "shazlo-contract-test-secret-not-for-production",
+        "internal-dev-secret-core-to-vendor-change-me",
     }
 )
 # OWASP's Argon2id settings, each as strong as the others (memory in KiB, passes; one lane):
@@ -180,15 +182,15 @@ class Settings(BaseSettings):
     rate_limit_change_password_user: Rule = RateRule(limit=5, window_seconds=900)
     # Signing an upload lets a user store a file at the provider, so it is limited per user.
     # Not fail-closed by default (a Redis outage should not stop uploads); add `asset_sign` to
-    # RATE_LIMIT_FAIL_CLOSED to make it so.
-    rate_limit_asset_sign_user: Rule = RateRule(limit=60, window_seconds=3600)
+    # RATE_LIMIT_FAIL_CLOSED to make it so. 600 an hour is about 65 products of 9 photos (#475).
+    rate_limit_asset_sign_user: Rule = RateRule(limit=600, window_seconds=3600)
     # Registering an uploaded image asks Cloudinary's Admin API what was stored, and that quota is
     # the whole account's: a pending asset answers 409 as often as it is asked. So the calls that
     # ask (not those for an image already registered) are limited per user, with room for every
     # signature a user may get and the portal's retries of each (up to 4). Like signing, it is not
     # fail-closed by default: an outage would otherwise strand every file uploaded meanwhile. Add
     # `asset_sign` and `asset_register` to RATE_LIMIT_FAIL_CLOSED to guard the quota instead.
-    rate_limit_asset_register_user: Rule = RateRule(limit=300, window_seconds=3600)
+    rate_limit_asset_register_user: Rule = RateRule(limit=2400, window_seconds=3600)
     # A bulk import (or a validation run of one) parses a whole file, so it is limited per vendor.
     # Not fail-closed by default; add `bulk_import` to RATE_LIMIT_FAIL_CLOSED to make it so.
     rate_limit_bulk_import_vendor: Rule = RateRule(limit=10, window_seconds=3600)
@@ -202,6 +204,8 @@ class Settings(BaseSettings):
     # Not fail-closed by default, so a Redis outage never stops a seller from saving.
     rate_limit_product_write_vendor: Rule = RateRule(limit=300, window_seconds=60)
     rate_limit_store_write_vendor: Rule = RateRule(limit=60, window_seconds=60)
+    # Order actions (confirm, cancel, ship), per user (design 9, "others").
+    rate_limit_order_write_vendor: Rule = RateRule(limit=120, window_seconds=60)
     # The IFSC lookup needs no account (sign-up uses it), so it is limited per client IP.
     rate_limit_ifsc_lookup_ip: Rule = RateRule(limit=60, window_seconds=60)
     # Each proposal lands in the reviewers' queue, so a brand cannot flood it.
@@ -312,6 +316,11 @@ class Settings(BaseSettings):
     # at least 32 characters, never in the repository (docs/runbooks/central-api-key-rotation.md).
     central_signing_key_id: str | None = None
     central_signing_secret: SecretStr | None = None
+    # Commands to Core (design section 8.2): stock and order changes. All three or none; without
+    # them a command answers 503. Same rules as the CENTRAL_* settings.
+    core_api_url: str | None = None
+    core_signing_key_id: str | None = None
+    core_signing_secret: SecretStr | None = None
     # Reconciliation (ADR 0003, section 6): once a day the worker compares what the central app
     # holds with what vendor-api has published and re-sends the current state of what is behind.
     # `reconcile_at` is the time of day in UTC (HH:MM); the run stops writing while more than
@@ -319,6 +328,11 @@ class Settings(BaseSettings):
     reconcile_enabled: bool = True
     reconcile_at: str = "03:00"
     reconcile_max_pending: int = Field(default=1000, ge=1, le=1_000_000)
+
+    # The secret Core signs its events with (docs/05-api-design.md section 8.1): one per
+    # direction, at least 32 characters. Only the events app reads it, and it refuses to start
+    # without one.
+    internal_hmac_secret_inbound: SecretStr | None = None
 
     @field_validator("reconcile_at")
     @classmethod
@@ -492,32 +506,40 @@ class Settings(BaseSettings):
             )
         return value
 
-    @model_validator(mode="after")
-    def _check_central(self) -> Self:
+    def _check_signed_peer(
+        self,
+        prefix: str,
+        url: str | None,
+        url_name: str,
+        key_id: str | None,
+        secret: SecretStr | None,
+    ) -> tuple[str | None, str | None, SecretStr | None]:
+        """The address, key id and secret of a service we send signed requests to."""
         # `CENTRAL_API_URL=` copied from .env.example means "not set".
-        url = (self.central_api_url or "").strip().rstrip("/") or None
-        key_id = (self.central_signing_key_id or "").strip() or None
-        secret = self.central_signing_secret
+        url = (url or "").strip().rstrip("/") or None
+        key_id = (key_id or "").strip() or None
         if secret is not None and not secret.get_secret_value().strip():
             secret = None
-        self.central_api_url, self.central_signing_key_id = url, key_id
-        self.central_signing_secret = secret
         if key_id is not None:
             try:
                 check_key_id(key_id)
             except ValueError as error:
-                raise ValueError(f"CENTRAL_SIGNING_KEY_ID: {error}") from None
+                raise ValueError(f"{prefix}_SIGNING_KEY_ID: {error}") from None
         if url is not None:
             parts = urlsplit(url)
+            try:
+                _ = parts.port  # raises for one that is not a number up to 65535
+            except ValueError:
+                raise ValueError(f"{url_name} must be an http(s) URL") from None
             if parts.scheme not in {"http", "https"} or not parts.hostname:
-                raise ValueError("CENTRAL_API_URL must be an http(s) URL")
+                raise ValueError(f"{url_name} must be an http(s) URL")
             if parts.scheme != "https" and self.env != "dev":
-                raise ValueError("CENTRAL_API_URL must be https outside dev")
+                raise ValueError(f"{url_name} must be https outside dev")
             if parts.query or parts.fragment or parts.username or parts.password:
-                raise ValueError("CENTRAL_API_URL must not hold credentials, a query or a fragment")
+                raise ValueError(f"{url_name} must not hold credentials, a query or a fragment")
         if secret is not None and len(secret.get_secret_value()) < MIN_HMAC_KEY_LENGTH:
             raise ValueError(
-                f"CENTRAL_SIGNING_SECRET must be at least {MIN_HMAC_KEY_LENGTH} characters"
+                f"{prefix}_SIGNING_SECRET must be at least {MIN_HMAC_KEY_LENGTH} characters"
             )
         if (
             self.env == "prod"
@@ -525,15 +547,62 @@ class Settings(BaseSettings):
             and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS
         ):
             raise ValueError(
-                "CENTRAL_SIGNING_SECRET is a development or test secret from the repository: "
+                f"{prefix}_SIGNING_SECRET is a development or test secret from the repository: "
                 "generate one for prod (docs/runbooks/central-api-key-rotation.md)"
             )
+        return url, key_id, secret
+
+    @model_validator(mode="after")
+    def _check_core(self) -> Self:
+        url, key_id, secret = self._check_signed_peer(
+            "CORE",
+            self.core_api_url,
+            "CORE_API_URL",
+            self.core_signing_key_id,
+            self.core_signing_secret,
+        )
+        self.core_api_url, self.core_signing_key_id = url, key_id
+        self.core_signing_secret = secret
+        if len({url is None, key_id is None, secret is None}) != 1:
+            raise ValueError(
+                "CORE_API_URL, CORE_SIGNING_KEY_ID and CORE_SIGNING_SECRET go together"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_central(self) -> Self:
+        url, key_id, secret = self._check_signed_peer(
+            "CENTRAL",
+            self.central_api_url,
+            "CENTRAL_API_URL",
+            self.central_signing_key_id,
+            self.central_signing_secret,
+        )
+        self.central_api_url, self.central_signing_key_id = url, key_id
+        self.central_signing_secret = secret
         if self.central_publishing_enabled and not self.outbox_events_enabled:
             raise ValueError("CENTRAL_PUBLISHING_ENABLED needs OUTBOX_EVENTS_ENABLED")
         if self.central_publishing_enabled and (url is None or key_id is None or secret is None):
             raise ValueError(
                 "CENTRAL_PUBLISHING_ENABLED needs CENTRAL_API_URL, CENTRAL_SIGNING_KEY_ID and "
                 "CENTRAL_SIGNING_SECRET"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_internal_secret(self) -> Self:
+        secret = self.internal_hmac_secret_inbound
+        if secret is None or not secret.get_secret_value().strip():
+            self.internal_hmac_secret_inbound = None  # copied empty from .env.example: not set
+            return self
+        if len(secret.get_secret_value()) < MIN_HMAC_KEY_LENGTH:
+            raise ValueError(
+                f"INTERNAL_HMAC_SECRET_INBOUND must be at least {MIN_HMAC_KEY_LENGTH} characters"
+            )
+        if self.env == "prod" and secret.get_secret_value().strip() in PUBLISHED_SIGNING_SECRETS:
+            raise ValueError(
+                "INTERNAL_HMAC_SECRET_INBOUND is a development secret from the repository: "
+                "generate one for prod"
             )
         return self
 

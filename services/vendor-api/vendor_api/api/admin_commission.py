@@ -53,7 +53,10 @@ class SetRateIn(AdminRequest):
 async def get_vendor_commission(
     vendor_id: uuid.UUID, response: Response, db: Db, commissions: Commissions
 ) -> CommissionOut:
-    """A brand's commission. `404` for an unknown vendor."""
+    """A brand's commission. `404` for an unknown vendor.
+
+    No screen calls this (the vendor list and detail carry `commission`): it is for API clients
+    that need one brand's commission alone, such as Shazlo One's end-to-end tests."""
     no_store(response)
     return commission_out(await commissions.admin_view(db, vendor_id))
 
