@@ -6,6 +6,7 @@
     "url": "https://catalogue.test/",
     "roles": ["vendor_reviewer", "super_admin"],
     "audience": "vendor-api",
+    "allow": "clipboard-write",
     "summaryUrl": "https://catalogue-api.test/v1/summary"
   },
   {

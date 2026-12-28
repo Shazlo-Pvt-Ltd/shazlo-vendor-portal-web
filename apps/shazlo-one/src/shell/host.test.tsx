@@ -38,7 +38,7 @@ afterEach(() => {
 })
 
 describe('the frame', () => {
-  it('has the minimal sandbox, no referrer and no powerful features', async () => {
+  it('has the minimal sandbox, no referrer and only the feature its registry entry grants', async () => {
     await renderShell({ route: '/catalogue/queue' })
     const iframe = await screen.findByTitle('Catalogue')
     expect(iframe.getAttribute('sandbox')).toBe(IFRAME_SANDBOX)
@@ -46,7 +46,17 @@ describe('the frame', () => {
     expect(tokens).toEqual(['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-downloads'])
     for (const forbidden of ['allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-modals']) expect(tokens).not.toContain(forbidden)
     expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer')
-    expect(iframe.getAttribute('allow')).toBe('')
+    // The test registry grants Catalogue what the real one grants Vendors: writing to the clipboard.
+    expect(iframe.getAttribute('allow')).toBe('clipboard-write')
+  })
+
+  it('has no powerful features for a module whose entry grants none, even right after one that has', async () => {
+    const { router } = await renderShell({ route: '/catalogue/queue' })
+    const first = await screen.findByTitle('Catalogue')
+    await act(() => router.navigate('/campaigns/drafts'))
+    const second = await screen.findByTitle('Campaigns')
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('allow')).toBe('')
   })
 
   it('has its listener up before it is given an address', async () => {

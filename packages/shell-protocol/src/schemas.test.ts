@@ -109,6 +109,16 @@ describe('parseRegistry', () => {
     expect(() => parseRegistry([{ ...vendors, ...change }], 'production')).toThrow(message)
   })
 
+  it('grants a module only the clipboard-write feature, and only when its entry asks', () => {
+    const [asks, silent] = parseRegistry([{ ...vendors, allow: 'clipboard-write' }, marketing], 'production')
+    expect(asks?.allow).toBe('clipboard-write')
+    expect(silent?.allow).toBeUndefined()
+  })
+
+  it.each(['', 'clipboard-read', 'camera', 'clipboard-write *', 'clipboard-write; camera', 'clipboard-write; clipboard-read', 'Clipboard-Write', ['clipboard-write'], true, null])('refuses allow %j', (allow) => {
+    expect(() => parseRegistry([{ ...vendors, allow }], 'production')).toThrow(/allow/)
+  })
+
   it('refuses two modules with the same id, origin or base path, listing every problem', () => {
     const twin = { ...marketing, id: 'vendor-admin', url: vendors.url, basePath: '/vendors' }
     expect(() => parseRegistry([vendors, twin], 'production')).toThrow(/same id[\s\S]*same origin[\s\S]*same basePath/)

@@ -115,7 +115,7 @@ The iframe element:
   title="Vendors"
   sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
   referrerpolicy="no-referrer"
-  allow=""
+  allow="clipboard-write"
 ></iframe>
 ```
 
@@ -127,7 +127,9 @@ The iframe element:
 | `allow-downloads` | CSV exports from review lists |
 | *(omitted)* `allow-top-navigation`, `allow-popups`, `allow-modals` | The module must not navigate the shell, open windows or block with dialogs. It uses `toast` instead |
 
-`allow=""` grants no powerful browser features (camera, microphone, geolocation and so on).
+`allow=""` grants no powerful browser features (camera, microphone, geolocation and so on). It is what every module gets unless its registry entry ([ADR 0011](0011-vendor-portal-and-vendors-module-as-microservices.md)) says otherwise.
+
+**One exception: writing to the clipboard** (#443). An entry may carry `"allow": "clipboard-write"`, and the shell then frames that module with `allow="clipboard-write"`, delegated to the origin in the frame's address only. Only the Vendors module has it, for Publishing's **Copy payload** button. A module with it can replace what is on the admin's clipboard, but never read it. The registry accepts no other value, so any further feature is a change to the protocol package and to this ADR, and no message from a module can ask for one.
 
 The frame loads the module page the shell URL names (`/vendors/queue` loads the module's `/queue`), so a deep link opens where it points. That address is checked like a path a module sends: one that could climb out of the module (`//host`, `/\host`, `/../`) loads the module's home page instead, and the result must be on the module's origin. It never carries a token. `allow-same-origin` is only safe because the module has an origin of its own, so the shell refuses to frame a module registered on the shell's own origin (no frame, no token).
 
