@@ -137,7 +137,7 @@ test.describe('Shazlo One', () => {
       { path: '/admins', words: 'Admins & roles' },
       { path: '/vendors/dashboard', words: 'Vendor dashboard', name: 'Dashboard' },
       { path: '/vendors/queue', words: 'Review queue', name: 'Review queue' },
-      { path: '/vendors/vendors', words: 'Vendors', name: 'All vendors' },
+      { path: '/vendors/vendors', words: 'All vendors', name: 'All vendors' },
       { path: '/vendors/publishing', words: 'Publishing', name: 'Publishing to the app' },
     ]
     for (const { path, words, name } of pages) {
