@@ -47,7 +47,7 @@ class SizeChartOut(BaseModel):
     updated_at: datetime | None
 
 
-def _group(group: str) -> SizeChartGroup:
+def chart_group(group: str) -> SizeChartGroup:
     try:
         return SizeChartGroup(group)
     except ValueError:
@@ -71,7 +71,7 @@ async def get_size_chart(
     """The brand's chart for a group (`bottoms`, `tops`, `dresses`, `jackets`); empty when none
     is saved. `404` for any other group."""
     no_store(response)
-    return size_chart_out(await charts.get(db, current.vendor.id, _group(group)))
+    return size_chart_out(await charts.get(db, current.vendor.id, chart_group(group)))
 
 
 @router.put("/{group}", dependencies=[Depends(limit_store_writes)])
@@ -83,6 +83,6 @@ async def save_size_chart(
     the brand's own ready `size_chart` images (sign the upload with kind `size_chart`). An empty
     chart without a photo deletes it."""
     no_store(response)
-    chart_group = _group(group)
-    view = await charts.save(db, current.vendor.id, current.user.id, chart_group, body)
+    group_id = chart_group(group)
+    view = await charts.save(db, current.vendor.id, current.user.id, group_id, body)
     return size_chart_out(view)

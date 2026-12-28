@@ -560,6 +560,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/vendors/{vendor_id}/size-charts/{group}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Vendor Size Chart
+         * @description The vendor's **current** chart for a group (`bottoms`, `tops`, `dresses`, `jackets`): not a
+         *     copy taken when a product was sent for review, so it may have changed since. Empty, with a
+         *     null `updated_at`, when none is saved. `404` for an unknown vendor or any other group.
+         */
+        get: operations["get_vendor_size_chart_v1_admin_vendors__vendor_id__size_charts__group__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/vendors/{vendor_id}/store-details": {
         parameters: {
             query?: never;
@@ -1557,6 +1579,23 @@ export interface components {
             commission_bps: number;
             /** Note */
             note?: string | null;
+        };
+        /** SizeChartOut */
+        SizeChartOut: {
+            /** Group */
+            group: string;
+            /** Measurements */
+            measurements: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Photo Asset Id */
+            photo_asset_id: string | null;
+            /** Photo Url */
+            photo_url: string | null;
+            /** Updated At */
+            updated_at: string | null;
         };
         /** StatusEventOut */
         StatusEventOut: {
@@ -2690,6 +2729,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VendorDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_vendor_size_chart_v1_admin_vendors__vendor_id__size_charts__group__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vendor_id: string;
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SizeChartOut"];
                 };
             };
             /** @description Validation Error */

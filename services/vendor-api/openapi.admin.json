@@ -2257,6 +2257,66 @@
         "title": "SetRateIn",
         "type": "object"
       },
+      "SizeChartOut": {
+        "properties": {
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "measurements": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Measurements",
+            "type": "object"
+          },
+          "photo_asset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Asset Id"
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "group",
+          "measurements",
+          "photo_asset_id",
+          "photo_url",
+          "updated_at"
+        ],
+        "title": "SizeChartOut",
+        "type": "object"
+      },
       "StatusEventOut": {
         "properties": {
           "actor_id": {
@@ -5073,6 +5133,64 @@
         "summary": "Request Vendor Info",
         "tags": [
           "admin-vendors"
+        ]
+      }
+    },
+    "/v1/admin/vendors/{vendor_id}/size-charts/{group}": {
+      "get": {
+        "description": "The vendor's **current** chart for a group (`bottoms`, `tops`, `dresses`, `jackets`): not a\ncopy taken when a product was sent for review, so it may have changed since. Empty, with a\nnull `updated_at`, when none is saved. `404` for an unknown vendor or any other group.",
+        "operationId": "get_vendor_size_chart_v1_admin_vendors__vendor_id__size_charts__group__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vendor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vendor Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "title": "Group",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SizeChartOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Vendor Size Chart",
+        "tags": [
+          "admin"
         ]
       }
     },

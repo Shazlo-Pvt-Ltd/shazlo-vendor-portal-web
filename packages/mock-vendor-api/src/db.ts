@@ -87,6 +87,14 @@ export interface Decision {
   reviewer: string
 }
 
+export interface SizeChartRecord {
+  vendorId: string
+  group: string
+  measurements: Record<string, Record<string, number | null>>
+  photo_url: string | null
+  updated_at: string
+}
+
 export interface MockVendorApi {
   now: () => Date
   vendors: VendorRecord[]
@@ -94,6 +102,7 @@ export interface MockVendorApi {
   brands: BrandRecord[]
   outbox: OutboxRecord[]
   decisions: Decision[]
+  sizeCharts: SizeChartRecord[]
   seq: number
 }
 
@@ -122,30 +131,27 @@ const C = {
   multi: colour('Multicolour', null),
 }
 
-// Kalki Studio's charts: a table for kurtas, a photo of their own chart for shirts.
-const KALKI_KURTAS: S.SizeChart = {
-  kind: 'table',
-  product_type: 'Kurtas',
-  measurements: ['Chest', 'Waist', 'Length', 'Shoulder'],
-  rows: [
-    { size: 'XS', cm: [86, 76, 104, null] },
-    { size: 'S', cm: [91, 81, 105, 35] },
-    { size: 'M', cm: [96, 86, 106, 36.5] },
-    { size: 'L', cm: [102, 92, 107, 38] },
-    { size: 'XL', cm: [108, 98, 108, 39.5] },
-  ],
-}
-const KALKI_SHIRTS: S.SizeChart = {
-  kind: 'photo',
-  product_type: 'Shirts',
-  url: chartPhoto([
-    ['Size', 'Chest', 'Length'],
-    ['S', '96', '72'],
-    ['M', '101', '74'],
-    ['L', '106', '76'],
-    ['XL', '112', '78'],
-  ]),
-}
+// Kalki Studio's charts, as vendor-api keeps them (one per group of product types): measurements for
+// kurtas, a photo of their own chart for shirts.
+const measured = (bust: number, waist: number, hip: number, length: number | null) => ({ bust, waist, hip, length })
+const KALKI_CHARTS: Pick<SizeChartRecord, 'group' | 'measurements' | 'photo_url'>[] = [
+  {
+    group: 'dresses',
+    measurements: { XS: measured(82, 66, 90, null), S: measured(87, 71, 95, 105), M: measured(92, 76, 100, 106.5), L: measured(98, 82, 106, 107), XL: measured(104, 88, 112, 108) },
+    photo_url: null,
+  },
+  {
+    group: 'tops',
+    measurements: {},
+    photo_url: chartPhoto([
+      ['Size', 'Chest', 'Length'],
+      ['S', '96', '72'],
+      ['M', '101', '74'],
+      ['L', '106', '76'],
+      ['XL', '112', '78'],
+    ]),
+  },
+]
 
 type Slot = S.ProductPhoto['slot']
 type VersionOptions = {
@@ -157,7 +163,6 @@ type VersionOptions = {
   slots?: Slot[]
   tryOn?: number
   stock?: number[]
-  chart?: S.SizeChart | null
 }
 
 function version(sku: string, title: string, rupees: number, mrp: number | null, type: string, opts: VersionOptions = {}): Version {
@@ -177,7 +182,7 @@ function version(sku: string, title: string, rupees: number, mrp: number | null,
     variants: sizes.map((size, i) => ({ size, sku: `${sku}-${size === 'One size' ? 'OS' : size}`, stock: stock[i]! })),
     photos: slots.map((slot) => ({ id: `${sku}-${slot}`, url: swatch(sku, slot), slot })),
     try_on_photos: Array.from({ length: opts.tryOn ?? 5 }, (_, n) => ({ id: `${sku}-tryon-${n + 1}`, url: swatch(sku, 'tryon', n) })),
-    size_chart: opts.chart ?? null,
+    size_chart: null,
   }
 }
 
@@ -409,10 +414,10 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   type ProductSeed = [id: string, sku: string, vendor: string, title: string, rupees: number, mrp: number | null, type: string, ageHours: number, kind: 'new' | 'edit' | 'resubmission', opts: VersionOptions]
   const ONE_SIZE = { stock: [8] }
   const SEEDS: ProductSeed[] = [
-    [PRODUCT_IDS.ajrakh, 'KS-AJR-014', VENDOR_IDS.kalki, 'Ajrakh Block-Print Kurta', 2499, 2999, 'Kurtas', 2, 'resubmission', { colour: C.indigo, others: [C.madder], slots: ['front', 'back', 'detail', 'worn', 'extra'], stock: [4, 8, 10, 6, 3], chart: KALKI_KURTAS }],
+    [PRODUCT_IDS.ajrakh, 'KS-AJR-014', VENDOR_IDS.kalki, 'Ajrakh Block-Print Kurta', 2499, 2999, 'Kurtas', 2, 'resubmission', { colour: C.indigo, others: [C.madder], slots: ['front', 'back', 'detail', 'worn', 'extra'], stock: [4, 8, 10, 6, 3] }],
     [PRODUCT_IDS.dabuSkirt, 'KS-DAB-040', VENDOR_IDS.kalki, 'Dabu Print Wrap Skirt', 1450, 1650, 'Skirts', 19, 'new', { colour: C.indigo, material: 'Cotton cambric' }],
-    [PRODUCT_IDS.handloom, 'KS-HCS-003', VENDOR_IDS.kalki, 'Handloom Cotton Shirt — Rust', 1199, 1499, 'Shirts', 20, 'edit', { gender: 'men', colour: C.rust, material: '100% handloom cotton', stock: [0, 4, 6, 5, 2], chart: KALKI_SHIRTS }],
-    [PRODUCT_IDS.pochampally, 'KS-PIK-027', VENDOR_IDS.kalki, 'Pochampally Ikat Kurta', 2299, null, 'Kurtas', 6, 'new', { colour: C.maroon, others: [C.ivory, C.mustard], material: 'Cotton ikat, handwoven', chart: KALKI_KURTAS }],
+    [PRODUCT_IDS.handloom, 'KS-HCS-003', VENDOR_IDS.kalki, 'Handloom Cotton Shirt — Rust', 1199, 1499, 'Shirts', 20, 'edit', { gender: 'men', colour: C.rust, material: '100% handloom cotton', stock: [0, 4, 6, 5, 2] }],
+    [PRODUCT_IDS.pochampally, 'KS-PIK-027', VENDOR_IDS.kalki, 'Pochampally Ikat Kurta', 2299, null, 'Kurtas', 6, 'new', { colour: C.maroon, others: [C.ivory, C.mustard], material: 'Cotton ikat, handwoven' }],
     [PRODUCT_IDS.phulkari, 'NH-PHK-008', VENDOR_IDS.nila, 'Phulkari Dupatta — Mustard', 2799, 3199, 'Dupattas', 27, 'new', { colour: C.mustard, others: [C.rani], material: 'Cotton with silk-thread phulkari', ...ONE_SIZE }],
     [PRODUCT_IDS.bandhejSaree, 'BH-SAR-112', VENDOR_IDS.bandhej, 'Bandhej Cotton Saree — Rani', 3499, 3999, 'Sarees', 30, 'new', { colour: C.rani, others: [C.mustard], material: 'Mul cotton', ...ONE_SIZE }],
     [PRODUCT_IDS.potli, 'KK-POT-021', VENDOR_IDS.kutch, 'Mirror-Work Potli Bag', 899, 999, 'Bags', 9, 'new', { gender: 'unisex', colour: C.multi, material: 'Cotton with mirror work', ...ONE_SIZE }],
@@ -514,5 +519,7 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
     { id: 'application-4', subjectId: VENDOR_IDS.morpankh, kind: 'application', title: 'Mor Pankh Clothing', vendorId: VENDOR_IDS.morpankh, decision: 'approved', at: at(3 * D), reviewer: 'Rahul Desai' },
   ]
 
-  return { now, vendors, products, brands, outbox, decisions, seq: 100 }
+  const sizeCharts = KALKI_CHARTS.map((c) => ({ ...c, vendorId: VENDOR_IDS.kalki, updated_at: at(20 * D) }))
+
+  return { now, vendors, products, brands, outbox, decisions, sizeCharts, seq: 100 }
 }

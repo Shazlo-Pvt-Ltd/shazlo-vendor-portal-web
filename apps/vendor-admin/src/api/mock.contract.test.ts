@@ -161,6 +161,10 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   expect((await send('get', '/v1/admin/reviews/rev_nope')).status).toBe(404)
   ok((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/store-details`)).status)
   expect((await send('get', `/v1/admin/vendors/${UNKNOWN_VENDOR}/store-details`)).status).toBe(404)
+  // A saved table, a saved photo, a group with nothing saved, and the refusals.
+  for (const group of ['dresses', 'tops', 'bottoms']) ok((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kalki}/size-charts/${group}`)).status)
+  expect((await send('get', `/v1/admin/vendors/${VENDOR_IDS.kalki}/size-charts/hats`)).status).toBe(404)
+  expect((await send('get', `/v1/admin/vendors/${UNKNOWN_VENDOR}/size-charts/tops`)).status).toBe(404)
   expect((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/approve`, { body: { version: 99 } })).status).toBe(409)
   expect((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/reject`, { body: { version: 1 } })).status).toBe(422)
   ok((await send('post', `/v1/admin/reviews/${productReviewId(PRODUCT_IDS.handloom)}/approve`, { body: { version: review.body.version } })).status)
