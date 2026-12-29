@@ -16,6 +16,7 @@ export const productsCopy = {
   tabsLabel: 'Product status',
   statuses: productStatusWords,
   changesInReview: sellerStatus.changesInReview,
+  changesSentBack: sellerStatus.changesSentBack,
   // Status tabs, in order; `status` is what each one filters by.
   tabs: [
     { key: 'all', label: 'All', status: undefined },

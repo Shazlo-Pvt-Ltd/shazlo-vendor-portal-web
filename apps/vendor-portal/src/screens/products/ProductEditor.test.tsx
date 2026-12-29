@@ -231,9 +231,12 @@ describe('V-07 Product editor', () => {
     const { user, router } = await renderApp({ route: route('KS-BDN-022') })
     expect(await screen.findByText(reason)).toBeInTheDocument()
     expect(button('Send changes for review')).toBeInTheDocument()
+    expect(statusText()).toHaveTextContent('Live · Changes sent back')
 
     await user.type(screen.getByLabelText('Material'), ', handwoven')
     await waitFor(() => expect(record(db, 'KS-BDN-022').working!.state).toBe('editing'), SAVED)
+    // Reworked and not yet sent again: nothing of it is with us, so it reads "Live" alone.
+    await waitFor(() => expect(statusText()).not.toHaveTextContent('Changes sent back'), SAVED)
     expect(screen.getByText(reason)).toBeInTheDocument()
 
     await router.navigate('/products')

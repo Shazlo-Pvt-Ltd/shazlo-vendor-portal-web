@@ -127,6 +127,7 @@ export function productFromApi(out: ProductOut): Product {
     history: historyOf(out),
     updated_at: text(out.updated_at),
     edit_in_review: live !== null && working?.state === 'in_review',
+    edit_sent_back: live !== null && working?.state === 'rejected',
     live: live ? versionOf(live) : null,
     working: working
       ? { version: positiveInt(working.version) ?? 1, state: oneOf(WORKING_STATES, working.state) ?? 'editing', submitted_at: isoOrNull(working.submitted_at) }
@@ -151,6 +152,7 @@ export function summaryFromApi(row: ProductSummaryOut): ProductSummary {
     thumbnail_url: textOrNull(row.thumbnail_url),
     updated_at: text(row.updated_at),
     edit_in_review: status === 'approved' && row.working_state === 'in_review',
+    edit_sent_back: status === 'approved' && row.working_state === 'rejected',
     publishing: false,
   }
 }
