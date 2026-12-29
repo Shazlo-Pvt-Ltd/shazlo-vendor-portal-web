@@ -6,6 +6,7 @@
     "url": "https://vendor-admin.example.com/",
     "roles": ["vendor_reviewer", "super_admin"],
     "audience": "vendor-api",
+    "allow": "clipboard-write",
     "summaryUrl": "https://vendor-admin-api.example.com/v1/admin/module-summary"
   }
 ]

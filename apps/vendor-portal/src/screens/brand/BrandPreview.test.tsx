@@ -39,6 +39,7 @@ const summary = (n: number, status: Schemas['ProductSummary']['status'] = 'appro
   thumbnail_url: `https://img.test/${n}.jpg`,
   updated_at: '2026-11-01T10:00:00Z',
   edit_in_review: false,
+  edit_sent_back: false,
   publishing: false,
 })
 

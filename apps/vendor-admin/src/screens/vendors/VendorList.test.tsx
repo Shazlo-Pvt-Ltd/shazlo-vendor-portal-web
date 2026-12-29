@@ -46,7 +46,7 @@ async function onPage(name: string) {
 
 async function backToList(router: Rendered['router']) {
   await router.navigate('/vendors')
-  await onPage('Vendors')
+  await onPage('All vendors')
   return waitForBrands(ALL)
 }
 
@@ -92,7 +92,7 @@ describe('A-08 Vendors', { timeout: 40_000 }, () => {
   it('lists the 15 seed vendors with owner, status, since and commission', async () => {
     const { shell } = renderModule({ route: '/vendors' })
     // The first screen in a file compiles on demand; give it room on a busy machine.
-    expect(await screen.findByRole('heading', { level: 1, name: 'Vendors' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'All vendors' }, { timeout: 10_000 })).toBeInTheDocument()
     const t = await waitForBrands(ALL)
     expect(await screen.findByText('15 brands · 3 applications waiting')).toBeInTheDocument()
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors', title: 'All vendors' }))

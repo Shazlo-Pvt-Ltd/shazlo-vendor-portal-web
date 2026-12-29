@@ -7,6 +7,7 @@ import { approveInBatches } from './adapters/approvals'
 import { afterDecision, neighboursIn, toBrandReview, toDecision, toPolicies, toProductReview } from './adapters/review'
 import { toCommission, withCommission } from './adapters/commission'
 import { isEventId, joinOutbox, OUTBOX_PAGE_SIZE, toOutboxDetail, toOutboxSlice } from './adapters/outbox'
+import { sizeChartGroupOf, toSizeChart } from './adapters/sizeCharts'
 import { toAdminSummary } from './adapters/summary'
 import { toSummary, toVendorDetail, toVendorPage } from './adapters/vendors'
 import { joinSlices, nextCursor, nextOffset, QUEUE_MAX_PAGE_SIZE, QUEUE_PAGE_SIZE, toQueueSlice, type QueueSlice } from './adapters/queue'
@@ -24,6 +25,7 @@ export const keys = {
   review: (reviewId: string) => ['review', reviewId] as const,
   allReviews: ['review'] as const,
   storeDetails: (vendorId: string) => ['store-details', vendorId] as const,
+  sizeChart: (vendorId: string, group: string) => ['size-chart', vendorId, group] as const,
   vendors: (f: VendorFilters) => ['vendors', f] as const,
   allVendors: ['vendors'] as const,
   vendorCounts: ['vendors', 'counts'] as const,
@@ -118,10 +120,26 @@ function adapted<T>(detail: ReturnType<typeof useReviewDetail>, data: T | null |
 }
 
 export function useProductReview(reviewId: string): ReviewQuery<M.ProductReview> {
+  const { api } = useRuntime()
   const detail = useReviewDetail(reviewId)
   const order = useQueueOrder()
   const items = order.data?.items
-  const data = useMemo(() => (detail.data ? toProductReview(detail.data, neighboursIn(items ?? [], reviewId)) : undefined), [detail.data, items, reviewId])
+  // The seller's current size chart for this product type; the page still opens if it cannot be read.
+  const vendorId = detail.data?.vendor.id
+  const group = sizeChartGroupOf(detail.data?.content.content.category)
+  const chart = useQuery({
+    queryKey: keys.sizeChart(vendorId ?? '', group ?? ''),
+    queryFn: () => api.call((c) => c.GET('/v1/admin/vendors/{vendor_id}/size-charts/{group}', { params: { path: { vendor_id: vendorId!, group: group! } } })),
+    enabled: vendorId !== undefined && group !== null,
+    retry: false,
+  })
+  const data = useMemo(() => {
+    const review = detail.data ? toProductReview(detail.data, neighboursIn(items ?? [], reviewId)) : undefined
+    if (!review) return review
+    // Unknown (a type with no chart, still loading, or not readable) is not the same as none saved.
+    const size_chart = chart.data ? toSizeChart(chart.data, review.submitted.product_type) : undefined
+    return { ...review, submitted: { ...review.submitted, size_chart } }
+  }, [detail.data, items, reviewId, chart.data])
   return adapted(detail, data)
 }
 

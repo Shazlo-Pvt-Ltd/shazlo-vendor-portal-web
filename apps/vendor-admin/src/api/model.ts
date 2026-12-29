@@ -202,6 +202,8 @@ export type SizeChart = {
         size: string;
         cm: (number | null)[];
     }[];
+    /** @description The brand's photo of its chart, when it saved one beside the measurements */
+    photo_url?: string;
 } | {
     /** @enum {string} */
     kind: "photo";
@@ -234,7 +236,8 @@ export type ProductVersion = {
     photos: ProductPhoto[];
     /** @description null when the server keeps none yet (#288): the screen leaves the group out instead of reporting five missing. */
     try_on_photos: TryOnPhoto[] | null;
-    size_chart: SizeChart | null;
+    /** @description null when the brand has saved none; undefined while that is not known, so the screen claims nothing */
+    size_chart: SizeChart | null | undefined;
 };
 
 /** @description An item in the review queue, as a link: the review's id and what kind of page opens it. */

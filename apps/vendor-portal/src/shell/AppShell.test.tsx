@@ -19,7 +19,7 @@ describe('desktop shell (1024 px and wider)', () => {
     renderPortal({ route: '/', width: LAPTOP })
     const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
     expect(nav.closest('[data-nav]')).toHaveAttribute('data-nav', 'sidebar')
-    expect(within(nav).getByRole('link', { name: /Overview/ })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByRole('link', { name: /Home/ })).toHaveAttribute('aria-current', 'page')
     for (const name of [/Brand page/, /Products/, /Bulk import/, /Review status/, /Team/, /Help & support/]) {
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
     }
@@ -65,7 +65,7 @@ describe('desktop shell (1024 px and wider)', () => {
     renderPortal({ route: '/store/details', width: LAPTOP })
     const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
     expect(within(nav).getByRole('link', { name: 'Store details' })).toHaveAttribute('aria-current', 'page')
-    expect(within(nav).getByRole('link', { name: /Overview/ })).not.toHaveAttribute('aria-current')
+    expect(within(nav).getByRole('link', { name: /Home/ })).not.toHaveAttribute('aria-current')
   })
 
   it('shows the store and the signed-in person from the session', async () => {

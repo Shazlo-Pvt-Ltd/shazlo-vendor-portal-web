@@ -12,7 +12,7 @@ describe('scroll on a new page', { timeout: 30_000 }, () => {
     expect(scrollTo).not.toHaveBeenCalled()
 
     shell.navigate('/vendors')
-    expect(await screen.findByRole('heading', { level: 1, name: 'Vendors' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'All vendors' }, { timeout: 10_000 })).toBeInTheDocument()
     expect(scrollTo).toHaveBeenCalledTimes(1)
     expect(scrollTo).toHaveBeenCalledWith(0, 0)
 

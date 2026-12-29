@@ -484,7 +484,8 @@ describe('A-05 Product review: other kinds of submission', () => {
     expect(screen.queryByText('New')).toBeNull()
     expect(screen.getByRole('region', { name: 'About the product' })).toHaveTextContent('Dabu Print Wrap Skirt in hand block-printed cotton')
     expect(screen.queryByRole('region', { name: 'Size chart' })).toBeNull()
-    expect(screen.getByRole('region', { name: 'Sizes and stock' })).toHaveTextContent('No size chart for skirts.')
+    // Said once the seller's chart has been read (#439).
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Sizes and stock' })).toHaveTextContent('No size chart for skirts.'))
     expect(screen.getByRole('region', { name: 'Price' })).toHaveTextContent('Shoppers see ₹1,450, the lower of the two.')
   })
 

@@ -1,4 +1,4 @@
-// Copy for V-04 Overview. One module per screen keeps a later Hindi translation in one place.
+// Copy for V-04, the portal's Home. One module per screen keeps a later Hindi translation in one place.
 import { formatCount } from '../lib/format'
 import { approvedWord, sellerStatus } from './status'
 
@@ -25,11 +25,10 @@ export function changedFieldList(fields: string[]): string {
 }
 
 export const overviewCopy = {
-  title: 'Overview',
+  title: 'Home',
 
   // Home on phones (spec §4): one next step, the setup tasks, what needs changes, quiet counts.
   home: {
-    title: 'Home',
     next: {
       title: 'What to do next',
       loading: 'Loading your next step',

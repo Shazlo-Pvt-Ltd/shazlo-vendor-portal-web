@@ -368,22 +368,25 @@ export function SizesCard({ version }: { version: Version }) {
 // The brand's own chart for this product type: measurements in cm (any may be blank), or a photo.
 export function SizeChartCard({ chart }: { chart: NonNullable<Version['size_chart']> }) {
   const c = copy.sizeChart
+  const photo = (url: string) => (
+    <Picture
+      src={url}
+      alt={c.photoAlt(chart.product_type)}
+      sx={{ display: 'block', width: '100%', maxWidth: 320, borderRadius: `${radius.card}px`, border: `1px solid ${neutral.line}` }}
+      fallback={
+        <Typography variant="body2" sx={{ color: status.error }}>
+          {copy.photos.failed(c.title)}
+        </Typography>
+      }
+    />
+  )
   if (chart.kind === 'photo') {
     return (
       <SectionCard title={<CardTitle icon={Ruler}>{c.title}</CardTitle>}>
         <Typography variant="body2" color="textSecondary" sx={{ mb: 1.5 }}>
           {c.forTypePhoto(chart.product_type)}
         </Typography>
-        <Picture
-          src={chart.url}
-          alt={c.photoAlt(chart.product_type)}
-          sx={{ display: 'block', width: '100%', maxWidth: 320, borderRadius: `${radius.card}px`, border: `1px solid ${neutral.line}` }}
-          fallback={
-            <Typography variant="body2" sx={{ color: status.error }}>
-              {copy.photos.failed(c.title)}
-            </Typography>
-          }
-        />
+        {photo(chart.url)}
       </SectionCard>
     )
   }
@@ -425,6 +428,7 @@ export function SizeChartCard({ chart }: { chart: NonNullable<Version['size_char
           </TableBody>
         </Table>
       </Box>
+      {chart.photo_url && <Box sx={{ px: { xs: 2, sm: 3 }, py: 2 }}>{photo(chart.photo_url)}</Box>}
     </SectionCard>
   )
 }

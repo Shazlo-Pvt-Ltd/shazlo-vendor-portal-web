@@ -11,6 +11,9 @@ const VENDOR_URL = '*/v1/admin/vendors/:id'
 const VENDOR_PRODUCTS_URL = '*/v1/admin/vendors/:id/products'
 const VENDOR_ACTION_URL = '*/v1/admin/vendors/:id/:action'
 const STORE_DETAILS_URL = '*/v1/admin/vendors/:id/store-details'
+const SIZE_CHART_URL = '*/v1/admin/vendors/:id/size-charts/:group'
+const SIZE_CHART_GROUPS = ['bottoms', 'tops', 'dresses', 'jackets']
+const CHART_ASSET_ID = 'c4a27000-0000-4000-8000-000000000001'
 const REASON_CODES = ['photos', 'try_on_photos', 'price', 'category', 'prohibited', 'description', 'brand_images', 'contact_details', 'other']
 const COMMISSION_URL = '*/v1/admin/vendors/:id/commission/:step'
 const REASON_MIN = 10
@@ -145,7 +148,8 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     return {
       title: v.title,
       description: v.description,
-      category: 'Clothing',
+      // As the seller portal saves it: the product type, lower-cased.
+      category: v.product_type.toLowerCase(),
       subcategory: v.product_type,
       gender: v.gender,
       fabric: v.material,
@@ -587,6 +591,15 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
     http.get(STORE_DETAILS_URL, guarded(({ params }) => {
       const v = getDb().vendors.find((x) => x.id === params.id)
       return v ? HttpResponse.json(storeDetails(v)) : fail(404, 'vendor_not_found', 'Vendor not found')
+    })),
+
+    http.get(SIZE_CHART_URL, guarded(({ params }) => {
+      const db = getDb()
+      const group = String(params.group)
+      if (!SIZE_CHART_GROUPS.includes(group)) return fail(404, 'not_found', 'There is no size chart for that group: use bottoms, tops, dresses or jackets.')
+      if (!db.vendors.some((v) => v.id === params.id)) return fail(404, 'vendor_not_found', 'Vendor not found')
+      const saved = db.sizeCharts.find((c) => c.vendorId === params.id && c.group === group)
+      return HttpResponse.json({ group, measurements: saved?.measurements ?? {}, photo_asset_id: saved?.photo_url ? CHART_ASSET_ID : null, photo_url: saved?.photo_url ?? null, updated_at: saved?.updated_at ?? null })
     })),
 
     http.get(VENDORS_URL, guarded(({ request }) => {

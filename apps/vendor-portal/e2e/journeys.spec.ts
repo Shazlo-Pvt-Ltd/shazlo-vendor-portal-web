@@ -70,7 +70,7 @@ test('signing in lands on Home and signing out ends the session', async ({ page 
   await page.getByLabel('Work email').fill(DEMO.email)
   await page.getByLabel('Password', { exact: true }).fill(DEMO.password)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  const home = page.getByRole('heading', { level: 1, name: testInfo.project.name === 'mobile' ? 'Home' : 'Overview' })
+  const home = page.getByRole('heading', { level: 1, name: 'Home' })
   await expect(home).toBeVisible()
   if (testInfo.project.name === 'mobile') {
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Account' }).click()

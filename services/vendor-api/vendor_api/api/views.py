@@ -1,8 +1,9 @@
 """Response models the seller app and the admin app both return (ADR 0011).
 
-A brand reads its own commission and store details through `/v1/vendor/*`; a reviewer reads any
-brand's through `/v1/admin/*`. The models live here so neither group of routers imports the
-other, and the class names stay the OpenAPI component names in both documents.
+A brand reads its own commission, store details and size charts through `/v1/vendor/*`; a
+reviewer reads any brand's through `/v1/admin/*`. The models live here so neither group of
+routers imports the other, and the class names stay the OpenAPI component names in both
+documents.
 """
 
 import uuid
@@ -13,8 +14,10 @@ from fastapi import Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vendor_api.db.models import Vendor
+from vendor_api.core.errors import ApiError
+from vendor_api.db.models import SizeChartGroup, Vendor
 from vendor_api.services.commission import CommissionService, CommissionView
+from vendor_api.services.size_charts import SizeChartService, SizeChartView
 from vendor_api.services.store_details import StoreDetailsView, read_store_details
 
 
@@ -97,3 +100,46 @@ async def store_details_of_vendor(db: AsyncSession, vendor_id: uuid.UUID) -> Sto
     if vendor is None:
         return None
     return store_details_out(await read_store_details(db, vendor))
+
+
+NO_SUCH_GROUP = ApiError.kind(
+    404,
+    "not_found",
+    "There is no size chart for that group: use bottoms, tops, dresses or jackets.",
+)
+
+
+def get_size_charts(request: Request) -> SizeChartService:
+    return cast(SizeChartService, request.app.state.size_charts)
+
+
+Charts = Annotated[SizeChartService, Depends(get_size_charts)]
+
+
+class SizeChartOut(BaseModel):
+    group: str
+    # Centimetres by size, then measurement: {"M": {"chest": 96, "shoulder": null, ...}}.
+    # Bottoms: waist, hip, inseam, length; tops and jackets: chest, shoulder, sleeve, length;
+    # dresses: bust, waist, hip, length. Sarees, dupattas and stoles have no chart.
+    measurements: dict[str, dict[str, Any]]
+    photo_asset_id: uuid.UUID | None
+    photo_url: str | None
+    # Null when nothing is saved for the group.
+    updated_at: datetime | None
+
+
+def chart_group(group: str) -> SizeChartGroup:
+    try:
+        return SizeChartGroup(group)
+    except ValueError:
+        raise NO_SUCH_GROUP from None
+
+
+def size_chart_out(view: SizeChartView) -> SizeChartOut:
+    return SizeChartOut(
+        group=view.group,
+        measurements=view.measurements,
+        photo_asset_id=view.photo_asset_id,
+        photo_url=view.photo_url,
+        updated_at=view.updated_at,
+    )

@@ -9,9 +9,8 @@ import { isBold, isSecondary, isSemibold, rgb } from '../../test/style'
 import { CompareCard, SizeChartCard, SizesCard } from './ProductDetails'
 import { ProductPhotos } from './ProductPhotos'
 
-// vendor-api does not keep named photo slots, try-on photos, stock or size charts yet (#288), so the
-// screens never receive them from the real service. They are built and ready for when it does: these
-// tests give the cards a product version that has all of it.
+// A product saved before #288 has no named photo slots, try-on photos or stock. These tests give the
+// cards a version that has all of it, and the size chart read beside it (#439).
 const TITLE = 'Ajrakh Block-Print Kurta'
 const photo = (id: string, slot: NonNullable<M.ProductPhoto['slot']>): M.ProductPhoto => ({ id, url: `https://img.test/${id}.jpg`, slot })
 const tryOn = (n: number): M.TryOnPhoto[] => Array.from({ length: n }, (_, i) => ({ id: `t${i + 1}`, url: `https://img.test/t${i + 1}.jpg` }))
@@ -195,7 +194,7 @@ describe('Sizes and stock, when the server keeps stock', () => {
   })
 })
 
-describe('Size chart, when the server has one for the vendor', () => {
+describe('Size chart, when the vendor has saved one', () => {
   it('shows the size chart the brand saved for kurtas, in cm', () => {
     show(<SizeChartCard chart={KURTAS} />)
     const chart = screen.getByRole('region', { name: 'Size chart' })

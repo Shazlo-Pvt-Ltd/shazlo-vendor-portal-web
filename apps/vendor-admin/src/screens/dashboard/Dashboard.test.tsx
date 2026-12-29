@@ -319,7 +319,7 @@ describe('Vendor dashboard', { timeout: 40_000 }, () => {
         http.get('*/v1/admin/queue', () => forbidden('The queue is not available to your role.')),
       )
       shell.navigate('/vendors')
-      await screen.findByRole('heading', { level: 1, name: 'Vendors' }, { timeout: 10_000 })
+      await screen.findByRole('heading', { level: 1, name: 'All vendors' }, { timeout: 10_000 })
       vi.setSystemTime(Date.now() + 60_000)
       shell.navigate('/dashboard')
       await onDashboard()

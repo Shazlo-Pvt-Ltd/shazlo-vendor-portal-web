@@ -24,6 +24,14 @@ describe('module registry files', () => {
     for (const raw of Object.values(files)) expect(() => parseRegistry(raw, 'production')).toThrow(/must be https outside development/)
   })
 
+  it('lets the Vendors module write to the clipboard, and grants no other module anything', () => {
+    for (const [path, raw] of Object.entries(all)) {
+      for (const entry of parseRegistry(raw, path === EXAMPLE ? 'production' : 'development')) {
+        expect(entry.allow, `${path}: ${entry.id}`).toBe(entry.id === 'vendor-admin' ? 'clipboard-write' : undefined)
+      }
+    }
+  })
+
   it('has an example production registry, on example.com only, that a production build accepts', () => {
     const entries = parseRegistry(all[EXAMPLE], 'production')
     expect(entries.length).toBeGreaterThan(0)

@@ -10,6 +10,7 @@ export const sellerStatus = {
   inReview: 'In review',
   needsChanges: 'Needs changes',
   changesInReview: 'Changes in review',
+  changesSentBack: 'Changes sent back',
   publishing: 'Publishing',
   draft: 'Draft',
   drafts: 'Drafts',

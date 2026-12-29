@@ -112,10 +112,17 @@ describe('Home on phones: counts', () => {
     await renderApp({ viewport: 'mobile' })
     const counts = await region('Your products')
     expect(await within(counts).findByRole('link', { name: 'Live 18' }, SLOW)).toHaveAttribute('href', '/products?status=approved')
-    expect(within(counts).getByRole('link', { name: 'In review 4' })).toHaveAttribute('href', '/products?status=pending_review')
+    expect(within(counts).getByRole('link', { name: 'In review 5' })).toHaveAttribute('href', '/review?tab=waiting')
     expect(within(counts).getByRole('link', { name: 'Drafts 3' })).toHaveAttribute('href', '/products?status=draft')
     // Rows, not the desktop figure tiles.
     expect(screen.queryByRole('group', { name: 'Live on Shazlo' })).toBeNull()
+  })
+
+  it('opens a Review status list that holds as many as the row says', async () => {
+    const { user } = await renderApp({ viewport: 'mobile' })
+    const counts = await region('Your products')
+    await user.click(await within(counts).findByRole('link', { name: 'In review 5' }, SLOW))
+    expect(await screen.findByRole('tab', { name: 'In review 5' }, SLOW)).toHaveAttribute('aria-selected', 'true')
   })
 
   it('does not call approved products live while the seller’s own application is in review', async () => {

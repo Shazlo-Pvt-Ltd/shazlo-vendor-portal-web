@@ -14,7 +14,7 @@ const signedOut = [
 
 const signedIn = [
   // Phones get the calmer Home (spec §4); 1440 px keeps the Build 2 Overview.
-  { name: 'v04-overview', path: '/', heading: /^(Overview|Home)$/ },
+  { name: 'v04-overview', path: '/', heading: 'Home' },
   { name: 'v05-brand-page', path: '/brand', heading: 'Brand page' },
   { name: 'v06-products', path: '/products', heading: 'Products' },
   // Product ids are uuids made by the mock, so the editor is opened from the list.

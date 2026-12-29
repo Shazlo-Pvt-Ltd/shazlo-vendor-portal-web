@@ -38,7 +38,7 @@ afterEach(() => {
 })
 
 describe('the frame', () => {
-  it('has the minimal sandbox, no referrer and no powerful features', async () => {
+  it('has the minimal sandbox, no referrer and only the feature its registry entry grants', async () => {
     await renderShell({ route: '/catalogue/queue' })
     const iframe = await screen.findByTitle('Catalogue')
     expect(iframe.getAttribute('sandbox')).toBe(IFRAME_SANDBOX)
@@ -46,6 +46,39 @@ describe('the frame', () => {
     expect(tokens).toEqual(['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-downloads'])
     for (const forbidden of ['allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-modals']) expect(tokens).not.toContain(forbidden)
     expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer')
+    // The test registry grants Catalogue what the real one grants Vendors: writing to the clipboard.
+    expect(iframe.getAttribute('allow')).toBe('clipboard-write')
+  })
+
+  it('has no powerful features for a module whose entry grants none, even right after one that has', async () => {
+    const { router } = await renderShell({ route: '/catalogue/queue' })
+    const first = await screen.findByTitle('Catalogue')
+    await act(() => router.navigate('/campaigns/drafts'))
+    const second = await screen.findByTitle('Campaigns')
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('allow')).toBe('')
+  })
+
+  it('takes no feature from the module’s manifest or from its messages', async () => {
+    let read = 0
+    server.use(
+      http.get('https://campaigns.test/shazlo-module.json', () => {
+        read += 1
+        return HttpResponse.json({ v: 1, id: 'campaigns', title: 'Campaign desk', icon: 'megaphone', home: { label: 'Drafts', path: '/drafts', icon: 'file-text' }, links: [], allow: 'clipboard-write; camera', entry: { allow: 'camera' } })
+      }),
+    )
+    await renderShell({ route: '/campaigns/drafts' })
+    // The manifest has been read and used (its title), and gave the frame nothing.
+    const iframe = await screen.findByTitle('Campaign desk')
+    expect(read).toBeGreaterThan(0)
+    for (const data of [
+      { ...moduleMessage('ready', { module: 'campaigns', supportedVersions: [1], moduleVersion: '0.1.0', allow: 'camera' }), allow: 'camera' },
+      moduleMessage('title', { path: '/drafts', title: 'Drafts', allow: 'clipboard-write' }),
+    ])
+      await act(async () => {
+        postFromFrame(iframe as HTMLIFrameElement, data, { origin: 'https://campaigns.test' })
+      })
+    expect(screen.getByTitle('Campaign desk')).toBe(iframe)
     expect(iframe.getAttribute('allow')).toBe('')
   })
 

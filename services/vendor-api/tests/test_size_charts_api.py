@@ -13,8 +13,10 @@ from conftest import Tenant, Tenants
 from factories import saved_asset
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from support import ADMIN_ROLE, sessions_as
 
 from vendor_api.db.models import Asset, SizeChart, VendorChangeEvent
+from vendor_api.db.session import get_session
 
 PATH = "/v1/vendor/size-charts"
 
@@ -224,3 +226,117 @@ async def test_needs_a_vendor_token(tenants: Tenants) -> None:
     assert (await tenants.api.http.get(f"{PATH}/tops")).status_code == 401
     admin = await tenants.api.http.get(f"{PATH}/tops", headers=bearer(tenants.admin_token))
     assert admin.status_code == 401
+
+
+# --- reviewers (#439) --------------------------------------------------------------------------
+
+
+def admin_path(vendor_id: object, group: str = "tops") -> str:
+    return f"/v1/admin/vendors/{vendor_id}/size-charts/{group}"
+
+
+async def admin_get(tenants: Tenants, tenant: Tenant, group: str = "tops") -> httpx.Response:
+    return await tenants.api.http.get(
+        admin_path(tenant.vendor.id, group), headers=bearer(tenants.admin_token)
+    )
+
+
+async def test_a_reviewer_sees_the_vendors_saved_chart(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    asset = await photo(session, tenants.a)
+    body = {"measurements": {"M": {"chest": 96}}, "photo_asset_id": str(asset.id)}
+    saved = (await put(tenants, tenants.a, body)).json()
+    response = await admin_get(tenants, tenants.a)
+    assert response.status_code == 200, response.json()
+    assert response.json() == saved
+    assert response.json()["photo_url"] == asset.url
+    assert response.headers["cache-control"] == "no-store"
+
+
+async def test_a_reviewer_sees_an_unsaved_chart_as_empty(tenants: Tenants) -> None:
+    await put(tenants, tenants.a, {"measurements": {"M": {"chest": 100}}})
+    # Another group of the same vendor, and another vendor, have none.
+    for tenant, group in ((tenants.a, "bottoms"), (tenants.b, "tops")):
+        response = await admin_get(tenants, tenant, group)
+        assert response.status_code == 200
+        assert response.json()["measurements"] == {}
+        assert response.json()["updated_at"] is None
+
+
+async def test_the_admin_chart_of_an_unknown_vendor_or_group_is_404(tenants: Tenants) -> None:
+    unknown = await tenants.api.http.get(
+        admin_path("00000000-0000-0000-0000-000000000000"),
+        headers=bearer(tenants.admin_token),
+    )
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "vendor_not_found"
+    assert (await admin_get(tenants, tenants.a, "hats")).status_code == 404
+
+
+async def test_the_admin_chart_needs_a_reviewer_token(tenants: Tenants) -> None:
+    path = admin_path(tenants.a.vendor.id)
+    assert (await tenants.api.http.get(path)).status_code == 401
+    seller = await tenants.api.http.get(path, headers=bearer(tenants.a.owner_token))
+    assert seller.status_code == 401
+    other_role = tenants.identity.token(["marketing_editor"])
+    assert (await tenants.api.http.get(path, headers=bearer(other_role))).status_code == 403
+
+
+async def test_reviewers_cannot_change_a_chart(tenants: Tenants) -> None:
+    response = await tenants.api.http.put(
+        admin_path(tenants.a.vendor.id),
+        json={"measurements": {}},
+        headers=bearer(tenants.admin_token),
+    )
+    assert response.status_code == 405
+
+
+async def test_the_seller_app_does_not_serve_the_admin_chart(tenants: Tenants) -> None:
+    paths = tenants.api.app.openapi()["paths"]
+    assert not [path for path in paths if path.startswith("/v1/admin")]
+    assert tenants.api.admin_app is not None
+    admin_paths = tenants.api.admin_app.openapi()["paths"]
+    assert list(admin_paths["/v1/admin/vendors/{vendor_id}/size-charts/{group}"]) == ["get"]
+
+
+@pytest.mark.parametrize("audience", ["central-api", "identity-api"])
+async def test_the_admin_chart_refuses_a_token_for_another_service(
+    tenants: Tenants, audience: str
+) -> None:
+    token = tenants.identity.token(["vendor_reviewer"], audience=audience)
+    response = await tenants.api.http.get(admin_path(tenants.a.vendor.id), headers=bearer(token))
+    assert response.status_code == 401
+
+
+async def test_the_admin_chart_refuses_a_temporary_password_and_checks_the_token_first(
+    tenants: Tenants,
+) -> None:
+    temporary = tenants.identity.token(["vendor_reviewer"], must_change_password=True)
+    refused = await tenants.api.http.get(admin_path(tenants.a.vendor.id), headers=bearer(temporary))
+    assert refused.status_code == 403
+    # Without a token, a bad id or group says nothing about what exists.
+    for path in (admin_path("not-a-uuid"), admin_path(tenants.a.vendor.id, "hats")):
+        assert (await tenants.api.http.get(path)).status_code == 401
+
+
+@pytest.mark.parametrize("group", ["TOPS", "tops%20", "tops%00", "%27%20OR%201=1", "t" * 2000])
+async def test_the_admin_chart_takes_only_the_exact_group_names(
+    tenants: Tenants, group: str
+) -> None:
+    response = await admin_get(tenants, tenants.a, group)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_the_admin_chart_reads_with_the_admin_apps_database_rights(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    asset = await photo(session, tenants.a)
+    await put(tenants, tenants.a, {"measurements": {}, "photo_asset_id": str(asset.id)})
+    url = asset.url
+    assert tenants.api.admin_app is not None
+    tenants.api.admin_app.dependency_overrides[get_session] = sessions_as(session, ADMIN_ROLE)
+    response = await admin_get(tenants, tenants.a)
+    assert response.status_code == 200, response.json()
+    assert response.json()["photo_url"] == url

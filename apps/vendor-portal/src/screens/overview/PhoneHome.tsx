@@ -178,12 +178,13 @@ export function ProductCounts() {
           <Rows>
             {COUNTS.map((status) => (
               <li key={status}>
-                <Box component={RouterLink} to={`${paths.products}?status=${status}`} sx={rowLinkSx}>
+                {/* "In review" is the menu's number, changes to live products included. */}
+                <Box component={RouterLink} to={status === 'pending_review' ? `${paths.review}?tab=waiting` : `${paths.products}?status=${status}`} sx={rowLinkSx}>
                   <Typography component="span" variant="body1" sx={{ flex: 1 }}>
                     {status === 'approved' ? approvedWord(held) : copy.counts.rows[status]}
                   </Typography>{' '}
                   <Typography component="span" variant="body1" sx={{ fontVariantNumeric: 'lining-nums tabular-nums' }}>
-                    {formatCount(summary.data.products[status])}
+                    {formatCount(status === 'pending_review' ? summary.data.reviews_waiting : summary.data.products[status])}
                   </Typography>
                   <ChevronRight size={18} strokeWidth={1.75} color={neutral.inkSecondary} aria-hidden="true" />
                 </Box>
@@ -207,7 +208,7 @@ function Subtitle() {
 export function PhoneHome() {
   return (
     <>
-      <PageHeader title={copy.title} subtitle={<Subtitle />} />
+      <PageHeader title={overviewCopy.title} subtitle={<Subtitle />} />
       <Stack spacing={3}>
         <NextStep />
         <SetupTasks />

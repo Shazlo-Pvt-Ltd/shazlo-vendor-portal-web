@@ -19,6 +19,7 @@ from vendor_api.api import (
     admin_outbox,
     admin_queue,
     admin_reviews,
+    admin_size_charts,
     admin_summary,
     admin_vendors,
     health,
@@ -32,6 +33,7 @@ from vendor_api.services.auth import VendorSessions
 from vendor_api.services.outbox_admin import OutboxAdminService
 from vendor_api.services.review_decisions import ReviewDecisionService
 from vendor_api.services.review_queue import ReviewQueueService
+from vendor_api.services.size_charts import SizeChartService
 from vendor_api.services.tokens import VENDOR_AUDIENCE
 from vendor_api.services.vendor_accounts import VendorAccountService
 
@@ -74,6 +76,7 @@ def create_admin_app(
     # An approval writes its central-app event in the same transaction (ADR 0003, section 5).
     app.state.review_decisions.add_hook(app.state.outbox_writer.on_decision)
     app.state.outbox_admin = OutboxAdminService()
+    app.state.size_charts = SizeChartService()
     app.state.admin_summary = AdminSummaryService()
     add_core_client(app, settings)
     # The seller app's refresh store (same Redis, same `vendor:` prefix): suspending or rejecting
@@ -99,6 +102,7 @@ def create_admin_app(
     v1.include_router(admin_reviews.router)
     v1.include_router(admin_vendors.router)
     v1.include_router(admin_commission.router)
+    v1.include_router(admin_size_charts.router)
     v1.include_router(admin_outbox.router)
     v1.include_router(admin_summary.router)
     v1.include_router(admin_module_summary.router)

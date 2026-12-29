@@ -10,7 +10,7 @@ export const signedOut = [
 ]
 
 export const signedIn = [
-  { name: 'home', path: '/', heading: /^(Overview|Home)$/ },
+  { name: 'home', path: '/', heading: /^Home$/ },
   { name: 'brand page', path: '/brand', heading: /^Brand page$/ },
   { name: 'products', path: '/products', heading: /^Products$/ },
   { name: 'review status', path: '/review', heading: /^Review status$/ },

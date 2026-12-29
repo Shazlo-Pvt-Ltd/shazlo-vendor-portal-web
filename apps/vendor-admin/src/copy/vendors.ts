@@ -38,9 +38,8 @@ export const commissionCopy = {
 }
 
 export const vendorsCopy = {
-  title: 'Vendors',
-  // The module is Vendors too: its name for this page is the one in the top bar.
-  crumb: 'All vendors',
+  // One name in the menu, the page title, the breadcrumb and the back link; the module is "Vendors".
+  title: 'All vendors',
   subtitle: (brands: number, waiting: number) => `${plural(brands, 'brand', 'brands')} · ${plural(waiting, 'application', 'applications')} waiting`,
   exportCsv: 'Export CSV',
   exported: (n: number) => `Exported ${plural(n, 'vendor', 'vendors')}`,
@@ -148,7 +147,7 @@ export const rateErrors = {
 } as const
 
 export const vendorDetailCopy = {
-  back: 'Vendors',
+  back: vendorsCopy.title,
   applied: (days: number, date: string) => (days <= 0 ? 'Applied today' : days === 1 ? 'Applied yesterday' : days < 30 ? `Applied ${days} days ago` : `Applied ${date}`),
   opensInNewTab: '(opens in a new tab)',
   tabsLabel: 'Vendor details',
@@ -376,7 +375,7 @@ export const vendorDetailCopy = {
     label: 'Why this vendor is suspended',
     title: (date: string, by: string) => `Suspended on ${date} by ${by}`,
   },
-  notFound: { title: 'We could not find that vendor', body: 'The link may be old, or the vendor was removed.', back: 'Back to Vendors' },
+  notFound: { title: 'We could not find that vendor', body: 'The link may be old, or the vendor was removed.', back: 'Back to All vendors' },
   error: { title: 'We could not load this vendor', retry: 'Try again' },
   notFoundTitle: 'Vendor not found',
   // The page's name until the vendor's own is known.

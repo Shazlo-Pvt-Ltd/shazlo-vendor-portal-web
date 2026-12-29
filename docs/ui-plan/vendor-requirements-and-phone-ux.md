@@ -149,7 +149,8 @@ Order: **Photos → About the product → Sizes and stock → Price**, then subm
 - Transitions off under `prefers-reduced-motion`.
 - Plain words. No SKU, variant, listing, QC, catalogue in seller-facing text.
 - One set of status words (#267). A product or the brand page is *Live*, *In review*, *Needs changes*,
-  *Draft* or *Archived*. An edit to something already live is *Changes in review*, and an approval on its way
+  *Draft* or *Archived*. An edit to something already live is *Changes in review*, or *Changes sent back* on a
+  product when we refuse it (*Live · Changes sent back*; it is not counted under *Needs changes*), and an approval on its way
   to the app is *Publishing*. Every pill, tab, figure, count row and section heading uses these words, from
   `apps/vendor-portal/src/copy/status.ts`. What someone did stays a verb with a time: *Sent for review*,
   *Approved*, *Sent back today, 11:40*. Review status lists past

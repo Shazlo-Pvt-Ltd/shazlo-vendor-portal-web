@@ -31,7 +31,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const site = within(subtitle).getByRole('link', { name: 'instagram.com/rannweaves (opens in a new tab)' })
     expect(site).toHaveAttribute('href', 'https://instagram.com/rannweaves')
     expect(site).toHaveAttribute('target', '_blank')
-    expect(screen.getByRole('link', { name: 'Vendors' })).toHaveAttribute('href', '/vendors')
+    expect(screen.getByRole('link', { name: 'All vendors' })).toHaveAttribute('href', '/vendors')
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/vendors/${VENDOR_IDS.rann}`, title: 'Rann Weaves' }))
 
     const app = screen.getByRole('region', { name: 'Application' })
@@ -461,7 +461,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
   it('shows not found for an unknown vendor', async () => {
     const { shell } = renderModule({ route: '/vendors/5a2e0000-0000-4000-8000-0000000000ff' })
     expect(await screen.findByRole('heading', { level: 1, name: 'We could not find that vendor' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to Vendors' })).toHaveAttribute('href', '/vendors')
+    expect(screen.getByRole('link', { name: 'Back to All vendors' })).toHaveAttribute('href', '/vendors')
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/vendors/5a2e0000-0000-4000-8000-0000000000ff', title: 'Vendor not found' }))
   })
 

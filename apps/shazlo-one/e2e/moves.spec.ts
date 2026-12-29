@@ -9,7 +9,7 @@ import { moduleFrame, sidebar, signInFirstTime } from './support/shell'
 const PAGES = [
   { link: 'Dashboard', path: '/dashboard', heading: 'Vendor dashboard' },
   { link: 'Review queue', path: '/queue', heading: 'Review queue' },
-  { link: 'All vendors', path: '/vendors', heading: 'Vendors' },
+  { link: 'All vendors', path: '/vendors', heading: 'All vendors' },
   { link: 'Publishing', path: '/publishing', heading: 'Publishing to the app' },
 ] as const
 

@@ -60,6 +60,8 @@ describe('every place that names a status uses them', () => {
     expect(tab.archived).toBe(sellerStatus.archived)
     expect(productsCopy.statuses).toEqual(productStatusWords)
     expect(productsCopy.changesInReview).toBe(sellerStatus.changesInReview)
+    expect(productsCopy.changesSentBack).toBe(sellerStatus.changesSentBack)
+    expect(sellerStatus.changesSentBack).toBe('Changes sent back')
   })
 
   it('Overview: the figures on wide screens, the section and counts on phones', () => {
