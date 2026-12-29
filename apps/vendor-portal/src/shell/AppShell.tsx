@@ -46,7 +46,7 @@ function useSidebarNav() {
   const summary = useSummary().data
   const { role } = useSession()
   const main: NavItem[] = [
-    { to: paths.overview, label: copy.overview, icon: LayoutGrid, match: isHome },
+    { to: paths.overview, label: copy.home, icon: LayoutGrid, match: isHome },
     { to: paths.brand, label: copy.brand, icon: Store, match: (p) => under(p, paths.brand) },
     { to: paths.products, label: copy.products, icon: Package, count: summary?.products.all, match: isProducts },
     { to: paths.bulkImport, label: copy.bulkImport, icon: FileSpreadsheet, match: (p) => p === paths.bulkImport },

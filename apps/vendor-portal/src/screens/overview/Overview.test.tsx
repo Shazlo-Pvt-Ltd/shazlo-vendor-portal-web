@@ -34,7 +34,7 @@ describe('V-04 Overview: header', () => {
   it('names the store and offers both ways to add products', async () => {
     await renderApp()
     const main = await screen.findByRole('main')
-    expect(await within(main).findByRole('heading', { level: 1, name: 'Overview' }, { timeout: 5000 })).toBeInTheDocument()
+    expect(await within(main).findByRole('heading', { level: 1, name: 'Home' }, { timeout: 5000 })).toBeInTheDocument()
     // vendor-api does not say when a brand was approved, so the subtitle is the store's name.
     expect(await within(main).findByText('Kalki Studio')).toBeInTheDocument()
     expect(within(main).getByRole('link', { name: 'Bulk import' })).toHaveAttribute('href', '/products/import')
@@ -74,7 +74,7 @@ describe('V-04 Overview: figures', () => {
     await renderApp()
     const expected = [
       ['Live on Shazlo', '18', 'Visible in the app feed', '/products?status=approved'],
-      ['In review', '4', 'Usually reviewed within 24 h', '/products?status=pending_review'],
+      ['In review', '5', 'Usually reviewed within 24 h', '/review?tab=waiting'],
       ['Needs changes', '2', 'Fix and resubmit', '/products?status=rejected'],
       ['Drafts', '3', 'Not submitted yet', '/products?status=draft'],
     ] as const
@@ -126,6 +126,29 @@ describe('V-04 Overview: figures', () => {
     const live = await screen.findByRole('group', { name: 'Live on Shazlo' })
     expect(await within(live).findByText('18')).toBeInTheDocument()
     expect(screen.queryByText(/counts did not load/)).toBeNull()
+  })
+})
+
+describe('V-04 Overview: one number for what is in review', () => {
+  // The seed has 4 new products waiting and an edit to a live one: the menu and Review status say 5.
+  it('matches the menu and Review status, counting a change to a live product', async () => {
+    const { user } = await renderApp()
+    const figure = await screen.findByRole('group', { name: 'In review' })
+    expect(await within(figure).findByText('5')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Review status\s*, 5 in review$/ })).toBeInTheDocument()
+    await user.click(within(figure).getByRole('link'))
+    expect(await screen.findByRole('tab', { name: 'In review 5' }, { timeout: 5000 })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  // "Everything in review" is more than products: a brand page waiting is one of them.
+  it('counts a brand page in review too, the same everywhere', async () => {
+    db().submissions.push({ id: nextId(db()), vendor_id: kalkiOf(db()).id, subject: 'brand_profile', product_id: null, was_live: true, sku: null, title: null, version: 2, status: 'pending', reason: null, reason_code: null, submitted_at: new Date().toISOString(), decided_at: null })
+    const { user } = await renderApp()
+    const figure = await screen.findByRole('group', { name: 'In review' })
+    expect(await within(figure).findByText('6')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Review status\s*, 6 in review$/ })).toBeInTheDocument()
+    await user.click(within(figure).getByRole('link'))
+    expect(await screen.findByRole('tab', { name: 'In review 6' }, { timeout: 5000 })).toHaveAttribute('aria-selected', 'true')
   })
 })
 

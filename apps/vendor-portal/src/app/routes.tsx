@@ -67,7 +67,7 @@ export const screens: Record<string, Screen> = {
   '/set-password': { element: <SetPassword /> },
   '/reset-password': { element: <SetPassword /> },
   '/accept-invite': { element: <SetPassword /> },
-  '/': { element: <PayoutFirst><Overview /></PayoutFirst>, handle: { crumbs: [{ label: 'Overview' }] } },
+  '/': { element: <PayoutFirst><Overview /></PayoutFirst>, handle: { crumbs: [{ label: 'Home' }] } },
   '/brand': { element: <BrandEditor />, handle: { crumbs: [{ label: 'Brand page' }], back: back.store } },
   '/products': { element: <CatalogGate adding={false}><ProductList /></CatalogGate>, handle: { crumbs: [{ label: 'Products' }] } },
   // Bulk import opens as a dialog over Products; the address stays so links keep working.

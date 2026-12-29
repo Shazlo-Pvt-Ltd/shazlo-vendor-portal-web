@@ -99,7 +99,7 @@ function RowMenu({ target, onClose, onOpen, onAction }: { target: { anchor: HTML
 
 // A-08: every brand on Shazlo and every application, with status tabs, search and filters.
 export default function VendorList() {
-  useModuleTitle(copy.crumb)
+  useModuleTitle(copy.title)
   const navigate = useNavigate()
   const compact = useCompact()
   const { toast } = useRuntime()
