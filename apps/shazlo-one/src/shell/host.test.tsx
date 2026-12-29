@@ -59,6 +59,29 @@ describe('the frame', () => {
     expect(second.getAttribute('allow')).toBe('')
   })
 
+  it('takes no feature from the module’s manifest or from its messages', async () => {
+    let read = 0
+    server.use(
+      http.get('https://campaigns.test/shazlo-module.json', () => {
+        read += 1
+        return HttpResponse.json({ v: 1, id: 'campaigns', title: 'Campaign desk', icon: 'megaphone', home: { label: 'Drafts', path: '/drafts', icon: 'file-text' }, links: [], allow: 'clipboard-write; camera', entry: { allow: 'camera' } })
+      }),
+    )
+    await renderShell({ route: '/campaigns/drafts' })
+    // The manifest has been read and used (its title), and gave the frame nothing.
+    const iframe = await screen.findByTitle('Campaign desk')
+    expect(read).toBeGreaterThan(0)
+    for (const data of [
+      { ...moduleMessage('ready', { module: 'campaigns', supportedVersions: [1], moduleVersion: '0.1.0', allow: 'camera' }), allow: 'camera' },
+      moduleMessage('title', { path: '/drafts', title: 'Drafts', allow: 'clipboard-write' }),
+    ])
+      await act(async () => {
+        postFromFrame(iframe as HTMLIFrameElement, data, { origin: 'https://campaigns.test' })
+      })
+    expect(screen.getByTitle('Campaign desk')).toBe(iframe)
+    expect(iframe.getAttribute('allow')).toBe('')
+  })
+
   it('has its listener up before it is given an address', async () => {
     const events: string[] = []
     const page = document.defaultView!

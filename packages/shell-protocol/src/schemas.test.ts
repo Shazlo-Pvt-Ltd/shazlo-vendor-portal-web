@@ -119,6 +119,12 @@ describe('parseRegistry', () => {
     expect(() => parseRegistry([{ ...vendors, allow }], 'production')).toThrow(/allow/)
   })
 
+  it.each(['__proto__', 'constructor', 'Allow', 'allow ', 'allowfullscreen', 'permissions', 'sandbox'])('takes no frame permission under the key %j', (key) => {
+    // As a registry file is read: JSON keeps "__proto__" as a key of its own.
+    const raw: unknown = JSON.parse(`{${JSON.stringify(key)}:{"allow":"camera"},${JSON.stringify(vendors).slice(1)}`)
+    expect(() => parseRegistry([raw], 'production')).toThrow(/Unrecognized key/)
+  })
+
   it('refuses two modules with the same id, origin or base path, listing every problem', () => {
     const twin = { ...marketing, id: 'vendor-admin', url: vendors.url, basePath: '/vendors' }
     expect(() => parseRegistry([vendors, twin], 'production')).toThrow(/same id[\s\S]*same origin[\s\S]*same basePath/)
