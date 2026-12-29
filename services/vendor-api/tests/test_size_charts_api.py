@@ -13,8 +13,10 @@ from conftest import Tenant, Tenants
 from factories import saved_asset
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from support import ADMIN_ROLE, sessions_as
 
 from vendor_api.db.models import Asset, SizeChart, VendorChangeEvent
+from vendor_api.db.session import get_session
 
 PATH = "/v1/vendor/size-charts"
 
@@ -296,3 +298,45 @@ async def test_the_seller_app_does_not_serve_the_admin_chart(tenants: Tenants) -
     assert tenants.api.admin_app is not None
     admin_paths = tenants.api.admin_app.openapi()["paths"]
     assert list(admin_paths["/v1/admin/vendors/{vendor_id}/size-charts/{group}"]) == ["get"]
+
+
+@pytest.mark.parametrize("audience", ["central-api", "identity-api"])
+async def test_the_admin_chart_refuses_a_token_for_another_service(
+    tenants: Tenants, audience: str
+) -> None:
+    token = tenants.identity.token(["vendor_reviewer"], audience=audience)
+    response = await tenants.api.http.get(admin_path(tenants.a.vendor.id), headers=bearer(token))
+    assert response.status_code == 401
+
+
+async def test_the_admin_chart_refuses_a_temporary_password_and_checks_the_token_first(
+    tenants: Tenants,
+) -> None:
+    temporary = tenants.identity.token(["vendor_reviewer"], must_change_password=True)
+    refused = await tenants.api.http.get(admin_path(tenants.a.vendor.id), headers=bearer(temporary))
+    assert refused.status_code == 403
+    # Without a token, a bad id or group says nothing about what exists.
+    for path in (admin_path("not-a-uuid"), admin_path(tenants.a.vendor.id, "hats")):
+        assert (await tenants.api.http.get(path)).status_code == 401
+
+
+@pytest.mark.parametrize("group", ["TOPS", "tops%20", "tops%00", "%27%20OR%201=1", "t" * 2000])
+async def test_the_admin_chart_takes_only_the_exact_group_names(
+    tenants: Tenants, group: str
+) -> None:
+    response = await admin_get(tenants, tenants.a, group)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_the_admin_chart_reads_with_the_admin_apps_database_rights(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    asset = await photo(session, tenants.a)
+    await put(tenants, tenants.a, {"measurements": {}, "photo_asset_id": str(asset.id)})
+    url = asset.url
+    assert tenants.api.admin_app is not None
+    tenants.api.admin_app.dependency_overrides[get_session] = sessions_as(session, ADMIN_ROLE)
+    response = await admin_get(tenants, tenants.a)
+    assert response.status_code == 200, response.json()
+    assert response.json()["photo_url"] == url
