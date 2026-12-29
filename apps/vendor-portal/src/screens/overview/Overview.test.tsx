@@ -139,6 +139,17 @@ describe('V-04 Overview: one number for what is in review', () => {
     await user.click(within(figure).getByRole('link'))
     expect(await screen.findByRole('tab', { name: 'In review 5' }, { timeout: 5000 })).toHaveAttribute('aria-selected', 'true')
   })
+
+  // "Everything in review" is more than products: a brand page waiting is one of them.
+  it('counts a brand page in review too, the same everywhere', async () => {
+    db().submissions.push({ id: nextId(db()), vendor_id: kalkiOf(db()).id, subject: 'brand_profile', product_id: null, was_live: true, sku: null, title: null, version: 2, status: 'pending', reason: null, reason_code: null, submitted_at: new Date().toISOString(), decided_at: null })
+    const { user } = await renderApp()
+    const figure = await screen.findByRole('group', { name: 'In review' })
+    expect(await within(figure).findByText('6')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Review status\s*, 6 in review$/ })).toBeInTheDocument()
+    await user.click(within(figure).getByRole('link'))
+    expect(await screen.findByRole('tab', { name: 'In review 6' }, { timeout: 5000 })).toHaveAttribute('aria-selected', 'true')
+  })
 })
 
 describe('V-04 Overview: recent review decisions', () => {

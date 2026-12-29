@@ -118,6 +118,13 @@ describe('Home on phones: counts', () => {
     expect(screen.queryByRole('group', { name: 'Live on Shazlo' })).toBeNull()
   })
 
+  it('opens a Review status list that holds as many as the row says', async () => {
+    const { user } = await renderApp({ viewport: 'mobile' })
+    const counts = await region('Your products')
+    await user.click(await within(counts).findByRole('link', { name: 'In review 5' }, SLOW))
+    expect(await screen.findByRole('tab', { name: 'In review 5' }, SLOW)).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('does not call approved products live while the seller’s own application is in review', async () => {
     kalkiOf(db()).status = 'pending'
     await renderApp({ viewport: 'mobile' })
