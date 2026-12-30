@@ -206,5 +206,3 @@ def test_routes_no_screen_calls_say_who_they_are_for(document: dict[str, Any]) -
         description = " ".join(document["paths"][path]["get"]["description"].split())
         assert "No screen calls this" in description
         assert "it is for" in description
-    patch = document["components"]["schemas"]["UpdateAdminRequest"]["properties"]
-    assert "it is for" in patch["display_name"]["description"]

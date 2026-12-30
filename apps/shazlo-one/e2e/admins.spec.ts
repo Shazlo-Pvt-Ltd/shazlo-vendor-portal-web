@@ -28,7 +28,7 @@ async function openRowAction(page: Page, name: string, action: string): Promise<
 }
 
 test.describe('admin management', () => {
-  test('a super admin invites, edits, resets and deactivates an admin, who signs in with each temporary password', async ({ page, browser, request }) => {
+  test('a super admin invites, edits, renames, resets and deactivates an admin, who signs in with each temporary password', async ({ page, browser, request }) => {
     test.setTimeout(150_000)
     const boss = await createAdmin(request, 'manager', ['super_admin'])
     await signInFirstTime(page, boss)
@@ -71,8 +71,16 @@ test.describe('admin management', () => {
     await expect(row).toContainText('Active')
     await expect(row).not.toContainText('password not set')
 
+    // Correct the name. The later steps keep using the row, found by email.
+    const renamed = `${name} Rao`
+    const rename = await openRowAction(page, name, 'Change name')
+    await rename.getByRole('textbox', { name: 'Name' }).fill(renamed)
+    await rename.getByRole('button', { name: 'Save name' }).click()
+    await expect(rename).toBeHidden()
+    await expect(row).toContainText(renamed)
+
     // Reset the password: the old one stops working and the new one must be changed.
-    const reset = await openRowAction(page, name, 'Reset password')
+    const reset = await openRowAction(page, renamed, 'Reset password')
     await reset.getByRole('button', { name: 'Reset password' }).click()
     const second = (await shownPassword(reset).innerText()).trim()
     await reset.getByRole('button', { name: 'Done' }).click()
@@ -83,7 +91,7 @@ test.describe('admin management', () => {
     await signOutFromSidebar(invited)
 
     // Deactivate: they can no longer sign in.
-    const deactivate = await openRowAction(page, name, 'Deactivate')
+    const deactivate = await openRowAction(page, renamed, 'Deactivate')
     await deactivate.getByRole('button', { name: 'Deactivate' }).click()
     await expect(deactivate).toBeHidden()
     await expect(row).toHaveCount(0)

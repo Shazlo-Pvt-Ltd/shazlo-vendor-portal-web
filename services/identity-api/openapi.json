@@ -417,7 +417,6 @@
                 "type": "null"
               }
             ],
-            "description": "No screen sends this yet: it is for a super admin calling the API, to correct an admin's name after the invitation.",
             "title": "Display Name"
           },
           "is_active": {
