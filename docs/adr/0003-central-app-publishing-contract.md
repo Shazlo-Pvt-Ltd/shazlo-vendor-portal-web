@@ -5,6 +5,8 @@
 - Issue: #32
 - Related: [ROADMAP](../ROADMAP.md) Phase 4 (central-app publishing); [draft contract](0003-contract/README.md)
 
+> **Status note (2026-12-30):** the decision-maker chose shared Supabase Postgres tables for products and orders for now, and a products microservice later: [ADR 0012](0012-shared-supabase-products-and-orders-tables.md). Once those tables are live, this contract no longer carries products or orders between vendor-api and the app; brand pages, vendor status, commission and stock are still open there. The body below is unchanged and still describes what vendor-api and `central-stub` implement today.
+
 ## Context
 
 Vendors edit their brand page and products in `vendor-api`. Nothing is shown to shoppers until an admin approves it. **Only approved content is sent to the central app**, the consumer application that lives in a separate repository (`shazlo-server`) and has its own database and release cycle.
