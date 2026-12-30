@@ -178,6 +178,8 @@ Status (2026-12-26): delivered (#301; #314, #318 to #320, #327 to #330, #337, #4
 
 Decided (#443, 2026-12-30): the UI offers no way to copy an API payload. The Publishing page's "Copy payload" button and its raw payload view are gone, and the shell frames every module with `allow=""` again (#507's registry `allow` field is removed).
 
+Original plan:
+
 - Scaffold. It accepts auth only through postMessage from the Shazlo-One origin and sets `Content-Security-Policy: frame-ancestors`.
 - Review queue with stats and filters.
 - Item review: brand-page preview, images, product details, diff, and approve/reject with a reason.
