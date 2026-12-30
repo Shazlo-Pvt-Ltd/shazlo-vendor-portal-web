@@ -63,11 +63,15 @@ Each refund dialog makes one new `Idempotency-Key` and reuses it when retrying t
 
 ## #463 How vendors are paid
 
+**Answered on 2026-12-30 ([A11](answers-2026-12-30.md)):** vendors are paid by hand from the Razorpay dashboard (Azure DevOps work item 32). The proposal below is replaced.
+
 **Decision.** Shazlo collects and pays each vendor from a **monthly statement**, by bank transfer or UPI made outside the system and recorded in it. Razorpay Route is not used. This is Q37's proposed default.
 
 **Human input:** Naman picks the day of the month vendors are paid. An accountant answers GST on the commission, invoices, tax collected or deducted at source, and whether holding and paying out sellers' money needs any registration or agreement. **No real payout before that.** Building statements can start; the payout day is a setting with no default.
 
 ## #465 Statements and payouts
+
+**Answered on 2026-12-30 ([A11](answers-2026-12-30.md)): no build.** Payouts are made by hand in Razorpay, so no statements or payout runs inside the portal. The rules below are kept for the record only.
 
 **Rules.**
 - One statement per vendor per calendar month, India time.
@@ -87,6 +91,8 @@ Each refund dialog makes one new `Idempotency-Key` and reuses it when retrying t
 **Done when:** a statement total equals the sum of its lines to the paisa; paying twice is refused; tests cover an empty month, a refund larger than the month's sales, a rate changed mid-month and midnight at month end in India.
 
 ## Core contract, signing and returns
+
+**Answered on 2026-12-30 ([B1](answers-2026-12-30.md)):** the vendor portal and the app share a products table and an orders table in Supabase Postgres, and a products service comes later. See ADR 0012 (`docs/adr/0012-shared-supabase-products-and-orders-tables.md`, in the pull request for #179). The signing decision below applies only while the push contract is used.
 
 **Signing decision.** Both directions use ADR 0003's `v2=` signature (`X-Shazlo-*`), which covers the path. #482 already sends commands this way. #485 receives events using design 8.1, which leaves the path unsigned; change it to `v2=` in #485 or a follow-up **before Core builds against it**, and update [05](../05-api-design.md) 8.1. Each direction keeps its own secret. HTTPS stays required outside development.
 

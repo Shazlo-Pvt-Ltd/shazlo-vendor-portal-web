@@ -6,6 +6,8 @@ Changes to the module frame or the protocol are security changes: update [ADR 00
 
 ## #446 Admin names in the Vendors module
 
+**Answered on 2026-12-30 ([B6](answers-2026-12-30.md)): waits for #402.** Names come from Firebase once SSO exists; no separate store of internal users. Do not build the proposal below.
+
 **Decision.** The module sends admin ids to the shell; the shell answers from identity-api's `GET /v1/admins/names` and returns only the names asked for. vendor-api stores no names.
 
 **Why.** No new token or network access for the module, and no personal data copied into the vendor database.
@@ -16,9 +18,13 @@ Changes to the module frame or the protocol are security changes: update [ADR 00
 
 ## #447 Admins card
 
+**Answered on 2026-12-30 ([B11](answers-2026-12-30.md)):** confirmed, no card; Entra already lists the admins.
+
 **Decision.** Leave it out. Admins & roles already shows the list. No code. A person ticks it off in #324 and closes #447.
 
 ## #443 Copy payload inside Shazlo One
+
+**Answered on 2026-12-30 ([B9](answers-2026-12-30.md)): reversed.** There should be no way to copy API payloads on the screen. Remove the button and the payload view, and take back the clipboard permission (branch `phase-7/443-no-payload-copy`). The proposal below was built in #507 and is being undone.
 
 **Decision.** Let the Vendors module **write** to the clipboard. No reading, and no other module or permission.
 
@@ -30,6 +36,8 @@ Changes to the module frame or the protocol are security changes: update [ADR 00
 
 ## #468 Opening a vendor's website
 
+**Answered on 2026-12-30 ([B8](answers-2026-12-30.md)): no build** until there is a business requirement and a user story.
+
 **Decision.** The module asks the shell to open the address. The shell accepts only an `https:` URL with no user name or password, shows the full address, and opens it (`noopener,noreferrer`) only when the admin confirms. The frame gets no `allow-popups`. An `http:` or unreadable address is shown as selectable text.
 
 **Why.** The address comes from an applicant, so a person should see it before it opens.
@@ -39,6 +47,8 @@ Changes to the module frame or the protocol are security changes: update [ADR 00
 **Done when:** from a vendor page inside the shell the site opens after confirming; `javascript:`, `data:` and `http:` messages are dropped by the shell, with tests.
 
 ## #473 Two admins changing the same thing
+
+**Answered on 2026-12-30 ([B7](answers-2026-12-30.md)): no build.** Only one person has access to each page, through Entra groups.
 
 **Decision.** Refuse the later save.
 
@@ -63,6 +73,8 @@ Changes to the module frame or the protocol are security changes: update [ADR 00
 **Done when:** a super admin renames an admin and the list shows it; others do not see the action.
 
 ## #402 Microsoft single sign-on
+
+**Answered on 2026-12-30 ([B2](answers-2026-12-30.md)).** Sign-in is done by **Firebase Authentication with Microsoft (Entra ID) as the provider**, not by OpenID Connect inside identity-api; roles come from Entra group membership (Azure DevOps work item 4). The design below is replaced; work out the new one from the user story.
 
 **Decision.**
 - identity-api does the sign-in (OpenID Connect authorization code flow with PKCE, one Entra tenant, tokens validated fully). It then issues Shazlo's own tokens as today, so no other service changes.
