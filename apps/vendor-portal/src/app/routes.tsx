@@ -3,7 +3,6 @@ import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, Outlet, useLocation, type RouteObject } from 'react-router'
 import { NotFound } from '../components/NotFound'
 import { RouteError } from '../components/RouteError'
-import { ComingSoon } from '../screens/misc/Misc'
 import { CatalogGate, PayoutFirst } from '../screens/payouts/PayoutGates'
 import { OpenLink, PublicOnly, RequireAuth, RequireRole } from '../session/guards'
 import { AppShell } from '../shell/AppShell'
@@ -30,6 +29,7 @@ const ProductEditor = lazy(() => import('../screens/products/ProductEditor'))
 const ReviewStatus = lazy(() => import('../screens/review/ReviewStatus'))
 const StoreHub = lazy(() => import('../screens/hubs/StoreHub'))
 const AccountHub = lazy(() => import('../screens/hubs/AccountHub'))
+const Help = lazy(() => import('../screens/misc/Help'))
 const ChangePassword = lazy(() => import('../screens/account/ChangePassword'))
 const Team = lazy(() => import('../screens/team/Team'))
 const Payouts = lazy(() => import('../screens/payouts/Payouts'))
@@ -83,7 +83,7 @@ export const screens: Record<string, Screen> = {
   '/store/details/:section': { element: <StoreSection />, handle: { crumbs: [storeDetailsCrumb], back: back.storeDetails, fullScreen: true } },
   '/account': { element: <AccountHub />, handle: { crumbs: [{ label: 'Account' }] } },
   '/account/password': { element: <ChangePassword />, handle: { crumbs: [{ label: 'Account', to: paths.account }, { label: 'Change password' }], back: back.account } },
-  '/help': { element: <ComingSoon page="help" />, handle: { crumbs: [{ label: 'Help & support' }], back: back.account } },
+  '/help': { element: <Help />, handle: { crumbs: [{ label: 'Help & support' }], back: back.account } },
   '/team': { element: <Team />, handle: { crumbs: [{ label: 'Team' }], back: back.account } },
   // A form, so a full-screen task on phones. The page names its own crumb.
   '/payouts': { element: <Payouts />, handle: { back: back.account, fullScreen: true } },
