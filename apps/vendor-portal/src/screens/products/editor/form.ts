@@ -195,7 +195,7 @@ export function changedInput(next: ProductInput, last: ProductInput | null): Pro
 
 /**
  * Whether all that differs from the saved values is the stock of sizes on sale. That is saved
- * without a review (#437), so it is nothing to send.
+ * without a review (issue 437), so it is nothing to send.
  */
 export function onlyLiveStock(next: ProductInput, saved: ProductInput, onSale: readonly string[]): boolean {
   const before = new Map((saved.variants ?? []).map((v) => [v.size, v.stock]))

@@ -223,7 +223,7 @@ export function contentFromInput(input: ProductInput, base: ProductOut | null): 
   return body
 }
 
-// ---- stock of a live product: saved at once (#437) -------------------------------------------------
+// ---- stock of a live product: saved at once (issue 437) ------------------------------------------------
 
 /** The stock in `input` that differs from what the screen showed, on sizes that are on sale. */
 export function liveStockChanges(input: ProductInput, base: ProductOut): { variant_id: string; stock: number }[] {

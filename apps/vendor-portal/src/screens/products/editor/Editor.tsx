@@ -130,7 +130,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const inReview = status === 'pending_review' || Boolean(current?.edit_in_review)
   const readOnly = locked !== null || inReview || status === 'archived'
   // While changes to a live product are in review, only the stock of its sizes on sale can still
-  // be changed: that needs no review (#437).
+  // be changed: that needs no review (issue 437).
   const stockOnly = live && Boolean(current?.edit_in_review) && locked === null
   const saving = !readOnly || stockOnly
   const onSale = current?.live?.variants.map((v) => v.size) ?? []
