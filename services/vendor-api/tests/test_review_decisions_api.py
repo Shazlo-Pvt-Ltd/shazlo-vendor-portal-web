@@ -292,6 +292,40 @@ async def test_the_answer_is_the_review_as_it_now_stands(
     assert body["content"]["version"] == 1 and body["status"] == "approved"
 
 
+@pytest.mark.parametrize(
+    ("low", "high", "fields"),
+    [
+        (0, 0, ["price_min_paise", "price_max_paise"]),
+        (0, 499_900, ["price_min_paise"]),
+    ],
+)
+async def test_a_page_without_a_price_range_cannot_be_approved_but_can_be_sent_back(
+    tenants: Tenants, session: AsyncSession, low: int, high: int, fields: list[str]
+) -> None:
+    # Sent before the range was required (#441).
+    version = await profile(
+        session, tenants.a, 1, "pending_review", price_min_paise=low, price_max_paise=high
+    )
+    review = await profile_review(session, tenants.a, version, 1)
+    await session.commit()
+    review_id, profile_id = review.id, version.id
+
+    response = await decide(tenants, review_id, "approve", {"version": 1})
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "price_range_required"
+    assert [d["loc"] for d in error["details"]] == [["body", field] for field in fields]
+    for field in fields:
+        assert field in error["message"]
+    found = await session.get(BrandProfile, profile_id, populate_existing=True)
+    assert found is not None and found.state == "pending_review"
+
+    sent_back = await decide(
+        tenants, review_id, "reject", {"version": 1, "reason": "Add your price range"}
+    )
+    assert sent_back.status_code == 200, sent_back.text
+
+
 # --- Rejecting a brand profile -----------------------------------------------------------
 
 

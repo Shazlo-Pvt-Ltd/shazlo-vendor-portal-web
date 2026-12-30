@@ -67,6 +67,7 @@ from vendor_api.db.models import (
     Vendor,
     VendorStatus,
 )
+from vendor_api.services.brand_profiles import price_range_problems
 from vendor_api.services.publishing_lock import lock_publishing
 from vendor_api.services.review_queue import REVIEW_NOT_FOUND
 
@@ -100,6 +101,23 @@ class BulkResult:
 
 def stale(message: str) -> ApiError:
     return ApiError(409, STALE_REVIEW, message)
+
+
+def _require_price_range(profile: BrandProfile) -> None:
+    """Refuses to publish a page without a price range: one sent before it was required. The
+    reviewer's screen shows the message, so it names the fields and says what to do."""
+    problems = price_range_problems(profile.price_min_paise, profile.price_max_paise)
+    if problems:
+        raise ApiError(
+            422,
+            "price_range_required",
+            f"This brand page has no usable price range ({', '.join(problems)}). "
+            "Send it back so the seller can add it.",
+            details=[
+                {"loc": ["body", field], "msg": message, "type": "price_range_required"}
+                for field, message in problems.items()
+            ],
+        )
 
 
 @dataclass(frozen=True)
@@ -323,6 +341,7 @@ class ReviewDecisionService:
         }
         superseded = None
         if approving:
+            _require_price_range(profile)
             if live is not None and live.version > profile.version:
                 raise stale(
                     f"Version {live.version} is already live: approving version {profile.version} "

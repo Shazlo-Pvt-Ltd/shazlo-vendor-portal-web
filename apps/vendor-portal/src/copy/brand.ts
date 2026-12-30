@@ -61,6 +61,9 @@ export const brandCopy = {
   },
   shopping: {
     title: 'Shopping details',
+    lowestPrice: 'Lowest price (₹)',
+    highestPrice: 'Highest price (₹)',
+    priceHalf: 'Saved once you add the highest price too.',
     instagram: 'Instagram',
     instagramSaves: (handle: string) => `We will save this as @${handle}`,
     website: 'Website (optional)',
@@ -73,6 +76,10 @@ export const brandCopy = {
     website: 'Enter a web address like kalkistudio.in.',
     websiteLong: 'Keep the web address to 500 characters.',
     basedIn: 'Keep this to 120 characters.',
+    price: 'Enter a price above ₹0, like 1,499.',
+    priceOrder: 'The highest price cannot be below the lowest price.',
+    priceMissing: { price_min: 'Enter your lowest price.', price_max: 'Enter your highest price.' },
+    priceNeeded: 'Add your lowest and highest price, then send your brand page.',
     // Sending for review.
     reviewPending: 'A version of your brand page is already waiting for our team. You can send this one once they have decided.',
     needsStore: 'Tell us who you sell for in Store details first, then send your brand page.',

@@ -215,6 +215,9 @@ export interface BrandProfile {
   dispatch_time: '1_2_days' | '2_3_days' | '3_5_days' | '5_7_days'
   instagram: string
   website: string
+  /** The price range in rupees, as typed ("1,499"); '' when there is none. */
+  price_min: string
+  price_max: string
 }
 export interface ReviewState {
   state: 'none' | 'waiting' | 'rejected' | 'approved'

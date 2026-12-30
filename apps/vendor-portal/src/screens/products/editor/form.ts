@@ -3,6 +3,9 @@ import type { Schemas } from '../../../api/model'
 import { productEditorCopy } from '../../../copy/productEditor'
 import { visibleLine, visibleText } from '../../../lib/visibleText'
 import { checkColours, MAX_OTHER_COLOURS, parseColour, sameColour, sizeCode, sortSizes, type Gender, type ProductForSubmit, type ProductType } from '../../../lib/catalog'
+import { parseRupees, rupeesText } from '../../../lib/rupees'
+
+export { parseRupees, rupeesText }
 
 type Product = Schemas['Product']
 type ProductInput = Schemas['ProductInput']
@@ -42,20 +45,6 @@ export function baseOf(product: Product | null): SavedBase {
     mainColour: product?.main_colour ?? null,
     otherColours: product?.other_colours ?? [],
   }
-}
-
-const amount = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 })
-
-export function rupeesText(paise: number | null | undefined): string {
-  return paise == null ? '' : amount.format(paise / 100)
-}
-
-// "2,499", "2499", "₹ 2,499.50" → paise. Empty is null; anything else is not a price.
-export function parseRupees(text: string): { ok: true; paise: number | null } | { ok: false } {
-  const clean = text.replace(/[₹,\s]/g, '')
-  if (!clean) return { ok: true, paise: null }
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(clean)) return { ok: false }
-  return { ok: true, paise: Math.round(Number(clean) * 100) }
 }
 
 export const stockOf = (text: string) => Math.min(MAX_STOCK, Number.parseInt(text, 10) || 0)

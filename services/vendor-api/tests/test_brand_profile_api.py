@@ -24,6 +24,7 @@ from vendor_api.db.models import (
     StoreDetails,
     Vendor,
 )
+from vendor_api.services.brand_profiles import price_range_problems
 
 PATH = "/v1/vendor/brand-profile"
 
@@ -661,3 +662,45 @@ async def test_submit_without_categories_or_sells_is_refused(tenants: Tenants) -
     response = await submit(tenants, tenants.a)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "profile_incomplete"
+
+
+# --- The price range is needed to send a page (#441) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "fields"),
+    [
+        (0, 0, ["price_min_paise", "price_max_paise"]),
+        (0, 999_900, ["price_min_paise"]),
+    ],
+)
+async def test_a_page_without_a_price_range_can_be_saved_but_not_sent(
+    tenants: Tenants, session: AsyncSession, low: int, high: int, fields: list[str]
+) -> None:
+    saved = await put(
+        tenants, tenants.a, {**CONTENT, "price_min_paise": low, "price_max_paise": high}
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = await submit(tenants, tenants.a)
+    assert response.status_code == 422, response.text
+    details = response.json()["error"]["details"]
+    assert [d["loc"] for d in details] == [["body", field] for field in fields]
+    assert (await get(tenants, tenants.a)).json()["state"] == "draft"
+    assert await rows(session, Review, tenants.a.vendor) == []
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "fields"),
+    [
+        (None, None, ["price_min_paise", "price_max_paise"]),
+        (0, 0, ["price_min_paise", "price_max_paise"]),
+        (0, 5, ["price_min_paise"]),
+        (5, 0, ["price_max_paise"]),
+        (6, 5, ["price_max_paise"]),
+        (1, 1, []),
+        (5, 6, []),
+    ],
+)
+def test_the_price_range_rule(low: int | None, high: int | None, fields: list[str]) -> None:
+    assert list(price_range_problems(low, high)) == fields

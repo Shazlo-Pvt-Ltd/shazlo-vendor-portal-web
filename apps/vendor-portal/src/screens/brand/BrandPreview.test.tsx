@@ -24,6 +24,8 @@ const PROFILE: Profile = {
   dispatch_time: '2_3_days',
   instagram: '@kalki.studio',
   website: 'https://kalkistudio.in',
+  price_min: '899',
+  price_max: '5,999',
 }
 
 const summary = (n: number, status: Schemas['ProductSummary']['status'] = 'approved'): Schemas['ProductSummary'] => ({

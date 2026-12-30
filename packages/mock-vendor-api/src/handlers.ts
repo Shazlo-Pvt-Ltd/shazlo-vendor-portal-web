@@ -204,7 +204,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   const BRAND_WIRE = { tagline: 'tagline', story: 'about', cover_url: 'banner', logo_url: 'logo', instagram: 'instagram_handle', website: 'website_url', based_in: 'based_in' } as const
   function brandContent(profile: S.BrandProfile, vendor: VendorRecord) {
     const asset = (url: string | null, id: string) => (url ? { asset_id: id, url } : null)
-    return { brand_name: vendor.brand_name, tagline: profile.tagline, about: profile.story, logo: asset(profile.logo_url, `${vendor.id}-logo`), banner: asset(profile.cover_url, `${vendor.id}-banner`), website_url: profile.website, instagram_handle: profile.instagram.replace(/^@/, ''), based_in: profile.based_in, categories: [], price_min_paise: null, price_max_paise: null }
+    return { brand_name: vendor.brand_name, tagline: profile.tagline, about: profile.story, logo: asset(profile.logo_url, `${vendor.id}-logo`), banner: asset(profile.cover_url, `${vendor.id}-banner`), website_url: profile.website, instagram_handle: profile.instagram.replace(/^@/, ''), based_in: profile.based_in, categories: [], price_min_paise: 49_900, price_max_paise: 499_900 }
   }
 
   function brandDetail(b: BrandRecord) {

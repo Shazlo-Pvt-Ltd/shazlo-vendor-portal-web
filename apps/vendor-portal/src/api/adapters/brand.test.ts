@@ -57,6 +57,8 @@ describe('profileFromApi', () => {
       dispatch_time: '2_3_days',
       instagram: '@kalki.studio',
       website: 'https://kalkistudio.in',
+      price_min: '',
+      price_max: '',
     })
   })
 
@@ -131,6 +133,19 @@ describe('draftBodyFromProfile', () => {
       price_min_paise: 0,
       price_max_paise: 0,
     })
+  })
+
+  it('reads and writes the price range in rupees and paise', () => {
+    const profile = profileFromApi({ ...draft, price_min_paise: 89_900, price_max_paise: 599_900 })
+    expect(profile).toMatchObject({ price_min: '899', price_max: '5,999' })
+    expect(draftBodyFromProfile({ ...profile, price_min: '1,299.50' }, draft, resolve)).toMatchObject({ price_min_paise: 129_950, price_max_paise: 599_900 })
+    expect(profileFromApi(draft)).toMatchObject({ price_min: '', price_max: '' })
+  })
+
+  it('leaves the draft\'s prices alone while there is only a lowest one: vendor-api cannot keep half a range', () => {
+    const body = draftBodyFromProfile({ ...profileFromApi(draft), price_min: '499' }, draft, resolve)
+    expect(body).not.toHaveProperty('price_min_paise')
+    expect(body).not.toHaveProperty('price_max_paise')
   })
 
   it('clears the old tagline the draft had: the brand page has none', () => {

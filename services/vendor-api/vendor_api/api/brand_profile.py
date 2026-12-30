@@ -255,7 +255,9 @@ async def submit(
     response: Response, db: Db, profiles: Profiles, current: Current
 ) -> BrandProfileOut:
     """Sends the draft for review. It needs at least one category (a draft with none takes them
-    from who the store details say the brand sells for), and only one version can be in
+    from who the store details say the brand sells for) and a price range: both prices above 0
+    and the highest not below the lowest (422 `validation_error` naming `price_min_paise` or
+    `price_max_paise`; saving a draft without them is allowed). Only one version can be in
     review at a time (409 `review_pending`). While it waits, the vendor can keep editing a new
     draft. The submitted version can no longer be changed."""
     no_store(response)

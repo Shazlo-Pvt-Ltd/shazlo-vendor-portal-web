@@ -12,7 +12,10 @@ export interface Seller {
 
 const headers = { Origin: E2E.portalUrl }
 
-/** vendor-api's sign-up with every store detail given, as the Apply screen sends it (journey.spec.ts). */
+/**
+ * vendor-api's sign-up with every store detail given, as the Apply screen sends it (journey.spec.ts),
+ * plus the price range the Apply screen does not ask for: the brand page cannot be sent without one.
+ */
 function signupBody(email: string, brand: string): SignupBody {
   return {
     brand_name: brand,
@@ -24,6 +27,8 @@ function signupBody(email: string, brand: string): SignupBody {
     price_rule_accepted: true,
     sells: 'both',
     city: 'Jaipur',
+    price_min_paise: 99_900,
+    price_max_paise: 499_900,
     store_details: {
       delivery: { mode: 'shazlo', pickup_address: { line1: '14 Bagru Road', area: 'Sanganer', city: 'Jaipur', pin: '302029' } },
       returns: { window_days: 0, condition: null, refund_days: null },

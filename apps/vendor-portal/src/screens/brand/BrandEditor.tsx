@@ -20,7 +20,7 @@ import { approvedPill, brandReviewPill } from '../../lib/status'
 import { useHeld } from '../../session/AuthProvider'
 import { BrandPreview, PHONE_OUTLINE } from './BrandPreview'
 import { BrandNameField, ImageInput, ImageUploads, TextInput, touchTarget } from './fields'
-import { brandSchema, changedFields, emptyProfile, forSaving, isEditableField, LIMITS, normaliseInstagram, toValues, type BrandValues, type Profile } from './schema'
+import { brandSchema, changedFields, emptyProfile, forSaving, isEditableField, LIMITS, normaliseInstagram, PRICE_FIELDS, toValues, type BrandValues, type Profile } from './schema'
 
 type Page = Schemas['BrandPage']
 type Outcome = { tone: 'success' | 'error'; title: string; link?: { to: string; label: string } }
@@ -35,12 +35,13 @@ const columns = {
   gap: { xs: 3, lg: 5 },
   alignItems: 'start',
 } as const
-const SELLER_ADDED = ['logo_url', 'cover_url', 'story', 'instagram', 'website'] as const satisfies readonly (keyof BrandValues)[]
+const SELLER_ADDED = ['logo_url', 'cover_url', 'story', 'price_min', 'price_max', 'instagram', 'website'] as const satisfies readonly (keyof BrandValues)[]
 const pair = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 3 } as const
 
 // Stable props for the memoised inputs.
 const PLACE_INPUT: InputHTMLAttributes<HTMLInputElement> = { autoComplete: 'address-level2' }
 const HANDLE_INPUT: InputHTMLAttributes<HTMLInputElement> = { autoComplete: 'off', autoCapitalize: 'none', spellCheck: false }
+const PRICE_INPUT: InputHTMLAttributes<HTMLInputElement> = { inputMode: 'decimal', autoComplete: 'off' }
 const URL_INPUT: InputHTMLAttributes<HTMLInputElement> = { inputMode: 'url', autoComplete: 'url', autoCapitalize: 'none', spellCheck: false }
 
 export default function BrandEditor() {
@@ -205,6 +206,7 @@ const refusedFields = (error: unknown): [keyof BrandValues, string][] =>
 
 /** Why sending for review did not work, in words that say what to do. */
 function submitOutcome(error: unknown): Outcome {
+  if (refusedFields(error).some(([key]) => (PRICE_FIELDS as readonly string[]).includes(key))) return { tone: 'error', title: copy.errors.priceNeeded }
   if (error instanceof ApiError && error.code === 'review_pending') return { tone: 'error', title: copy.errors.reviewPending }
   // vendor-api needs to know what the brand sells; Build 2 takes it from the store details.
   if (error instanceof ApiError && error.code === 'profile_incomplete') return { tone: 'error', title: copy.errors.needsStore, link: { to: paths.storeSection('brand'), label: copy.errors.needsStoreLink } }
@@ -282,8 +284,12 @@ function BrandForm({
     })
   }, [])
 
+  // A lowest price alone is not saved (vendor-api keeps a range): say so, and ask before leaving.
+  const halfRange = Boolean(values.price_min.trim()) && !values.price_max.trim()
+  const halfTyped = halfRange && (values.price_min !== initial.price_min || values.price_max !== initial.price_max)
+
   // Nothing saves while a field is wrong or the last save failed: ask before the page goes.
-  const guard = useLeaveGuard(editable && (uploading > 0 || (autosave.dirty && (!valid || autosave.state === 'error' || autosave.state === 'invalid'))), editable && autosave.dirty)
+  const guard = useLeaveGuard(editable && (uploading > 0 || halfTyped || (autosave.dirty && (!valid || autosave.state === 'error' || autosave.state === 'invalid'))), editable && autosave.dirty)
 
   // Submitting stays a click: save whatever is still waiting, then send the saved draft.
   const submit = useSubmitBrandPage()
@@ -299,6 +305,13 @@ function BrandForm({
   const sending = useRef(false)
   const sendForReview = async () => {
     if (sending.current) return
+    // A draft may be without a price range; a page sent for review may not.
+    const missing = PRICE_FIELDS.filter((key) => !getValues(key).trim())
+    if (missing.length > 0) {
+      missing.forEach((key, i) => setError(key, { type: 'required', message: copy.errors.priceMissing[key] }, { shouldFocus: i === 0 }))
+      setOutcome({ tone: 'error', title: copy.errors.priceNeeded })
+      return
+    }
     sending.current = true
     setOutcome(null)
     try {
@@ -473,6 +486,10 @@ function BrandForm({
           </SectionCard>
           <SectionCard title={copy.shopping.title}>
             <Stack spacing={3}>
+              <Box sx={pair}>
+                <TextInput control={control} name="price_min" label={copy.shopping.lowestPrice} changed={changed.has('price_min')} disabled={locked} htmlInput={PRICE_INPUT} hint={halfRange ? copy.shopping.priceHalf : undefined} deps="price_max" />
+                <TextInput control={control} name="price_max" label={copy.shopping.highestPrice} changed={changed.has('price_max')} disabled={locked} htmlInput={PRICE_INPUT} />
+              </Box>
               <Box sx={pair}>
                 <TextInput control={control} name="instagram" label={copy.shopping.instagram} changed={changed.has('instagram')} disabled={locked} htmlInput={HANDLE_INPUT} hint={instagramHint} />
                 <TextInput control={control} name="website" label={copy.shopping.website} changed={changed.has('website')} disabled={locked} htmlInput={URL_INPUT} />

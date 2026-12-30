@@ -70,6 +70,12 @@ async function replace(user: Awaited<ReturnType<typeof renderApp>>['user'], fiel
   if (text) await user.paste(text)
 }
 
+/** A new seller has no price range yet, and the page is not sent without one. */
+async function addPriceRange(user: Awaited<ReturnType<typeof renderApp>>['user']) {
+  await replace(user, textbox(/^Lowest price/), '499')
+  await replace(user, textbox(/^Highest price/), '1,999')
+}
+
 describe('V-05 Brand page: the editor', () => {
   it('shows skeletons shaped like the form and the phone while loading', async () => {
     // The page stays loading until the test has seen the skeleton (a fixed delay races a busy machine).
@@ -520,6 +526,7 @@ describe('V-05 Brand page: discard and submit', () => {
     expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull()
 
     await replace(user, textbox('Story'), 'Indigo, by hand.')
+    await addPriceRange(user)
     await user.click(screen.getByRole('button', { name: 'Submit for review' }))
     expect(await screen.findByText('Sent for review. Your brand page goes live once we approve it.')).toBeInTheDocument()
     const sent = db().brands.get(vendor.id)!.find((v) => v.state === 'pending_review')!
@@ -529,6 +536,7 @@ describe('V-05 Brand page: discard and submit', () => {
   it('asks for store details first when vendor-api needs to know what the brand sells', async () => {
     addNewSeller(db())
     const { user } = await openBrandPage({ credentials: NEW_SELLER })
+    await addPriceRange(user)
     await user.click(screen.getByRole('button', { name: 'Submit for review' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Tell us who you sell for in Store details first, then send your brand page.')
@@ -639,5 +647,68 @@ describe('V-05 Brand page: logo and cover', () => {
     await user.click(retry)
     await waitFor(() => expect(draftOf().logo_asset_id).not.toBeNull(), AUTOSAVE_WAIT)
     expect(within(logo).queryByRole('button', { name: 'Try again' })).toBeNull()
+  }, SLOW)
+})
+
+describe('V-05 Brand page: the price range (#441)', () => {
+  const lowest = () => textbox(/^Lowest price \(₹\)/)
+  const highest = () => textbox(/^Highest price \(₹\)/)
+
+  it('shows the draft range in rupees and saves a new one in paise', async () => {
+    const { user } = await openBrandPage()
+    expect(lowest()).toHaveValue('899')
+    expect(highest()).toHaveValue('5,999')
+    await replace(user, lowest(), '1,299.50')
+    await waitFor(() => expect(draftOf().price_min_paise).toBe(129_950), AUTOSAVE_WAIT)
+    expect(draftOf().price_max_paise).toBe(599_900)
+    expect(lowest()).toHaveAccessibleName('Lowest price (₹) Changed')
+  }, SLOW)
+
+  it('points out a price of 0, or a highest price below the lowest, and saves neither', async () => {
+    const { user } = await openBrandPage()
+    await replace(user, lowest(), '0')
+    expect(lowest()).toHaveAccessibleDescription('Enter a price above ₹0, like 1,499.')
+    await replace(user, lowest(), '7,000')
+    expect(highest()).toHaveAccessibleDescription('The highest price cannot be below the lowest price.')
+    await pause(1500)
+    expect(draftOf().price_min_paise).toBe(89_900)
+    await replace(user, lowest(), '999')
+    expect(highest()).toHaveAttribute('aria-invalid', 'false')
+  }, SLOW)
+
+  it('saves a draft without a range, but does not send it for review until both are there', async () => {
+    Object.assign(draftOf(), { price_min_paise: 0, price_max_paise: 0 })
+    const { user } = await openBrandPage()
+    expect(lowest()).toHaveValue('')
+    expect(highest()).toHaveValue('')
+    await replace(user, textbox('Story Changed'), 'Ajrakh from Kutch.')
+    await waitFor(() => expect(draftOf().about).toBe('Ajrakh from Kutch.'), AUTOSAVE_WAIT)
+
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Add your lowest and highest price, then send your brand page.')
+    expect(lowest()).toHaveAccessibleDescription('Enter your lowest price.')
+    expect(highest()).toHaveAccessibleDescription('Enter your highest price.')
+    expect(lowest()).toHaveFocus()
+    expect(versions().some((v) => v.state === 'pending_review')).toBe(false)
+
+    await replace(user, lowest(), '499')
+    // Half a range cannot be saved yet: the field says so, and the rest still saves.
+    expect(lowest()).toHaveAccessibleDescription('Saved once you add the highest price too.')
+    await replace(user, textbox(/^Story/), 'Dyed in Kutch.')
+    await waitFor(() => expect(draftOf().about).toBe('Dyed in Kutch.'), AUTOSAVE_WAIT)
+    expect(draftOf().price_min_paise).toBe(0)
+
+    await replace(user, highest(), '1,999')
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText('Sent for review. Your live page stays as it is until we approve the changes.')).toBeInTheDocument()
+    expect(versions().find((v) => v.state === 'pending_review')!.content).toMatchObject({ price_min_paise: 49_900, price_max_paise: 199_900 })
+  }, SLOW)
+
+  it('shows vendor-api’s refusal of the range on the field', async () => {
+    db().faults.push({ path: '/v1/vendor/brand-profile/submit', method: 'POST', status: 422, code: 'validation_error', message: 'Request validation failed', details: [{ loc: ['body', 'price_min_paise'], msg: 'Enter your lowest price, above 0', type: 'invalid' }] })
+    const { user } = await openBrandPage()
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Add your lowest and highest price, then send your brand page.')
+    expect(lowest()).toHaveAccessibleDescription('Enter your lowest price, above 0')
   }, SLOW)
 })

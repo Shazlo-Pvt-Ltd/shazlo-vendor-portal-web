@@ -262,6 +262,8 @@ async def test_an_approval_reaches_the_central_app_is_withdrawn_and_comes_back(
         4,
     )
     assert item.data["title"] == "Block-print cotton kurta"
+    # The range the seller entered, never 0 to 0 (#441).
+    assert brand.data["price_range"] == {"min_paise": 99_900, "max_paise": 499_900}
     assert {e.status for e in await events(session)} == {"sent"}
     assert await central.drain() == 0  # and nothing is sent twice
 

@@ -3,6 +3,7 @@
  * version (`…/published`, 404 until one is approved) and the reviews (`/v1/vendor/submissions`).
  * Build 2's editor sees `{live, draft, changed_fields, review}` with its own field names.
  */
+import { parseRupees, rupeesText } from '../../lib/rupees'
 import { remapFieldErrors } from '../errors'
 import type { BrandPage, BrandProfile, ReviewState } from '../model'
 import type { BrandProfileBody, BrandProfileOut, DraftOut, SubmissionOut } from '../wire'
@@ -13,9 +14,26 @@ import { asArray, isoOrNull, textOrNull } from './common'
  * page has no tagline any more: vendor-api's `tagline` is never read, so an old one neither shows
  * nor counts as a change.
  */
-const EDITABLE: readonly (keyof BrandProfile)[] = ['logo_url', 'cover_url', 'based_in', 'story', 'instagram', 'website']
+const EDITABLE: readonly (keyof BrandProfile)[] = ['logo_url', 'cover_url', 'based_in', 'story', 'price_min', 'price_max', 'instagram', 'website']
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+// vendor-api keeps 0 for a price that was never given.
+const priceText = (paise: number): string => (paise > 0 ? rupeesText(paise) : '')
+
+function paiseOf(value: string): number {
+  const price = parseRupees(value)
+  return price.ok ? (price.paise ?? 0) : 0
+}
+
+/**
+ * The prices to save. A lowest price alone cannot be stored (the highest may not be below it), so
+ * both are left out until there is a highest too, which keeps what the draft has.
+ */
+function prices(profile: BrandProfile): Pick<BrandProfileBody, 'price_min_paise' | 'price_max_paise'> {
+  const low = paiseOf(profile.price_min)
+  const high = paiseOf(profile.price_max)
+  return low > high ? {} : { price_min_paise: low, price_max_paise: high }
+}
 
 export function profileFromApi(p: BrandProfileOut | DraftOut): BrandProfile {
   const handle = textOrNull(p.instagram_handle)
@@ -30,6 +48,8 @@ export function profileFromApi(p: BrandProfileOut | DraftOut): BrandProfile {
     dispatch_time: '2_3_days',
     instagram: handle ? `@${handle.replace(/^@/, '')}` : '',
     website: text(p.website_url),
+    price_min: priceText(p.price_min_paise),
+    price_max: priceText(p.price_max_paise),
   }
 }
 
@@ -86,7 +106,7 @@ function websiteUrl(value: string): string | null {
 
 /**
  * The PUT body for the editor's values. A PUT replaces the whole draft, so what the editor does
- * not show (categories, price range, the store name) is copied from the draft as the server has it.
+ * not show (categories, the store name) is copied from the draft as the server has it.
  * Images go by asset id: `resolve` finds the id of an image uploaded in this session.
  * The tagline is the exception: the brand page has none, so every save clears an old one.
  */
@@ -101,8 +121,7 @@ export function draftBodyFromProfile(profile: BrandProfile, current: DraftOut, r
     website_url: websiteUrl(profile.website),
     instagram_handle: textOrNull(profile.instagram.replace(/^@/, '')),
     categories: asArray(current.categories).filter((c): c is string => typeof c === 'string'),
-    ...(Number.isInteger(current.price_min_paise) ? { price_min_paise: current.price_min_paise } : {}),
-    ...(Number.isInteger(current.price_max_paise) ? { price_max_paise: current.price_max_paise } : {}),
+    ...prices(profile),
   }
 }
 
@@ -141,6 +160,8 @@ const FIELD: Record<string, string> = {
   banner_asset_id: 'cover_url',
   based_in: 'based_in',
   brand_name: 'brand_name',
+  price_min_paise: 'price_min',
+  price_max_paise: 'price_max',
 }
 
 export function brandErrors(error: unknown): unknown {

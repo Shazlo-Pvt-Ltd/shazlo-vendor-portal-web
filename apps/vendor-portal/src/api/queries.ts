@@ -623,7 +623,11 @@ export function useSubmitBrandPage() {
     mutationFn: async (_: void, hold) => {
       await readyBrandDraft(hold)
       hold.check()
-      await callObject(client().POST('/v1/vendor/brand-profile/submit'))
+      try {
+        await callObject(client().POST('/v1/vendor/brand-profile/submit'))
+      } catch (error) {
+        throw brandErrors(error)
+      }
       return brandPage()
     },
     onSuccess: (page) => {

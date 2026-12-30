@@ -68,7 +68,7 @@ function CountedHelper({ message, count, max }: { message?: string; count: numbe
   )
 }
 
-type TextName = 'based_in' | 'story' | 'instagram' | 'website'
+type TextName = 'based_in' | 'story' | 'instagram' | 'website' | 'price_min' | 'price_max'
 
 export const TextInput = memo(function TextInput({
   control,
@@ -80,6 +80,7 @@ export const TextInput = memo(function TextInput({
   multiline = false,
   htmlInput,
   hint,
+  deps,
 }: {
   control: Control<BrandValues>
   name: TextName
@@ -91,12 +92,15 @@ export const TextInput = memo(function TextInput({
   htmlInput?: InputHTMLAttributes<HTMLInputElement>
   /** Shown under the field while there is no problem to show. */
   hint?: string
+  /** A field to check again when this one changes. */
+  deps?: TextName
 }) {
   const id = useId()
   return (
     <Controller
       control={control}
       name={name}
+      rules={{ deps }}
       render={({ field, fieldState }) => {
         const message = fieldState.error?.message
         return (

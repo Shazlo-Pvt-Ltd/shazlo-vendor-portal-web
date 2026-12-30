@@ -82,6 +82,8 @@ test('@phone a new brand signs up, confirms the email, fills the brand page and 
   await page.getByLabel('Cover image file').setInputFiles(file('cover.png'))
   await expect(page.getByAltText('Cover image preview')).toBeVisible()
   await page.getByRole('textbox', { name: /^Story/ }).fill('We dye every metre by hand in Sanganer.')
+  await page.getByRole('textbox', { name: /^Lowest price/ }).fill('999')
+  await page.getByRole('textbox', { name: /^Highest price/ }).fill('4,999')
   await page.getByRole('button', { name: 'Submit for review' }).click()
   await expect(page.getByText('Sent for review. Your brand page goes live once we approve it.')).toBeInViewport()
 

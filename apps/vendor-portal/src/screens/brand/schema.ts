@@ -3,6 +3,7 @@ import type { Schemas } from '../../api/model'
 import { brandCopy as copy } from '../../copy/brand'
 import { visibleLine, visibleText } from '../../lib/visibleText'
 import { safeHttpsUrl } from '../../security/safeUrl'
+import { parseRupees } from '../../lib/rupees'
 
 export type Profile = Schemas['BrandProfile']
 
@@ -59,7 +60,23 @@ export function instagramHref(value: string): string | undefined {
   return handle ? `https://www.instagram.com/${handle}` : undefined
 }
 
+/** A price in paise, or null for an empty box or text that is not a price. */
+function paiseOf(value: string): number | null {
+  const price = parseRupees(value)
+  return price.ok ? price.paise : null
+}
+
+// Empty is allowed in a draft; sending for review needs both (BrandEditor).
+const price = z.string().refine((v) => {
+  const parsed = parseRupees(v)
+  return parsed.ok && parsed.paise !== 0
+}, copy.errors.price)
+
+export const PRICE_FIELDS = ['price_min', 'price_max'] as const
+
 export const brandSchema = z.object({
+  price_min: price,
+  price_max: price,
   brand_name: z.string(),
   based_in: z.string().max(LIMITS.basedIn, copy.errors.basedIn),
   story: z.string().max(LIMITS.story, copy.errors.story),
@@ -72,13 +89,20 @@ export const brandSchema = z.object({
     .string()
     .regex(WEBSITE, copy.errors.website)
     .refine((v) => savedWebsite(v).length <= LIMITS.website, copy.errors.websiteLong),
-})
+}).refine(
+  ({ price_min, price_max }) => {
+    const low = paiseOf(price_min)
+    const high = paiseOf(price_max)
+    return !low || !high || high >= low
+  },
+  { message: copy.errors.priceOrder, path: ['price_max'] },
+)
 
 export type BrandValues = z.infer<typeof brandSchema>
 
 // The fields a seller can change; brand_name is fixed (support changes it). The page has no tagline:
 // vendor-api still has one, which the portal never shows and clears on save (adapters/brand.ts).
-export const EDITABLE = ['logo_url', 'cover_url', 'based_in', 'story', 'instagram', 'website'] as const satisfies readonly (keyof Profile)[]
+export const EDITABLE = ['logo_url', 'cover_url', 'based_in', 'story', 'price_min', 'price_max', 'instagram', 'website'] as const satisfies readonly (keyof Profile)[]
 export type EditableField = (typeof EDITABLE)[number]
 
 export const isEditableField = (key: string): key is EditableField => (EDITABLE as readonly string[]).includes(key)
@@ -95,20 +119,27 @@ export function toValues(p: Profile): BrandValues {
     dispatch_time: p.dispatch_time,
     instagram: p.instagram,
     website: p.website,
+    price_min: p.price_min,
+    price_max: p.price_max,
   }
 }
 
 /** The values as they are saved: the Instagram name as `@handle`, however it was typed. Valid values only. */
 export function forSaving(values: BrandValues): BrandValues {
   const handle = normaliseInstagram(values.instagram)
-  return { ...values, based_in: visibleLine(values.based_in), story: visibleText(values.story), website: visibleLine(values.website), instagram: handle ? `@${handle}` : '' }
+  return { ...values, based_in: visibleLine(values.based_in), story: visibleText(values.story), website: visibleLine(values.website), instagram: handle ? `@${handle}` : '', price_min: values.price_min.trim(), price_max: values.price_max.trim() }
 }
 
 export function emptyProfile(brandName: string): Profile {
-  return { brand_name: brandName, based_in: '', story: '', logo_url: null, cover_url: null, return_policy: '7_day', dispatch_time: '2_3_days', instagram: '', website: '' }
+  return { brand_name: brandName, based_in: '', story: '', logo_url: null, cover_url: null, return_policy: '7_day', dispatch_time: '2_3_days', instagram: '', website: '', price_min: '', price_max: '' }
 }
 
-const comparable = (key: EditableField, value: string | null) => (key === 'instagram' && value !== null ? (normaliseInstagram(value) ?? value) : value)
+function comparable(key: EditableField, value: string | null) {
+  if (value === null) return value
+  if (key === 'instagram') return normaliseInstagram(value) ?? value
+  if (key === 'price_min' || key === 'price_max') return paiseOf(value) ?? value
+  return value
+}
 
 // Fields whose current value differs from the live page. Nothing is "changed" before a page has gone live.
 export function changedFields(values: BrandValues, live: Profile | null): ReadonlySet<EditableField> {

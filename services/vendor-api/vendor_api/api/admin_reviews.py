@@ -342,7 +342,9 @@ async def approve_review(
     is superseded), a product revision becomes the live revision. All in one transaction, with one
     audit event naming the reviewer from the token and what changed. `409 stale_review` if the
     submission is not the `version` the reviewer saw (or is no longer waiting, or a newer profile
-    version is already live); `409 review_already_decided` if it was decided first."""
+    version is already live); `409 review_already_decided` if it was decided first.
+    `422 price_range_required` for a brand page whose prices are not both above 0 with the highest
+    not below the lowest (`details` names the fields): send it back instead."""
     no_store(response)
     await decisions.approve(db, review_id, admin.id, body.version)
     return detail_out(await queue.get_review(db, review_id))

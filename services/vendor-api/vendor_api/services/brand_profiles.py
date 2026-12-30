@@ -37,6 +37,19 @@ REVIEW_PENDING = ApiError.kind(
 )
 
 
+def price_range_problems(low: int | None, high: int | None) -> dict[str, str]:
+    """What keeps a price range from being published, by field: both prices above 0 and the
+    highest not below the lowest (#441). A draft may be saved without them."""
+    problems = {}
+    if not low or low <= 0:
+        problems["price_min_paise"] = "Enter your lowest price, above 0"
+    if not high or high <= 0:
+        problems["price_max_paise"] = "Enter your highest price, above 0"
+    elif low and high < low:
+        problems["price_max_paise"] = "The highest price cannot be below the lowest price"
+    return problems
+
+
 @dataclass(frozen=True)
 class BrandContent:
     """What a vendor writes on the brand page. The API has already checked the shape."""
@@ -145,6 +158,9 @@ class BrandProfileService:
                 )
             # An image may have been deleted since the draft was saved.
             await self._check_assets(db, vendor.id, _content_of(draft))
+            problems = price_range_problems(draft.price_min_paise, draft.price_max_paise)
+            if problems:
+                raise FieldProblems(problems)
             now = self._clock()
             draft.state = BrandProfileState.PENDING_REVIEW
             draft.submitted_at = now

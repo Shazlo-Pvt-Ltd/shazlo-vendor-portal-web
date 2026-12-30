@@ -415,6 +415,8 @@ export interface paths {
          *     audit event naming the reviewer from the token and what changed. `409 stale_review` if the
          *     submission is not the `version` the reviewer saw (or is no longer waiting, or a newer profile
          *     version is already live); `409 review_already_decided` if it was decided first.
+         *     `422 price_range_required` for a brand page whose prices are not both above 0 with the highest
+         *     not below the lowest (`details` names the fields): send it back instead.
          */
         post: operations["approve_review_v1_admin_reviews__review_id__approve_post"];
         delete?: never;

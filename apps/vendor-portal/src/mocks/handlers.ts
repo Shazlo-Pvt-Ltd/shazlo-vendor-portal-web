@@ -1008,6 +1008,12 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const { sells } = storeOf(db, vendor.id)
       if (draft.content.categories.length === 0 && sells) draft.content.categories = sells === 'both' ? ['women', 'men'] : [sells]
       if (draft.content.categories.length === 0) return fail(db, 422, 'profile_incomplete', 'Add at least one category before you submit')
+      const { price_min_paise: low, price_max_paise: high } = draft.content
+      const priceProblems: FieldErrors = {
+        ...(low > 0 ? {} : { price_min_paise: 'Enter your lowest price, above 0' }),
+        ...(high <= 0 ? { price_max_paise: 'Enter your highest price, above 0' } : high < low ? { price_max_paise: 'The highest price cannot be below the lowest price' } : {}),
+      }
+      if (hasErrors(priceProblems)) return invalid(db, priceProblems, { type: 'invalid' })
       const now = iso()
       draft.state = 'pending_review'
       draft.submitted_at = now

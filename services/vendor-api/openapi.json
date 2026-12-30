@@ -4964,7 +4964,7 @@
     },
     "/v1/vendor/brand-profile/submit": {
       "post": {
-        "description": "Sends the draft for review. It needs at least one category (a draft with none takes them\nfrom who the store details say the brand sells for), and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
+        "description": "Sends the draft for review. It needs at least one category (a draft with none takes them\nfrom who the store details say the brand sells for) and a price range: both prices above 0\nand the highest not below the lowest (422 `validation_error` naming `price_min_paise` or\n`price_max_paise`; saving a draft without them is allowed). Only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
         "operationId": "submit_v1_vendor_brand_profile_submit_post",
         "responses": {
           "200": {
