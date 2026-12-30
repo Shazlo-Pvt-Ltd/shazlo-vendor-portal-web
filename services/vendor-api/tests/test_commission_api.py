@@ -314,10 +314,14 @@ async def test_a_rate_set_by_shazlo_follows_the_rules_too(
         ["body", "commission_bps"],
         "Enter a commission from 0% to 25%, in whole numbers.",
     )
-    # Above the rules but within what the database holds: the rules answer, not the schema.
-    assert problem(await admin(tenants, tenants.a, "set", {"commission_bps": 9000}))[0] == (
+    # Above the rules but within the publishing contract's 4000: the rules answer, not the schema.
+    assert problem(await admin(tenants, tenants.a, "set", {"commission_bps": 3500}))[0] == (
         "rate_range"
     )
+    # Above the contract's 4000, the request model refuses it before the rules run.
+    above = await admin(tenants, tenants.a, "set", {"commission_bps": 4001})
+    assert above.status_code == 422
+    assert above.json()["error"]["details"][0]["type"] == "less_than_equal"
     body = terms(await admin(tenants, tenants.a, "set", {"commission_bps": 2500}), rules)
     assert body["agreed_bps"] == 2500
 

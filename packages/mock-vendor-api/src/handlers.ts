@@ -18,8 +18,9 @@ const REASON_CODES = ['photos', 'try_on_photos', 'price', 'category', 'prohibite
 const COMMISSION_URL = '*/v1/admin/vendors/:id/commission/:step'
 const REASON_MIN = 10
 const NOTE_MAX = 600
-// The widest rate the request models take (100%); the commission rules (#351) narrow it.
-const BPS_LIMIT = 10_000
+// The publishing contract's cap (ADR 0003): the request models take no rate above it; the commission
+// rules (#351) narrow it.
+const CONTRACT_MAX_BPS = 4000
 // The most reviews one bulk approval takes.
 const BULK_MAX = 100
 const INACTIVE: Partial<Record<S.VendorStatus, string>> = { suspended: 'is suspended', rejected: 'was rejected' }
@@ -75,7 +76,7 @@ const allowed = (bps: number, rules: CommissionRules) => Number.isInteger(bps) &
 // A rate from the admin: whole basis points the commission rules in the database allow (#351).
 function rateProblem(bps: unknown, rules: CommissionRules) {
   // vendor-api's StrictInt: a number, never a numeric string.
-  if (typeof bps !== 'number' || !Number.isInteger(bps) || bps < 0 || bps > BPS_LIMIT) return fail(422, 'validation_error', 'Check the commission.', { commission_bps: rulesMessage(rules) })
+  if (typeof bps !== 'number' || !Number.isInteger(bps) || bps < 0 || bps > CONTRACT_MAX_BPS) return fail(422, 'validation_error', 'Check the commission.', { commission_bps: rulesMessage(rules) })
   if (!allowed(bps, rules)) return fail(422, 'validation_error', 'Request validation failed', { commission_bps: rulesMessage(rules) })
   return null
 }
@@ -723,7 +724,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const step = String(params.step)
       if (step === 'approve') {
         const seen = body.proposed_bps
-        if (typeof seen !== 'number' || !Number.isInteger(seen) || seen < 0 || seen > BPS_LIMIT) return fail(422, 'validation_error', 'Check the commission.', { proposed_bps: rulesMessage(db.commissionRules) })
+        if (typeof seen !== 'number' || !Number.isInteger(seen) || seen < 0 || seen > CONTRACT_MAX_BPS) return fail(422, 'validation_error', 'Check the commission.', { proposed_bps: rulesMessage(db.commissionRules) })
         const proposed = v.commission.proposed_bps
         if (v.commission.state !== 'proposed' || proposed == null) return fail(409, 'no_proposal', 'There is no proposed rate waiting.')
         if (proposed !== seen) return fail(409, 'commission_changed', 'The brand changed its proposal since you looked. Review it again.')

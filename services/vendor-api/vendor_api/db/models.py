@@ -1232,11 +1232,10 @@ class CommissionState(StrEnum):
     AGREED = "agreed"  # a rate is in force
 
 
-# The widest a stored rate may be: 100%. The rates that may be entered now are narrower and come
-# from `commission_rules` (#351), never from the code.
-COMMISSION_BPS_LIMIT = 10_000
-# The highest `commission_rules.max_bps` may be: ADR 0003's `vendor.commission_changed` takes
-# `commission_bps` up to 4000, so an agreed rate above it could not be published.
+# The publishing contract's cap: ADR 0003's `vendor.commission_changed` takes `commission_bps` up
+# to 4000, so no stored rate (the `commissions` checks, the request models) and no
+# `commission_rules.max_bps` may be above it. The rates that may be entered now are narrower and
+# come from `commission_rules` (#351), never from the code.
 COMMISSION_CONTRACT_MAX_BPS = 4000
 # Basis points per step of an allowed rate: 1 is two decimals of a percent, 10 one, 100 none.
 COMMISSION_STEPS = (1, 10, 100)
@@ -1277,8 +1276,9 @@ class CommissionRules(Base):
 
 class Commission(Base):
     """The commission agreed with one brand, in basis points (1200 = 12%). There is no default
-    rate: a vendor without a row is `not_set`. The database holds any rate from 0 to 100%; the
-    rates that may be proposed or agreed now are those `commission_rules` allows.
+    rate: a vendor without a row is `not_set`. The database holds any rate the publishing contract
+    takes (0 to 4000); the rates that may be proposed or agreed now are those `commission_rules`
+    allows.
 
     `agreed_bps` is the rate in force and survives a new proposal: a brand that proposes again
     keeps its agreed rate until Shazlo approves the new one. Changes are audited in
@@ -1289,11 +1289,11 @@ class Commission(Base):
     __table_args__ = (
         CheckConstraint(_one_of("state", CommissionState), name="state_values"),
         CheckConstraint(
-            f"agreed_bps IS NULL OR agreed_bps BETWEEN 0 AND {COMMISSION_BPS_LIMIT}",
+            f"agreed_bps IS NULL OR agreed_bps BETWEEN 0 AND {COMMISSION_CONTRACT_MAX_BPS}",
             name="agreed_range",
         ),
         CheckConstraint(
-            f"proposed_bps IS NULL OR proposed_bps BETWEEN 0 AND {COMMISSION_BPS_LIMIT}",
+            f"proposed_bps IS NULL OR proposed_bps BETWEEN 0 AND {COMMISSION_CONTRACT_MAX_BPS}",
             name="proposed_range",
         ),
         CheckConstraint(

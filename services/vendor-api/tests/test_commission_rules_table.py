@@ -67,20 +67,22 @@ async def test_without_the_row_nothing_guesses_a_rule(session: AsyncSession) -> 
     assert "alembic upgrade head" in RULES_MISSING
 
 
-async def test_a_stored_rate_may_be_up_to_100_percent_whatever_the_rules(
+async def test_a_stored_rate_keeps_the_contracts_cap_whatever_the_rules(
     session: AsyncSession,
 ) -> None:
-    """The database no longer holds the 40% limit itself: the rules narrow new rates only."""
+    """`commissions` keeps its own 0 to 4000 checks (ADR 0003's `commission_bps` maximum): a rate
+    put in by SQL above it is refused, so no resync can ever publish one the contract refuses."""
     vendor = await saved_vendor(session)
     insert = "INSERT INTO commissions (vendor_id, state, agreed_bps) VALUES (:v, 'agreed', :rate)"
     async with session.begin_nested():
-        await session.execute(text(insert), {"v": vendor.id, "rate": 10000})
-    await refused(
-        session, "UPDATE commissions SET agreed_bps = 10001 WHERE vendor_id = :v", v=vendor.id
-    )
-    await refused(
-        session, "UPDATE commissions SET agreed_bps = -1 WHERE vendor_id = :v", v=vendor.id
-    )
+        await session.execute(text(insert), {"v": vendor.id, "rate": 4000})
+    for statement in (
+        "UPDATE commissions SET agreed_bps = 4001 WHERE vendor_id = :v",
+        "UPDATE commissions SET agreed_bps = 4500 WHERE vendor_id = :v",
+        "UPDATE commissions SET agreed_bps = -1 WHERE vendor_id = :v",
+        "UPDATE commissions SET state = 'proposed', proposed_bps = 4001 WHERE vendor_id = :v",
+    ):
+        await refused(session, statement, v=vendor.id)
 
 
 @pytest.mark.parametrize("role", [SELLER_ROLE, ADMIN_ROLE])

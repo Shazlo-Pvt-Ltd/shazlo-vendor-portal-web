@@ -20,7 +20,7 @@ from vendor_api.api.deps import (
 )
 from vendor_api.api.views import CommissionOut, Commissions, commission_out
 from vendor_api.core.settings import Settings
-from vendor_api.db.models import COMMISSION_BPS_LIMIT, VendorUserRole
+from vendor_api.db.models import COMMISSION_CONTRACT_MAX_BPS, VendorUserRole
 from vendor_api.db.session import get_session
 
 router = APIRouter(prefix="/vendor/commission", tags=["commission"])
@@ -33,7 +33,7 @@ Owner = Annotated[CurrentVendorUser, Depends(require_vendor_role(VendorUserRole.
 class ProposalIn(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"rate_bps": 1000}]})
 
-    rate_bps: StrictInt = Field(ge=0, le=COMMISSION_BPS_LIMIT)
+    rate_bps: StrictInt = Field(ge=0, le=COMMISSION_CONTRACT_MAX_BPS)
 
 
 @router.get("")

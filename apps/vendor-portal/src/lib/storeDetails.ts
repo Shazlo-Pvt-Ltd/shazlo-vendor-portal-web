@@ -1,7 +1,6 @@
 import type { Schemas } from '../api/model'
 import { catalogCopy } from '../copy/catalog'
 import { isMeasurementOf, isSize, isSizeChartGroup, isValidMeasurement, MEASUREMENTS, sortSizes, type SizeChartGroup } from './catalog'
-import { checkCommissionBps, type CommissionRules } from './commission'
 import {
   accountLast4,
   isValidAccountNumber,
@@ -166,9 +165,10 @@ export function checkBusiness(input: unknown): FieldErrors {
   return out
 }
 
-// The whole sign-up (V-02), keyed by dot path into the application. A proposed rate is checked
-// against `rules` (vendor-api's commission rules, issue 351) when they are given.
-export function checkApplication(input: unknown, rules?: CommissionRules): FieldErrors {
+// The whole sign-up (V-02), keyed by dot path into the application. A proposed commission rate is
+// not checked here: it follows vendor-api's commission rules (issue 351), which sign-up checks with
+// the typed text (checkTerms in screens/store/topics/model.ts).
+export function checkApplication(input: unknown): FieldErrors {
   const a = obj(input)
   const name = text(a.brand_name)
   const brand: FieldErrors = {}
@@ -186,10 +186,6 @@ export function checkApplication(input: unknown, rules?: CommissionRules): Field
     ...checkPayOnDelivery(a.pay_on_delivery),
     ...prefixed('payout', checkPayout(a.payout)),
     ...checkBusiness({ legal_name: a.legal_name, gstin: a.gstin }),
-  }
-  if (rules && a.proposed_commission_bps !== undefined && a.proposed_commission_bps !== null) {
-    const problem = checkCommissionBps(a.proposed_commission_bps, rules)
-    if (problem) out.proposed_commission_bps = problem
   }
   if (a.agreed_terms !== true) out.agreed_terms = e.application.agreeTerms
   if (a.agreed_price_rule !== true) out.agreed_price_rule = e.application.agreePriceRule

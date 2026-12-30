@@ -362,6 +362,25 @@ describe('A-09 Commission rules from vendor-api (#351)', { timeout: 30_000 }, ()
     expect(within(c).getByRole('button', { name: 'Set a different rate' })).toBeEnabled()
   })
 
+  it('says a proposal has more decimals than the rules allow, not that it is too high', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.indigo}` })
+    view.db.commissionRules = { max_bps: 4000, step_bps: 10 }
+    vendorOf(view.db, VENDOR_IDS.indigo).commission.proposed_bps = 1225
+    await screen.findByRole('heading', { level: 1, name: 'Indigo Loom' }, { timeout: 10_000 })
+    const c = card()
+    expect(within(c).getByText('Today’s rules allow 1 decimal at most, and not 12.25%. Send it back, or set a rate.')).toBeInTheDocument()
+    expect(within(c).queryByText(/allow up to/)).not.toBeInTheDocument()
+    expect(within(c).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
+  })
+
+  it('says whole numbers only when the rules allow no decimals', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.indigo}` })
+    view.db.commissionRules = { max_bps: 4000, step_bps: 100 }
+    vendorOf(view.db, VENDOR_IDS.indigo).commission.proposed_bps = 1250
+    await screen.findByRole('heading', { level: 1, name: 'Indigo Loom' }, { timeout: 10_000 })
+    expect(within(card()).getByText('Today’s rules allow whole numbers only, and not 12.5%. Send it back, or set a rate.')).toBeInTheDocument()
+  })
+
   it('still shows an agreed rate the rules no longer allow', async () => {
     const view = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     view.db.commissionRules = { max_bps: 1000, step_bps: 100 }

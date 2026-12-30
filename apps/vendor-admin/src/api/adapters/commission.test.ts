@@ -26,10 +26,9 @@ describe('toCommission', () => {
     expect(toCommission(out({ state: 'agreed', agreed_bps: 1250, note: 'Agreed on the call.', updated_at: AT }))).toEqual({ state: 'agreed', agreed_bps: 1250, proposed_bps: null, note: 'Agreed on the call.', updated_at: AT, rules: SEEDED })
   })
 
-  it('takes the ends of what vendor-api stores: 0% is a rate, 100% the most', () => {
+  it('takes the ends of the range: 0% is a rate, 40% is the most', () => {
     expect(toCommission(out({ state: 'agreed', agreed_bps: 0 })).agreed_bps).toBe(0)
     expect(toCommission(out({ state: 'agreed', agreed_bps: 4000 })).agreed_bps).toBe(4000)
-    expect(toCommission(out({ state: 'agreed', agreed_bps: 10_000 })).agreed_bps).toBe(10_000)
   })
 
   it('keeps a stored rate today’s rules no longer allow: it is still the rate in force (#351)', () => {
@@ -37,8 +36,8 @@ describe('toCommission', () => {
     expect(c).toMatchObject({ agreed_bps: 3725, rules: { max_bps: 3000, decimals: 0 } })
   })
 
-  it('shows no rate rather than a wrong one (outside what vendor-api stores, or not whole)', () => {
-    for (const bad of [-1, 10_001, 12.5, Number.NaN]) expect(toCommission(out({ state: 'agreed', agreed_bps: bad })).agreed_bps, String(bad)).toBeNull()
+  it('shows no rate rather than a wrong one (out of range or not whole)', () => {
+    for (const bad of [-1, 4001, 12.5, Number.NaN]) expect(toCommission(out({ state: 'agreed', agreed_bps: bad })).agreed_bps, String(bad)).toBeNull()
   })
 
   it('reads a state it does not know as not_set, and a blank note as none', () => {

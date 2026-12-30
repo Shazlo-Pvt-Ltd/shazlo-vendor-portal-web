@@ -149,22 +149,19 @@ describe('storeDetailsMissing', () => {
 describe('checkApplication', () => {
   it('accepts a complete application', () => {
     expect(checkApplication(validApplication)).toEqual({})
-    expect(checkApplication({ ...validApplication, legal_name: 'Neel Threads LLP', gstin: '24ABCDE1234F1Z6', proposed_commission_bps: 1000 }, SEEDED)).toEqual({})
+    expect(checkApplication({ ...validApplication, legal_name: 'Neel Threads LLP', gstin: '24ABCDE1234F1Z6', proposed_commission_bps: 1000 })).toEqual({})
   })
 
   it('keys problems by their path in the application', () => {
-    const fields = checkApplication({ delivery: { mode: 'shazlo', pickup_address: { line1: 'x', area: 'y', city: 'z', pin: '1' } }, returns: { window_days: 7 }, payout: { method: 'upi', upi_id: '' }, proposed_commission_bps: 4001, gstin: 'nope' }, SEEDED)
+    const fields = checkApplication({ delivery: { mode: 'shazlo', pickup_address: { line1: 'x', area: 'y', city: 'z', pin: '1' } }, returns: { window_days: 7 }, payout: { method: 'upi', upi_id: '' }, proposed_commission_bps: 4001, gstin: 'nope' })
     expect(Object.keys(fields).sort()).toEqual([
       'agreed_price_rule', 'agreed_terms', 'brand_name', 'city', 'delivery.pickup_address.pin', 'email', 'gstin', 'owner_name',
-      'pay_on_delivery', 'payout.upi_id', 'phone', 'proposed_commission_bps', 'returns.condition', 'returns.refund_days', 'sells',
+      'pay_on_delivery', 'payout.upi_id', 'phone', 'returns.condition', 'returns.refund_days', 'sells',
     ])
-    expect(fields.proposed_commission_bps).toBe('Enter a rate from 0% to 40%, with up to 2 decimals.')
   })
 
-  it('checks a proposed rate against the rules it is given, and only then', () => {
-    const fields = checkApplication({ ...validApplication, proposed_commission_bps: 1225 }, { max_bps: 3000, decimals: 1 })
-    expect(fields).toEqual({ proposed_commission_bps: 'Enter a rate from 0% to 30%, with up to 1 decimal.' })
-    expect(checkApplication({ ...validApplication, proposed_commission_bps: 1225 })).toEqual({})
+  it('leaves a proposed rate to the commission rules (checked with the typed text by checkTerms)', () => {
+    expect(checkApplication({ ...validApplication, proposed_commission_bps: 4001 })).toEqual({})
   })
 })
 

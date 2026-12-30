@@ -26,7 +26,7 @@ from vendor_api.api.views import (
 )
 from vendor_api.core.validation import DatabaseText, MultilineText, VisibleText
 from vendor_api.db.models import (
-    COMMISSION_BPS_LIMIT,
+    COMMISSION_CONTRACT_MAX_BPS,
     CommissionState,
     Vendor,
     VendorChangeEvent,
@@ -101,7 +101,7 @@ class ApproveVendorRequest(AdminRequest):
 
     reason: DatabaseText | None = Field(default=None, max_length=2000)
     # Set as the agreed rate in the same transaction as the approval.
-    commission_bps: StrictInt | None = Field(default=None, ge=0, le=COMMISSION_BPS_LIMIT)
+    commission_bps: StrictInt | None = Field(default=None, ge=0, le=COMMISSION_CONTRACT_MAX_BPS)
     # Kept in the commission change's audit detail, so it needs `commission_bps`.
     agreement_ref: VisibleText | None = Field(default=None, max_length=100)
     # Must be the email the vendor signed up with: changing the login email is not built.

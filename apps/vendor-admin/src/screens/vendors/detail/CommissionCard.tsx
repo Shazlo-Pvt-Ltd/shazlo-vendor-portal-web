@@ -211,7 +211,7 @@ export function CommissionCard({ vendor, primary, onDone, onFailed }: Props) {
         )}
         {!approvable && (
           <Typography variant="body2" color="textSecondary">
-            {copy.proposalOutsideRules(formatRate(proposed), formatRate(c.rules.max_bps))}
+            {proposed > c.rules.max_bps ? copy.proposalAboveMax(formatRate(proposed), formatRate(c.rules.max_bps)) : copy.proposalTooPrecise(formatRate(proposed), c.rules.decimals)}
           </Typography>
         )}
       </>

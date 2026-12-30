@@ -352,8 +352,8 @@ export interface CommissionRules {
 }
 /** What migration 0025 seeds: 40%, two decimals. */
 export const SEEDED_COMMISSION_RULES: CommissionRules = { max_bps: 4000, step_bps: 1 }
-/** The widest a stored rate may be (the request models' bound): 100%. The rules narrow it. */
-export const COMMISSION_BPS_LIMIT = 10_000
+/** The publishing contract's cap (ADR 0003): the request models and the stored rates never go above it. The rules narrow it. */
+export const COMMISSION_CONTRACT_MAX_BPS = 4000
 const NOTE_MIN = 10
 const NOTE_MAX = 600
 

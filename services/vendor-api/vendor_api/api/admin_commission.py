@@ -13,7 +13,7 @@ from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
 from vendor_api.api.common import Db, no_store
 from vendor_api.api.views import CommissionOut, Commissions, commission_out
 from vendor_api.core.validation import MultilineText
-from vendor_api.db.models import COMMISSION_BPS_LIMIT, COMMISSION_NOTE_MAX
+from vendor_api.db.models import COMMISSION_CONTRACT_MAX_BPS, COMMISSION_NOTE_MAX
 from vendor_api.services.commission import approve, send_back, set_rate
 
 router = APIRouter(
@@ -28,7 +28,7 @@ class ApproveIn(AdminRequest):
 
     model_config = ConfigDict(json_schema_extra={"examples": [{"proposed_bps": 1000}]})
 
-    proposed_bps: StrictInt = Field(ge=0, le=COMMISSION_BPS_LIMIT)
+    proposed_bps: StrictInt = Field(ge=0, le=COMMISSION_CONTRACT_MAX_BPS)
 
 
 class SendBackIn(AdminRequest):
@@ -45,7 +45,7 @@ class SetRateIn(AdminRequest):
         json_schema_extra={"examples": [{"commission_bps": 1200, "note": "Agreed on the call."}]}
     )
 
-    commission_bps: StrictInt = Field(ge=0, le=COMMISSION_BPS_LIMIT)
+    commission_bps: StrictInt = Field(ge=0, le=COMMISSION_CONTRACT_MAX_BPS)
     note: Annotated[MultilineText | None, Field(max_length=COMMISSION_NOTE_MAX * 2)] = None
 
 

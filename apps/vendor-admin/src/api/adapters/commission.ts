@@ -5,10 +5,10 @@ type CommissionOut = components['schemas']['CommissionOut']
 
 const STATES: readonly M.CommissionState[] = ['not_set', 'proposed', 'sent_back', 'agreed']
 
-// The widest rate vendor-api stores: 100%. Today's rules (below) are narrower, but a rate agreed under
-// older rules stays in force and is shown as it is. Anything else is a fault in the answer: show no
-// rate rather than a wrong one.
-const STORED_MAX_BPS = 10_000
+// The widest rate vendor-api stores: 4000 (40%), the publishing contract's cap. Today's rules (below)
+// may be narrower, but a rate agreed under older rules stays in force and is shown as it is. Anything
+// else is a fault in the answer: show no rate rather than a wrong one.
+const STORED_MAX_BPS = 4000
 const rate = (bps: number | null | undefined): number | null => (typeof bps === 'number' && Number.isInteger(bps) && bps >= 0 && bps <= STORED_MAX_BPS ? bps : null)
 
 /**

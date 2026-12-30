@@ -495,7 +495,7 @@
         ],
         "properties": {
           "proposed_bps": {
-            "maximum": 10000.0,
+            "maximum": 4000.0,
             "minimum": 0.0,
             "title": "Proposed Bps",
             "type": "integer"
@@ -557,7 +557,7 @@
           "commission_bps": {
             "anyOf": [
               {
-                "maximum": 10000.0,
+                "maximum": 4000.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -2572,7 +2572,7 @@
         ],
         "properties": {
           "commission_bps": {
-            "maximum": 10000.0,
+            "maximum": 4000.0,
             "minimum": 0.0,
             "title": "Commission Bps",
             "type": "integer"

@@ -58,7 +58,7 @@ import {
   CHART_GROUPS,
   checkChart,
   checkSection,
-  COMMISSION_BPS_LIMIT,
+  COMMISSION_CONTRACT_MAX_BPS,
   CommissionRuleError,
   lookupIfsc,
   maskedPayout,
@@ -889,7 +889,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
 
     http.get(at('/v1/vendor/commission'), authed(({ db, vendor }) => json(db, commissionOf(db, vendor.id)))),
 
-    // Owner only. Pydantic checks the rate (a whole number from 0 to 10000) before the commission
+    // Owner only. Pydantic checks the rate (a whole number from 0 to 4000) before the commission
     // rules in the database (issue 351) run.
     http.post(at('/v1/vendor/commission/proposal'), authed(async ({ db, request, vendor }) => {
       const read = await readJson(request)
@@ -899,7 +899,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (rate === undefined) shape.push({ loc: ['body', 'rate_bps'], msg: 'Field required', type: 'missing' })
       else if (typeof rate !== 'number' || !Number.isInteger(rate)) shape.push({ loc: ['body', 'rate_bps'], msg: 'Input should be a valid integer', type: 'int_type' })
       else if (rate < 0) shape.push({ loc: ['body', 'rate_bps'], msg: 'Input should be greater than or equal to 0', type: 'greater_than_equal' })
-      else if (rate > COMMISSION_BPS_LIMIT) shape.push({ loc: ['body', 'rate_bps'], msg: `Input should be less than or equal to ${COMMISSION_BPS_LIMIT}`, type: 'less_than_equal' })
+      else if (rate > COMMISSION_CONTRACT_MAX_BPS) shape.push({ loc: ['body', 'rate_bps'], msg: `Input should be less than or equal to ${COMMISSION_CONTRACT_MAX_BPS}`, type: 'less_than_equal' })
       if (shape.length > 0) return fail(db, 422, 'validation_error', 'Request validation failed', shape)
       try {
         const next = propose(termsOf(db, vendor.id), rate as number, db.commissionRules)

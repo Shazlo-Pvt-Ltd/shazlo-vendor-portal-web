@@ -14,11 +14,11 @@ set, not the code's: the rate is shown and published, payouts are made elsewhere
   in SQL is dated too.
 - The seller app and the admin app may only read it; nobody else is granted anything. The worker
   needs no rule: it publishes rates that were checked when they were agreed.
-- `commissions` no longer holds the 40% limit itself: a stored rate is 0 to 100% (10000). The rules
-  narrow what may be proposed or agreed, and only new rates are checked against them.
+- `commissions` keeps its own 0 to 4000 checks: they are the database's guard on the publishing
+  contract, whatever the rules say. The rules narrow what may be proposed or agreed, and only new
+  rates are checked against them.
 
-The downgrade drops the rules and puts the 40% limit back on `commissions`; it fails if a rate
-above 40% was stored meanwhile (only SQL could have stored one).
+The downgrade drops the rules, its trigger and its function.
 """
 
 from collections.abc import Sequence
@@ -33,17 +33,6 @@ depends_on: str | Sequence[str] | None = None
 
 TABLE = "commission_rules"
 READERS = ("vendor_seller", "vendor_admin")
-
-
-def _rate_range(limit: int) -> None:
-    for column in ("agreed", "proposed"):
-        name = op.f(f"ck_commissions_{column}_range")
-        op.drop_constraint(name, "commissions", type_="check")
-        op.create_check_constraint(
-            name,
-            "commissions",
-            f"{column}_bps IS NULL OR {column}_bps BETWEEN 0 AND {limit}",
-        )
 
 
 def upgrade() -> None:
@@ -87,10 +76,8 @@ def upgrade() -> None:
     )
     for role in READERS:
         op.execute(f"GRANT SELECT ON {TABLE} TO {role}")
-    _rate_range(10000)
 
 
 def downgrade() -> None:
-    _rate_range(4000)
     op.drop_table(TABLE)
     op.execute("DROP FUNCTION date_commission_rules()")

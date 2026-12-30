@@ -19,7 +19,7 @@ const SENTENCES = [
   /^reviewCopy\.decided\.(approved|approvedHeld|sentBack)$/,
   // A toast and a banner's message on the Publishing page.
   /^publishingCopy\.details\.(retried|notFound)$/,
-  /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|proposalOutsideRules|approveBanner)$/,
+  /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|proposalAboveMax|proposalTooPrecise|approveBanner)$/,
   /^vendorDetailCopy\.brand\.(live|notLive|waiting|nothingWaiting|error)$/,
   /^vendorDetailCopy\.checks\.(duplicate|gst)\.bad$/,
 ]

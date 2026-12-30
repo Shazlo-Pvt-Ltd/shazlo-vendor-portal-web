@@ -267,8 +267,11 @@ export const vendorDetailCopy = {
     sentBackPill: 'Sent back',
     sentBack: 'Sent back: waiting for the brand.',
     theyProposed: (rate: string) => `They proposed ${rate}.`,
-    // A proposal made before the commission rules changed (#351): approving it would be refused.
-    proposalOutsideRules: (rate: string, max: string) => `Today’s rules allow up to ${max}, and not ${rate}. Send it back, or set a rate.`,
+    // A proposal made before the commission rules changed (#351): approving it would be refused,
+    // either because it is above the highest rate or because it has more decimals than allowed.
+    proposalAboveMax: (rate: string, max: string) => `Today’s rules allow up to ${max}, and not ${rate}. Send it back, or set a rate.`,
+    proposalTooPrecise: (rate: string, decimals: 0 | 1 | 2) =>
+      `Today’s rules allow ${decimals === 0 ? 'whole numbers only' : `${decimals} decimal${decimals === 1 ? '' : 's'} at most`}, and not ${rate}. Send it back, or set a rate.`,
     yourNote: (date: string) => `Your note, ${date}`,
     approveDone: (brand: string, rate: string) => `Agreed ${rate} with ${brand}`,
     approveBanner: (brand: string, rate: string) => `Agreed ${rate} with ${brand}. They see it in their store details.`,

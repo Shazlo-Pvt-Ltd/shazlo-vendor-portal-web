@@ -2764,7 +2764,7 @@
         ],
         "properties": {
           "rate_bps": {
-            "maximum": 10000.0,
+            "maximum": 4000.0,
             "minimum": 0.0,
             "title": "Rate Bps",
             "type": "integer"

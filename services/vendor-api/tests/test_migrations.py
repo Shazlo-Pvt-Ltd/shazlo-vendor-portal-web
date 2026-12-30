@@ -777,3 +777,32 @@ def test_0022_dates_the_agreed_rates_and_can_be_undone_over_commission_events(
                 text("DELETE FROM vendors WHERE slug = ANY(:slugs)"), {"slugs": slugs}
             )
         engine.dispose()
+
+
+def test_0025_can_be_undone_and_redone(alembic_config: Config, migrated_db: str) -> None:
+    """The rules go and come back seeded; `commissions` keeps its 0 to 4000 checks throughout
+    (0025 never touches them), so the downgrade cannot trip on a stored rate."""
+    engine = create_engine(sync_url(migrated_db))
+    checks = text(
+        "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+        "WHERE conrelid = 'commissions'::regclass AND conname LIKE '%range'"
+    )
+    try:
+        with engine.connect() as connection:
+            before: dict[str, str] = dict(connection.execute(checks).all())
+        assert all("4000" in definition for definition in before.values()), before
+        try:
+            command.downgrade(alembic_config, "0024")
+            assert "commission_rules" not in _tables(migrated_db)
+            with engine.connect() as connection:
+                assert dict(connection.execute(checks).all()) == before
+                gone = "SELECT count(*) FROM pg_proc WHERE proname = 'date_commission_rules'"
+                assert connection.scalar(text(gone)) == 0
+        finally:
+            command.upgrade(alembic_config, "head")
+        with engine.connect() as connection:
+            assert dict(connection.execute(checks).all()) == before
+            rules = connection.execute(text("SELECT max_bps, step_bps FROM commission_rules"))
+            assert rules.all() == [(4000, 1)]
+    finally:
+        engine.dispose()
