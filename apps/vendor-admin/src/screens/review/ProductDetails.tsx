@@ -103,15 +103,14 @@ export function StackedCompare({ items }: { items: { key: string; field: ReactNo
   )
 }
 
-// What changed since the version a reviewer last saw: the sent-back version for a resubmission,
-// the live one for an edit. Hidden for a first submission.
-export function CompareCard({ label, before, after }: { label: 'sent_back' | 'live'; before: Version; after: Version }) {
+// What the submission changes in the live version. Hidden while nothing is live.
+export function CompareCard({ before, after }: { before: Version; after: Version }) {
   const [full, setFull] = useState(false)
   const phone = usePhone()
   const rows = rowsOf(before, after)
   const long = before.description.length > CLIP || after.description.length > CLIP
-  const title = label === 'live' ? copy.compare.live : copy.compare.sentBack
-  const beforeColumn = label === 'live' ? copy.compare.liveColumn : copy.compare.sentBackColumn
+  const title = copy.compare.live
+  const beforeColumn = copy.compare.liveColumn
   const toggleFor = (key: Row['key']) =>
     key === 'description' && long ? (
       <Button variant="text" size="small" onClick={() => setFull((f) => !f)} aria-expanded={full} sx={{ mt: 0.5, ml: -1, px: 1, justifySelf: 'start' }}>

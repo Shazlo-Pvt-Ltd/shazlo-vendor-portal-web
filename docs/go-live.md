@@ -250,7 +250,7 @@ Each is built with `npm run build` in its folder (the repository is an npm works
 - No online payments, orders, statements or payouts to vendors (payout details are only stored).
 - The central app has not signed off the contract; until it receives events, approved content reaches no shoppers through it (#179).
 - Bulk import creates drafts without photos.
-- Reviews cannot be compared with the sent-back version; commission precision is undecided (#351, #295).
+- A review compares a submission with the live version only, never with an earlier version that was sent back; the reviewer reads the earlier reason in the history.
 - Images that were signed but never registered are not cleaned up ([vendor-api README](../services/vendor-api/README.md)).
 - One database login serves every vendor: the database does not separate one vendor's rows from another's (the application does).
 - A module token already issued lives up to 5 minutes after an admin is deactivated ([identity-api README](../services/identity-api/README.md)).

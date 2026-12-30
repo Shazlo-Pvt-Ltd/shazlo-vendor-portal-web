@@ -71,7 +71,7 @@ function Review({ id }: { id: string }) {
           main={
             <>
               <ProductPhotos title={title} version={data.submitted} compareTo={data.compare_to} />
-              {data.compare_to && data.compare_label && <CompareCard label={data.compare_label} before={data.compare_to} after={data.submitted} />}
+              {data.compare_to && data.compare_label && <CompareCard before={data.compare_to} after={data.submitted} />}
               <AboutCard version={data.submitted} />
               <SizesCard version={data.submitted} />
               {data.submitted.size_chart && <SizeChartCard chart={data.submitted.size_chart} />}

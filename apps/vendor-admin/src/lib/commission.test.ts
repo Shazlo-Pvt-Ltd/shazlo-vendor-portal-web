@@ -22,6 +22,14 @@ describe('commission rates', () => {
     expect(rateField.safeParse('40.5').error?.issues[0]?.message).toBe('Enter a commission between 0% and 40%.')
   })
 
+  it('keeps two decimals, one basis point, and refuses a third', () => {
+    expect(rateField.safeParse('12.34').success).toBe(true)
+    expect(toBps('12.34')).toBe(1234)
+    expect(rateText(1234)).toBe('12.34')
+    expect(formatRate(1234)).toBe('12.34%')
+    expect(rateField.safeParse('12.345').error?.issues[0]?.message).toBe('Enter a number, like 12 or 12.5.')
+  })
+
   it('says the rate in force, a waiting proposal, or not set', () => {
     expect(commissionText({ ...base, state: 'agreed', agreed_bps: 1200 })).toBe('12%')
     expect(commissionText({ ...base, state: 'proposed', proposed_bps: 1000 })).toBe('10% proposed')

@@ -217,6 +217,13 @@ describe('trying to break the commission rules', () => {
     expect(parsePercent(typed)).toBe(bps)
   })
 
+  it('keeps two decimals, one basis point, and refuses a third, as the admin card does', () => {
+    expect(parsePercent('12.34')).toBe(1234)
+    expect(checkCommissionBps(1234)).toBeNull()
+    expect(formatBps(1234)).toBe('12.34%')
+    expect(parsePercent('12.345')).toBeNull()
+  })
+
   it('allows 0% to 40% in whole basis points only', () => {
     expect(checkCommissionBps(0)).toBeNull()
     expect(checkCommissionBps(4000)).toBeNull()

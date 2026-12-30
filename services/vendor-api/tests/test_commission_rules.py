@@ -48,7 +48,7 @@ def test_rates_are_0_to_40_percent(rate: int) -> None:
         set_rate(NOT_SET, rate, None)
 
 
-@pytest.mark.parametrize("rate", [0, 1, 1250, 4000])
+@pytest.mark.parametrize("rate", [0, 1, 1234, 1250, 4000])
 def test_the_edges_are_allowed(rate: int) -> None:
     assert propose(NOT_SET, rate).proposed_bps == rate
 
