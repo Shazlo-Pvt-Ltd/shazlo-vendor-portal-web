@@ -38,7 +38,7 @@ afterEach(() => {
 })
 
 describe('the frame', () => {
-  it('has the minimal sandbox, no referrer and only the feature its registry entry grants', async () => {
+  it('has the minimal sandbox, no referrer and no powerful features', async () => {
     await renderShell({ route: '/catalogue/queue' })
     const iframe = await screen.findByTitle('Catalogue')
     expect(iframe.getAttribute('sandbox')).toBe(IFRAME_SANDBOX)
@@ -46,20 +46,10 @@ describe('the frame', () => {
     expect(tokens).toEqual(['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-downloads'])
     for (const forbidden of ['allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-modals']) expect(tokens).not.toContain(forbidden)
     expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer')
-    // The test registry grants Catalogue what the real one grants Vendors: writing to the clipboard.
-    expect(iframe.getAttribute('allow')).toBe('clipboard-write')
+    expect(iframe.getAttribute('allow')).toBe('')
   })
 
-  it('has no powerful features for a module whose entry grants none, even right after one that has', async () => {
-    const { router } = await renderShell({ route: '/catalogue/queue' })
-    const first = await screen.findByTitle('Catalogue')
-    await act(() => router.navigate('/campaigns/drafts'))
-    const second = await screen.findByTitle('Campaigns')
-    expect(second).not.toBe(first)
-    expect(second.getAttribute('allow')).toBe('')
-  })
-
-  it('takes no feature from the module’s manifest or from its messages', async () => {
+  it('gives every module’s frame no browser feature, taking none from the module’s manifest or its messages', async () => {
     let read = 0
     server.use(
       http.get('https://campaigns.test/shazlo-module.json', () => {
@@ -67,7 +57,9 @@ describe('the frame', () => {
         return HttpResponse.json({ v: 1, id: 'campaigns', title: 'Campaign desk', icon: 'megaphone', home: { label: 'Drafts', path: '/drafts', icon: 'file-text' }, links: [], allow: 'clipboard-write; camera', entry: { allow: 'camera' } })
       }),
     )
-    await renderShell({ route: '/campaigns/drafts' })
+    const { router } = await renderShell({ route: '/catalogue/queue' })
+    expect((await screen.findByTitle('Catalogue')).getAttribute('allow')).toBe('')
+    await act(() => router.navigate('/campaigns/drafts'))
     // The manifest has been read and used (its title), and gave the frame nothing.
     const iframe = await screen.findByTitle('Campaign desk')
     expect(read).toBeGreaterThan(0)

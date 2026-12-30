@@ -173,9 +173,10 @@ Status (2026-12-26): delivered (#301; #314, #318 to #320, #327 to #330, #337, #4
 
 - the seller's size chart on a product review (#439);
 - comparing a resubmission with the version sent back (#351, which also asks how precise a commission rate should be);
-- "Copy payload" on the Publishing page, which cannot copy inside the shell's frame (#443);
 - changing the owner's email on approval, and the "own work" and blocked-sellers checks (#438);
 - the deciding admin's name in the module's histories, which say "Reviewer" (#446).
+
+Decided (#443, 2026-12-30): the UI offers no way to copy an API payload. The Publishing page's "Copy payload" button and its raw payload view are gone, and the shell frames every module with `allow=""` again (#507's registry `allow` field is removed).
 
 - Scaffold. It accepts auth only through postMessage from the Shazlo-One origin and sets `Content-Security-Policy: frame-ancestors`.
 - Review queue with stats and filters.

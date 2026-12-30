@@ -313,8 +313,7 @@ function HostedFrame({ module, src, target, firstTarget, covered, targetNow, onS
       title={module.title}
       sandbox={IFRAME_SANDBOX}
       referrerPolicy="no-referrer"
-      // No browser feature unless the module's registry entry grants one (ADR 0001 §5).
-      allow={module.entry.allow ?? ''}
+      allow=""
       sx={{ display: covered ? 'none' : 'block', width: '100%', minWidth: 0, height: 'calc(100dvh - var(--shell-top, 56px))', border: 0, bgcolor: neutral.canvas }}
     />
   )
