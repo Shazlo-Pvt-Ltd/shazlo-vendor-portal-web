@@ -9,7 +9,7 @@ import { importCommitFromReport, importJobFromReport, importReportFromApi, WHOLE
 import { commissionFromApi, meFromApi } from './adapters/me'
 import {
   addImage,
-  contentFromInput,
+  changesNothing, contentFromInput, liveStockChanges,
   createBodyFromInput,
   moveImage,
   productFromApi,
@@ -659,12 +659,21 @@ function serially<T>(key: string, task: () => Promise<T>): Promise<T> {
  * change applied again, so the other tab's other changes survive. A second conflict is the
  * editor's to show. `signal` cancels it until it is sent.
  */
-async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>, hold: SessionHold, signal?: AbortSignal): Promise<Product> {
+async function putContent(qc: QueryClient, id: string, change: (raw: ProductOut) => ReturnType<typeof contentFromInput>, hold: SessionHold, signal?: AbortSignal, input?: Schemas['ProductInput']): Promise<Product> {
   return serially(id, async () => {
     for (let attempt = 1; ; attempt += 1) {
-      const raw = await fetchProductRaw(id)
+      let raw = await fetchProductRaw(id)
       hold.check()
       try {
+        // On a live product the stock of a size on sale is saved on its own, at once; the rest of
+        // the change, if there is any, goes to review as before.
+        const sizes = input ? liveStockChanges(input, raw) : []
+        if (input && sizes.length) {
+          const expected_version = raw.version
+          raw = await untilAllowed(() => callObject(client().PATCH('/v1/vendor/products/{product_id}/live-sizes', { params: { path: { product_id: id } }, body: { expected_version, sizes } })), signal)
+          hold.check()
+          if (changesNothing(input, raw)) return remember(qc, raw, hold)
+        }
         const body = { ...change(raw), ...(Number.isInteger(raw.version) && raw.version > 0 ? { version: raw.version } : {}) }
         const saved = await untilAllowed(() => callObject(client().PUT('/v1/vendor/products/{product_id}', { params: { path: { product_id: id } }, body })), signal)
         return remember(qc, saved, hold)
@@ -710,7 +719,7 @@ export function useCreateProduct() {
 
 export function useUpdateProduct(id: string) {
   const qc = useQueryClient()
-  return useProductWrite((input: Schemas['ProductInput'], hold) => putContent(qc, id, (raw) => contentFromInput(input, raw), hold))
+  return useProductWrite((input: Schemas['ProductInput'], hold) => putContent(qc, id, (raw) => contentFromInput(input, raw), hold, undefined, input))
 }
 
 /** Sends for review. A 422 lists every missing requirement under the editor's keys (SubmitRequirement). */

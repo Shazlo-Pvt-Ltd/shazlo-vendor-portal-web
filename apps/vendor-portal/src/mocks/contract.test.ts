@@ -280,6 +280,13 @@ describe('the mock API against the contract', () => {
     }
     ok((await send('post', `/v1/vendor/products/${coord.id}/submit`)).status)
     expect((await send('put', `/v1/vendor/products/${coord.id}`, { body: { title: 'Locked' } })).status).toBe(409)
+    // Stock of a live product's sizes on sale, saved at once (#437).
+    const dupatta = db.products.find((p) => p.sku === 'KS-BDN-022')!
+    const size = dupatta.live!.content.variants[0]!.id
+    const sizes = [{ variant_id: size, stock: 3 }]
+    ok((await send('patch', `/v1/vendor/products/${dupatta.id}/live-sizes`, { body: { expected_version: dupatta.version, sizes } })).status)
+    expect((await send('patch', `/v1/vendor/products/${dupatta.id}/live-sizes`, { body: { expected_version: dupatta.version + 1, sizes } })).status).toBe(409)
+    expect((await send('patch', `/v1/vendor/products/${coord.id}/live-sizes`, { body: { expected_version: coord.version, sizes } })).status).toBe(404)
 
     // Bulk import.
     const template = await send('get', '/v1/vendor/products/import/template?format=csv')

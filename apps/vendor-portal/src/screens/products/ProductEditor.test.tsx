@@ -1000,6 +1000,32 @@ describe('V-07 Product editor', () => {
     expect(screen.getByLabelText('Name')).toHaveAttribute('readonly')
   })
 
+  it('saves a live product\'s stock at once, without a review (#437)', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-BDN-022') })
+    await findPart('Live in the app')
+    const sizes = part('Sizes and stock')
+    expect(within(sizes).getByText('Stock changes apply at once. Other changes wait for review.')).toBeInTheDocument()
+
+    await user.click(within(sizes).getByLabelText(/^One more in stock/))
+
+    await waitFor(() => expect(record(db, 'KS-BDN-022').live!.content.variants[0]!.stock).toBe(15), SAVED)
+    expect(record(db, 'KS-BDN-022').working).toBeNull()
+    expect(queryButton('Send changes for review')).toBeNull()
+    expect(statusText()).toHaveTextContent('Live')
+  })
+
+  it('still saves the stock of sizes on sale while other changes are in review (#437)', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-HCS-003') })
+    const sizes = await findPart('Sizes and stock')
+    expect(screen.getByLabelText('Name')).toHaveAttribute('readonly')
+    const before = record(db, 'KS-HCS-003').live!.content.variants.map((v) => v.stock)
+
+    await user.click(within(sizes).getAllByLabelText(/^One more in stock/)[0]!)
+
+    await waitFor(() => expect(record(db, 'KS-HCS-003').live!.content.variants.map((v) => v.stock).reduce((a, b) => a + b)).toBe(before.reduce((a, b) => a + b) + 1), SAVED)
+    expect(record(db, 'KS-HCS-003').working!.state).toBe('in_review')
+  })
+
   it('does not give an approved product the word Live while the seller’s own application is in review', { timeout: LONG }, async () => {
     mockDb().vendors.find((v) => v.name === 'Kalki Studio')!.status = 'pending'
     await renderApp({ route: route('KS-BDN-022') })

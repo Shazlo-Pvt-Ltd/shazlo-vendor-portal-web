@@ -349,6 +349,46 @@ class CreateProductBody(ProductContentBody):
         return None if value is None else _clean_sku(value)
 
 
+class LiveSizeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    variant_id: uuid.UUID
+    stock: int = Field(ge=0, le=MAX_STOCK, strict=True)
+
+
+class LiveSizesBody(BaseModel):
+    """New values for sizes on sale. Stock only: every other change waits for review."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "expected_version": 3,
+                    "sizes": [{"variant_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c", "stock": 12}],
+                }
+            ]
+        },
+    )
+
+    expected_version: int = Field(
+        ge=1,
+        strict=True,
+        description=(
+            "The product's `version` the change is based on. When it is not the current one, "
+            "nothing is saved (`409 version_conflict`)."
+        ),
+    )
+    sizes: list[LiveSizeBody] = Field(min_length=1, max_length=MAX_VARIANTS)
+
+    @field_validator("sizes")
+    @classmethod
+    def _once(cls, sizes: list[LiveSizeBody]) -> list[LiveSizeBody]:
+        if len({size.variant_id for size in sizes}) != len(sizes):
+            raise ValueError("a size can be listed only once")
+        return sizes
+
+
 class VariantOut(BaseModel):
     id: uuid.UUID
     sku: str
@@ -607,6 +647,32 @@ async def update_product(
     no_store(response)
     view = await products.update(
         db, current.vendor, current.user.id, product_id, body.to_content(), body.version
+    )
+    return product_out(view)
+
+
+@router.patch("/{product_id}/live-sizes", dependencies=WRITE_LIMIT)
+async def update_live_sizes(
+    product_id: uuid.UUID,
+    body: LiveSizesBody,
+    response: Response,
+    db: Db,
+    products: Products,
+    current: Current,
+) -> ProductOut:
+    """Changes the stock of sizes that are on sale, at once and without a review. `404` for a
+    product or size that is not yours, `409 not_live` for a product that is not live or a size
+    that is not on sale, `409 version_conflict` when `expected_version` is not the current one.
+    Raises the product's `version` when a figure changed. The stock is stored; it is not sent to
+    the central app yet."""
+    no_store(response)
+    view = await products.set_live_stock(
+        db,
+        current.vendor,
+        current.user.id,
+        product_id,
+        {size.variant_id: size.stock for size in body.sizes},
+        body.expected_version,
     )
     return product_out(view)
 

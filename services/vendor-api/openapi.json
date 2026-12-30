@@ -1468,6 +1468,66 @@
         "title": "InviteRequest",
         "type": "object"
       },
+      "LiveSizeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "stock": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Stock",
+            "type": "integer"
+          },
+          "variant_id": {
+            "format": "uuid",
+            "title": "Variant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "variant_id",
+          "stock"
+        ],
+        "title": "LiveSizeBody",
+        "type": "object"
+      },
+      "LiveSizesBody": {
+        "additionalProperties": false,
+        "description": "New values for sizes on sale. Stock only: every other change waits for review.",
+        "examples": [
+          {
+            "expected_version": 3,
+            "sizes": [
+              {
+                "stock": 12,
+                "variant_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "expected_version": {
+            "description": "The product's `version` the change is based on. When it is not the current one, nothing is saved (`409 version_conflict`).",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "sizes": {
+            "items": {
+              "$ref": "#/components/schemas/LiveSizeBody"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Sizes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expected_version",
+          "sizes"
+        ],
+        "title": "LiveSizesBody",
+        "type": "object"
+      },
       "LoginRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5925,6 +5985,65 @@
           }
         ],
         "summary": "Update Product",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/v1/vendor/products/{product_id}/live-sizes": {
+      "patch": {
+        "description": "Changes the stock of sizes that are on sale, at once and without a review. `404` for a\nproduct or size that is not yours, `409 not_live` for a product that is not live or a size\nthat is not on sale, `409 version_conflict` when `expected_version` is not the current one.\nRaises the product's `version` when a figure changed. The stock is stored; it is not sent to\nthe central app yet.",
+        "operationId": "update_live_sizes_v1_vendor_products__product_id__live_sizes_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveSizesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Live Sizes",
         "tags": [
           "products"
         ]

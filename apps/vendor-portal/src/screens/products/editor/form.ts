@@ -193,6 +193,17 @@ export function changedInput(next: ProductInput, last: ProductInput | null): Pro
   return out as ProductInput
 }
 
+/**
+ * Whether all that differs from the saved values is the stock of sizes on sale. That is saved
+ * without a review (#437), so it is nothing to send.
+ */
+export function onlyLiveStock(next: ProductInput, saved: ProductInput, onSale: readonly string[]): boolean {
+  const before = new Map((saved.variants ?? []).map((v) => [v.size, v.stock]))
+  const after = next.variants ?? []
+  if (after.length !== before.size || after.some((v) => !before.has(v.size) || (before.get(v.size) !== v.stock && !onSale.includes(v.size)))) return false
+  return same({ ...next, variants: [] }, { ...saved, variants: [] })
+}
+
 /** A good selling price, but no size yet: vendor-api keeps the price on the sizes, so it cannot be saved yet. */
 export function priceWaitsForSize(values: Pick<EditorValues, 'price' | 'mrp' | 'sizes'>): boolean {
   const price = parseRupees(values.price)

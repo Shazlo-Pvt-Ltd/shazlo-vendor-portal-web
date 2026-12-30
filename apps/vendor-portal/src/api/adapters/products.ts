@@ -223,6 +223,29 @@ export function contentFromInput(input: ProductInput, base: ProductOut | null): 
   return body
 }
 
+// ---- stock of a live product: saved at once (#437) -------------------------------------------------
+
+/** The stock in `input` that differs from what the screen showed, on sizes that are on sale. */
+export function liveStockChanges(input: ProductInput, base: ProductOut): { variant_id: string; stock: number }[] {
+  if (base.status !== 'approved' || !isObject(base.live)) return []
+  const shown = activeVariants(sourceRevision(base))
+  const onSale = new Set(activeVariants(base.live).map((v) => v.id))
+  return (input.variants ?? []).flatMap((row) => {
+    const found = shown.find((v) => v.size === row.size && v.sku === row.sku) ?? shown.find((v) => v.size === row.size)
+    const stock = Math.max(0, Math.trunc(Number(row.stock) || 0))
+    return found && onSale.has(found.id) && found.stock !== stock ? [{ variant_id: found.id, stock }] : []
+  })
+}
+
+/** Whether `input` leaves the product's content as `base` has it: then there is nothing to PUT. */
+export function changesNothing(input: ProductInput, base: ProductOut): boolean {
+  const body = (change: ProductInput) => {
+    const content = contentFromInput(change, base)
+    return JSON.stringify({ ...content, variants: [...(content.variants ?? [])].sort((a, b) => text(a.size).localeCompare(text(b.size))) })
+  }
+  return body(input) === body({})
+}
+
 /** The POST body for a new product: `input` from nothing. vendor-api makes its codes. */
 export function createBodyFromInput(input: ProductInput): CreateProductBody {
   return contentFromInput(input, null)

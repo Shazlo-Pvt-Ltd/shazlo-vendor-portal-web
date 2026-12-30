@@ -4,11 +4,11 @@ import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import BigInteger, delete, exists, func, insert, or_, select, true
+from sqlalchemy import BigInteger, and_, delete, exists, func, insert, or_, select, true, update
 from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,9 +31,12 @@ from vendor_api.db.models import (
     ReviewEvent,
     ReviewStatus,
     ReviewSubject,
+    VariantCurrentValue,
+    VariantValueChange,
     Vendor,
 )
 from vendor_api.db.scoped import scoped_select
+from vendor_api.services.current_values import newer_stock, stock_counts
 from vendor_api.services.outbox import OutboxWriter
 from vendor_api.services.store_details import read_store_details
 
@@ -50,6 +53,12 @@ PRODUCT_ARCHIVED = ApiError.kind(409, "product_archived", "This product is archi
 NOTHING_TO_SUBMIT = ApiError.kind(
     409, "nothing_to_submit", "There are no unsubmitted changes to send for review"
 )
+NOT_LIVE = ApiError.kind(
+    409,
+    "not_live",
+    "Only the stock of a size that is on sale changes at once. Other changes wait for review.",
+)
+VARIANT_NOT_FOUND = ApiError.kind(404, "variant_not_found", "Size not found")
 VERSION_CONFLICT = ApiError.kind(
     409,
     "version_conflict",
@@ -221,11 +230,18 @@ def _size_totals() -> Any:
         select(
             first(ProductRevisionVariant.price_paise).label("price_paise"),
             first(ProductRevisionVariant.mrp_paise).label("mrp_paise"),
-            func.sum(ProductRevisionVariant.stock)
+            func.sum(func.coalesce(VariantCurrentValue.stock, ProductRevisionVariant.stock))
             .filter(ProductRevisionVariant.is_active)
             .label("stock"),
         )
         .join(ProductVariant, ProductVariant.id == ProductRevisionVariant.variant_id)
+        .outerjoin(
+            VariantCurrentValue,
+            and_(
+                VariantCurrentValue.variant_id == ProductRevisionVariant.variant_id,
+                stock_counts(ProductRevision.submitted_at),
+            ),
+        )
         .where(ProductRevisionVariant.revision_id == ProductRevision.id)
         .correlate(ProductRevision)
         .lateral("size_totals")
@@ -580,6 +596,114 @@ class ProductService:
             await db.rollback()
             raise
         return await self._view(db, product)
+
+    async def set_live_stock(
+        self,
+        db: AsyncSession,
+        vendor: Vendor,
+        user_id: uuid.UUID,
+        product_id: uuid.UUID,
+        stocks: dict[uuid.UUID, int],
+        expected_version: int,
+    ) -> ProductView:
+        """Changes the stock of sizes on sale, without a review. The approved revision stays as
+        it is: the new figure goes beside it, with a history row, and `version` is raised. An
+        unsubmitted edit gets the figure too, so approving that edit later does not undo it."""
+        try:
+            product = await self._product(db, vendor.id, product_id, lock=True)
+            if product.status == ProductStatus.ARCHIVED:
+                raise PRODUCT_ARCHIVED
+            found = await db.scalar(
+                select(func.count())
+                .select_from(ProductVariant)
+                .where(ProductVariant.product_id == product.id, ProductVariant.id.in_(stocks))
+            )
+            if found != len(stocks):
+                raise VARIANT_NOT_FOUND
+            if expected_version != product.version:
+                raise VERSION_CONFLICT
+            live = await self._revision(db, product.live_revision_id)
+            if product.status != ProductStatus.APPROVED or live is None:
+                raise NOT_LIVE
+            offered = {
+                row.variant_id: row.stock
+                for row in await db.execute(
+                    select(ProductRevisionVariant.variant_id, ProductRevisionVariant.stock).where(
+                        ProductRevisionVariant.revision_id == live.id,
+                        ProductRevisionVariant.variant_id.in_(stocks),
+                        ProductRevisionVariant.is_active.is_(True),
+                    )
+                )
+            }
+            if len(offered) != len(stocks):
+                raise NOT_LIVE
+            offered.update({k: v for k, v in (await newer_stock(db, live)).items() if k in offered})
+            changed = {k: v for k, v in stocks.items() if offered[k] != v}
+            if changed:
+                pending = await self._revision(db, product.pending_revision_id)
+                # After every submission so far, also when another server's clock is ahead.
+                now = self._clock()
+                for revision in (live, pending):
+                    if revision is not None and revision.submitted_at is not None:
+                        now = max(now, revision.submitted_at + timedelta(microseconds=1))
+                await self._write_stock(db, product, user_id, offered, changed, now)
+                if pending is not None and pending.submitted_at is None:
+                    for variant_id, stock in changed.items():
+                        await db.execute(
+                            update(ProductRevisionVariant)
+                            .where(
+                                ProductRevisionVariant.revision_id == pending.id,
+                                ProductRevisionVariant.variant_id == variant_id,
+                            )
+                            .values(stock=stock)
+                        )
+                product.version += 1
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        return await self._view(db, product)
+
+    async def _write_stock(
+        self,
+        db: AsyncSession,
+        product: Product,
+        user_id: uuid.UUID,
+        before: dict[uuid.UUID, int],
+        changed: dict[uuid.UUID, int],
+        now: datetime,
+    ) -> None:
+        rows = {
+            row.variant_id: row
+            for row in await db.scalars(
+                scoped_select(VariantCurrentValue, product.vendor_id)
+                .where(VariantCurrentValue.variant_id.in_(changed))
+                .execution_options(populate_existing=True)
+            )
+        }
+        for variant_id, stock in changed.items():
+            row = rows.get(variant_id)
+            if row is None:
+                row = VariantCurrentValue(
+                    variant_id=variant_id, product_id=product.id, vendor_id=product.vendor_id
+                )
+                db.add(row)
+            row.stock, row.stock_changed_at, row.stock_changed_by = stock, now, user_id
+        await db.flush()  # first: the database checks each history row against the current one
+        for variant_id, stock in changed.items():
+            db.add(
+                VariantValueChange(
+                    variant_id=variant_id,
+                    product_id=product.id,
+                    vendor_id=product.vendor_id,
+                    field="stock",
+                    old_value=before[variant_id],
+                    new_value=stock,
+                    changed_by=user_id,
+                    changed_at=now,
+                )
+            )
+        await db.flush()
 
     async def delete(self, db: AsyncSession, vendor: Vendor, product_id: uuid.UUID) -> None:
         """Removes a product that was never submitted. Anything that was ever submitted is
@@ -958,6 +1082,7 @@ class ProductService:
             .order_by(ProductVariant.sku_key)
             .execution_options(populate_existing=True)
         )
+        current = await newer_stock(db, revision)
         variants = [
             VariantView(
                 v.id,
@@ -967,7 +1092,7 @@ class ProductService:
                 rv.price_paise,
                 rv.mrp_paise,
                 rv.is_active,
-                rv.stock,
+                current.get(v.id, rv.stock),
             )
             for v, rv in variant_rows
         ]

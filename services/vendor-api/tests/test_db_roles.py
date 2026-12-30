@@ -94,6 +94,9 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "vendor_orders": {RECEIVER_ROLE: {R, C, U}, SELLER_ROLE: {R}},
     "vendor_order_items": {RECEIVER_ROLE: {R, C}, SELLER_ROLE: {R}},
     "vendor_order_actions": {SELLER_ROLE: {R, C}, ADMIN_ROLE: {R, C}},
+    # Stock of a live size (0025): the seller app changes it, the admin's review screen reads it.
+    "variant_current_values": {SELLER_ROLE: {R, C, U}, ADMIN_ROLE: {R}},
+    "variant_value_changes": {SELLER_ROLE: {R, C}},
 }
 
 # Rights on single columns (the rest of the table stays out of reach).
@@ -123,6 +126,7 @@ APPEND_ONLY = (
     "vendor_change_events",
     "outbox_event_log",
     "vendor_order_actions",
+    "variant_value_changes",
 )
 
 

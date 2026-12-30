@@ -162,6 +162,7 @@ export const productEditorCopy = {
     waist: catalogCopy.sizes.waist,
     chipsHint: 'Tap each size you have, then type how many are in stock.',
     noType: 'Choose a product type to see only its sizes.',
+    liveNote: 'Stock changes apply at once. Other changes wait for review.',
     decrease: (size: string) => `One less in stock for ${size}`,
     increase: (size: string) => `One more in stock for ${size}`,
     stock: (size: string) => `Stock for ${size}`,

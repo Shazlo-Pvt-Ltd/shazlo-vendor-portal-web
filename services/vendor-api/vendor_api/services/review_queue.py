@@ -37,6 +37,7 @@ from vendor_api.db.models import (
     Vendor,
     VendorUser,
 )
+from vendor_api.services.current_values import newer_stock
 from vendor_api.services.review_diff import (
     BRAND_FIELDS,
     PRODUCT_FIELDS,
@@ -262,8 +263,15 @@ class ReviewQueueService:
         if revision is None:
             raise REVIEW_NOT_FOUND
         earlier = await self._earlier_live_revision(db, revision)
-        content = await self._revision_content(db, revision)
-        base = await self._revision_content(db, earlier) if earlier is not None else None
+        # While it waits, show what approving would leave: stock changed since it was submitted
+        # stays. A decided review shows what was reviewed.
+        waiting = review.status == ReviewStatus.PENDING
+        content = await self._revision_content(db, revision, current=waiting)
+        base = (
+            await self._revision_content(db, earlier, current=waiting)
+            if earlier is not None
+            else None
+        )
         changes = diff_product(base, content)
         return (
             Version(revision.version, content),
@@ -306,8 +314,9 @@ class ReviewQueueService:
         )
 
     async def _revision_content(
-        self, db: AsyncSession, revision: ProductRevision
+        self, db: AsyncSession, revision: ProductRevision, *, current: bool
     ) -> dict[str, Any]:
+        stock = await newer_stock(db, revision) if current else {}
         variant_rows = await db.execute(
             select(ProductVariant, ProductRevisionVariant)
             .join(ProductRevisionVariant, ProductRevisionVariant.variant_id == ProductVariant.id)
@@ -329,7 +338,7 @@ class ReviewQueueService:
                 "price_paise": rv.price_paise,
                 "mrp_paise": rv.mrp_paise,
                 "is_active": rv.is_active,
-                "stock": rv.stock,
+                "stock": stock.get(v.id, rv.stock),
             }
             for v, rv in variant_rows
         ]

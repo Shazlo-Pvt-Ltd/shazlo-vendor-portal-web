@@ -659,9 +659,9 @@ class ProductVariant(Base):
 
     The identity is stable across revisions, so `id` can be the contract's `variant_id` and the
     central app can update the same variant. What may change between revisions (price, MRP,
-    whether it is offered) is in `ProductRevisionVariant`. There is no stock: the central app
-    owns it. The SKU is unique per vendor ignoring letter case; two vendors may use the same.
-    An empty `size` or `color` means "none" (and keeps `(product, size, color)` unique).
+    stock, whether it is offered) is in `ProductRevisionVariant`. The SKU is unique per vendor
+    ignoring letter case; two vendors may use the same. An empty `size` or `color` means "none"
+    (and keeps `(product, size, color)` unique).
     """
 
     __tablename__ = "product_variants"
@@ -729,6 +729,74 @@ class ProductRevisionVariant(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
+
+
+def _size_keys(table: str) -> tuple[ForeignKeyConstraint, ForeignKeyConstraint]:
+    """A row about a size carries its product and vendor, and they must be the size's own."""
+    return (
+        ForeignKeyConstraint(
+            ["variant_id", "product_id"],
+            ["product_variants.id", "product_variants.product_id"],
+            name=f"fk_{table}_variant_id_product_variants",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["product_id", "vendor_id"],
+            ["products.id", "products.vendor_id"],
+            name=f"fk_{table}_product_id_products",
+            ondelete="RESTRICT",
+        ),
+    )
+
+
+class VariantCurrentValue(Base):
+    """A value of a live size changed without a review (#437). It counts over a revision
+    submitted before the change (services/current_values.py), so approving a later one replaces
+    it. Stock only for now; each value has its own who and when."""
+
+    __tablename__ = "variant_current_values"
+    __table_args__ = (
+        CheckConstraint("stock BETWEEN 0 AND 1000000", name="stock_range"),
+        CheckConstraint(
+            "num_nulls(stock, stock_changed_at, stock_changed_by) IN (0, 3)",
+            name="stock_complete",
+        ),
+        *_size_keys("variant_current_values"),
+        Index("ix_variant_current_values_product_id", "product_id"),
+        Index("ix_variant_current_values_vendor_id", "vendor_id"),
+    )
+
+    variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    vendor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    stock: Mapped[int | None] = mapped_column(Integer)
+    stock_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stock_changed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("vendor_users.id", ondelete="RESTRICT")
+    )
+
+
+class VariantValueChange(Base):
+    """The history of those changes, one row per field. Append-only (a database trigger)."""
+
+    __tablename__ = "variant_value_changes"
+    __table_args__ = (
+        CheckConstraint("field IN ('stock')", name="field_values"),
+        *_size_keys("variant_value_changes"),
+        Index("ix_variant_value_changes_vendor_id_variant_id", "vendor_id", "variant_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    vendor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    field: Mapped[str] = mapped_column(String(16))
+    old_value: Mapped[int | None] = mapped_column(BigInteger)
+    new_value: Mapped[int | None] = mapped_column(BigInteger)
+    changed_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("vendor_users.id", ondelete="RESTRICT")
+    )
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ProductImage(Base):

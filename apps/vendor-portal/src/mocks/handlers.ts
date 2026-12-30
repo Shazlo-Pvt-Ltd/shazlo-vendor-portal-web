@@ -1180,6 +1180,34 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       return json(db, productOut(db, product))
     })),
 
+    http.patch(at('/v1/vendor/products/:product_id/live-sizes'), authed(async ({ db, request, params, vendor }) => {
+      const product = findProduct(db, vendor, param(params, 'product_id'))
+      if (!product) return fail(db, 404, 'product_not_found', 'Product not found')
+      if (product.status === 'archived') return fail(db, 409, 'product_archived', 'This product is archived')
+      const read = await readJson(request)
+      if (!read.ok) return badJson(db)
+      const { expected_version: expected, sizes: given } = read.body
+      if (!isIntIn(expected, 1, Number.MAX_SAFE_INTEGER)) return invalid(db, { expected_version: 'Field required' })
+      const sizes = Array.isArray(given) ? (given as { variant_id: string; stock: number }[]) : []
+      if (sizes.length === 0 || sizes.some((s) => !isIntIn(s.stock, 0, 1_000_000))) return invalid(db, { sizes: 'Input should be a whole number of 0 or more' })
+      const variants = [...(product.live?.content.variants ?? []), ...(product.working?.content.variants ?? [])]
+      if (sizes.some((s) => !variants.some((v) => v.id === s.variant_id))) return fail(db, 404, 'variant_not_found', 'Size not found')
+      if (expected !== product.version) {
+        return fail(db, 409, 'version_conflict', 'This product changed after you opened it. Nothing was saved; open it again to see the change.')
+      }
+      const onSale = product.status === 'approved' ? (product.live?.content.variants ?? []).filter((v) => v.is_active) : []
+      if (sizes.some((s) => !onSale.some((v) => v.id === s.variant_id))) return fail(db, 409, 'not_live', 'Only the stock of a size that is on sale changes at once. Other changes wait for review.')
+      const changed = sizes.filter((s) => onSale.find((v) => v.id === s.variant_id)!.stock !== s.stock)
+      for (const size of changed) {
+        for (const variant of variants) if (variant.id === size.variant_id) variant.stock = size.stock
+      }
+      if (changed.length) {
+        product.version += 1
+        product.updated_at = iso()
+      }
+      return json(db, productOut(db, product))
+    })),
+
     http.delete(at('/v1/vendor/products/:product_id'), authed(({ db, params, vendor }) => {
       const product = findProduct(db, vendor, param(params, 'product_id'))
       if (!product) return fail(db, 404, 'product_not_found', 'Product not found')

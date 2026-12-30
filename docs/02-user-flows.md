@@ -333,7 +333,7 @@ The whole flow runs in the vendor portal against the Vendor-admin service; Core 
 
 Edge cases: image too large or wrong type; price of zero; negative stock; duplicate title; vendor edits an approved product (**decided:** price and stock apply at once and update the feed copy; title, description and photo changes return it to review and take it off the feed until it is approved again); embedding service down (the product stays approved but hidden, and Core retries).
 
-> Not built yet: today `services/vendor-api` sends every change to a live product, price and stock included, to review, and the live version stays on until it is approved. See [#437](decisions/catalog-and-review.md#437-stock-and-price-on-a-live-product).
+> Partly built: in `services/vendor-api` a stock change to a size on sale applies at once; price, MRP and every other change to a live product go to review, and the live version stays on until it is approved. See [#437](decisions/catalog-and-review.md#437-stock-and-price-on-a-live-product).
 
 Success metric: minutes from login to first product submitted; rejection rate.
 

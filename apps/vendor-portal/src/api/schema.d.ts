@@ -683,6 +683,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vendor/products/{product_id}/live-sizes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Live Sizes
+         * @description Changes the stock of sizes that are on sale, at once and without a review. `404` for a
+         *     product or size that is not yours, `409 not_live` for a product that is not live or a size
+         *     that is not on sale, `409 version_conflict` when `expected_version` is not the current one.
+         *     Raises the product's `version` when a figure changed. The stock is stored; it is not sent to
+         *     the central app yet.
+         */
+        patch: operations["update_live_sizes_v1_vendor_products__product_id__live_sizes_patch"];
+        trace?: never;
+    };
     "/v1/vendor/products/{product_id}/submit": {
         parameters: {
             query?: never;
@@ -1495,6 +1519,38 @@ export interface components {
         InviteRequest: {
             /** Email */
             email: string;
+        };
+        /** LiveSizeBody */
+        LiveSizeBody: {
+            /** Stock */
+            stock: number;
+            /**
+             * Variant Id
+             * Format: uuid
+             */
+            variant_id: string;
+        };
+        /**
+         * LiveSizesBody
+         * @description New values for sizes on sale. Stock only: every other change waits for review.
+         * @example {
+         *       "expected_version": 3,
+         *       "sizes": [
+         *         {
+         *           "stock": 12,
+         *           "variant_id": "3f2b8c1e-5a4d-4e7b-9c3a-1d2e3f4a5b6c"
+         *         }
+         *       ]
+         *     }
+         */
+        LiveSizesBody: {
+            /**
+             * Expected Version
+             * @description The product's `version` the change is based on. When it is not the current one, nothing is saved (`409 version_conflict`).
+             */
+            expected_version: number;
+            /** Sizes */
+            sizes: components["schemas"]["LiveSizeBody"][];
         };
         /** LoginRequest */
         LoginRequest: {
@@ -3522,6 +3578,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_live_sizes_v1_vendor_products__product_id__live_sizes_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveSizesBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductOut"];
+                };
             };
             /** @description Validation Error */
             422: {

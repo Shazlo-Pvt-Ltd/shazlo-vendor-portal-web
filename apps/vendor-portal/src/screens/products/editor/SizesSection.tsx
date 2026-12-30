@@ -53,10 +53,11 @@ function Chips({ label, sizes, chosen, readOnly, firstId, onToggle }: { label: s
   )
 }
 
-type CardProps = { sku: string | null; readOnly: boolean; problem?: string; idPrefix: string; category: ProductType | '' }
+// `stockSizes`: the sizes whose stock can be changed even while the rest is read-only.
+type CardProps = { sku: string | null; readOnly: boolean; stockSizes?: string; problem?: string; idPrefix: string; category: ProductType | '' }
 
 // Tap a size, type the stock (− / + for one at a time). 0 is sold out. Codes are automatic.
-function SizesCard({ rows, onChange, sku, readOnly, problem, idPrefix, category }: CardProps & { rows: SizeRow[]; onChange: (rows: SizeRow[]) => void }) {
+function SizesCard({ rows, onChange, sku, readOnly, stockSizes, problem, idPrefix, category }: CardProps & { rows: SizeRow[]; onChange: (rows: SizeRow[]) => void }) {
   const chosen = new Set(rows.map((r) => r.size))
   const offered = sizesForType(category || null)
   // A size chosen before the type changed stays, so it can be taken off.
@@ -91,6 +92,7 @@ function SizesCard({ rows, onChange, sku, readOnly, problem, idPrefix, category 
         <Box component="ul" aria-label={copy.title} sx={{ listStyle: 'none', p: 0, m: 0, mt: 2.5, borderTop: `1px solid ${neutral.line}` }}>
           {rows.map((row) => {
             const n = stockOf(row.stock)
+            const locked = readOnly && !stockSizes?.split('\n').includes(row.size)
             return (
               <Box component="li" key={row.size} sx={{ display: 'flex', alignItems: 'center', gap: 2, py: 1.25, borderBottom: `1px solid ${neutral.line}` }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -100,7 +102,7 @@ function SizesCard({ rows, onChange, sku, readOnly, problem, idPrefix, category 
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
-                  <IconButton aria-label={copy.decrease(row.size)} disabled={readOnly || n === 0} onClick={() => setStock(row.size, String(n - 1))} sx={stepper}>
+                  <IconButton aria-label={copy.decrease(row.size)} disabled={locked || n === 0} onClick={() => setStock(row.size, String(n - 1))} sx={stepper}>
                     <Minus size={16} strokeWidth={1.75} aria-hidden="true" />
                   </IconButton>
                   <TextField
@@ -109,9 +111,9 @@ function SizesCard({ rows, onChange, sku, readOnly, problem, idPrefix, category 
                     onBlur={() => row.stock === '' && setStock(row.size, '0')}
                     size="small"
                     sx={{ width: 76, '& .MuiInputBase-root': { height: 44 }, '& input': { textAlign: 'center', fontVariantNumeric: 'tabular-nums' } }}
-                    slotProps={{ input: { readOnly }, htmlInput: { 'aria-label': copy.stock(row.size), inputMode: 'numeric', pattern: '[0-9]*', autoComplete: 'off' } }}
+                    slotProps={{ input: { readOnly: locked }, htmlInput: { 'aria-label': copy.stock(row.size), inputMode: 'numeric', pattern: '[0-9]*', autoComplete: 'off' } }}
                   />
-                  <IconButton aria-label={copy.increase(row.size)} disabled={readOnly || n >= MAX_STOCK} onClick={() => setStock(row.size, String(n + 1))} sx={stepper}>
+                  <IconButton aria-label={copy.increase(row.size)} disabled={locked || n >= MAX_STOCK} onClick={() => setStock(row.size, String(n + 1))} sx={stepper}>
                     <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
                   </IconButton>
                 </Stack>
@@ -129,14 +131,19 @@ function SizesCard({ rows, onChange, sku, readOnly, problem, idPrefix, category 
 
 type Drafting = ComponentProps<typeof SizeChart>
 
-export const SizesSection = memo(function SizesSection({ control, sku, readOnly, problems, idPrefix, plain, chartDraft, onChartDraft }: { control: Control<EditorValues>; sku: string | null; readOnly: boolean; problems: Problems; idPrefix: string; plain?: boolean; chartDraft: Drafting['draft']; onChartDraft: Drafting['onDraft'] }) {
+export const SizesSection = memo(function SizesSection({ control, sku, readOnly, live, stockSizes, problems, idPrefix, plain, chartDraft, onChartDraft }: { control: Control<EditorValues>; sku: string | null; readOnly: boolean; live: boolean; stockSizes?: string; problems: Problems; idPrefix: string; plain?: boolean; chartDraft: Drafting['draft']; onChartDraft: Drafting['onDraft'] }) {
   const [category, sizes] = useWatch({ control, name: ['category', 'sizes'] })
   return (
     <EditorSection title={copy.title} plain={plain}>
+      {live && (
+        <Typography variant="body2" sx={{ mb: 1.5 }}>
+          {copy.liveNote}
+        </Typography>
+      )}
       <Controller
         control={control}
         name="sizes"
-        render={({ field }) => <SizesCard rows={field.value} onChange={field.onChange} sku={sku} readOnly={readOnly} problem={problems.variants} idPrefix={idPrefix} category={category} />}
+        render={({ field }) => <SizesCard rows={field.value} onChange={field.onChange} sku={sku} readOnly={readOnly} stockSizes={stockSizes} problem={problems.variants} idPrefix={idPrefix} category={category} />}
       />
       <SizeChart category={category || null} sizes={sizes.map((r) => r.size)} readOnly={readOnly} draft={chartDraft} onDraft={onChartDraft} />
     </EditorSection>

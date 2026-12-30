@@ -3,8 +3,10 @@ import { ApiError } from '../errors'
 import type { ProductOut, ProductSummaryOut, RevisionOut } from '../wire'
 import {
   addImage,
+  changesNothing,
   contentFromInput,
   createBodyFromInput,
+  liveStockChanges,
   moveImage,
   productFromApi,
   productInputField,
@@ -440,5 +442,26 @@ describe('list rows', () => {
       thumbnail_url: null,
     })
     expect(summaryFromApi({ ...row, stock: null }).stock).toBeNull()
+  })
+})
+
+describe('stock of a live product (#437)', () => {
+  const sizes = (stock: number) => [
+    { id: 'v-m', sku: 'A-M', size: 'M', color: '', price_paise: 100, mrp_paise: 200, is_active: true, stock },
+  ]
+  const live = { id: 'p', sku: 'A', status: 'approved', version: 3, created_at: T0, updated_at: T1, live: revision({ state: 'live', variants: sizes(4) }), working: null } satisfies ProductOut
+
+  it('is what the screen changed on a size on sale, and nothing to PUT once saved', () => {
+    const input = { variants: [{ size: 'M', sku: 'A-M', stock: 9 }], price_paise: 100, mrp_paise: 200 }
+    expect(liveStockChanges(input, live)).toEqual([{ variant_id: 'v-m', stock: 9 }])
+    const saved = { ...live, live: revision({ state: 'live', variants: sizes(9) }) }
+    expect(liveStockChanges(input, saved)).toEqual([])
+    expect(changesNothing(input, saved)).toBe(true)
+    expect(changesNothing({ ...input, title: 'New title' }, saved)).toBe(false)
+  })
+
+  it('leaves a product that is not live to the usual save', () => {
+    const draft = { ...live, status: 'draft', live: null, working: revision({ variants: sizes(4) }) } satisfies ProductOut
+    expect(liveStockChanges({ variants: [{ size: 'M', sku: 'A-M', stock: 9 }] }, draft)).toEqual([])
   })
 })

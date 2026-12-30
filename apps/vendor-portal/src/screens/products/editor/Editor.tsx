@@ -26,7 +26,7 @@ import { ProductStatus, statusWords } from '../status'
 import { AboutSection, NameField } from './AboutSection'
 import { columnsSx } from './EditorSkeleton'
 import { DeleteDialog } from './Dialogs'
-import { baseOf, changedInput, colourIssues, editorResolver, forSubmit, parseRupees, priceWaitsForSize, stockOf, toInput, toValues, type EditorValues } from './form'
+import { baseOf, changedInput, colourIssues, editorResolver, forSubmit, onlyLiveStock, parseRupees, priceWaitsForSize, stockOf, toInput, toValues, type EditorValues } from './form'
 import { fieldId, firstEmptyTryonId, otherColourId, slotId, STEP_OF, STEPS, type Problems } from './layout'
 import { PhotosSection } from './PhotosSection'
 import { PriceSection } from './PriceSection'
@@ -129,6 +129,11 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
 
   const inReview = status === 'pending_review' || Boolean(current?.edit_in_review)
   const readOnly = locked !== null || inReview || status === 'archived'
+  // While changes to a live product are in review, only the stock of its sizes on sale can still
+  // be changed: that needs no review (#437).
+  const stockOnly = live && Boolean(current?.edit_in_review) && locked === null
+  const saving = !readOnly || stockOnly
+  const onSale = current?.live?.variants.map((v) => v.size) ?? []
   const images = current?.images ?? NO_IMAGES
   const uploads = usePhotoUploads(current?.id ?? null)
 
@@ -141,7 +146,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const input = toInput(values, baseOf(current))
   const autosave = useAutosave<Schemas['ProductInput']>({
     values: input,
-    enabled: Boolean(current) && !readOnly,
+    enabled: Boolean(current) && saving,
     savedAt: product?.updated_at ?? null,
     isInvalid: (error) => refusalOf(error, input) !== null,
     save: async (next) => {
@@ -165,7 +170,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
 
   // Leaving within the second after an edit still saves it.
   const flushOnLeave = useEffectEvent(() => {
-    if (current && !readOnly) void flush()
+    if (current && saving) void flush()
   })
   useEffect(() => () => flushOnLeave(), [])
 
@@ -382,7 +387,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     notStarted && copy.leave.notStarted,
     chartWaits && copy.leave.sizeChart,
   ].filter((r): r is string => Boolean(r))
-  const guard = useLeaveGuard(leaveReasons.length > 0, Boolean(current) && !readOnly && locked === null && autosave.dirty)
+  const guard = useLeaveGuard(leaveReasons.length > 0, Boolean(current) && saving && locked === null && autosave.dirty)
 
   // ---- delete or archive (main's rules: ../deleteOutcome.ts) -------------------------------------
   const archive = useArchiveProduct(id)
@@ -441,7 +446,8 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
   const canDelete = outcomeNow !== 'blocked' && outcomeNow !== 'none' && locked === null
   const showMore = Boolean(current) && canDelete
   // A live product has something to send only once it has been changed.
-  const nothingToSend = live && !current?.working && !autosave.dirty
+  const stockSaving = live && current !== null && onlyLiveStock(input, toInput(toValues(current), baseOf(current)), onSale)
+  const nothingToSend = live && !current?.working && (!autosave.dirty || stockSaving)
   const showMain = Boolean(current) && !readOnly && !nothingToSend
   const moreButton = showMore ? (
     <IconButton
@@ -510,7 +516,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
       />
     ),
     about: <AboutSection refusedColours={refusedColours} form={form} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} />,
-    sizes: <SizesSection control={control} sku={current?.sku ?? null} readOnly={readOnly} problems={shown} idPrefix={idPrefix} plain={plain} chartDraft={chartDraft} onChartDraft={setChartDraft} />,
+    sizes: <SizesSection control={control} sku={current?.sku ?? null} readOnly={readOnly} live={live} stockSizes={stockOnly ? onSale.join('\n') : undefined} problems={shown} idPrefix={idPrefix} plain={plain} chartDraft={chartDraft} onChartDraft={setChartDraft} />,
     price: <PriceSection refusedMrp={refusedMrp} form={form} readOnly={readOnly} live={live} commission={commission} problems={shown} idPrefix={idPrefix} plain={plain} />,
   })
 
