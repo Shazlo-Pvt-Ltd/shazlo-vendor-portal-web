@@ -310,7 +310,7 @@ Role `admin` only, using an **admin token** (audience `vendor`, separate account
 | --- | --- | --- |
 | `POST /api/v1/admin/auth/login`, `.../refresh`, `.../logout` | Admin session | `email`, `password` (second factor `[Target]`) |
 | `GET /api/v1/admin/vendors?status=` | Review queue | filters |
-| `POST /api/v1/admin/vendors/{id}/approve` | `under_review` to `approved`; creates the owner `vendor_users` row, sends the invite, publishes `vendor.status_changed` | `commission_bps` (default 1500), `agreement_ref` |
+| `POST /api/v1/admin/vendors/{id}/approve` | `under_review` to `approved`; creates the owner `vendor_users` row, sends the invite, publishes `vendor.status_changed` | `commission_bps` (default 1500), `agreement_ref`, `own_work_confirmed` (required for a pending application that gave an Instagram or website) |
 | `POST /api/v1/admin/vendors/{id}/reject`; `.../suspend`; `.../reactivate` | Status changes (suspend hides the vendor's items in core through the event) | `reason` |
 | `PATCH /api/v1/admin/vendors/{id}/commission` | Change a vendor's commission for future orders; publishes `vendor.commission_changed` | `commission_bps` |
 | `GET /api/v1/admin/products?status=pending_review` | Moderation queue | filters |

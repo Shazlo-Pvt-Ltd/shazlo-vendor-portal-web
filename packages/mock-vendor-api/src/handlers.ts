@@ -668,6 +668,9 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         if (typeof body.owner_email === 'string' && body.owner_email.trim().toLowerCase() !== v.email.toLowerCase()) {
           return fail(422, 'owner_email_change_unsupported', 'Check the request.', { owner_email: 'The login email cannot be changed here yet. Approve with the email they signed up with.' })
         }
+        if (pending && v.application.instagram_or_website && body.own_work_confirmed !== true) {
+          return fail(422, 'validation_error', 'Request validation failed', { own_work_confirmed: 'Confirm that the Instagram or website shows their own work.' })
+        }
         const was = v.status
         v.status = 'approved'
         publish(db, 'vendor.status_changed', v.brand_name, v)

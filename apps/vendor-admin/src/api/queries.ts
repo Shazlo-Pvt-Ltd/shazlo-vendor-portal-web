@@ -248,7 +248,7 @@ export function useVendor(id: string) {
 }
 
 type VendorAction =
-  | { action: 'approve'; body: { commission_bps: number; agreement_ref: string; owner_email?: string } }
+  | { action: 'approve'; body: { commission_bps: number; agreement_ref: string; own_work_confirmed?: boolean } }
   | { action: 'reject'; body: { reason: string } }
   | { action: 'request-info'; body: { message: string } }
   | { action: 'suspend'; body: { reason: string } }
@@ -283,7 +283,10 @@ export function useVendorAction(id: string) {
     },
     onSuccess: refetch,
     onError: (error) => {
-      if (error instanceof ApiError && error.code === 'invalid_status_transition') void refetch()
+      if (!(error instanceof ApiError)) return
+      // A link added since the page was read: read it again, so that the tick it now needs is shown.
+      if ('own_work_confirmed' in error.fields) return refetch()
+      if (error.code === 'invalid_status_transition') void refetch()
     },
   })
 }

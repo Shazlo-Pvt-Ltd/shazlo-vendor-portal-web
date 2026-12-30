@@ -134,6 +134,7 @@ export const vendorActionsCopy = {
     banner: (brand: string, owner: string) => `Approved ${brand}. ${owner} has been emailed that the account is approved.`,
     blockedCommission: 'Enter the commission below to approve.',
     blockedAgreement: 'Tick “Vendor agreement signed” below to approve.',
+    blockedOwnWork: 'Tick “I checked that the Instagram or website shows their own work” below to approve.',
     blockedFields: 'Fix the approval settings below to approve.',
   },
   failed: 'That did not go through',
@@ -232,12 +233,13 @@ export const vendorDetailCopy = {
     proposedHint: (rate: string) => `The brand proposed ${rate}. Change it if you agreed a different rate.`,
     noProposalHint: 'The brand did not propose a rate. Enter the one you agreed with them.',
     email: 'Owner login email',
+    emailHint: 'The address they signed up with. It cannot be changed here.',
     agreement: 'Vendor agreement signed (offline)',
+    ownWork: 'I checked that the Instagram or website shows their own work',
     hint: 'Approving emails the owner that the account is approved, with a link to sign in.',
     errors: {
-      emailRequired: 'Enter the owner’s email address.',
-      emailFormat: 'Enter an email address, like name@brand.in.',
       agreement: 'Tick this once the vendor agreement is signed.',
+      ownWork: 'Tick this once you have looked at their Instagram or website.',
     },
   },
   commission: {

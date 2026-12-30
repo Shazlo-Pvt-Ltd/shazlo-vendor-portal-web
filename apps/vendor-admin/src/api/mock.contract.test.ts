@@ -204,7 +204,7 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.nila}/reject`, { body: { reason: 'Not an open application, so this is refused.' } })).status).toBe(409)
   ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/request-info`, { body: { message: 'Please send your GST certificate.' } })).status)
   ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.rann}/reject`, { body: { reason: 'The brand does not meet the quality bar.' } })).status)
-  ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: { commission_bps: 1200, agreement_ref: 'AGR-1', expected_status: 'pending' } })).status)
+  ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kaaya}/approve`, { body: { commission_bps: 1200, agreement_ref: 'AGR-1', expected_status: 'pending', own_work_confirmed: true } })).status)
   ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kalki}/suspend`, { body: { reason: 'Repeated counterfeit complaints.' } })).status)
   ok((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kalki}/approve`, { body: { expected_status: 'suspended' } })).status)
   expect((await send('post', `/v1/admin/vendors/${VENDOR_IDS.kalki}/archive`, { body: {} })).status).toBe(404)

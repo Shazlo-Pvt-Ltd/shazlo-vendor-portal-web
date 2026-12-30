@@ -2,7 +2,7 @@ import { Box, Checkbox, Chip, Divider, FormControl, FormControlLabel, FormHelper
 import { emphasis, radius, SectionCard, status, statusBackground } from '@shazlo/ui'
 import { AlertTriangle, BadgeCheck, Briefcase, CheckCircle2, FileText, Landmark, RotateCcw, ShieldCheck, Store, Truck, UserRound, Wallet, type LucideIcon } from 'lucide-react'
 import { useId, type FormEventHandler, type ReactNode } from 'react'
-import type { UseFormReturn } from 'react-hook-form'
+import type { UseFormRegisterReturn, UseFormReturn } from 'react-hook-form'
 import type * as M from '../../../api/model'
 import { CardTitle } from '../../../components/CardTitle'
 import { sellsText, vendorDetailCopy } from '../../../copy/vendors'
@@ -10,7 +10,7 @@ import { srOnly } from '../../../lib/a11y'
 import { formatRate, waitingProposal } from '../../../lib/commission'
 import { fieldProps, noAsterisk } from '../../../lib/forms'
 import { usePhone } from '../../../lib/responsive'
-import type { ApprovalValues } from './approval'
+import { asksOwnWork, type ApprovalValues } from './approval'
 import { CommissionCard } from './CommissionCard'
 
 const copy = vendorDetailCopy
@@ -306,14 +306,34 @@ function ChecksCard({ checks }: { checks: Vendor['checks'] }) {
   )
 }
 
+// A confirmation the reviewer ticks, with its own error under it.
+function Tick({ field, label, error, disabled }: { field: UseFormRegisterReturn; label: string; error: string | undefined; disabled: boolean }) {
+  const errorId = useId()
+  const { ref, ...input } = field
+  return (
+    <FormControl error={Boolean(error)}>
+      <FormControlLabel
+        control={
+          <Checkbox
+            {...input}
+            disabled={disabled}
+            // MUI 9 takes the input's ref through its slot; RHF focuses it on an error.
+            slotProps={{ input: { ref, 'aria-invalid': Boolean(error), 'aria-describedby': error ? errorId : undefined } as object }}
+          />
+        }
+        label={label}
+      />
+      {error && <FormHelperText id={errorId}>{error}</FormHelperText>}
+    </FormControl>
+  )
+}
+
 // The rate is required and has no default: it starts from the brand's proposal, or empty.
 function ApprovalCard({ vendor, form, onSubmit, disabled }: { vendor: Vendor; form: UseFormReturn<ApprovalValues>; onSubmit: FormEventHandler; disabled: boolean }) {
   const c = copy.approval
   const { register, formState } = form
   const { errors } = formState
-  const agreementError = useId()
   const hintId = useId()
-  const { ref: agreementRef, ...agreement } = register('agreement')
   const proposal = waitingProposal(vendor.commission)
   const rateHint = proposal == null ? c.noProposalHint : c.proposedHint(formatRate(proposal))
   return (
@@ -332,21 +352,10 @@ function ApprovalCard({ vendor, form, onSubmit, disabled }: { vendor: Vendor; fo
               input: { endAdornment: <InputAdornment position="end">%</InputAdornment> },
             }}
           />
-          <TextField {...fieldProps(register('owner_email'), errors.owner_email)} label={c.email} type="email" autoComplete="off" required disabled={disabled} slotProps={noAsterisk} />
-          <FormControl error={Boolean(errors.agreement)}>
-            <FormControlLabel
-              control={
-                <Checkbox
-                  {...agreement}
-                  disabled={disabled}
-                  // MUI 9 takes the input's ref through its slot; RHF focuses it on an error.
-                  slotProps={{ input: { ref: agreementRef, 'aria-invalid': Boolean(errors.agreement), 'aria-describedby': errors.agreement ? agreementError : undefined } as object }}
-                />
-              }
-              label={c.agreement}
-            />
-            {errors.agreement && <FormHelperText id={agreementError}>{errors.agreement.message}</FormHelperText>}
-          </FormControl>
+          {/* The login address cannot be changed by approving: it is shown, not asked. */}
+          <TextField label={c.email} value={vendor.email} type="email" helperText={c.emailHint} slotProps={{ htmlInput: { readOnly: true } }} />
+          <Tick field={register('agreement')} label={c.agreement} error={errors.agreement?.message} disabled={disabled} />
+          {asksOwnWork(vendor) && <Tick field={register('own_work')} label={c.ownWork} error={errors.own_work?.message} disabled={disabled} />}
           <Typography id={hintId} variant="body2" color="textSecondary">
             {c.hint}
           </Typography>
