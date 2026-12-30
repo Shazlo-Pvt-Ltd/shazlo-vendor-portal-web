@@ -15,6 +15,8 @@ export type UserProfileOut = Real['UserProfile']
 export type VendorSummaryOut = Real['VendorSummary']
 /** `GET /v1/vendor/commission` (its own route; not on the session). `state` is not_set, proposed, sent_back or agreed. */
 export type CommissionOut = Real['CommissionOut']
+/** `GET /v1/public/commission-rules` (no token), and `rules` on every commission answer (issue 351). */
+export type CommissionRulesOut = Real['CommissionRulesOut']
 export type CommissionProposalIn = Real['ProposalIn']
 export type MessageOut = Real['Message']
 

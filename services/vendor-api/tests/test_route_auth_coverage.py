@@ -45,6 +45,9 @@ PUBLIC = {
         # The bank behind an IFSC, from a bundled list (#265): sign-up asks before any account
         # exists. Limited per IP; reveals nothing about any vendor.
         ("GET", "/v1/public/ifsc/{code}"),
+        # What a commission rate may be (#351): sign-up's rate field reads it before any account
+        # exists. Business's rules, the same for every brand; limited per IP.
+        ("GET", "/v1/public/commission-rules"),
     },
     "admin": {("GET", "/health"), ("GET", "/ready")},
 }

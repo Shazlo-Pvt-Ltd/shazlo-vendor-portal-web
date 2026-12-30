@@ -2,7 +2,15 @@
 // the Store details summary and edit pages, and the commission card (spec §6). Option labels and
 // error messages come from ./catalog.ts, which the mock API uses too. One module, so a Hindi
 // version can sit beside it later.
-import { formatBps } from '../lib/commission'
+import { formatBps, type CommissionRules } from '../lib/commission'
+
+// The rate field's hint, from the rules vendor-api sends (issue 351): "From 0% to 40%, like 12 or 12.5."
+function rateHint(rules: CommissionRules): string {
+  const span = `From 0% to ${formatBps(rules.max_bps)}`
+  if (rules.decimals === 0) return `${span}, in whole numbers, like 12.`
+  if (rules.decimals === 1) return `${span}, like 12 or 12.5. One decimal at most.`
+  return `${span}, like 12 or 12.5.`
+}
 
 const partnersEmail = 'partners@shazlo.store'
 
@@ -112,7 +120,7 @@ export const storeCopy = {
     team: 'Agree it with the Shazlo team',
     teamHint: 'If you have agreed a rate with us already, or want to talk it through.',
     rate: 'Rate you propose, in %',
-    rateHint: 'From 0% to 40%, like 12 or 12.5.',
+    rateHint: (rules: CommissionRules) => rateHint(rules),
     agreements: 'Agreements',
     sellerTerms: 'I agree to the',
     sellerTermsLink: 'seller terms',
@@ -207,7 +215,7 @@ export const storeCopy = {
     proposeAgain: 'Propose a different rate, or write to us to talk it through.',
     askDifferent: 'Ask for a different rate',
     field: 'Rate you propose, in %',
-    fieldHint: 'From 0% to 40%, like 12 or 12.5.',
+    fieldHint: (rules: CommissionRules) => rateHint(rules),
     send: 'Send proposal',
     sending: 'Sending…',
     cancel: 'Cancel',

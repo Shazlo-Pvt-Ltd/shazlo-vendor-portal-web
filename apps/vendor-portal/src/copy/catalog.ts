@@ -168,7 +168,9 @@ export const catalogCopy = {
     commission: {
       choice: 'Choose how we set your commission.',
       required: 'Enter the rate you propose, like 12 or 12.5.',
-      range: 'Enter a rate from 0% to 40%.',
+      // The rules come from vendor-api (issue 351): `max` is already a percentage ("40%").
+      range: (max: string, decimals: 0 | 1 | 2) =>
+        `Enter a rate from 0% to ${max}, ${decimals === 0 ? 'in whole numbers' : `with up to ${decimals} decimal${decimals === 1 ? '' : 's'}`}.`,
       format: 'Enter a percentage, like 12 or 12.5.',
       sameAsAgreed: 'That is already your agreed rate.',
     },

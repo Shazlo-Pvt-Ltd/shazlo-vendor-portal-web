@@ -3,7 +3,7 @@ import { Banner } from '@shazlo/ui'
 import { useEffect, useRef, useState } from 'react'
 import { Link as RouterLink } from 'react-router'
 import { ApiError } from '../../api/errors'
-import { useIfsc, useSignUp } from '../../api/queries'
+import { useCommissionRules, useIfsc, useSignUp } from '../../api/queries'
 import { paths } from '../../app/paths'
 import { onboardingCopy } from '../../copy/onboarding'
 import { failureOf } from '../../lib/failure'
@@ -67,6 +67,8 @@ export default function Apply() {
   // Continue that finds problems takes the seller to the first one, which reads out its message.
   const form = useFormErrors(isStep(page) ? orderOfStep(page) : [], { focus: 'first' })
   const ifsc = useIfsc(draft.payout.method === 'bank' ? draft.payout.ifsc : null)
+  // What a proposed commission rate may be: Shazlo's rules, from vendor-api (issue 351).
+  const rules = useCommissionRules()
 
   useEffect(() => writeDraft(draft), [draft])
 
@@ -115,11 +117,11 @@ export default function Apply() {
   function update<K extends keyof ApplyDraft>(key: K, value: ApplyDraft[K]) {
     const next = { ...draft, [key]: value }
     setDraft(next)
-    form.settle(checkStep(page, next), valuesOfStep(page, next))
+    form.settle(checkStep(page, next, rules), valuesOfStep(page, next))
   }
 
   function onContinue() {
-    const problems = checkStep(page, draft)
+    const problems = checkStep(page, draft, rules)
     // A well-formed IFSC that belongs to no bank: say so now rather than after Send.
     const lookup = page === 6 && draft.payout.method === 'bank' && !problems.ifsc ? unknownIfsc(ifsc.error) : {}
     if (hasErrors(problems) || hasErrors(lookup)) {
@@ -154,7 +156,7 @@ export default function Apply() {
     setFailure(null)
     setTaken(null)
     // Every step again: a kept draft has no password or account number, and may have skipped a step.
-    const problem = firstProblem(draft)
+    const problem = firstProblem(draft, rules)
     if (problem) {
       go(problem.step, { patch: { checking: true }, client: problem.errors })
       return
@@ -238,6 +240,7 @@ export default function Apply() {
           errors={form.errors}
           ordered={form.ordered}
           notice={notice}
+          rules={rules}
           onChange={update}
           onBack={onBack}
           onContinue={onContinue}

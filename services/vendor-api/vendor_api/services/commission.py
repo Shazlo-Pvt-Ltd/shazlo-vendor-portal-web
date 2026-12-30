@@ -5,11 +5,15 @@
     any state --set (admin)--> agreed
     agreed --propose--> proposed   (the agreed rate stays in force until the new one is approved)
 
-The rules are pure functions on `Terms`, so they are tested without a database;
-`CommissionService` locks the vendor's row, applies one, stores it and audits the change in
-`vendor_change_events` in the same transaction. Approving names the proposal the reviewer saw,
-so a brand that changes its proposal meanwhile gets it reviewed again (`409 commission_changed`)
-instead of approved unseen. The admin is always the token's subject.
+The steps are pure functions on `Terms` and `Rules`, so they are tested without a database;
+`CommissionService` locks the vendor's row, reads the rules, applies one, stores it and audits the
+change in `vendor_change_events` in the same transaction. Approving names the proposal the
+reviewer saw, so a brand that changes its proposal meanwhile gets it reviewed again
+(`409 commission_changed`) instead of approved unseen. The admin is always the token's subject.
+
+What a rate may be (the highest rate and its precision) is business's decision, kept in the one
+row of `commission_rules` (#351), read once per request. Every new rate is checked against it:
+proposed, approved or set. A stored rate the rules no longer allow is still read and shown.
 
 A rate that is approved or set writes `vendor.commission_changed` to the outbox in the same
 transaction (ADR 0003, #455), once the vendor is approved.
@@ -26,11 +30,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError, FieldProblems
 from vendor_api.db.models import (
-    COMMISSION_MAX_BPS,
     COMMISSION_NOTE_MAX,
     ActorType,
     ChangeSubject,
     Commission,
+    CommissionRules,
     CommissionState,
     Vendor,
     VendorChangeEvent,
@@ -51,8 +55,47 @@ class Terms:
 
 
 NOT_SET = Terms(CommissionState.NOT_SET, None, None, None)
-# One step of the state machine, with its arguments bound.
-Step = Callable[[Terms], Terms]
+
+DECIMALS = {1: 2, 10: 1, 100: 0}
+
+
+def percent_text(bps: int) -> str:
+    """1200 -> "12%", 1250 -> "12.5%", 1225 -> "12.25%": exact, with no float in between."""
+    whole, part = divmod(bps, 100)
+    return f"{whole}%" if part == 0 else f"{whole}.{part:02d}".rstrip("0") + "%"
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What a rate may be now (`commission_rules`): a whole number of basis points from 0 to
+    `max_bps`, and a multiple of `step_bps` (1: two decimals of a percent, 10: one, 100: none)."""
+
+    max_bps: int
+    step_bps: int
+
+    @property
+    def decimals(self) -> int:
+        return DECIMALS[self.step_bps]
+
+    def allows(self, rate: int) -> bool:
+        # bool is an int in Python; the request models refuse it, this keeps the rule honest too.
+        return (
+            not isinstance(rate, bool) and 0 <= rate <= self.max_bps and rate % self.step_bps == 0
+        )
+
+    def describe(self) -> str:
+        """The rule in words, for messages: "from 0% to 40%, with up to 2 decimals"."""
+        span = f"from 0% to {percent_text(self.max_bps)}"
+        if self.decimals == 0:
+            return f"{span}, in whole numbers"
+        return f"{span}, with up to {self.decimals} decimal{'s' if self.decimals > 1 else ''}"
+
+    def message(self) -> str:
+        return f"Enter a commission {self.describe()}."
+
+
+# One step of the state machine, with its arguments bound; it gets the rules in force.
+Step = Callable[[Terms, Rules], Terms]
 
 
 class CommissionRuleError(Exception):
@@ -64,12 +107,19 @@ class CommissionRuleError(Exception):
         self.status, self.code, self.message, self.field = status, code, message, field
 
 
-def _check_rate(rate: int, field: str) -> None:
-    # bool is an int in Python; the request models refuse it, this keeps the rule honest too.
-    if isinstance(rate, bool) or not 0 <= rate <= COMMISSION_MAX_BPS:
-        raise CommissionRuleError(
-            422, "rate_range", "Enter a commission between 0% and 40%.", field
-        )
+def _rule_broken(rate: int, rules: Rules) -> str | None:
+    """The code of the rule `rate` breaks: `rate_range` or `rate_precision`; None when allowed."""
+    if rules.allows(rate):
+        return None
+    if isinstance(rate, bool) or not 0 <= rate <= rules.max_bps:
+        return "rate_range"
+    return "rate_precision"
+
+
+def _check_rate(rate: int, field: str, rules: Rules) -> None:
+    code = _rule_broken(rate, rules)
+    if code is not None:
+        raise CommissionRuleError(422, code, rules.message(), field)
 
 
 def _clean_note(note: str | None, *, required: bool) -> str | None:
@@ -88,8 +138,8 @@ def _clean_note(note: str | None, *, required: bool) -> str | None:
     return text or None
 
 
-def propose(terms: Terms, rate_bps: int) -> Terms:
-    _check_rate(rate_bps, "rate_bps")
+def propose(terms: Terms, rate_bps: int, rules: Rules) -> Terms:
+    _check_rate(rate_bps, "rate_bps", rules)
     if terms.agreed_bps is not None and rate_bps == terms.agreed_bps:
         raise CommissionRuleError(
             422, "same_as_agreed", "That is already your agreed rate.", "rate_bps"
@@ -103,13 +153,23 @@ def _waiting(terms: Terms) -> int:
     return terms.proposed_bps
 
 
-def approve(terms: Terms, seen_proposed_bps: int) -> Terms:
+def approve(terms: Terms, seen_proposed_bps: int, rules: Rules) -> Terms:
     proposed = _waiting(terms)
     if proposed != seen_proposed_bps:
         raise CommissionRuleError(
             409,
             "commission_changed",
             "The brand changed its proposal since you looked. Review it again.",
+        )
+    # Proposed before the rules changed: agreeing it would be a new rate they do not allow.
+    code = _rule_broken(proposed, rules)
+    if code is not None:
+        raise CommissionRuleError(
+            422,
+            code,
+            f"The rules now allow a commission {rules.describe()}, and this proposal is not. "
+            "Send it back, or set a rate.",
+            "proposed_bps",
         )
     return Terms(CommissionState.AGREED, proposed, None, None)
 
@@ -119,8 +179,8 @@ def send_back(terms: Terms, note: str) -> Terms:
     return replace(terms, state=CommissionState.SENT_BACK, note=_clean_note(note, required=True))
 
 
-def set_rate(terms: Terms, rate_bps: int, note: str | None) -> Terms:
-    _check_rate(rate_bps, "commission_bps")
+def set_rate(terms: Terms, rate_bps: int, note: str | None, rules: Rules) -> Terms:
+    _check_rate(rate_bps, "commission_bps", rules)
     return Terms(CommissionState.AGREED, rate_bps, None, _clean_note(note, required=False))
 
 
@@ -134,12 +194,29 @@ class CommissionView:
     proposed_bps: int | None
     note: str | None
     updated_at: datetime | None
+    # The rules a new rate must follow now (the stored ones may predate them).
+    rules: Rules
 
 
-def view_of(row: Commission | None) -> CommissionView:
+def view_of(row: Commission | None, rules: Rules) -> CommissionView:
     if row is None:
-        return CommissionView(CommissionState.NOT_SET, None, None, None, None)
-    return CommissionView(row.state, row.agreed_bps, row.proposed_bps, row.note, row.updated_at)
+        return CommissionView(CommissionState.NOT_SET, None, None, None, None, rules)
+    return CommissionView(
+        row.state, row.agreed_bps, row.proposed_bps, row.note, row.updated_at, rules
+    )
+
+
+RULES_MISSING = "commission_rules has no row: run `alembic upgrade head` (migration 0025 seeds it)"
+
+
+async def read_rules(db: AsyncSession) -> Rules:
+    """The one row of `commission_rules`. Its absence is a broken database, not a default."""
+    found = (
+        await db.execute(select(CommissionRules.max_bps, CommissionRules.step_bps))
+    ).one_or_none()
+    if found is None:
+        raise RuntimeError(RULES_MISSING)
+    return Rules(found.max_bps, found.step_bps)
 
 
 def _terms(row: Commission) -> Terms:
@@ -176,14 +253,15 @@ class CommissionService:
             .where(Commission.vendor_id == vendor_id)
             .execution_options(populate_existing=True)
         )
-        return view_of(row)
+        return view_of(row, await read_rules(db))
 
     async def views(
         self, db: AsyncSession, vendor_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, CommissionView]:
+        rules = await read_rules(db)
         rows = await db.scalars(select(Commission).where(Commission.vendor_id.in_(vendor_ids)))
-        found = {row.vendor_id: view_of(row) for row in rows}
-        return {vendor_id: found.get(vendor_id, view_of(None)) for vendor_id in vendor_ids}
+        found = {row.vendor_id: view_of(row, rules) for row in rows}
+        return {vendor_id: found.get(vendor_id, view_of(None, rules)) for vendor_id in vendor_ids}
 
     async def _locked(self, db: AsyncSession, vendor_id: uuid.UUID) -> Commission:
         await db.execute(
@@ -228,8 +306,9 @@ class CommissionService:
         transaction (nothing is committed). `extra` is added to the event's detail."""
         row = await self._locked(db, vendor_id)
         before = _terms(row)
+        rules = await read_rules(db)
         try:
-            after = step(before)
+            after = step(before, rules)
         except CommissionRuleError as error:
             raise as_http(error) from None
         row.state, row.agreed_bps = after.state, after.agreed_bps
@@ -262,7 +341,7 @@ class CommissionService:
             "proposed",
             ActorType.VENDOR,
             user_id,
-            lambda terms: propose(terms, rate_bps),
+            lambda terms, rules: propose(terms, rate_bps, rules),
         )
 
     async def _eligible_vendor(self, db: AsyncSession, vendor_id: uuid.UUID) -> None:

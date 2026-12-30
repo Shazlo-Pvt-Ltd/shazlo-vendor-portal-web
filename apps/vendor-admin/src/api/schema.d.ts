@@ -1101,10 +1101,25 @@ export interface components {
             note: string | null;
             /** Proposed Bps */
             proposed_bps: number | null;
+            rules: components["schemas"]["CommissionRulesOut"];
             /** State */
             state: string;
             /** Updated At */
             updated_at: string | null;
+        };
+        /**
+         * CommissionRulesOut
+         * @description What a new rate may be (`commission_rules`): a whole number of basis points from 0 to
+         *     `max_bps`, and a multiple of `step_bps`. Business sets both in the database.
+         */
+        CommissionRulesOut: {
+            /** Max Bps */
+            max_bps: number;
+            /**
+             * Step Bps
+             * @enum {integer}
+             */
+            step_bps: 1 | 10 | 100;
         };
         /**
          * CommissionState

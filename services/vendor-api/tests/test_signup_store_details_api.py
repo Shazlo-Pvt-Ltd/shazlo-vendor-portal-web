@@ -309,6 +309,22 @@ async def test_a_bad_field(
     assert locations(await refused(api, session, {**FULL, **changes})) == {location}
 
 
+async def test_a_proposed_rate_follows_the_rules_in_the_database(
+    api: Api, session: AsyncSession
+) -> None:
+    """#351: the highest rate and its precision are business's, kept in `commission_rules`."""
+    await session.execute(text("UPDATE commission_rules SET max_bps = 3000, step_bps = 10"))
+    await session.commit()
+    for rate in (1225, 3010):
+        response = await refused(api, session, {**FULL, "proposed_commission_bps": rate})
+        [detail] = response.json()["error"]["details"]
+        assert detail["loc"] == ["body", "proposed_commission_bps"]
+        assert detail["msg"] == "Enter a commission from 0% to 30%, with up to 1 decimal."
+    assert (await api.signup({**FULL, "proposed_commission_bps": 1250})).status_code == 202
+    (commission,) = await rows(session, Commission)
+    assert commission.proposed_bps == 1250
+
+
 @pytest.mark.parametrize("rate", [0, 4000])
 async def test_the_commission_limits_are_accepted(
     api: Api, session: AsyncSession, rate: int

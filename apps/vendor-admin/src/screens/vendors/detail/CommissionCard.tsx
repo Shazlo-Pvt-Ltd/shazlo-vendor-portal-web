@@ -3,7 +3,7 @@ import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, D
 import type { Theme } from '@mui/material/styles'
 import { fontFamily, SectionCard, StatusPill } from '@shazlo/ui'
 import { Percent } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError, mayWorkAgain } from '../../../api/http'
@@ -12,7 +12,7 @@ import type * as M from '../../../api/model'
 import { CardTitle } from '../../../components/CardTitle'
 import { onePress, useFocusAfter } from '../../../components/press'
 import { vendorActionsCopy, vendorDetailCopy } from '../../../copy/vendors'
-import { formatRate, rateField, rateText, toBps } from '../../../lib/commission'
+import { allowedRate, formatRate, rateField, rateText, toBps } from '../../../lib/commission'
 import { formatDate } from '../../../lib/format'
 import { fieldProps, noAsterisk } from '../../../lib/forms'
 import { usePhone } from '../../../lib/responsive'
@@ -44,18 +44,20 @@ function Rate({ bps }: { bps: number }) {
   )
 }
 
-const setSchema = z.object({ rate: rateField, note: z.string().trim().max(NOTE_MAX, copy.setDialog.noteLong) })
-type SetValues = z.infer<typeof setSchema>
+// The rate follows the commission rules vendor-api sends (#351).
+const setSchemaOf = (rules: M.CommissionRules) => z.object({ rate: rateField(rules), note: z.string().trim().max(NOTE_MAX, copy.setDialog.noteLong) })
+type SetValues = z.infer<ReturnType<typeof setSchemaOf>>
 type SetErrors = Partial<Record<keyof SetValues, string>>
 
 // Shazlo enters the rate itself: the rate in percent and an optional note the brand reads. As in the
 // reason dialog, `onSubmit` throws what may work again, and what was typed stays.
-function SetRateDialog({ open, title, initial, onCancel, onSubmit }: { open: boolean; title: string; initial: string; onCancel: () => void; onSubmit: (values: { bps: number; note: string }) => Promise<SetErrors | void> }) {
+function SetRateDialog({ open, title, initial, rules, onCancel, onSubmit }: { open: boolean; title: string; initial: string; rules: M.CommissionRules; onCancel: () => void; onSubmit: (values: { bps: number; note: string }) => Promise<SetErrors | void> }) {
   const titleId = useId()
   const bodyId = useId()
   // A phone gets the whole screen: the keyboard takes half of it.
   const phone = usePhone()
-  const { register, handleSubmit, reset, setError, formState } = useForm<SetValues>({ resolver: zodResolver(setSchema), defaultValues: { rate: initial, note: '' } })
+  const schema = useMemo(() => setSchemaOf(rules), [rules])
+  const { register, handleSubmit, reset, setError, formState } = useForm<SetValues>({ resolver: zodResolver(schema), defaultValues: { rate: initial, note: '' } })
   const busy = formState.isSubmitting
   const w = copy.setDialog
   // Cleared by the next submit and by `reset`.
@@ -90,7 +92,7 @@ function SetRateDialog({ open, title, initial, onCancel, onSubmit }: { open: boo
               {w.body}
             </DialogContentText>
             <TextField
-              {...fieldProps(register('rate'), formState.errors.rate, w.rateHint)}
+              {...fieldProps(register('rate'), formState.errors.rate, w.rateHint(formatRate(rules.max_bps), rules.decimals))}
               label={w.rate}
               required
               autoFocus
@@ -143,6 +145,8 @@ export function CommissionCard({ vendor, primary, onDone, onFailed }: Props) {
   const agreed = c.agreed_bps
   const proposed = c.proposed_bps
   const now = agreed == null ? copy.noneYet : copy.now(formatRate(agreed))
+  // A proposal made before the rules changed cannot be agreed as it is (vendor-api answers 422).
+  const approvable = proposed != null && allowedRate(proposed, c.rules)
 
   // Set while an approval is out: a second click that lands before the button redraws sends nothing.
   const approving = useRef(false)
@@ -205,14 +209,21 @@ export function CommissionCard({ vendor, primary, onDone, onFailed }: Props) {
             {copy.proposedOn(formatDate(c.updated_at))}
           </Typography>
         )}
+        {!approvable && (
+          <Typography variant="body2" color="textSecondary">
+            {copy.proposalOutsideRules(formatRate(proposed), formatRate(c.rules.max_bps))}
+          </Typography>
+        )}
       </>
     )
     buttons = (
       <>
-        <PressButton variant={main} onPress={() => void approve()} disabled={action.isPending}>
-          {action.isPending ? copy.approving : copy.approve(formatRate(proposed))}
-        </PressButton>
-        <Button variant="outlined" onClick={() => open('send-back')} disabled={action.isPending}>
+        {approvable && (
+          <PressButton variant={main} onPress={() => void approve()} disabled={action.isPending}>
+            {action.isPending ? copy.approving : copy.approve(formatRate(proposed))}
+          </PressButton>
+        )}
+        <Button variant={approvable ? 'outlined' : main} onClick={() => open('send-back')} disabled={action.isPending}>
           {copy.sendBack}
         </Button>
         <Button variant="text" onClick={() => open('set')} disabled={action.isPending}>
@@ -317,6 +328,7 @@ export function CommissionCard({ vendor, primary, onDone, onFailed }: Props) {
           open={dialog.open}
           title={agreed == null ? copy.setDialog.titleSet(name) : copy.setDialog.titleChange(name)}
           initial={rateText(agreed)}
+          rules={c.rules}
           onCancel={close}
           onSubmit={setRate}
         />

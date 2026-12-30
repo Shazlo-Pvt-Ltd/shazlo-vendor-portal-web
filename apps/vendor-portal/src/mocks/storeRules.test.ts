@@ -11,10 +11,14 @@ import {
   maskedPayout,
   normaliseChart,
   normaliseDelivery,
+  percentText,
   propose,
   readSection,
+  rulesMessage,
+  SEEDED_COMMISSION_RULES,
   sendBack,
   setRate,
+  type CommissionRules,
   type Terms,
 } from './storeRules'
 
@@ -112,21 +116,42 @@ describe('payouts and the IFSC directory', () => {
 
 describe('the commission state machine', () => {
   const notSet: Terms = { state: 'not_set', agreed_bps: null, proposed_bps: null, note: null }
+  const rules = SEEDED_COMMISSION_RULES
 
   it('keeps the agreed rate while a new one waits, and approves only what the reviewer saw', () => {
-    const agreed = setRate(notSet, 1200)
-    const waiting = propose(agreed, 1000)
+    const agreed = setRate(notSet, 1200, null, rules)
+    const waiting = propose(agreed, 1000, rules)
     expect(waiting).toEqual({ state: 'proposed', agreed_bps: 1200, proposed_bps: 1000, note: null })
-    expect(() => approve(waiting, 900)).toThrow(expect.objectContaining({ status: 409, code: 'commission_changed' }))
-    expect(approve(waiting, 1000)).toEqual({ state: 'agreed', agreed_bps: 1000, proposed_bps: null, note: null })
+    expect(() => approve(waiting, 900, rules)).toThrow(expect.objectContaining({ status: 409, code: 'commission_changed' }))
+    expect(approve(waiting, 1000, rules)).toEqual({ state: 'agreed', agreed_bps: 1000, proposed_bps: null, note: null })
   })
 
   it('refuses the rate already agreed, out-of-range rates and short notes', () => {
-    expect(() => propose(setRate(notSet, 1200), 1200)).toThrow(expect.objectContaining({ status: 422, code: 'same_as_agreed', field: 'rate_bps' }))
-    expect(() => propose(notSet, 4001)).toThrow(expect.objectContaining({ code: 'rate_range' }))
-    expect(() => sendBack(propose(notSet, 800), 'too short')).toThrow(expect.objectContaining({ code: 'note_length', field: 'note' }))
+    expect(() => propose(setRate(notSet, 1200, null, rules), 1200, rules)).toThrow(expect.objectContaining({ status: 422, code: 'same_as_agreed', field: 'rate_bps' }))
+    expect(() => propose(notSet, 4001, rules)).toThrow(expect.objectContaining({ code: 'rate_range' }))
+    expect(() => sendBack(propose(notSet, 800, rules), 'too short')).toThrow(expect.objectContaining({ code: 'note_length', field: 'note' }))
     expect(() => sendBack(notSet, 'A long enough note.')).toThrow(CommissionRuleError)
-    expect(sendBack(propose(notSet, 800), '  We can do 10% instead.  ')).toEqual({ state: 'sent_back', agreed_bps: null, proposed_bps: 800, note: 'We can do 10% instead.' })
+    expect(sendBack(propose(notSet, 800, rules), '  We can do 10% instead.  ')).toEqual({ state: 'sent_back', agreed_bps: null, proposed_bps: 800, note: 'We can do 10% instead.' })
+  })
+
+  it('follows the rules in the database, with vendor-api\'s messages (issue 351)', () => {
+    const oneDecimalTo30: CommissionRules = { max_bps: 3000, step_bps: 10 }
+    const message = 'Enter a commission from 0% to 30%, with up to 1 decimal.'
+    expect(() => propose(notSet, 1225, oneDecimalTo30)).toThrow(expect.objectContaining({ status: 422, code: 'rate_precision', field: 'rate_bps', message }))
+    expect(() => setRate(notSet, 3010, null, oneDecimalTo30)).toThrow(expect.objectContaining({ code: 'rate_range', field: 'commission_bps', message }))
+    expect(propose(notSet, 1250, oneDecimalTo30).proposed_bps).toBe(1250)
+    expect(rulesMessage(SEEDED_COMMISSION_RULES)).toBe('Enter a commission from 0% to 40%, with up to 2 decimals.')
+    expect(rulesMessage({ max_bps: 2500, step_bps: 100 })).toBe('Enter a commission from 0% to 25%, in whole numbers.')
+    expect(rulesMessage({ max_bps: 3750, step_bps: 10 })).toBe('Enter a commission from 0% to 37.5%, with up to 1 decimal.')
+    expect(percentText(1225)).toBe('12.25%')
+    expect(percentText(5)).toBe('0.05%')
+  })
+
+  it('refuses to agree a proposal the rules no longer allow, and keeps a stored rate they forbid', () => {
+    const waiting = propose(notSet, 1225, rules)
+    expect(() => approve(waiting, 1225, { max_bps: 4000, step_bps: 10 })).toThrow(expect.objectContaining({ status: 422, code: 'rate_precision', field: 'proposed_bps' }))
+    const agreed = setRate(notSet, 3500, null, rules)
+    expect(propose(agreed, 2000, { max_bps: 3000, step_bps: 10 })).toMatchObject({ agreed_bps: 3500, proposed_bps: 2000 })
   })
 })
 

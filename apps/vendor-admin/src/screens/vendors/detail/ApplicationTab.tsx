@@ -315,7 +315,8 @@ function ApprovalCard({ vendor, form, onSubmit, disabled }: { vendor: Vendor; fo
   const hintId = useId()
   const { ref: agreementRef, ...agreement } = register('agreement')
   const proposal = waitingProposal(vendor.commission)
-  const rateHint = proposal == null ? c.noProposalHint : c.proposedHint(formatRate(proposal))
+  const rules = vendor.commission.rules
+  const rateHint = `${proposal == null ? c.noProposalHint : c.proposedHint(formatRate(proposal))} ${c.rulesHint(formatRate(rules.max_bps), rules.decimals)}`
   return (
     <SectionCard title={<CardTitle icon={BadgeCheck}>{c.title}</CardTitle>}>
       <Box component="form" noValidate onSubmit={onSubmit} aria-describedby={hintId}>

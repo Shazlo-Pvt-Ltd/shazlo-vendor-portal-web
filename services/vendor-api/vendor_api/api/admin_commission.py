@@ -13,7 +13,7 @@ from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
 from vendor_api.api.common import Db, no_store
 from vendor_api.api.views import CommissionOut, Commissions, commission_out
 from vendor_api.core.validation import MultilineText
-from vendor_api.db.models import COMMISSION_MAX_BPS, COMMISSION_NOTE_MAX
+from vendor_api.db.models import COMMISSION_BPS_LIMIT, COMMISSION_NOTE_MAX
 from vendor_api.services.commission import approve, send_back, set_rate
 
 router = APIRouter(
@@ -28,7 +28,7 @@ class ApproveIn(AdminRequest):
 
     model_config = ConfigDict(json_schema_extra={"examples": [{"proposed_bps": 1000}]})
 
-    proposed_bps: StrictInt = Field(ge=0, le=COMMISSION_MAX_BPS)
+    proposed_bps: StrictInt = Field(ge=0, le=COMMISSION_BPS_LIMIT)
 
 
 class SendBackIn(AdminRequest):
@@ -45,7 +45,7 @@ class SetRateIn(AdminRequest):
         json_schema_extra={"examples": [{"commission_bps": 1200, "note": "Agreed on the call."}]}
     )
 
-    commission_bps: StrictInt = Field(ge=0, le=COMMISSION_MAX_BPS)
+    commission_bps: StrictInt = Field(ge=0, le=COMMISSION_BPS_LIMIT)
     note: Annotated[MultilineText | None, Field(max_length=COMMISSION_NOTE_MAX * 2)] = None
 
 
@@ -75,7 +75,7 @@ async def approve_commission(
     no_store(response)
     seen = body.proposed_bps
     view = await commissions.decide(
-        db, vendor_id, admin.id, "approved", lambda terms: approve(terms, seen)
+        db, vendor_id, admin.id, "approved", lambda terms, rules: approve(terms, seen, rules)
     )
     return commission_out(view)
 
@@ -94,7 +94,7 @@ async def send_back_commission(
     no_store(response)
     note = body.note
     view = await commissions.decide(
-        db, vendor_id, admin.id, "sent_back", lambda terms: send_back(terms, note)
+        db, vendor_id, admin.id, "sent_back", lambda terms, _rules: send_back(terms, note)
     )
     return commission_out(view)
 
@@ -113,6 +113,6 @@ async def set_commission(
     no_store(response)
     rate, note = body.commission_bps, body.note
     view = await commissions.decide(
-        db, vendor_id, admin.id, "set", lambda terms: set_rate(terms, rate, note)
+        db, vendor_id, admin.id, "set", lambda terms, rules: set_rate(terms, rate, note, rules)
     )
     return commission_out(view)

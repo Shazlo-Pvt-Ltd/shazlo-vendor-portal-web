@@ -6,6 +6,7 @@ import type { Schemas } from '../../api/model'
 import { useProposeCommission } from '../../api/queries'
 import { catalogCopy } from '../../copy/catalog'
 import { storeCopy } from '../../copy/store'
+import type { CommissionRules } from '../../lib/commission'
 import { useSession } from '../../session/AuthProvider'
 import { keyboards, TextInput, touch } from './topics/controls'
 import { checkPercent, proposedBps } from './topics/model'
@@ -47,7 +48,7 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
       </Box>
     )
   } else {
-    const { state, agreed_bps: agreed, proposed_bps: proposed, note } = commission
+    const { state, agreed_bps: agreed, proposed_bps: proposed, note, rules } = commission
     const holding = agreed !== null && state !== 'agreed' ? <Typography variant="body2" color="textSecondary">{copy.stillAgreed(agreed)}</Typography> : null
     if (state === 'agreed' && agreed !== null) {
       body = (
@@ -58,7 +59,7 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
           {!owner ? (
             ownerOnly
           ) : asking ? (
-            <ProposeForm agreed={agreed} onSent={onSent} onCancel={() => setAsking(false)} />
+            <ProposeForm agreed={agreed} rules={rules} onSent={onSent} onCancel={() => setAsking(false)} />
           ) : (
             <Box>
               <Button variant="outlined" onClick={() => setAsking(true)} sx={touch}>
@@ -96,7 +97,7 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
               <Typography variant="body2" color="textSecondary">
                 {copy.proposeAgain}
               </Typography>
-              <ProposeForm agreed={agreed} onSent={onSent} />
+              <ProposeForm agreed={agreed} rules={rules} onSent={onSent} />
             </>
           ) : (
             ownerOnly
@@ -107,7 +108,7 @@ export function CommissionCard({ commission }: { commission: Schemas['Commission
       body = (
         <Stack spacing={2}>
           <Typography variant="body1">{owner ? copy.notSet : copy.notSetStaff}</Typography>
-          {owner ? <ProposeForm agreed={agreed} onSent={onSent} /> : ownerOnly}
+          {owner ? <ProposeForm agreed={agreed} rules={rules} onSent={onSent} /> : ownerOnly}
         </Stack>
       )
     }
@@ -133,8 +134,9 @@ function proposalFailure(error: unknown): string {
   return copy.failed
 }
 
-// A rate in %, checked like the API checks it; the agreed rate stays until Shazlo answers.
-function ProposeForm({ agreed, onSent, onCancel }: { agreed: number | null; onSent: () => void; onCancel?: () => void }) {
+// A rate in %, checked like the API checks it (against the commission rules it sent, issue 351); the
+// agreed rate stays until Shazlo answers.
+function ProposeForm({ agreed, rules, onSent, onCancel }: { agreed: number | null; rules: CommissionRules; onSent: () => void; onCancel?: () => void }) {
   const propose = useProposeCommission()
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -146,7 +148,7 @@ function ProposeForm({ agreed, onSent, onCancel }: { agreed: number | null; onSe
   const problem = (value: string): string | null => {
     const bps = proposedBps(value)
     if (bps === null) return catalogCopy.errors.commission.format
-    const format = checkPercent(value, 'rate').rate
+    const format = checkPercent(value, 'rate', rules).rate
     if (format) return format
     return bps === agreed ? catalogCopy.errors.commission.sameAsAgreed : null
   }
@@ -186,7 +188,7 @@ function ProposeForm({ agreed, onSent, onCancel }: { agreed: number | null; onSe
             if (error) setError(problem(value))
           }}
           error={error ?? undefined}
-          hint={copy.fieldHint}
+          hint={copy.fieldHint(rules)}
           autoComplete="off"
           attrs={keyboards.decimal}
           end={<InputAdornment position="end">%</InputAdornment>}

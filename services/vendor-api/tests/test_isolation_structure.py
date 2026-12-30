@@ -48,6 +48,8 @@ NO_VENDOR_INDEX_NEEDED = {
 # or about any vendor. Each needs a reason; a table of vendor data never goes here.
 PLATFORM_TABLES = {
     "app_deployment_markers": "per-app startup fingerprint for /ready (ADR 0011, #338)",
+    # Business's one row of rules for every brand's rate (#351); no vendor's data.
+    "commission_rules": "the highest commission rate and its precision, the same for every vendor",
     # Core's events (#457), written by the events app. A vendor route reads the facts only for
     # an order it has first found to be the vendor's own (the history, #458).
     "inbox_events": "the ids of the events taken from Core, no payload",

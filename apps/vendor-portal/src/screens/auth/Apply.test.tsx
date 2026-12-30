@@ -420,7 +420,7 @@ describe('V-02 Apply to sell: payouts and business details', () => {
     await next(user)
     expect(within(summary()).getAllByRole('link').map((l) => l.textContent).slice(0, 2)).toEqual([
       'Check your GST number. It has 15 characters, like 24ABCDE1234F1Z6.',
-      'Enter a rate from 0% to 40%.',
+      'Enter a rate from 0% to 40%, with up to 2 decimals.',
     ])
 
     // Below the GST threshold: say so, and the number goes. Agreeing the rate with the team: the rate goes.
@@ -435,6 +435,23 @@ describe('V-02 Apply to sell: payouts and business details', () => {
     expect(screen.queryByRole('group', { name: 'Some answers need fixing' })).toBeNull()
     await next(user)
     expect(await screen.findByRole('heading', { level: 1, name: 'Check your answers' })).toBeInTheDocument()
+  })
+})
+
+describe('V-02 Apply to sell: the commission rules (issue 351)', () => {
+  it('takes the highest rate and its decimals from vendor-api before any account exists', async () => {
+    db().commissionRules = { max_bps: 3000, step_bps: 10 }
+    const { user } = await openAt(7, { change: (a) => (a.terms = { ...a.terms, commission_choice: 'propose', commission: '' }) })
+    const rate = screen.getByRole('textbox', { name: 'Rate you propose, in %' })
+    await waitFor(() => expect(rate).toHaveAccessibleDescription('From 0% to 30%, like 12 or 12.5. One decimal at most.'))
+    for (const typed of ['12.25', '31']) {
+      await typeIn(user, 'Rate you propose, in %', typed)
+      await next(user)
+      expect(within(summary()).getAllByRole('link').map((l) => l.textContent)).toContain('Enter a rate from 0% to 30%, with up to 1 decimal.')
+    }
+    await typeIn(user, 'Rate you propose, in %', '12.5')
+    await next(user)
+    expect(screen.queryByRole('group', { name: 'Some answers need fixing' })).toBeNull()
   })
 })
 

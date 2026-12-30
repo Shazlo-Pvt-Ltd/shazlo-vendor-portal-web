@@ -6,6 +6,9 @@ Admin: `GET /v1/admin/vendors/{id}/commission`, `POST .../commission/approve|sen
 `?commission=` on `GET /v1/admin/vendors`.
 
 A refused request rolls the shared test session back, so tests commit what they set up first.
+
+What a rate may be comes from `commission_rules` (#351): every answer carries it as `rules`, and the
+tests that change it UPDATE the row inside the test's transaction.
 """
 
 import uuid
@@ -14,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 from conftest import Tenant, Tenants
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import ADMIN_ID, set_vendor_status
 
@@ -23,6 +26,8 @@ from vendor_api.db.models import Commission, VendorChangeEvent
 MINE = "/v1/vendor/commission"
 NOTE = "Our standard rate for kurtas is 12%."
 NOT_SET = {"state": "not_set", "agreed_bps": None, "proposed_bps": None, "note": None}
+# What migration 0025 seeds: what the code allowed before #351.
+SEEDED = {"max_bps": 4000, "step_bps": 1}
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -49,18 +54,39 @@ async def admin(
     )
 
 
-def terms(response: httpx.Response) -> dict[str, Any]:
+def terms(response: httpx.Response, rules: dict[str, int] | None = None) -> dict[str, Any]:
     assert response.status_code == 200, response.json()
     body: dict[str, Any] = response.json()
     assert body.pop("updated_at", "missing") != "missing"
+    assert body.pop("rules") == (rules or SEEDED)
     return body
+
+
+async def set_rules(session: AsyncSession, max_bps: int, step_bps: int) -> dict[str, int]:
+    """What whoever administers the database does (#351); committed, so a refused request that
+    rolls the session back keeps it."""
+    await session.execute(
+        text("UPDATE commission_rules SET max_bps = :m, step_bps = :s"),
+        {"m": max_bps, "s": step_bps},
+    )
+    await session.commit()
+    return {"max_bps": max_bps, "step_bps": step_bps}
+
+
+def problem(response: httpx.Response) -> tuple[str, list[str], str]:
+    """The rule broken (the detail's `type`), where, and the message of a one-field 422."""
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    [detail] = error["details"]
+    return detail["type"], detail["loc"], detail["msg"]
 
 
 async def test_no_rate_until_one_is_agreed(tenants: Tenants) -> None:
     response = await tenants.api.http.get(MINE, headers=bearer(tenants.a.staff_token))
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {**NOT_SET, "updated_at": None}
+    assert response.json() == {**NOT_SET, "updated_at": None, "rules": SEEDED}
 
 
 async def test_the_whole_negotiation(tenants: Tenants, session: AsyncSession) -> None:
@@ -253,3 +279,105 @@ async def test_the_database_refuses_an_impossible_state(
     session.add(Commission(vendor_id=tenants.a.vendor.id, state="agreed", agreed_bps=None))
     with pytest.raises(Exception, match="state_whole"):
         await session.flush()
+
+
+# --- Rules from the database (#351) ---------------------------------------------------------------
+
+
+async def test_a_proposal_follows_the_rules_in_the_database(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    rules = await set_rules(session, 3000, 10)
+    message = "Enter a commission from 0% to 30%, with up to 1 decimal."
+    assert problem(await propose(tenants, tenants.a, 1225)) == (
+        "rate_precision",
+        ["body", "rate_bps"],
+        message,
+    )
+    assert problem(await propose(tenants, tenants.a, 3010)) == (
+        "rate_range",
+        ["body", "rate_bps"],
+        message,
+    )
+    assert terms(await propose(tenants, tenants.a, 1250), rules)["proposed_bps"] == 1250
+    mine = await tenants.api.http.get(MINE, headers=bearer(tenants.a.staff_token))
+    assert terms(mine, rules)["proposed_bps"] == 1250
+
+
+async def test_a_rate_set_by_shazlo_follows_the_rules_too(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    rules = await set_rules(session, 2500, 100)
+    response = await admin(tenants, tenants.a, "set", {"commission_bps": 1250})
+    assert problem(response) == (
+        "rate_precision",
+        ["body", "commission_bps"],
+        "Enter a commission from 0% to 25%, in whole numbers.",
+    )
+    # Above the rules but within what the database holds: the rules answer, not the schema.
+    assert problem(await admin(tenants, tenants.a, "set", {"commission_bps": 9000}))[0] == (
+        "rate_range"
+    )
+    body = terms(await admin(tenants, tenants.a, "set", {"commission_bps": 2500}), rules)
+    assert body["agreed_bps"] == 2500
+
+
+async def test_a_proposal_the_rules_no_longer_allow_cannot_be_approved(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await propose(tenants, tenants.a, 1225)
+    await session.commit()
+    rules = await set_rules(session, 4000, 10)
+    response = await admin(tenants, tenants.a, "approve", {"proposed_bps": 1225})
+    code, loc, message = problem(response)
+    assert (code, loc) == ("rate_precision", ["body", "proposed_bps"])
+    assert "Send it back, or set a rate." in message
+    # Still waiting, and the reviewer can send it back.
+    seen = await tenants.api.http.get(admin_path(tenants.a), headers=bearer(tenants.admin_token))
+    assert terms(seen, rules)["proposed_bps"] == 1225
+    assert terms(await admin(tenants, tenants.a, "send-back", {"note": NOTE}), rules)["state"] == (
+        "sent_back"
+    )
+
+
+async def test_a_stored_rate_the_rules_no_longer_allow_is_still_shown(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await admin(tenants, tenants.a, "set", {"commission_bps": 3725})
+    await session.commit()
+    rules = await set_rules(session, 3000, 100)
+    mine = await tenants.api.http.get(MINE, headers=bearer(tenants.a.owner_token))
+    assert terms(mine, rules) == {
+        "state": "agreed",
+        "agreed_bps": 3725,
+        "proposed_bps": None,
+        "note": None,
+    }
+    listed = await tenants.api.http.get(
+        "/v1/admin/vendors", headers=bearer(tenants.admin_token), params={"limit": 100}
+    )
+    [row] = [v for v in listed.json()["items"] if v["id"] == str(tenants.a.vendor.id)]
+    assert row["commission"]["agreed_bps"] == 3725
+    assert row["commission"]["rules"] == rules
+    detail = await tenants.api.http.get(
+        f"/v1/admin/vendors/{tenants.a.vendor.id}", headers=bearer(tenants.admin_token)
+    )
+    assert detail.json()["commission"]["rules"] == rules
+    # The brand may still propose a rate the rules allow; its agreed rate stays meanwhile.
+    assert terms(await propose(tenants, tenants.a, 2000), rules)["agreed_bps"] == 3725
+
+
+async def test_the_public_rules_need_no_token(tenants: Tenants, session: AsyncSession) -> None:
+    response = await tenants.api.http.get("/v1/public/commission-rules")
+    assert response.status_code == 200
+    assert response.json() == SEEDED
+    assert response.headers["cache-control"] == "public, max-age=300"
+    rules = await set_rules(session, 3500, 10)
+    assert (await tenants.api.http.get("/v1/public/commission-rules")).json() == rules
+
+
+async def test_the_public_rules_are_rate_limited_per_ip(tenants: Tenants) -> None:
+    rule = tenants.api.app.state.settings.rate_limit_commission_rules_ip
+    for _ in range(rule.limit):
+        assert (await tenants.api.http.get("/v1/public/commission-rules")).status_code == 200
+    assert (await tenants.api.http.get("/v1/public/commission-rules")).status_code == 429

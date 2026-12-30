@@ -14,6 +14,12 @@ export type Sells = "women" | "men" | "both";
 
 export type CommissionState = "not_set" | "proposed" | "sent_back" | "agreed";
 
+/** @description What a new rate may be: Shazlo keeps the highest rate and its precision in vendor-api's database (`commission_rules`, #351). decimals: 2 (12.25%), 1 (12.5%) or 0 (12%). */
+export type CommissionRules = {
+    max_bps: number;
+    decimals: 0 | 1 | 2;
+};
+
 /** @description Per brand; there is no default rate. agreed_bps is the rate in force; proposed_bps is the brand's proposal while it waits, and after it was sent back. */
 export type Commission = {
     state: CommissionState;
@@ -23,6 +29,8 @@ export type Commission = {
     note: string | null;
     /** Format: date-time */
     updated_at: string | null;
+    /** @description What a rate Shazlo sets or approves may be now. The agreed or proposed rate may predate them: it is shown as it is. */
+    rules: CommissionRules;
 };
 
 export type PickupAddress = {

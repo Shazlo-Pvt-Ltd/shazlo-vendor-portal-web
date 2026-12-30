@@ -6,7 +6,7 @@ import { assetIdForUrl, rememberAsset } from './adapters/assets'
 import { brandErrors, brandPageFromApi, draftBodyFromProfile, draftReadyForReview, publishedAsBody } from './adapters/brand'
 import { genderToApi, productTypeFromApi, productTypeToApi } from './adapters/common'
 import { importCommitFromReport, importJobFromReport, importReportFromApi, WHOLE_ROW } from './adapters/imports'
-import { commissionFromApi, meFromApi } from './adapters/me'
+import { commissionFromApi, commissionRulesFromApi, meFromApi } from './adapters/me'
 import {
   addImage,
   contentFromInput,
@@ -34,6 +34,7 @@ import type {
   BrandPage,
   BulkResult,
   Commission,
+  CommissionRules,
   Gender,
   IfscBank,
   ImportCommit,
@@ -96,6 +97,7 @@ export const keys = {
   importJob: (id: string) => ['import', id] as const,
   storeDetails: ['store-details'] as const,
   commission: ['commission'] as const,
+  commissionRules: ['commission-rules'] as const,
   ifsc: (code: string) => ['ifsc', code] as const,
   sizeChart: (group: Schemas['SizeChartGroup']) => ['size-chart', group] as const,
   sizeChartRaw: (group: Schemas['SizeChartGroup']) => ['size-chart-raw', group] as const,
@@ -1014,9 +1016,25 @@ export function useCommission(enabled = true) {
   })
 }
 
+/**
+ * What a commission rate may be (`GET /v1/public/commission-rules`, no token): Shazlo's rules in
+ * vendor-api's database (issue 351), for sign-up's rate field before any account exists (signed in, the
+ * commission carries them). Until they arrive, or if they cannot, the adapter's fallback rules:
+ * vendor-api checks every rate itself.
+ */
+export function useCommissionRules(): CommissionRules {
+  const rules = useQuery<CommissionRules>({
+    queryKey: keys.commissionRules,
+    staleTime: SHARED_MS,
+    queryFn: async ({ signal }) => commissionRulesFromApi(await callObject(client().GET('/v1/public/commission-rules', { signal }))),
+  })
+  return rules.data ?? commissionRulesFromApi(undefined)
+}
+
 // Proposes a commission rate in basis points (1250 = 12.5%; parsePercent in src/lib/commission.ts).
-// Owner only (403 `forbidden` for staff). A 422 names `rate_bps`: out of 0-40% (pydantic's range
-// check) or `same_as_agreed` for the rate already agreed. The agreed rate stays until Shazlo decides.
+// Owner only (403 `forbidden` for staff). A 422 names `rate_bps`: outside the commission rules
+// (range or decimals, issue 351) or `same_as_agreed` for the rate already agreed. The agreed rate stays
+// until Shazlo decides.
 export function useProposeCommission() {
   const qc = useQueryClient()
   return useWrite({

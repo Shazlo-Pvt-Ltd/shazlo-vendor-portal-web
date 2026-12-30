@@ -2,6 +2,7 @@ import { garmentColour } from '@shazlo/ui'
 import type { BusinessDetails, Contact, Delivery, PayOnDelivery, PayoutInput, ProductType, Returns } from '../api/model'
 import type { ApiPhotoAngle, ApiSizeChartGroup } from '../api/wire'
 import { sizeCode } from '../lib/catalog'
+import { SEEDED_COMMISSION_RULES, type CommissionRules } from './storeRules'
 import { swatch, type SwatchVariant } from './swatch'
 
 // An in-memory stand-in for vendor-api, in vendor-api's own records (revisions, assets,
@@ -220,6 +221,8 @@ export interface MockDb {
   emails: { to: string; kind: 'verify' | 'reset' | 'invite' | 'exists'; token: string | null }[]
   stores: Map<string, StoreRecord>
   commissions: Map<string, CommissionRecord>
+  /** vendor-api's `commission_rules` (issue 351): one row, seeded with 40% and two decimals. */
+  commissionRules: CommissionRules
   brands: Map<string, BrandVersion[]>
   sizeCharts: Map<string, Partial<Record<ApiSizeChartGroup, SizeChartRecord>>>
   products: ProductRecord[]
@@ -483,6 +486,7 @@ export function createDb({ now = () => new Date() }: { now?: () => Date } = {}):
     emails: [],
     stores: new Map(),
     commissions: new Map(),
+    commissionRules: { ...SEEDED_COMMISSION_RULES },
     brands: new Map(),
     sizeCharts: new Map(),
     products: [],

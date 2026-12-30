@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.errors import ApiError
 from vendor_api.db.models import SizeChartGroup, Vendor
-from vendor_api.services.commission import CommissionService, CommissionView
+from vendor_api.services.commission import CommissionService, CommissionView, Rules
 from vendor_api.services.size_charts import SizeChartService, SizeChartView
 from vendor_api.services.store_details import StoreDetailsView, read_store_details
 
@@ -26,6 +26,22 @@ def get_commissions(request: Request) -> CommissionService:
 
 
 Commissions = Annotated[CommissionService, Depends(get_commissions)]
+
+
+class CommissionRulesOut(BaseModel):
+    """What a new rate may be (`commission_rules`): a whole number of basis points from 0 to
+    `max_bps`, and a multiple of `step_bps`. Business sets both in the database."""
+
+    # The highest rate, in basis points (4000 = 40%); at most 4000, the publishing contract's cap.
+    max_bps: int
+    # 1, 10 or 100: a rate may have two, one or no decimals as a percentage.
+    step_bps: Literal[1, 10, 100]
+
+
+def rules_out(rules: Rules) -> CommissionRulesOut:
+    return CommissionRulesOut(
+        max_bps=rules.max_bps, step_bps=cast(Literal[1, 10, 100], rules.step_bps)
+    )
 
 
 class CommissionOut(BaseModel):
@@ -39,6 +55,9 @@ class CommissionOut(BaseModel):
     # Shazlo's note: why a proposal was sent back, or what an agreed rate covers.
     note: str | None
     updated_at: datetime | None
+    # What a new rate may be now. A stored rate may predate the rules and break them: it is still
+    # the rate in force (or the proposal), shown as it is.
+    rules: CommissionRulesOut
 
 
 def commission_out(view: CommissionView) -> CommissionOut:
@@ -48,6 +67,7 @@ def commission_out(view: CommissionView) -> CommissionOut:
         proposed_bps=view.proposed_bps,
         note=view.note,
         updated_at=view.updated_at,
+        rules=rules_out(view.rules),
     )
 
 

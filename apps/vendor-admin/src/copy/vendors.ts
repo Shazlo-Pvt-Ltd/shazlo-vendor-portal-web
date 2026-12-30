@@ -139,11 +139,15 @@ export const vendorActionsCopy = {
   failed: 'That did not go through',
 } as const
 
-// Commission as a percentage the reviewer types: "12" or "12.5", never basis points.
+// "with up to 2 decimals" / "with up to 1 decimal" / "in whole numbers": the rules' precision (#351).
+const decimalsText = (decimals: 0 | 1 | 2) => (decimals === 0 ? 'in whole numbers' : `with up to ${decimals} decimal${decimals === 1 ? '' : 's'}`)
+
+// Commission as a percentage the reviewer types: "12" or "12.5", never basis points. The highest rate
+// and its decimals come from vendor-api (`max` is already a percentage, "40%").
 export const rateErrors = {
   required: 'Enter the commission, like 12.',
   number: 'Enter a number, like 12 or 12.5.',
-  range: 'Enter a commission between 0% and 40%.',
+  range: (max: string, decimals: 0 | 1 | 2) => `Enter a commission from 0% to ${max}, ${decimalsText(decimals)}.`,
 } as const
 
 export const vendorDetailCopy = {
@@ -231,6 +235,8 @@ export const vendorDetailCopy = {
     commission: 'Commission',
     proposedHint: (rate: string) => `The brand proposed ${rate}. Change it if you agreed a different rate.`,
     noProposalHint: 'The brand did not propose a rate. Enter the one you agreed with them.',
+    // After either hint above: the commission rules vendor-api sends (#351).
+    rulesHint: (max: string, decimals: 0 | 1 | 2) => `From 0% to ${max}, ${decimalsText(decimals)}.`,
     email: 'Owner login email',
     agreement: 'Vendor agreement signed (offline)',
     hint: 'Approving emails the owner that the account is approved, with a link to sign in.',
@@ -261,6 +267,8 @@ export const vendorDetailCopy = {
     sentBackPill: 'Sent back',
     sentBack: 'Sent back: waiting for the brand.',
     theyProposed: (rate: string) => `They proposed ${rate}.`,
+    // A proposal made before the commission rules changed (#351): approving it would be refused.
+    proposalOutsideRules: (rate: string, max: string) => `Today’s rules allow up to ${max}, and not ${rate}. Send it back, or set a rate.`,
     yourNote: (date: string) => `Your note, ${date}`,
     approveDone: (brand: string, rate: string) => `Agreed ${rate} with ${brand}`,
     approveBanner: (brand: string, rate: string) => `Agreed ${rate} with ${brand}. They see it in their store details.`,
@@ -278,7 +286,7 @@ export const vendorDetailCopy = {
       titleChange: (brand: string) => `Change the commission for ${brand}`,
       body: 'The brand sees the rate in their store details. It applies to orders from now on.',
       rate: 'Commission',
-      rateHint: 'Shazlo’s share of each sale, like 12 or 12.5',
+      rateHint: (max: string, decimals: 0 | 1 | 2) => `Shazlo’s share of each sale, from 0% to ${max}, ${decimals === 0 ? 'in whole numbers, like 12' : decimals === 1 ? 'like 12 or 12.5, one decimal at most' : 'like 12 or 12.5'}`,
       note: 'Note to the brand (optional)',
       noteHint: 'For example, what you agreed on the call.',
       noteLong: 'Keep the note to 600 characters.',
