@@ -426,7 +426,7 @@ export function Editor({ product, onCreated, onStale, onReload }: { product: Pro
     saveNote = creating.busy ? <SaveStatus component="span" state="saving" savedAt={null} /> : isRefused ? <SaveStatus component="span" state="invalid" savedAt={null} /> : creating.failedFor !== null ? <Box component="span" sx={{ color: 'error.main' }}>{copy.save.createFailed}</Box> : null
   } else if (locked === null) {
     // A price that fails its checks is never sent (toInput keeps the saved one), so while its error
-    // shows the note must not say "Saved" (#442). A connection failure keeps its own words.
+    // shows the note must not say "Saved" (issue 442). A connection failure keeps its own words.
     const saveState = priceShowsError && autosave.state !== 'error' ? 'invalid' : autosave.state
     saveNote = <SaveStatus component="span" state={saveState} savedAt={autosave.savedAt} />
   }

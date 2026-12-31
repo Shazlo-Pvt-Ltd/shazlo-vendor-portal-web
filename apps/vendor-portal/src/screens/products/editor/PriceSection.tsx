@@ -50,7 +50,7 @@ export const PriceSection = memo(function PriceSection({ form, readOnly, live, c
   const invalid = Boolean(priceIssues({ mrp, price }, live).price)
   const pricePaise = !invalid && parsed.ok ? parsed.paise : null
 
-  // Checked when the seller leaves either field, and on Next and Send, not while typing (#442): a
+  // Checked when the seller leaves either field, and on Next and Send, not while typing (issue 442): a
   // price that fails is not saved, so it must not wait for Send to say so. A shown error is
   // re-checked as the seller fixes it.
   const recheck = () => {
