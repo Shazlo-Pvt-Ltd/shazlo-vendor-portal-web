@@ -84,7 +84,7 @@ export function RestAtBottom() {
  * - `phoneOnly`: a bar on phones only. On tablets and laptops the buttons sit under the last field, at
  *   the form's right edge, with no strip (as on Change password). For a short form in a narrow column
  *   (the store forms, Payouts), where a strip wider than the form and short of the page edge belongs
- *   to neither (#471). Long step-by-step tasks such as the product editor keep the bar everywhere.
+ *   to neither (issue 471). Long step-by-step tasks such as the product editor keep the bar everywhere.
  */
 export function StickyFooter({ children, label, phoneOnly = false }: { children: ReactNode; label?: string; phoneOnly?: boolean }) {
   const mode = useNavMode()
