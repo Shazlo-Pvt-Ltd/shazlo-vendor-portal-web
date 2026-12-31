@@ -172,7 +172,7 @@ function CoverFrame({ url, alt }: { url: string | null; alt: string }) {
         border: `1px solid ${neutral.line}`,
         display: 'grid',
         placeItems: 'center',
-        // Secondary ink: tertiary is 3.9:1 on the placeholder, under AA's 4.5:1 for this text (#449).
+        // Secondary ink: tertiary is 3.9:1 on the placeholder, under AA's 4.5:1 for this text (issue 449).
         color: neutral.inkSecondary,
         '& > img': { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
       }}
