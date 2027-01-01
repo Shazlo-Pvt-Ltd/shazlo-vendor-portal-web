@@ -5,5 +5,8 @@
   "devDependencies": {
     "appium": "4.1.0",
     "appium-xcuitest-driver": "13.13.1"
+  },
+  "overrides": {
+    "ws": "^8.23.4"
   }
 }
