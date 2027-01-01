@@ -29,7 +29,7 @@ Flags: 💰 money or spending, 🔒 security, 👤 personal data, ⚖️ legal, 
 | [#441](catalog-and-review.md#441-price-range-on-the-brand-page) | **Answered:** not required | **No build** ([A16](answers-2026-12-30.md)) | after #481 | |
 | [#439](catalog-and-review.md#439-size-chart-in-product-review) | Read-only admin route for the seller's size chart, and show it | Ready | | |
 | [#438](catalog-and-review.md#438-vendor-approval-rules) | **Answered:** the question was not understood; ask again | Default built (#516); **needs a clearer question** ([A17](answers-2026-12-30.md)) | | 👤 |
-| [#351](catalog-and-review.md#351-commission-precision-and-sent-back-comparison) | **Answered:** commission range and decimals come from the database; the comparison was not understood | **Precision: built** (#518) ([A18](answers-2026-12-30.md)); comparison: needs a clearer question ([B10](answers-2026-12-30.md)) | | 💰 |
+| [#351](catalog-and-review.md#351-commission-precision-and-sent-back-comparison) | **Answered:** commission range and decimals come from the database. Sent-back comparison: dropped as the suggested option (2027-01-02), not an owner answer; reversible | **Precision: built** (#518) ([A18](answers-2026-12-30.md)); comparison: **No build** ([B10](answers-2026-12-30.md) was not an answer) | | 💰 |
 | [#442](catalog-and-review.md#442-misleading-or-silent-wording) | Three wording and error fixes; no two-tab message | Ready | after #481 | |
 | [#478](catalog-and-review.md#478-live-products-sent-back) | Show "Live · Changes sent back" | Ready | | |
 | [#472](catalog-and-review.md#472-one-name-and-one-number) | Overview counts everything in review; "Home" and "All vendors" | Ready | | |

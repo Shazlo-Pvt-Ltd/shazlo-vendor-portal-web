@@ -116,7 +116,7 @@ export function toProductReview(detail: Detail, nav: Neighbours = NO_NEIGHBOURS)
     resubmission: Math.max(0, Math.trunc(detail.resubmission ?? 0)),
     submitted: toProductVersion(detail.content.content),
     compare_to: base,
-    // The server compares with the version that went live; "the one sent back last time" is not offered yet.
+    // The server compares with the version that went live.
     compare_label: base ? 'live' : null,
     history: historyOf(detail),
     prev: nav.prev,

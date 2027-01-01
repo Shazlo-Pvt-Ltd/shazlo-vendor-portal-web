@@ -226,7 +226,7 @@ dc run --rm vendor-migrate python -m vendor_api.cli set-commission-rules --max-p
 - One machine: when it is down, the APIs are down. Nothing watches it or alerts anyone; add the provider's uptime check on the three `/health` addresses at least.
 - The central app has not signed off the contract; until it receives events, approved content reaches no shoppers through it (#179).
 - Bulk import creates drafts without photos.
-- Reviews cannot be compared with the sent-back version (#351).
+- A resubmitted product is not compared with the version that was sent back; the reviewer reads the send-back reason in the review history (#351).
 - Images that were signed but never registered are not cleaned up ([vendor-api README](../services/vendor-api/README.md)).
 - One database login serves every vendor: the database does not separate one vendor's rows from another's (the application does).
 - A module token already issued lives up to 5 minutes after an admin is deactivated ([identity-api README](../services/identity-api/README.md)).

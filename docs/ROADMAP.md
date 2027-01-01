@@ -177,9 +177,10 @@ Built since the delivery: the seller's size chart on a product review (#439, #50
 
 Not built:
 
-- comparing a resubmission with the version sent back (the second half of #351; asked again, not answered);
 - changing the owner's email on approval, and a blocked-sellers check: #438 is not answered, and the default built meanwhile (#516) is the reviewer's "own work" tick with the owner's email read-only;
 - the deciding admin's name in the module's histories, which say "Reviewer" (#446: it is to come from single sign-on, #402).
+
+Dropped (#351, 2027-01-02): comparing a resubmission with the version sent back. This is the suggested option of the follow-up on the issue, not an answer from the frontend owner, and can be reversed ([record](decisions/catalog-and-review.md#351-commission-precision-and-sent-back-comparison)).
 
 Decided (#443, 2026-12-30): the UI offers no way to copy an API payload. The Publishing page's "Copy payload" button and its raw payload view are gone, and the shell frames every module with `allow=""` again (#507's registry `allow` field is removed).
 
