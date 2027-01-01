@@ -283,6 +283,16 @@ describe('Store details: changing one topic', () => {
     expect(screen.getByRole('main').querySelectorAll('.MuiButton-contained')).toHaveLength(1)
   })
 
+  it.each(['desktop', 'tablet'] as const)('puts Save under the form on a %s, with no strip (#471)', async (viewport) => {
+    const { container } = await openSection('delivery', { viewport })
+    expect(container.querySelector('[data-sticky-footer]')).toBeNull()
+    const save = screen.getByRole('button', { name: 'Save' })
+    const actions = save.closest('[data-form-actions]') as HTMLElement
+    expect(actions).toHaveStyle({ justifyContent: 'flex-end' })
+    // Straight inside the form, not wider than it: its right edge is the form's.
+    expect(actions.parentElement).toBe(save.closest('form'))
+  })
+
   it('says so when the address names no topic', async () => {
     await renderApp({ route: '/store/details/bank' })
     expect(await screen.findByRole('heading', { level: 1, name: 'We could not find that part of your store details' }, SLOW)).toBeInTheDocument()
