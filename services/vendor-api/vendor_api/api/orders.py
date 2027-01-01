@@ -85,6 +85,8 @@ class OrderPageOut(BaseModel):
     total: int
     limit: int
     offset: int
+    # The soonest confirm-by time of all the seller's `placed` orders, whatever the page shows.
+    next_confirmation_due_at: datetime | None
 
 
 class OrderItemOut(BaseModel):
@@ -182,8 +184,17 @@ async def list_orders(
         .offset(offset)
         .execution_options(populate_existing=True)
     )
+    waiting = scoped_select(VendorOrder, scope.vendor_id).where(
+        VendorOrder.status == OrderStatus.PLACED
+    )
     return OrderPageOut(
-        items=[_summary(o) for o in orders], total=total or 0, limit=limit, offset=offset
+        items=[_summary(o) for o in orders],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+        next_confirmation_due_at=await db.scalar(
+            select(func.min(waiting.subquery().c.confirmation_due_at))
+        ),
     )
 
 

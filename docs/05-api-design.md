@@ -288,7 +288,7 @@ Valid rows become `draft` products; stock columns in the CSV are applied through
 
 | Method and path | Purpose | Rules |
 | --- | --- | --- |
-| `GET /api/v1/vendor/orders?status=&cursor=` | Own orders (read copy) | Newest first |
+| `GET /api/v1/vendor/orders?status=&limit=&offset=` | Own orders (read copy) | Newest first; with `total` and `next_confirmation_due_at`, the soonest confirm-by time of all `placed` orders |
 | `GET /api/v1/vendor/orders/{id}` | Detail with items, address, payment method and status | Customer phone is shown only after `confirmed` `[Assumption]` |
 | `POST /api/v1/vendor/orders/{id}/confirm` | `placed` to `confirmed` | **Calls core.** `409 payment_pending` for an unpaid `online` order, `invalid_transition`; returns the new order state |
 | `POST /api/v1/vendor/orders/{id}/cancel` | Cancel with `reason` | **Calls core.** From `placed` or `confirmed` only; core releases stock |

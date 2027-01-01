@@ -439,6 +439,36 @@ async def test_a_seller_lists_only_their_own_orders_newest_first(
 
 
 @pytest.mark.parametrize(
+    "query", ["", "?status=placed&limit=1", "?status=shipped", "?limit=1&offset=50"]
+)
+async def test_the_list_says_when_the_next_new_order_must_be_confirmed(
+    tenants: Tenants, make_order: Callable[..., Any], query: str
+) -> None:
+    """The soonest confirm-by time of the seller's `placed` orders, whatever the list is showing:
+    not another seller's, and not an order that has moved on."""
+    soonest = PLACED_AT + timedelta(hours=3)
+    await make_order(tenants.a, confirmation_due_at=PLACED_AT + timedelta(hours=9))
+    await make_order(tenants.a, confirmation_due_at=soonest)
+    await make_order(tenants.a, confirmation_due_at=None)
+    await make_order(tenants.a, "confirmed", confirmation_due_at=PLACED_AT)
+    await make_order(tenants.b, confirmation_due_at=PLACED_AT)
+    headers = bearer(tenants.a.staff_token)
+    response = await tenants.api.http.get(f"/v1/vendor/orders{query}", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["next_confirmation_due_at"] == "2026-12-01T12:00:00Z"
+
+
+async def test_with_no_new_order_there_is_no_confirm_by_time(
+    tenants: Tenants, make_order: Callable[..., Any]
+) -> None:
+    await make_order(tenants.a, "confirmed", confirmation_due_at=PLACED_AT)
+    await make_order(tenants.b, confirmation_due_at=PLACED_AT)
+    headers = bearer(tenants.a.owner_token)
+    response = await tenants.api.http.get("/v1/vendor/orders", headers=headers)
+    assert response.json()["next_confirmation_due_at"] is None
+
+
+@pytest.mark.parametrize(
     ("status", "shown"),
     [
         ("placed", False),
