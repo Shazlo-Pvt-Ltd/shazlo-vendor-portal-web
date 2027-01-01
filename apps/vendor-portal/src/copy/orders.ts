@@ -153,6 +153,7 @@ export const ordersCopy = {
     paymentPending: 'Waiting for the customer’s payment.',
     unanswered: 'This may have been saved. Refresh before trying again.',
     refresh: 'Refresh',
+    refreshFailed: 'We could not refresh. Check your connection and try again.',
   },
 } as const
 

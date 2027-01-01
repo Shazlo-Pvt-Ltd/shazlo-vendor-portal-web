@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { defaultDeps, uploadImage } from './uploads/upload'
 import type { StoreSection } from '../lib/storeDetails'
 import { isValidIfsc, normaliseIfsc } from '../lib/validators'
@@ -1173,8 +1173,11 @@ export function useNewOrders() {
 }
 
 export function useOrders(status: OrderStatus | undefined, page: number) {
+  const key = keys.orders(status, page)
   return useQuery<OrderPage>({
-    queryKey: keys.orders(status, page),
+    queryKey: key,
+    // A new order, or one that a colleague moved on, shows while the list stays open.
+    refetchInterval: NEW_ORDERS_EVERY_MS,
     // Offline the read fails and the screen says so, instead of waiting without a word.
     networkMode: 'always',
     queryFn: async ({ signal }) => {
@@ -1183,7 +1186,9 @@ export function useOrders(status: OrderStatus | undefined, page: number) {
       if (!Array.isArray(answer.items)) throw unreadable()
       return { items: answer.items, total: answer.total }
     },
-    placeholderData: keepPreviousData,
+    // The old page stays while the next one loads. Another tab's orders do not: shown under this
+    // one, or as "none", they would be wrong.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === key[1] ? previous : undefined),
   })
 }
 
@@ -1211,7 +1216,13 @@ export function useOrder(id: string, enabled = true) {
     queryFn: async ({ signal }) => {
       const order = await callObject(client().GET('/v1/vendor/orders/{order_id}', { params: { path: { order_id: id } }, signal }))
       if (!Array.isArray(order.items)) throw unreadable()
-      return withAnswer(order, qc.getQueryData<OrderState>(keys.orderAnswer(id)))
+      const read = withAnswer(order, qc.getQueryData<OrderState>(keys.orderAnswer(id)))
+      // The copy has just caught up with Core's answer: so have its history and the lists.
+      if (!read.awaiting_update && qc.getQueryData<OrderDetail>(keys.order(id))?.awaiting_update) {
+        void qc.invalidateQueries({ queryKey: keys.orderHistory(id) })
+        void qc.invalidateQueries({ queryKey: keys.allOrders })
+      }
+      return read
     },
     refetchInterval: (query) => (query.state.data?.awaiting_update ? AWAITING_EVERY_MS : false),
   })
@@ -1240,6 +1251,13 @@ export function useRefreshOrder(id: string) {
   }
 }
 
+const orderActionKey = (id: string) => ['order-action', id] as const
+
+/** Whether an action on this order is still under way, also one sent before the page was left. */
+export function useOrderActionPending(id: string) {
+  return useIsMutating({ mutationKey: orderActionKey(id) }) > 0
+}
+
 /**
  * Asks for an order to be confirmed, shipped or cancelled. Never sent again by itself: an answer
  * that does not arrive may still have been saved, and the screen says so.
@@ -1247,6 +1265,7 @@ export function useRefreshOrder(id: string) {
 export function useOrderAction(id: string) {
   const qc = useQueryClient()
   return useWrite({
+    mutationKey: orderActionKey(id),
     // Offline it fails at once, instead of waiting and being sent later without a word.
     networkMode: 'always',
     mutationFn: async (input: OrderAction): Promise<OrderState> => {

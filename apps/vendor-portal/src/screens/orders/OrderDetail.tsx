@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { Link as RouterLink, useParams } from 'react-router'
 import { ApiError } from '../../api/errors'
 import type { OrderAction, OrderDetail as Order } from '../../api/model'
-import { useOrder, useOrderAction, useOrderHistory, useRefreshOrder } from '../../api/queries'
+import { useOrder, useOrderAction, useOrderActionPending, useOrderHistory, useRefreshOrder } from '../../api/queries'
 import { useCrumb } from '../../app/crumbs'
 import { paths } from '../../app/paths'
 import { ProductThumb } from '../../components/ProductThumb'
@@ -174,7 +174,7 @@ function History({ id }: { id: string }) {
 
 // ---- the actions ---------------------------------------------------------------------------------
 
-type Outcome = { kind: 'done'; message: string } | { kind: 'refused'; message: string } | { kind: 'unanswered' }
+type Outcome = { kind: 'done'; message: string } | { kind: 'refused'; message: string } | { kind: 'unanswered'; refreshFailed?: boolean }
 type SheetName = 'ship' | 'cancel'
 
 function useActions(id: string) {
@@ -185,6 +185,7 @@ function useActions(id: string) {
   const [problem, setProblem] = useState<SheetProblem | null>(null)
   const [sending, setSending] = useState<OrderAction['action'] | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const pending = useOrderActionPending(id)
   // A double click or a held Enter must not ask twice.
   const busy = useRef(false)
 
@@ -222,6 +223,8 @@ function useActions(id: string) {
       setOutcome(null)
       return true
     } catch {
+      // A new value, so the notice takes the focus the disabled button lost.
+      setOutcome({ kind: 'unanswered', refreshFailed: true })
       return false
     } finally {
       setRefreshing(false)
@@ -234,7 +237,7 @@ function useActions(id: string) {
     setSheet(name)
   }
 
-  return { outcome, sheet, problem, sending, refreshing, send, check, open, close: () => setSheet(null) }
+  return { outcome, sheet, problem, sending, pending, refreshing, send, check, open, close: () => setSheet(null) }
 }
 
 type Actions = ReturnType<typeof useActions>
@@ -264,6 +267,7 @@ function OutcomeBanner({ actions }: { actions: Actions }) {
         <Banner tone="error" title={outcome.message} />
       ) : (
         <Banner tone="warning" title={ordersCopy.outcome.unanswered}>
+          {outcome.refreshFailed && <div>{ordersCopy.outcome.refreshFailed}</div>}
           <Button variant="outlined" onClick={() => void refreshed()} disabled={actions.refreshing} sx={{ ...touch, mt: 1.5 }}>
             {ordersCopy.outcome.refresh}
           </Button>
@@ -277,7 +281,7 @@ function ActionButtons({ order, actions, phone }: { order: Order; actions: Actio
   const words = ordersCopy.actions
   const available = actionsFor(order.status)
   // After an answer that never came, nothing more is sent until the order has been read again.
-  const blocked = actions.sending !== null || actions.outcome?.kind === 'unanswered'
+  const blocked = actions.sending !== null || actions.pending || actions.outcome?.kind === 'unanswered'
   const press = (action: Action) => (event: MouseEvent) => {
     // The second click of a double click lands on whatever button took this one's place.
     if (event.detail > 1) return

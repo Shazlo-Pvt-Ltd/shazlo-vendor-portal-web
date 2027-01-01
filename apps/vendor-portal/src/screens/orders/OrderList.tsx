@@ -132,7 +132,8 @@ function Loading() {
 
 function Pagination({ page, shown, total, onPage }: { page: number; shown: number; total: number; onPage: (page: number) => void }) {
   const from = total === 0 ? 0 : (page - 1) * ORDER_PAGE_SIZE + 1
-  const to = (page - 1) * ORDER_PAGE_SIZE + shown
+  // While the next page loads, `shown` is still the last page's.
+  const to = Math.min((page - 1) * ORDER_PAGE_SIZE + shown, total)
   const button = { minHeight: { xs: 44, md: 32 } }
   return (
     <Stack component="nav" aria-label={copy.pagination.label} direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'space-between', px: { xs: 0, md: 2 }, py: 1.5, borderTop: { md: `1px solid ${neutral.line}` } }}>
