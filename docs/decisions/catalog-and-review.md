@@ -56,7 +56,7 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 
 ## #438 Vendor approval rules
 
-**Answered on 2026-12-30 ([A17](answers-2026-12-30.md)): not decided.** The question was not understood; ask again with an example of each check. Do not build the proposal below yet.
+**Answered on 2026-12-30 ([A17](answers-2026-12-30.md)): not decided.** The question was not understood; ask again with an example of each check. The proposal below was built in #516 as a working default, which is not an agreement: change it if the answer differs.
 
 **Decision.**
 1. **Owner email:** an admin cannot change it. Show it read-only in the approval settings. The server already refuses a different address; keep that.
@@ -71,7 +71,7 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 
 ## #351 Commission precision and sent-back comparison
 
-**Answered on 2026-12-30 ([A18, B10](answers-2026-12-30.md)).** Precision: the allowed range and decimals come from the database, not from code (branch `phase-7/351-commission-rules-from-db`). The sent-back comparison was not understood: leave it as it is and ask again. The proposal below is replaced.
+**Answered on 2026-12-30 ([A18, B10](answers-2026-12-30.md)).** Precision: the allowed range and decimals come from the database, not from code (built in #518). The sent-back comparison was not understood: leave it as it is and ask again. The proposal below is replaced.
 
 **Decision.** Rates keep **two decimals** (1 basis point), which the card, the form and the database already accept; correct the "tenths" wording where found. The comparison with the sent-back version is **not built**: remove `sent_back` from `compare_label`.
 

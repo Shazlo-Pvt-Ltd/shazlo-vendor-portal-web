@@ -24,7 +24,7 @@ Changes to the module frame or the protocol are security changes: update [ADR 00
 
 ## #443 Copy payload inside Shazlo One
 
-**Answered on 2026-12-30 ([B9](answers-2026-12-30.md)): reversed.** There should be no way to copy API payloads on the screen. Remove the button and the payload view, and take back the clipboard permission (branch `phase-7/443-no-payload-copy`). The proposal below was built in #507 and is being undone.
+**Answered on 2026-12-30 ([B9](answers-2026-12-30.md)): reversed.** There should be no way to copy API payloads on the screen. Remove the button and the payload view, and take back the clipboard permission (done in #517). The proposal below was built in #507 and has been undone.
 
 **Decision.** Let the Vendors module **write** to the clipboard. No reading, and no other module or permission.
 

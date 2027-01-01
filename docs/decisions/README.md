@@ -28,8 +28,8 @@ Flags: 💰 money or spending, 🔒 security, 👤 personal data, ⚖️ legal, 
 | [#437](catalog-and-review.md#437-stock-and-price-on-a-live-product) | **Answered:** no stock or price changes before 15 January; every change stays reviewed | **No build** ([A15](answers-2026-12-30.md)) | #482 for stock to Core | 💰🔒↩️ |
 | [#441](catalog-and-review.md#441-price-range-on-the-brand-page) | **Answered:** not required | **No build** ([A16](answers-2026-12-30.md)) | after #481 | |
 | [#439](catalog-and-review.md#439-size-chart-in-product-review) | Read-only admin route for the seller's size chart, and show it | Ready | | |
-| [#438](catalog-and-review.md#438-vendor-approval-rules) | **Answered:** the question was not understood; ask again | **Needs a clearer question** ([A17](answers-2026-12-30.md)) | | 👤 |
-| [#351](catalog-and-review.md#351-commission-precision-and-sent-back-comparison) | **Answered:** commission range and decimals come from the database; the comparison was not understood | **Precision: building** ([A18](answers-2026-12-30.md)); comparison: needs a clearer question ([B10](answers-2026-12-30.md)) | | 💰 |
+| [#438](catalog-and-review.md#438-vendor-approval-rules) | **Answered:** the question was not understood; ask again | Default built (#516); **needs a clearer question** ([A17](answers-2026-12-30.md)) | | 👤 |
+| [#351](catalog-and-review.md#351-commission-precision-and-sent-back-comparison) | **Answered:** commission range and decimals come from the database; the comparison was not understood | **Precision: built** (#518) ([A18](answers-2026-12-30.md)); comparison: needs a clearer question ([B10](answers-2026-12-30.md)) | | 💰 |
 | [#442](catalog-and-review.md#442-misleading-or-silent-wording) | Three wording and error fixes; no two-tab message | Ready | after #481 | |
 | [#478](catalog-and-review.md#478-live-products-sent-back) | Show "Live · Changes sent back" | Ready | | |
 | [#472](catalog-and-review.md#472-one-name-and-one-number) | Overview counts everything in review; "Home" and "All vendors" | Ready | | |
@@ -38,7 +38,7 @@ Flags: 💰 money or spending, 🔒 security, 👤 personal data, ⚖️ legal, 
 | [#475](catalog-and-review.md#475-photo-uploads-per-hour) | 600 upload signatures an hour; registrations 2400 | Ready to build; check the image host's quota before deploying | | 💰🔒 |
 | [#446](admin-and-shell.md#446-admin-names-in-the-vendors-module) | **Answered:** names come from Firebase once SSO exists; no store of internal users | **Waits for #402** ([B6](answers-2026-12-30.md)) | | 🔒👤 |
 | [#447](admin-and-shell.md#447-admins-card) | Leave it out (confirmed: Entra already lists admins) | **No build** ([B11](answers-2026-12-30.md)) | | |
-| [#443](admin-and-shell.md#443-copy-payload-inside-shazlo-one) | **Answered:** no way to copy API payloads on the screen; remove the button and the payload, take back the permission | **Building** ([B9](answers-2026-12-30.md)) | | 🔒 |
+| [#443](admin-and-shell.md#443-copy-payload-inside-shazlo-one) | **Answered:** no way to copy API payloads on the screen; remove the button and the payload, take back the permission | **Built** (#517) ([B9](answers-2026-12-30.md)) | | 🔒 |
 | [#468](admin-and-shell.md#468-opening-a-vendors-website) | **Answered:** no business requirement yet | **No build** ([B8](answers-2026-12-30.md)) | | 🔒 |
 | [#473](admin-and-shell.md#473-two-admins-changing-the-same-thing) | **Answered:** cannot happen, only one person has access to each page | **No build** ([B7](answers-2026-12-30.md)) | after #484 | 💰🔒 |
 | [#476](admin-and-shell.md#476-change-an-admins-name) | Offer "Change name" in Admins & roles | Ready | after #484 | |

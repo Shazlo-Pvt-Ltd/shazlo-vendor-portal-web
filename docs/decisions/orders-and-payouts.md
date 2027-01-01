@@ -92,7 +92,7 @@ Each refund dialog makes one new `Idempotency-Key` and reuses it when retrying t
 
 ## Core contract, signing and returns
 
-**Answered on 2026-12-30 ([B1](answers-2026-12-30.md)):** the vendor portal and the app share a products table and an orders table in Supabase Postgres, and a products service comes later. See ADR 0012 (`docs/adr/0012-shared-supabase-products-and-orders-tables.md`, in the pull request for #179). The signing decision below applies only while the push contract is used.
+**Answered on 2026-12-30 ([B1](answers-2026-12-30.md)):** the vendor portal and the app share a products table and an orders table in Supabase Postgres, and a products service comes later. See ADR 0012 (`docs/adr/0012-shared-supabase-products-and-orders-tables.md`). The signing decision below applies only while the push contract is used.
 
 **Signing decision.** Both directions use ADR 0003's `v2=` signature (`X-Shazlo-*`), which covers the path. #482 already sends commands this way. #485 receives events using design 8.1, which leaves the path unsigned; change it to `v2=` in #485 or a follow-up **before Core builds against it**, and update [05](../05-api-design.md) 8.1. Each direction keeps its own secret. HTTPS stays required outside development.
 
