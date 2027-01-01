@@ -24,6 +24,14 @@ export interface OrderRefund {
   requested_at: string
 }
 
+export interface OrderCollection {
+  key: string
+  amount_paise: number
+  reference: string
+  state: 'accepted' | 'unconfirmed'
+  requested_at: string
+}
+
 /** An order as vendor-api's copy keeps it, without the customer. */
 export interface OrderRecord {
   id: string
@@ -51,6 +59,7 @@ export interface OrderRecord {
   items: OrderItem[]
   history: { status: OrderStatus; at: string | null; reason: string | null }[]
   refunds: OrderRefund[]
+  collections: OrderCollection[]
 }
 
 const orderId = (n: number) => `0a0d0000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -130,6 +139,7 @@ export function seedOrders(now: number, vendors: { kalki: string; nila: string }
       items: [{ title: seed.title ?? 'Linen kurta', size: seed.size ?? 'M', color: null, image_url: null, unit_price_paise: 100_000, quantity: 1 }],
       history,
       refunds: [],
+      collections: [],
     }
   })
 }

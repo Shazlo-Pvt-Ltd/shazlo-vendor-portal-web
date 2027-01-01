@@ -167,6 +167,53 @@
         "title": "AdminCancelOrderRequest",
         "type": "object"
       },
+      "AdminCollectionOut": {
+        "description": "A collected payment Core took, or may have.",
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "accepted",
+              "unconfirmed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "amount_paise",
+          "reference",
+          "idempotency_key",
+          "requested_at"
+        ],
+        "title": "AdminCollectionOut",
+        "type": "object"
+      },
       "AdminMe": {
         "properties": {
           "id": {
@@ -213,6 +260,16 @@
               }
             ],
             "title": "Cancelled At"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminCollectionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "commission_bps": {
             "title": "Commission Bps",
@@ -387,6 +444,7 @@
           "courier_name",
           "tracking_ref",
           "refund",
+          "collection",
           "version"
         ],
         "title": "AdminOrderDetailOut",
@@ -4400,7 +4458,7 @@
     },
     "/v1/admin/orders/{order_id}": {
       "get": {
-        "description": "One order: its items, money, courier and what is known of a refund.",
+        "description": "One order: its items, money, courier and what is known of a payment and a refund.",
         "operationId": "get_any_order_v1_admin_orders__order_id__get",
         "parameters": [
           {
@@ -4672,7 +4730,7 @@
     },
     "/v1/admin/orders/{order_id}/payment-collected": {
       "post": {
-        "description": "Cash or UPI collected on delivery: the order's total, once it is delivered. A short or\nover amount is settled with the courier first, not recorded.",
+        "description": "Cash or UPI collected on delivery: the order's total, once it is delivered. A short or\nover amount is settled with the courier first, not recorded.\n\nSend one new `Idempotency-Key` per record meant, and the same one to try it again. An order's\npayment is recorded once from here, as a refund is.",
         "operationId": "record_payment_collected_v1_admin_orders__order_id__payment_collected_post",
         "parameters": [
           {
@@ -4682,6 +4740,16 @@
             "schema": {
               "format": "uuid",
               "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }

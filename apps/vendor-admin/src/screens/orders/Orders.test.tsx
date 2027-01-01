@@ -197,7 +197,11 @@ describe('Order actions', { timeout: 60_000 }, () => {
     await user.click(within(d).getByRole('button', { name: 'Record ₹1,050' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(collected.map((x) => x.body)).toEqual([{ amount_paise: 105_000, reference: 'UTR 99812' }])
+    expect(collected[0]!.key).toMatch(/^[0-9a-f-]{36}$/)
     expect(orderOf(db, ORDER_IDS.shipped).payment_status).toBe('paid')
+    // What was recorded stays on the page.
+    await waitFor(() => expect(region('Money')).toHaveTextContent('UTR 99812'))
+    expect(region('Money')).toHaveTextContent('Collected₹1,050')
 
     await user.click(await screen.findByRole('button', { name: 'Refund' }))
     d = await dialog('Refund SZ-1045')
@@ -397,6 +401,69 @@ describe('Order actions', { timeout: 60_000 }, () => {
     await user.click(screen.getByRole('button', { name: 'Refund' }))
     d = await dialog('Refund SZ-1043')
     expect(d).not.toHaveTextContent(warning)
+  })
+
+  // The copy says `pending` until Core's event: the record is what says the money is in.
+  it('shows a recorded payment and does not offer to record it again', async () => {
+    const view = renderModule({ route: '/orders' })
+    orderOf(view.db, ORDER_IDS.unpaid).collections.push({ key: crypto.randomUUID(), amount_paise: 105_000, reference: 'UTR 5150', state: 'accepted', requested_at: '2026-11-21T09:00:00Z' })
+    await act(() => view.router.navigate(`/orders/${ORDER_IDS.unpaid}`))
+    await heading('SZ-1044')
+    expect(region('Money')).toHaveTextContent('UTR 5150')
+    expect(screen.queryByRole('button', { name: 'Payment collected' })).not.toBeInTheDocument()
+  })
+
+  it('locks a payment that may have been recorded, and sends it again only as it was', async () => {
+    const { user, db } = await openOrder(ORDER_IDS.unpaid, 'SZ-1044')
+    const collected = watch('payment-collected')
+    server.use(
+      http.post(
+        '*/v1/admin/orders/:id/payment-collected',
+        async ({ request }) => {
+          const body = (await request.clone().json()) as { amount_paise: number; reference: string }
+          orderOf(db, ORDER_IDS.unpaid).collections.push({ key: request.headers.get('Idempotency-Key')!, ...body, state: 'unconfirmed', requested_at: '2026-11-21T09:00:00Z' })
+          return serviceDown(UNCONFIRMED)
+        },
+        { once: true },
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Payment collected' }))
+    let d = await dialog('Record payment for SZ-1044')
+    await user.type(within(d).getByRole('textbox', { name: 'Remittance or UTR number' }), 'UTR 7')
+    await user.click(within(d).getByRole('button', { name: 'Record ₹1,050' }))
+    expect(await within(d).findByRole('alert')).toHaveTextContent('It may have been saved')
+    await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Remittance or UTR number' })).toHaveAttribute('readonly'))
+    await user.click(within(d).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    expect(await screen.findByText(/A payment of ₹1,050 with reference UTR 7 was recorded and is not confirmed/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry payment record' }))
+    d = await dialog('Record payment for SZ-1044')
+    expect(within(d).getByRole('textbox', { name: 'Remittance or UTR number' })).toHaveValue('UTR 7')
+    expect(d).toHaveAccessibleDescription(/may already have been recorded/)
+    await user.click(within(d).getByRole('button', { name: 'Record ₹1,050' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(collected).toHaveLength(2)
+    expect(collected[1]).toEqual(collected[0])
+  })
+
+  it('tells the second admin a payment was already recorded', async () => {
+    const { user, db } = await openOrder(ORDER_IDS.unpaid, 'SZ-1044')
+    await user.click(screen.getByRole('button', { name: 'Payment collected' }))
+    const d = await dialog('Record payment for SZ-1044')
+    await user.type(within(d).getByRole('textbox', { name: 'Remittance or UTR number' }), 'UTR 2')
+    orderOf(db, ORDER_IDS.unpaid).collections.push({ key: crypto.randomUUID(), amount_paise: 105_000, reference: 'UTR 1', state: 'accepted', requested_at: '2026-11-21T09:00:00Z' })
+    await user.click(within(d).getByRole('button', { name: 'Record ₹1,050' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await screen.findByRole('alert')).toHaveTextContent('A payment was already recorded for this order.')
+    await waitFor(() => expect(region('Money')).toHaveTextContent('UTR 1'))
+  })
+
+  it('offers no retry for a payment record whose key was not kept', () => {
+    const collection = { state: 'unconfirmed', amount_paise: 105_000, reference: 'UTR 1', idempotency_key: null, requested_at: '2026-11-21T09:00:00Z' } as const
+    const order = { status: 'delivered', payment_status: 'pending', payment_method: 'cod', refund: null, collection } as unknown as M.Order
+    expect(actionsFor(order)).toEqual([])
+    expect(actionsFor({ ...order, collection: { ...collection, idempotency_key: crypto.randomUUID() } })).toEqual([{ kind: 'collected', label: 'Retry payment record' }])
   })
 
   it('offers no retry for a refund whose key was not kept', () => {

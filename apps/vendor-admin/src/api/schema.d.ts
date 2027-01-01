@@ -119,7 +119,7 @@ export interface paths {
         };
         /**
          * Get Any Order
-         * @description One order: its items, money, courier and what is known of a refund.
+         * @description One order: its items, money, courier and what is known of a payment and a refund.
          */
         get: operations["get_any_order_v1_admin_orders__order_id__get"];
         put?: never;
@@ -214,6 +214,9 @@ export interface paths {
          * Record Payment Collected
          * @description Cash or UPI collected on delivery: the order's total, once it is delivered. A short or
          *     over amount is settled with the courier first, not recorded.
+         *
+         *     Send one new `Idempotency-Key` per record meant, and the same one to try it again. An order's
+         *     payment is recorded once from here, as a refund is.
          */
         post: operations["record_payment_collected_v1_admin_orders__order_id__payment_collected_post"];
         delete?: never;
@@ -854,6 +857,28 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * AdminCollectionOut
+         * @description A collected payment Core took, or may have.
+         */
+        AdminCollectionOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /** Idempotency Key */
+            idempotency_key: string | null;
+            /** Reference */
+            reference: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepted" | "unconfirmed";
+        };
         /** AdminMe */
         AdminMe: {
             /**
@@ -870,6 +895,7 @@ export interface components {
             cancel_reason: string | null;
             /** Cancelled At */
             cancelled_at: string | null;
+            collection: components["schemas"]["AdminCollectionOut"] | null;
             /** Commission Bps */
             commission_bps: number;
             /** Commission Paise */
@@ -2652,7 +2678,9 @@ export interface operations {
     record_payment_collected_v1_admin_orders__order_id__payment_collected_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 order_id: string;
             };

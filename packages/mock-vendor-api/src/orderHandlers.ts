@@ -1,6 +1,6 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { MockVendorApi } from './db'
-import type { OrderRecord, OrderRefund, OrderStatus } from './orders'
+import type { OrderRecord, OrderStatus } from './orders'
 
 const ORDERS_URL = '*/v1/admin/orders'
 const ORDER_URL = '*/v1/admin/orders/:id'
@@ -16,6 +16,8 @@ export function createOrderHandlers(getDb: () => MockVendorApi, guarded: Guard, 
   const iso = () => getDb().now().toISOString()
   const notFound = () => fail(404, 'not_found', 'This order was not found.')
   const changed = () => fail(409, 'invalid_transition', 'The order can no longer be changed this way. Reload it.')
+  const noKey = () => fail(422, 'validation_error', 'Request validation failed', { 'Idempotency-Key': 'Input should be a valid UUID' })
+  const keyReused = () => fail(409, 'idempotency_conflict', 'This request was already used for a different change.')
   const vendorName = (o: OrderRecord) => getDb().vendors.find((v) => v.id === o.vendor_id)!.brand_name
 
   const summary = (o: OrderRecord) => ({
@@ -31,11 +33,14 @@ export function createOrderHandlers(getDb: () => MockVendorApi, guarded: Guard, 
     confirmation_due_at: o.confirmation_due_at,
   })
 
-  function standing(o: OrderRecord) {
-    const refund = o.refunds.find((r) => r.state === 'accepted') ?? o.refunds[0]
-    if (!refund) return null
-    const { key, state, amount_paise, reason, requested_at } = refund
-    return { state, amount_paise, reason, idempotency_key: state === 'unconfirmed' ? key : null, requested_at }
+  // The one that says whether another may be started: an accepted one before an unconfirmed.
+  const standing = <T extends { state: 'accepted' | 'unconfirmed' }>(records: T[]) => records.find((r) => r.state === 'accepted') ?? records[0]
+  // As vendor-api answers it: the key only for one that may be sent again.
+  function shown<T extends { key: string; state: 'accepted' | 'unconfirmed' }>(records: T[]) {
+    const record = standing(records)
+    if (!record) return null
+    const { key, ...rest } = record
+    return { ...rest, idempotency_key: record.state === 'unconfirmed' ? key : null }
   }
 
   const detail = (o: OrderRecord) => ({
@@ -53,7 +58,8 @@ export function createOrderHandlers(getDb: () => MockVendorApi, guarded: Guard, 
     cancel_reason: o.cancel_reason,
     courier_name: o.courier_name,
     tracking_ref: o.tracking_ref,
-    refund: standing(o),
+    refund: shown(o.refunds),
+    collection: shown(o.collections),
     version: o.version,
   })
 
@@ -156,18 +162,43 @@ export function createOrderHandlers(getDb: () => MockVendorApi, guarded: Guard, 
       o.tracking_ref = String(body.tracking_ref)
     }),
 
-    action('payment-collected', { amount_paise: 'amount', reference: { max: 200 } }, (o, body) => {
+    http.post(`${ORDER_URL}/payment-collected`, guarded(async ({ params, request }) => {
+      const bad = badId(params.id)
+      if (bad) return bad
+      const key = request.headers.get('idempotency-key') ?? ''
+      if (!UUID.test(key)) return noKey()
+      const parsed = await read(request, { amount_paise: 'amount', reference: { max: 200 } })
+      if ('problem' in parsed) return parsed.problem
+      const o = find(params.id)
+      if (!o) return notFound()
+      const asked = { amount_paise: Number(parsed.body.amount_paise), reference: String(parsed.body.reference) }
+      const take = () => {
+        if (o.payment_status === 'pending') {
+          o.payment_status = 'paid'
+          o.version += 1
+        }
+        return HttpResponse.json(state(o))
+      }
+      const retried = o.collections.find((c) => c.key === key)
+      if (retried) {
+        if (retried.amount_paise !== asked.amount_paise || retried.reference !== asked.reference) return keyReused()
+        retried.state = 'accepted'
+        return take()
+      }
+      const other = standing(o.collections)
+      if (other?.state === 'accepted') return fail(409, 'payment_already_recorded', 'A payment was already recorded for this order. Reload it.')
+      if (other) return fail(409, 'payment_unconfirmed', 'A payment for this order may already have been recorded. Reload it, then retry that record.')
       if (o.status !== 'delivered' || o.payment_status !== 'pending' || o.payment_method === 'online') return changed()
-      if (body.amount_paise !== o.total_paise) return fail(422, 'validation_error', 'Request validation failed', { amount_paise: 'Record the order’s total.' })
-      o.payment_status = 'paid'
-      o.version += 1
-    }),
+      if (asked.amount_paise !== o.total_paise) return fail(422, 'validation_error', 'Request validation failed', { amount_paise: 'Record the order’s total.' })
+      o.collections.push({ key, ...asked, state: 'accepted', requested_at: iso() })
+      return take()
+    })),
 
     http.post(`${ORDER_URL}/refund`, guarded(async ({ params, request }) => {
       const bad = badId(params.id)
       if (bad) return bad
       const key = request.headers.get('idempotency-key') ?? ''
-      if (!UUID.test(key)) return fail(422, 'validation_error', 'Request validation failed', { 'Idempotency-Key': 'Input should be a valid UUID' })
+      if (!UUID.test(key)) return noKey()
       const parsed = await read(request, { amount_paise: 'amount', reason: { max: 1000 } })
       if ('problem' in parsed) return parsed.problem
       const o = find(params.id)
@@ -176,11 +207,11 @@ export function createOrderHandlers(getDb: () => MockVendorApi, guarded: Guard, 
       const accepted = () => HttpResponse.json({ id: o.id, order: null }, { status: 202 })
       const retried = o.refunds.find((r) => r.key === key)
       if (retried) {
-        if (retried.amount_paise !== asked.amount_paise || retried.reason !== asked.reason) return fail(409, 'idempotency_conflict', 'This request was already used for a different change.')
+        if (retried.amount_paise !== asked.amount_paise || retried.reason !== asked.reason) return keyReused()
         retried.state = 'accepted'
         return accepted()
       }
-      const other: OrderRefund | undefined = o.refunds.find((r) => r.state === 'accepted') ?? o.refunds[0]
+      const other = standing(o.refunds)
       if (other?.state === 'accepted') return fail(409, 'refund_already_sent', 'A refund was already sent for this order.')
       if (other) return fail(409, 'refund_unconfirmed', 'A refund for this order may already have been made. Reload it, then retry that refund.')
       if (o.payment_status !== 'paid' || !REFUNDABLE.includes(o.status)) return changed()
