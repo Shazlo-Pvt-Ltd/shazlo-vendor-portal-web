@@ -349,6 +349,18 @@ def test_the_readmes_test_vector_body_is_a_valid_event() -> None:
     assert validator(event["type"]).is_valid(event)
 
 
+def test_the_readme_describes_the_envelope_the_schemas_define() -> None:
+    """Both teams read the README: its counts and lists must not fall behind the schemas."""
+    numbers = "one|two|three|four|five|six|seven|eight"
+    counts = re.findall(rf"\b({numbers}) event types", README, re.I)
+    assert {word.lower() for word in counts} == {"six"}
+    assert len(EVENT_TYPES) == 6
+    section = README.split("## 3. Envelope", 1)[1].split("## 4.", 1)[0]
+    row = next(line for line in section.splitlines() if line.startswith("| `aggregate` |"))
+    aggregates = load(SCHEMAS / ENVELOPE)["properties"]["aggregate"]["properties"]["type"]["enum"]
+    assert [name for name in aggregates if f"`{name}`" not in row] == []
+
+
 def test_the_commission_rules_never_allow_a_rate_the_contract_refuses() -> None:
     """`commission_rules.max_bps` is capped by a CHECK at COMMISSION_CONTRACT_MAX_BPS (#351): an
     agreed rate above the contract's maximum could not be published."""
