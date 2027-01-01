@@ -2,7 +2,7 @@
 import { parseYaml } from '@redocly/openapi-core'
 import Ajv2020 from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
-import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi, VENDOR_IDS, ADMIN_IDS, PRODUCT_IDS, brandReviewId, eventId, productReviewId } from '@shazlo/mock-vendor-api'
+import { createMockVendorApi, createVendorApiHandlers, mockModuleToken, type MockVendorApi, VENDOR_IDS, ADMIN_IDS, PRODUCT_IDS, brandReviewId, eventId, productReviewId, ORDER_IDS } from '@shazlo/mock-vendor-api'
 import { getResponse, http, HttpResponse, type RequestHandler } from 'msw'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -113,8 +113,8 @@ function harness(db: MockVendorApi, first: RequestHandler[] = []) {
   const handlers: RequestHandler[] = [...first, ...createVendorApiHandlers(() => db)]
   const exchanges: Exchange[] = []
   const token = mockModuleToken({ id: ADMIN_IDS.priya, name: 'Priya Mehta' }, Math.floor(db.now().getTime() / 1000) + 300)
-  async function send(method: string, path: string, options: { body?: unknown; auth?: boolean } = {}) {
-    const headers = new Headers()
+  async function send(method: string, path: string, options: { body?: unknown; auth?: boolean; headers?: Record<string, string> } = {}) {
+    const headers = new Headers(options.headers)
     if (options.auth !== false) headers.set('Authorization', `Bearer ${token}`)
     if (options.body !== undefined) headers.set('Content-Type', 'application/json')
     const request = new Request(`https://api.test${path}`, { method: method.toUpperCase(), headers, body: options.body !== undefined ? JSON.stringify(options.body) : undefined })
@@ -220,6 +220,31 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   const first = await send('get', '/v1/admin/queue?limit=2')
   ok((await send('get', `/v1/admin/queue?limit=2&after=${first.body.next_after}`)).status)
   expect((await send('get', '/v1/admin/queue?after=nonsense')).status).toBe(422)
+
+  // Orders (#460): the list, one order with its history, and each action, taken and refused.
+  const order = (id: string) => `/v1/admin/orders/${id}`
+  const unknownOrder = '0a0d0000-0000-4000-8000-00000000ffff'
+  ok((await send('get', '/v1/admin/orders')).status)
+  ok((await send('get', '/v1/admin/orders?status=placed&limit=1&offset=1')).status)
+  expect((await send('get', '/v1/admin/orders?limit=101')).status).toBe(422)
+  expect((await send('get', '/v1/admin/orders?status=lost')).status).toBe(422)
+  ok((await send('get', order(ORDER_IDS.shipped))).status)
+  ok((await send('get', `${order(ORDER_IDS.shipped)}/events`)).status)
+  expect((await send('get', order(unknownOrder))).status).toBe(404)
+  expect((await send('get', order('nonsense'))).status).toBe(422)
+  ok((await send('post', `${order(ORDER_IDS.confirmed)}/delivery`, { body: { courier_name: 'Bluedart', tracking_ref: 'BD-1' } })).status)
+  ok((await send('post', `${order(ORDER_IDS.confirmed)}/cancel`, { body: { reason: 'Out of stock.' } })).status)
+  expect((await send('post', `${order(ORDER_IDS.shipped)}/cancel`, { body: { reason: 'Too late to cancel.' } })).status).toBe(409)
+  ok((await send('post', `${order(ORDER_IDS.shipped)}/deliver`, { body: {} })).status)
+  expect((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: { amount_paise: 1, reference: 'UTR 1' } })).status).toBe(422)
+  ok((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: { amount_paise: 105_000, reference: 'UTR 1' } })).status)
+  const key = (n: number) => ({ 'Idempotency-Key': `6b0f0000-0000-4000-8000-${String(n).padStart(12, '0')}` })
+  const refund = { amount_paise: 50_000, reason: 'Arrived damaged.' }
+  expect((await send('post', `${order(ORDER_IDS.paid)}/refund`, { body: refund })).status).toBe(422)
+  expect((await send('post', `${order(ORDER_IDS.paid)}/refund`, { body: { ...refund, amount_paise: 105_001 }, headers: key(1) })).status).toBe(422)
+  ok((await send('post', `${order(ORDER_IDS.paid)}/refund`, { body: refund, headers: key(1) })).status)
+  expect((await send('post', `${order(ORDER_IDS.paid)}/refund`, { body: refund, headers: key(2) })).status).toBe(409)
+  ok((await send('get', order(ORDER_IDS.paid))).status)
   return { exchanges, handlers }
 }
 

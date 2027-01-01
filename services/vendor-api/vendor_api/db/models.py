@@ -1590,4 +1590,6 @@ class VendorOrderAction(Base):
     code: Mapped[str | None] = mapped_column(String(64))
     # What was asked (reason, amount, courier). Set on the `requested` row.
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # The key sent to Core (refunds), so a retry is the same refund.
+    idempotency_key: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = _created_at()

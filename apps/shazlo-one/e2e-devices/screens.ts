@@ -12,6 +12,8 @@ export const moduleScreens = [
   { name: 'review queue', path: '/queue' },
   { name: 'vendor list', path: '/vendors' },
   { name: 'publishing', path: '/publishing' },
+  { name: 'orders', path: '/orders' },
+  { name: 'an order', path: '/orders', open: 'a[href*="/orders/0a0d"]' },
   { name: 'a product review', path: '/queue', open: 'a[href*="/review/product/"]' },
   { name: 'a brand page review', path: '/queue', open: 'a[href*="/review/brand/"]' },
   { name: 'a vendor', path: '/vendors', open: 'a[href*="/vendors/"]' },

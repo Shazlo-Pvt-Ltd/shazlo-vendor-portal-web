@@ -110,6 +110,7 @@ async def ask_core[T](
             actor_type=actor.type,
             actor_id=actor.id,
             result=result,
+            idempotency_key=idempotency_key,
             **values,
         )
 

@@ -806,3 +806,33 @@ def test_0026_can_be_undone_and_redone(alembic_config: Config, migrated_db: str)
             assert rules.all() == [(4000, 1)]
     finally:
         engine.dispose()
+
+
+def test_0027_can_be_undone_and_redone(alembic_config: Config, migrated_db: str) -> None:
+    """The admin's order page: its column rights and the refund's key come and go together."""
+    engine = create_engine(sync_url(migrated_db))
+    may_read = text("SELECT has_column_privilege('vendor_admin', :table, :column, 'SELECT')")
+    key = text(
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name = 'vendor_order_actions' AND column_name = 'idempotency_key'"
+    )
+    granted = (("vendor_order_items", "title"), ("vendor_order_facts", "to_status"))
+
+    def state() -> tuple[list[bool], int]:
+        with engine.connect() as connection:
+            rights = [
+                bool(connection.scalar(may_read, {"table": table, "column": column}))
+                for table, column in granted
+            ]
+            return rights, int(connection.scalar(key) or 0)
+
+    try:
+        assert state() == ([True, True], 1)
+        try:
+            command.downgrade(alembic_config, "0026")
+            assert state() == ([False, False], 0)
+        finally:
+            command.upgrade(alembic_config, "head")
+        assert state() == ([True, True], 1)
+    finally:
+        engine.dispose()

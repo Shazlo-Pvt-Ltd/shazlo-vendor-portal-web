@@ -7,6 +7,7 @@
   "links": [
     { "label": "Review queue", "path": "/queue", "icon": "inbox", "also": ["/review"] },
     { "label": "All vendors", "path": "/vendors", "icon": "building-2" },
+    { "label": "Orders", "path": "/orders", "icon": "shopping-bag" },
     { "label": "Publishing", "path": "/publishing", "icon": "send" }
   ]
 }

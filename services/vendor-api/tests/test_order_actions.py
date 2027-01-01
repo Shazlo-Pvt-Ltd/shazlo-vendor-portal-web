@@ -1,6 +1,7 @@
 """The seller's and the admin's order routes (issue #458; design 5.5 and 6): they read the copy,
 ask Core to change the order (ADR 0008) and record who asked."""
 
+import asyncio
 import json
 import logging
 import uuid
@@ -13,19 +14,22 @@ import httpx
 import pytest
 from conftest import Tenant, Tenants
 from shazlo_security.signing import RequestSigner, SigningKey
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 from support import ADMIN_ROLE, SELLER_ROLE, as_role, without_request_id
 
 from vendor_api.db.models import (
     InboxEvent,
+    Vendor,
     VendorOrder,
     VendorOrderAction,
     VendorOrderFact,
     VendorOrderItem,
     VendorStatus,
 )
+from vendor_api.db.session import async_url, get_session
 from vendor_api.services.core_client import CoreClient
 
 PHONE = "+919800000001"
@@ -167,6 +171,15 @@ ADMIN_ACTIONS: list[tuple[str, dict[str, Any]]] = [
     ("delivery", {"courier_name": "Delhivery", "tracking_ref": "AB123"}),
     ("refund", {"amount_paise": 105_000, "reason": "Damaged"}),
 ]
+# The state an order must be in for vendor-api to pass a money action on to Core.
+ACTION_STATE = {"payment-collected": ("delivered", "pending"), "refund": ("delivered", "paid")}
+
+
+async def paid_order(
+    make_order: Callable[..., Any], tenant: Tenant, status: str = "cancelled"
+) -> uuid.UUID:
+    order_id: uuid.UUID = await make_order(tenant, status, payment_status="paid")
+    return order_id
 
 
 async def seller_do(
@@ -547,10 +560,11 @@ async def test_an_admin_action_asks_core_and_records_the_admin(
     action: str,
     body: dict[str, Any],
 ) -> None:
-    order_id = await make_order(tenants.b, "shipped")
+    status, payment = ACTION_STATE.get(action, ("shipped", "pending"))
+    order_id = await make_order(tenants.b, status, payment_status=payment)
     response = await admin_do(tenants, order_id, action, body)
-    status = 202 if action == "refund" else 200
-    assert response.status_code == status, response.text
+    expected = 202 if action == "refund" else 200
+    assert response.status_code == expected, response.text
     assert response.json()["id"] == str(order_id)
     (command,) = core.received
     assert command.path == f"/internal/v1/orders/{order_id}/{action}"
@@ -573,13 +587,13 @@ async def test_an_admin_action_on_an_unknown_order_is_not_found(
 async def test_a_double_clicked_refund_reaches_core_under_one_key(
     tenants: Tenants, core: Core, make_order: Callable[..., Any]
 ) -> None:
-    order_id = await make_order(tenants.a, "cancelled")
+    order_id = await paid_order(make_order, tenants.a)
     body = {"amount_paise": 100, "reason": "Damaged"}
     key = str(uuid.uuid4())
-    for used in (key, key, str(uuid.uuid4())):
-        assert (await admin_do(tenants, order_id, "refund", body, used)).status_code == 202
+    for _ in range(2):
+        assert (await admin_do(tenants, order_id, "refund", body, key)).status_code == 202
     keys = [command.headers["Idempotency-Key"] for command in core.received]
-    assert keys[0] == keys[1] != keys[2]
+    assert keys == [f"refund:{order_id}:{key}"] * 2
 
 
 async def test_a_refund_without_a_key_is_refused(
@@ -598,7 +612,7 @@ async def test_a_refund_without_a_key_is_refused(
 async def test_a_refund_core_only_accepted_has_no_state(
     tenants: Tenants, core: Core, make_order: Callable[..., Any]
 ) -> None:
-    order_id = await make_order(tenants.a, "cancelled")
+    order_id = await paid_order(make_order, tenants.a)
     core.state = {"refund_id": "r1"}
     response = await admin_do(tenants, order_id, "refund", {"amount_paise": 1, "reason": "x"})
     assert response.status_code == 202
@@ -620,7 +634,7 @@ async def test_an_accepted_refund_with_a_status_of_its_own_is_not_a_failure(
     answer: dict[str, Any],
 ) -> None:
     """Core's `202` may be any object: only one with all of an order's state is read as it."""
-    order_id = await make_order(tenants.a, "cancelled")
+    order_id = await paid_order(make_order, tenants.a)
     core.state = answer
     response = await admin_do(tenants, order_id, "refund", {"amount_paise": 100, "reason": "x"})
     assert response.status_code == 202, response.text
@@ -631,7 +645,7 @@ async def test_an_accepted_refund_with_a_status_of_its_own_is_not_a_failure(
 async def test_a_refund_answered_with_another_orders_state_is_not_reported_as_done(
     tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
 ) -> None:
-    order_id = await make_order(tenants.a, "cancelled")
+    order_id = await paid_order(make_order, tenants.a)
     core.state = {
         "order_id": str(uuid.uuid4()),
         "status": "refunded",
@@ -904,3 +918,560 @@ async def test_list_bounds(tenants: Tenants, query: str) -> None:
     ):
         response = await tenants.api.http.get(f"{path}?{query}", headers=bearer(token))
         assert response.status_code == 422, path
+
+
+# --- The admin's order page (#460) ------------------------------------------------------------
+
+
+def admin_headers(tenants: Tenants, admin: uuid.UUID | None = None) -> dict[str, str]:
+    """The tests' admin, or another one (a second person at another desk)."""
+    if admin is None:
+        return bearer(tenants.admin_token)
+    return bearer(tenants.identity.token(["vendor_reviewer"], subject=admin))
+
+
+async def read_order(tenants: Tenants, order_id: object, suffix: str = "") -> httpx.Response:
+    return await tenants.api.http.get(
+        f"/v1/admin/orders/{order_id}{suffix}", headers=admin_headers(tenants)
+    )
+
+
+async def refund(
+    tenants: Tenants,
+    order_id: uuid.UUID,
+    key: str,
+    amount: int = 105_000,
+    reason: str = "Damaged",
+    admin: uuid.UUID | None = None,
+) -> httpx.Response:
+    return await tenants.api.http.post(
+        f"/v1/admin/orders/{order_id}/refund",
+        json={"amount_paise": amount, "reason": reason},
+        headers={**admin_headers(tenants, admin), "Idempotency-Key": key},
+    )
+
+
+def error_code(response: httpx.Response) -> str:
+    return str(response.json()["error"]["code"])
+
+
+PRIVATE = (NAME, PHONE, "Sample Lane", "customer_name", "customer_phone", "address")
+
+
+async def test_an_admin_reads_an_order_without_the_customers_details(
+    tenants: Tenants, make_order: Callable[..., Any]
+) -> None:
+    order_id = await make_order(tenants.b, "placed")
+    response = await read_order(tenants, order_id)
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    body = response.json()
+    assert body["id"] == str(order_id)
+    assert (body["vendor_id"], body["vendor_name"]) == (str(tenants.b.vendor.id), "Brand B")
+    assert (body["subtotal_paise"], body["delivery_fee_paise"], body["total_paise"]) == (
+        100_000,
+        5_000,
+        105_000,
+    )
+    assert (body["commission_bps"], body["commission_paise"], body["vendor_net_paise"]) == (
+        1500,
+        15_000,
+        85_000,
+    )
+    assert body["items"] == [
+        {
+            "title": "Linen kurta",
+            "size": "M",
+            "color": None,
+            "image_url": None,
+            "unit_price_paise": 100_000,
+            "quantity": 1,
+        }
+    ]
+    assert (body["courier_name"], body["tracking_ref"], body["refund"]) == (None, None, None)
+    for private in (*PRIVATE, "customer"):
+        assert private not in response.text
+    listed = await tenants.api.http.get("/v1/admin/orders", headers=admin_headers(tenants))
+    assert listed.json()["items"][0]["vendor_name"] == "Brand B"
+
+
+async def test_an_admin_reads_the_history_without_the_customers_details(
+    tenants: Tenants, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    order_id = await make_order(tenants.a, "cancelled", version=2)
+    for version, status, reason in [(2, "cancelled", "Customer asked"), (1, "placed", None)]:
+        event_id = uuid.uuid4()
+        session.add(InboxEvent(event_id=event_id, type="x", aggregate_id=order_id, version=version))
+        await session.flush()
+        session.add(
+            VendorOrderFact(
+                order_id=order_id,
+                event_id=event_id,
+                version=version,
+                to_status=status,
+                reason=reason,
+            )
+        )
+    await session.commit()
+    response = await read_order(tenants, order_id, "/events")
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "events": [
+            {"status": "placed", "at": "2026-12-01T09:00:00Z", "reason": None},
+            {"status": "cancelled", "at": None, "reason": "Customer asked"},
+        ]
+    }
+
+
+@pytest.mark.parametrize("suffix", ["", "/events"])
+async def test_an_unknown_order_page_is_not_found(
+    tenants: Tenants, make_order: Callable[..., Any], suffix: str
+) -> None:
+    order_id = await make_order(tenants.a)
+    assert (await read_order(tenants, uuid.uuid4(), suffix)).status_code == 404
+    assert (await read_order(tenants, "not-an-id", suffix)).status_code == 422
+    for headers in ({}, bearer(tenants.a.owner_token)):
+        response = await tenants.api.http.get(
+            f"/v1/admin/orders/{order_id}{suffix}", headers=headers
+        )
+        assert response.status_code == 401
+
+
+async def test_the_courier_shown_is_the_one_core_last_took(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await make_order(tenants.a, "confirmed")
+
+    async def courier() -> tuple[str | None, str | None]:
+        body = (await read_order(tenants, order_id)).json()
+        return body["courier_name"], body["tracking_ref"]
+
+    shipped = await seller_do(tenants, order_id, "ship", {"courier_name": "Bluedart"})
+    assert shipped.status_code == 200
+    assert await courier() == ("Bluedart", None)
+    details = {"courier_name": "Delhivery", "tracking_ref": "AB123"}
+    assert (await admin_do(tenants, order_id, "delivery", details)).status_code == 200
+    assert await courier() == ("Delhivery", "AB123")
+    core.refuse = (409, "invalid_transition")
+    other = {"courier_name": "DTDC", "tracking_ref": "ZZ9"}
+    assert (await admin_do(tenants, order_id, "delivery", other)).status_code == 409
+    assert await courier() == ("Delhivery", "AB123")
+    # A ship with no courier details leaves what is known.
+    core.refuse = None
+    assert (await seller_do(tenants, order_id, "ship")).status_code == 200
+    assert await courier() == ("Delhivery", "AB123")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT * FROM vendor_orders",
+        "SELECT customer_name FROM vendor_orders",
+        "SELECT * FROM vendor_order_items",
+        "SELECT * FROM vendor_order_facts",
+        "SELECT * FROM vendor_deleted_customers",
+        "SELECT * FROM inbox_events",
+        "UPDATE vendor_order_items SET quantity = 2",
+    ],
+)
+async def test_the_admin_login_reads_only_what_the_order_page_shows(
+    session: AsyncSession, tenants: Tenants, statement: str
+) -> None:
+    async with as_role(session, ADMIN_ROLE):
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await session.execute(text(statement))
+
+
+# --- Money: the limits hold on the server --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "payment"),
+    [
+        ("placed", "paid"),
+        ("shipped", "paid"),
+        ("delivered", "pending"),
+        ("cancelled", "failed"),
+        ("refunded", "refunded"),
+    ],
+)
+async def test_only_money_received_on_a_finished_order_is_refunded(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    session: AsyncSession,
+    status: str,
+    payment: str,
+) -> None:
+    order_id = await make_order(tenants.a, status, payment_status=payment)
+    response = await refund(tenants, order_id, str(uuid.uuid4()))
+    assert response.status_code == 409, response.text
+    assert error_code(response) == "invalid_transition"
+    assert core.received == []
+    assert await recorded(session) == []
+
+
+@pytest.mark.parametrize("status", ["delivered", "returned", "cancelled"])
+async def test_a_paid_finished_order_can_be_refunded_up_to_its_total(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    session: AsyncSession,
+    status: str,
+) -> None:
+    order_id = await paid_order(make_order, tenants.a, status)
+    above = await refund(tenants, order_id, str(uuid.uuid4()), 105_001)
+    assert above.status_code == 422
+    assert above.json()["error"]["details"][0]["loc"] == ["body", "amount_paise"]
+    assert core.received == []
+    assert await recorded(session) == []
+    assert (await refund(tenants, order_id, str(uuid.uuid4()))).status_code == 202
+
+
+@pytest.mark.parametrize(
+    ("status", "payment", "method"),
+    [
+        ("confirmed", "pending", "cod"),
+        ("delivered", "paid", "cod"),
+        ("delivered", "failed", "cod"),
+        ("delivered", "pending", "online"),
+        ("cancelled", "pending", "cod"),
+    ],
+)
+async def test_money_is_recorded_only_for_an_order_that_waits_for_it(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    status: str,
+    payment: str,
+    method: str,
+) -> None:
+    order_id = await make_order(tenants.a, status, payment_status=payment, payment_method=method)
+    body = {"amount_paise": 105_000, "reference": "UTR 1"}
+    response = await admin_do(tenants, order_id, "payment-collected", body)
+    assert response.status_code == 409, response.text
+    assert error_code(response) == "invalid_transition"
+    assert core.received == []
+
+
+async def test_a_delivery_the_copy_does_not_show_yet_is_for_core_to_judge(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await make_order(tenants.a, "shipped")
+    core.refuse = (409, "invalid_transition")
+    body = {"amount_paise": 105_000, "reference": "UTR 1"}
+    response = await admin_do(tenants, order_id, "payment-collected", body)
+    assert response.status_code == 409
+    assert len(core.received) == 1
+
+
+@pytest.mark.parametrize("amount", [104_999, 105_001])
+async def test_a_short_or_over_amount_is_not_recorded(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], amount: int
+) -> None:
+    order_id = await make_order(tenants.a, "delivered", payment_method="upi_on_delivery")
+    body = {"amount_paise": amount, "reference": "UTR 1"}
+    response = await admin_do(tenants, order_id, "payment-collected", body)
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "amount_paise"]
+    assert core.received == []
+
+
+async def test_a_second_admin_does_not_repeat_a_refund(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    """The copy still says `paid` until Core's event arrives: the record of actions says no."""
+    order_id = await paid_order(make_order, tenants.a)
+    first = str(uuid.uuid4())
+    assert (await refund(tenants, order_id, first, 500)).status_code == 202
+    for other in (None, uuid.uuid4()):
+        response = await refund(tenants, order_id, str(uuid.uuid4()), 500, admin=other)
+        assert response.status_code == 409, response.text
+        assert error_code(response) == "refund_already_sent"
+    assert len(core.received) == 1
+    shown = (await read_order(tenants, order_id)).json()["refund"]
+    assert (shown["state"], shown["amount_paise"], shown["reason"]) == ("accepted", 500, "Damaged")
+    assert shown["idempotency_key"] is None
+    # The same refund asked for again is Core's to recognise.
+    assert (await refund(tenants, order_id, first, 500)).status_code == 202
+    assert core.received[1].headers["Idempotency-Key"] == f"refund:{order_id}:{first}"
+
+
+async def test_a_refund_that_may_have_been_made_can_only_be_sent_again_as_it_was(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await paid_order(make_order, tenants.a)
+    key = str(uuid.uuid4())
+    core.broken = "lost"
+    assert (await refund(tenants, order_id, key, 500)).status_code == 503
+    shown = (await read_order(tenants, order_id)).json()["refund"]
+    assert shown == {
+        "state": "unconfirmed",
+        "amount_paise": 500,
+        "reason": "Damaged",
+        "idempotency_key": key,
+        "requested_at": shown["requested_at"],
+    }
+    sent = len(core.received)
+    new = await refund(tenants, order_id, str(uuid.uuid4()), 500, admin=uuid.uuid4())
+    assert (new.status_code, error_code(new)) == (409, "refund_unconfirmed")
+    changed = await refund(tenants, order_id, key, 600)
+    assert (changed.status_code, error_code(changed)) == (409, "idempotency_conflict")
+    assert len(core.received) == sent
+    # Core unreachable on the retry: it still may have been made the first time.
+    core.broken = "down"
+    assert (await refund(tenants, order_id, key, 500)).status_code == 503
+    assert (await read_order(tenants, order_id)).json()["refund"]["state"] == "unconfirmed"
+    # Another admin may retry it: one refund, under one key.
+    core.broken = None
+    assert (await refund(tenants, order_id, key, 500, admin=uuid.uuid4())).status_code == 202
+    assert {c.headers["Idempotency-Key"] for c in core.received} == {f"refund:{order_id}:{key}"}
+    assert (await read_order(tenants, order_id)).json()["refund"]["state"] == "accepted"
+
+
+@pytest.mark.parametrize("failure", ["refused", "down"])
+async def test_a_refund_that_was_not_made_leaves_the_order_refundable(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], failure: str
+) -> None:
+    order_id = await paid_order(make_order, tenants.a)
+    key = str(uuid.uuid4())
+    if failure == "refused":
+        core.refuse = (422, "validation_error")
+    else:
+        core.broken = "down"
+    assert (await refund(tenants, order_id, key, 500)).status_code in (422, 503)
+    assert (await read_order(tenants, order_id)).json()["refund"] is None
+    core.refuse, core.broken = None, None
+    # The same dialog, the amount corrected; or a new dialog.
+    assert (await refund(tenants, order_id, key, 400)).status_code == 202
+
+
+async def test_core_saying_no_to_the_retry_frees_the_order(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await paid_order(make_order, tenants.a)
+    key = str(uuid.uuid4())
+    core.broken = "lost"
+    assert (await refund(tenants, order_id, key, 500)).status_code == 503
+    core.broken, core.refuse = None, (422, "validation_error")
+    assert (await refund(tenants, order_id, key, 500)).status_code == 422
+    assert (await read_order(tenants, order_id)).json()["refund"] is None
+    # But a key Core knows with another body was taken by it.
+    order_id = await paid_order(make_order, tenants.a)
+    core.broken, core.refuse = "lost", None
+    assert (await refund(tenants, order_id, key, 500)).status_code == 503
+    core.broken, core.refuse = None, (409, "idempotency_conflict")
+    assert (await refund(tenants, order_id, key, 500)).status_code == 409
+    assert (await read_order(tenants, order_id)).json()["refund"]["state"] == "unconfirmed"
+
+
+async def test_a_refund_with_no_recorded_result_counts_as_maybe_made(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    """The process died, or the database was lost, after Core was asked."""
+    order_id = await paid_order(make_order, tenants.a)
+    key = uuid.uuid4()
+    session.add(
+        VendorOrderAction(
+            command_id=uuid.uuid4(),
+            order_id=order_id,
+            vendor_id=tenants.a.vendor.id,
+            action="refund",
+            actor_type="admin",
+            actor_id=uuid.uuid4(),
+            result="requested",
+            detail={"amount_paise": 500, "reason": "Damaged"},
+            idempotency_key=f"refund:{order_id}:{key}",
+        )
+    )
+    await session.commit()
+    response = await refund(tenants, order_id, str(uuid.uuid4()), 500)
+    assert (response.status_code, error_code(response)) == (409, "refund_unconfirmed")
+    shown = (await read_order(tenants, order_id)).json()["refund"]
+    assert (shown["state"], shown["idempotency_key"]) == ("unconfirmed", str(key))
+    assert (await refund(tenants, order_id, str(key), 500)).status_code == 202
+
+
+async def test_a_shipped_cash_order_is_delivered_collected_and_refunded(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    """The whole path of #460 against the stand-in Core, whose events move the copy."""
+    order_id = await make_order(tenants.a, "shipped")
+
+    async def core_reports(**values: Any) -> None:
+        await session.execute(
+            update(VendorOrder).where(VendorOrder.order_id == order_id).values(**values)
+        )
+        await session.commit()
+
+    assert (await admin_do(tenants, order_id, "deliver", {})).status_code == 200
+    await core_reports(status="delivered", version=2)
+    core.state = {"status": "delivered", "payment_status": "paid", "version": 3}
+    money = {"amount_paise": 105_000, "reference": "UTR 4021"}
+    assert (await admin_do(tenants, order_id, "payment-collected", money)).status_code == 200
+    await core_reports(payment_status="paid", version=3)
+    assert (await refund(tenants, order_id, str(uuid.uuid4()), 50_000)).status_code == 202
+    again = await refund(tenants, order_id, str(uuid.uuid4()), 50_000)
+    assert (again.status_code, error_code(again)) == (409, "refund_already_sent")
+    shown = (await read_order(tenants, order_id)).json()
+    assert (shown["status"], shown["payment_status"]) == ("delivered", "paid")
+    assert (shown["refund"]["state"], shown["refund"]["amount_paise"]) == ("accepted", 50_000)
+    sent = [command.path.rsplit("/", 1)[-1] for command in core.received]
+    assert sent == ["deliver", "payment-collected", "refund"]
+
+
+async def test_refunds_recorded_before_the_key_was_kept_still_read(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    """Rows written before 0027 have no key, so such a refund cannot be sent again, and one of
+    them that Core refused says nothing about the others."""
+    order_id = await paid_order(make_order, tenants.a)
+    asked, refused = uuid.uuid4(), uuid.uuid4()
+    for command_id, result in (
+        (asked, "requested"),
+        (refused, "requested"),
+        (refused, "refused"),
+    ):
+        session.add(
+            VendorOrderAction(
+                command_id=command_id,
+                order_id=order_id,
+                vendor_id=tenants.a.vendor.id,
+                action="refund",
+                actor_type="admin",
+                actor_id=uuid.uuid4(),
+                result=result,
+                detail={"amount_paise": 500, "reason": "Damaged"},
+            )
+        )
+        await session.flush()
+    await session.commit()
+    response = await read_order(tenants, order_id)
+    assert response.status_code == 200
+    shown = response.json()["refund"]
+    assert (shown["state"], shown["idempotency_key"]) == ("unconfirmed", None)
+    again = await refund(tenants, order_id, str(uuid.uuid4()), 500)
+    assert (again.status_code, error_code(again)) == (409, "refund_unconfirmed")
+    assert core.received == []
+
+
+async def test_the_seller_login_cannot_settle_an_admins_refund(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    order_id = await paid_order(make_order, tenants.a)
+    core.broken = "lost"
+    assert (await refund(tenants, order_id, str(uuid.uuid4()), 500)).status_code == 503
+    command_id = await session.scalar(
+        select(VendorOrderAction.command_id).where(VendorOrderAction.order_id == order_id).limit(1)
+    )
+    async with as_role(session, SELLER_ROLE):
+        session.add(
+            VendorOrderAction(
+                command_id=command_id,
+                order_id=order_id,
+                vendor_id=tenants.a.vendor.id,
+                action="refund",
+                actor_type="vendor",
+                actor_id=tenants.a.owner.id,
+                result="refused",
+            )
+        )
+        await session.commit()
+    core.broken = None
+    response = await refund(tenants, order_id, str(uuid.uuid4()), 500)
+    assert (response.status_code, error_code(response)) == (409, "refund_unconfirmed")
+
+
+@pytest.fixture
+async def committed_order(migrated_db: str) -> AsyncIterator[tuple[AsyncEngine, uuid.UUID]]:
+    """A paid, cancelled order that is really committed, for requests on their own connections."""
+    engine = create_async_engine(async_url(migrated_db), poolclass=NullPool)
+    tag, order_id = uuid.uuid4().hex[:10], uuid.uuid4()
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        vendor = Vendor(
+            name="Race",
+            slug=f"race-{tag}",
+            email=f"owner-{tag}@race.test",
+            phone="+911234567890",
+            contact_name="Owner",
+            product_type="apparel",
+            price_min_paise=10_000,
+            price_max_paise=90_000,
+        )
+        db.add(vendor)
+        await db.flush()
+        db.add(
+            VendorOrder(
+                order_id=order_id,
+                number=f"SZ-{tag}",
+                vendor_id=vendor.id,
+                customer_id=uuid.uuid4(),
+                status="cancelled",
+                payment_method="online",
+                payment_status="paid",
+                subtotal_paise=100_000,
+                delivery_fee_paise=5_000,
+                total_paise=105_000,
+                commission_bps=1500,
+                commission_paise=15_000,
+                vendor_net_paise=85_000,
+                placed_at=PLACED_AT,
+                version=1,
+            )
+        )
+        await db.commit()
+    try:
+        yield engine, order_id
+    finally:
+        async with engine.begin() as connection:
+            # The record of actions is append-only; this database is the tests' own.
+            await connection.execute(text("SET LOCAL session_replication_role = replica"))
+            for statement in (
+                "DELETE FROM vendor_order_actions WHERE vendor_id = :v",
+                "DELETE FROM vendor_orders WHERE vendor_id = :v",
+                "DELETE FROM vendors WHERE id = :v",
+            ):
+                await connection.execute(text(statement), {"v": vendor.id})
+        await engine.dispose()
+
+
+async def test_two_admins_refunding_at_the_same_moment_reach_core_once(
+    tenants: Tenants, committed_order: tuple[AsyncEngine, uuid.UUID]
+) -> None:
+    """Real connections and commits on the admin app's database role, as in production."""
+    engine, order_id = committed_order
+    received: list[str] = []
+
+    async def slow_core(request: httpx.Request) -> httpx.Response:
+        received.append(request.headers["Idempotency-Key"])
+        await asyncio.sleep(0.2)
+        return httpx.Response(202, json={})
+
+    client = CoreClient(
+        "https://core.test",
+        RequestSigner(SigningKey("k1", b"0123456789abcdef0123456789abcdef")),
+        transport=httpx.MockTransport(slow_core),
+    )
+
+    async def own_session() -> AsyncIterator[AsyncSession]:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            await db.execute(text(f"SET ROLE {ADMIN_ROLE}"))
+            try:
+                yield db
+            finally:
+                await db.rollback()
+                await db.execute(text("RESET ROLE"))
+
+    admin_app = tenants.api.admin_app
+    assert admin_app is not None
+    admin_app.state.core = client
+    admin_app.dependency_overrides[get_session] = own_session
+    try:
+        answers = await asyncio.gather(
+            *(refund(tenants, order_id, str(uuid.uuid4()), admin=uuid.uuid4()) for _ in range(4))
+        )
+    finally:
+        await client.close()
+    assert sorted(a.status_code for a in answers) == [202, 409, 409, 409]
+    assert len(received) == 1
