@@ -130,6 +130,7 @@ export const ordersCopy = {
     refund: {
       title: (number: string) => `Refund ${number}`,
       body: 'The money goes back through the store system. An order is refunded once from here, so check the amount.',
+      cancelledBody: 'When a paid order is cancelled, the store system starts its refund. Check with the payment provider that the money has not already gone back. An order is refunded once from here.',
       lockedBody: 'This refund may already have been made. Send it again as it was: the store system pays it only once.',
       amount: 'Amount',
       reason: 'Reason',

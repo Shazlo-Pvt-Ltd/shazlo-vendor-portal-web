@@ -383,6 +383,22 @@ describe('Order actions', { timeout: 60_000 }, () => {
     expect(screen.getByText(/A refund of ₹1,050 was sent/)).toBeInTheDocument()
   })
 
+  // Core refunds a paid order it cancels, and the copy says `paid` until it reports that.
+  it('warns that a cancelled order may already be refunding, and says no such thing of a delivered one', async () => {
+    const warning = /the store system starts its refund/
+    const { user, router } = await openOrder(ORDER_IDS.cancelled, 'SZ-1042')
+    await user.click(screen.getByRole('button', { name: 'Refund' }))
+    let d = await dialog('Refund SZ-1042')
+    expect(d).toHaveAccessibleDescription(warning)
+    await user.click(within(d).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await act(() => router.navigate(`/orders/${ORDER_IDS.paid}`))
+    await heading('SZ-1043')
+    await user.click(screen.getByRole('button', { name: 'Refund' }))
+    d = await dialog('Refund SZ-1043')
+    expect(d).not.toHaveTextContent(warning)
+  })
+
   it('offers no retry for a refund whose key was not kept', () => {
     const refund = { state: 'unconfirmed', amount_paise: 500, reason: 'Damaged.', idempotency_key: null, requested_at: '2026-11-21T09:00:00Z' } as const
     const order = { status: 'cancelled', payment_status: 'paid', payment_method: 'online', refund } as unknown as M.Order

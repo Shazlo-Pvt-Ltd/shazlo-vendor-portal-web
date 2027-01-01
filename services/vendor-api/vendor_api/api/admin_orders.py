@@ -7,12 +7,13 @@ refund is only for money received, never more than the total.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
+from sqlalchemy.orm import aliased
 
 from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
 from vendor_api.api.common import Db, no_store
@@ -24,6 +25,7 @@ from vendor_api.db.models import (
     PaymentStatus,
     Vendor,
     VendorOrder,
+    VendorOrderAction,
     VendorOrderItem,
 )
 from vendor_api.services.order_actions import (
@@ -56,9 +58,17 @@ REFUND_UNCONFIRMED = ApiError.kind(
     "refund_unconfirmed",
     "A refund for this order may already have been made. Reload it, then retry that refund.",
 )
+REFUND_IN_PROGRESS = ApiError.kind(
+    409,
+    "refund_in_progress",
+    "This refund is still being sent. Wait a minute, then reload the order.",
+)
 KEY_REUSED = ApiError.kind(
     409, "idempotency_conflict", "This request was already used for a different change."
 )
+
+# Well past `COMMAND_DEADLINE`: after this, a request with no result is not still on its way.
+REFUND_SENDING = timedelta(seconds=30)
 
 # The states a refund may start from, once the money was received.
 REFUNDABLE = (OrderStatus.DELIVERED, OrderStatus.RETURNED, OrderStatus.CANCELLED)
@@ -391,6 +401,25 @@ async def record_delivery_details(
     return await _ask(request, db, admin, order_id, "delivery", body)
 
 
+async def _being_sent(db: Db, order_id: uuid.UUID, key: str) -> bool:
+    """Whether a refund under this key was asked for moments ago and has no result yet."""
+    result = aliased(VendorOrderAction)
+    waiting = exists().where(
+        VendorOrderAction.order_id == order_id,
+        VendorOrderAction.idempotency_key == key,
+        VendorOrderAction.actor_type == "admin",
+        VendorOrderAction.result == "requested",
+        VendorOrderAction.created_at > func.now() - REFUND_SENDING,
+        ~exists().where(
+            result.order_id == order_id,
+            result.command_id == VendorOrderAction.command_id,
+            result.actor_type == "admin",
+            result.result != "requested",
+        ),
+    )
+    return bool(await db.scalar(select(waiting)))
+
+
 @router.post("/{order_id}/refund", status_code=202)
 async def refund_order(
     order_id: uuid.UUID,
@@ -403,7 +432,8 @@ async def refund_order(
 ) -> RefundAcceptedOut:
     """Send one new `Idempotency-Key` per refund meant, and the same one to try it again: Core
     then pays it once. An order is refunded once from here: while one refund is accepted, or may
-    have been made, another key is refused."""
+    have been made, another key is refused. An accepted one asked for again is answered from the
+    record, and one still waiting for Core is not sent a second time."""
     no_store(response)
     key = f"refund:{order_id}:{idempotency_key}"
     # Two admins at once: the second waits until the first is on record (`ask_core` commits it).
@@ -426,6 +456,10 @@ async def refund_order(
         # Made, or maybe: Core answers the same request under the same key without paying twice.
         if retried.detail != body.model_dump():
             raise KEY_REUSED
+        if retried.state == "accepted":
+            return RefundAcceptedOut(id=order_id, order=None)
+        if await _being_sent(db, order_id, key):
+            raise REFUND_IN_PROGRESS
     else:
         other = standing_refund(refunds)
         if other is not None:
