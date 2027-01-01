@@ -451,10 +451,7 @@ export interface components {
          * @description Only the fields that are sent change.
          */
         UpdateAdminRequest: {
-            /**
-             * Display Name
-             * @description No screen sends this yet: it is for a super admin calling the API, to correct an admin's name after the invitation.
-             */
+            /** Display Name */
             display_name?: string | null;
             /** Is Active */
             is_active?: boolean | null;

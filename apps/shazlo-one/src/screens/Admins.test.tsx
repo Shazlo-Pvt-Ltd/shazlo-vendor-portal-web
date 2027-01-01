@@ -82,6 +82,8 @@ describe('A-11 Admins: page and table', () => {
   it('shows reviewers that only super admins manage admins', async () => {
     await renderShell({ route: '/admins', as: 'priya' })
     expect(await screen.findByRole('heading', { level: 1, name: 'Only super admins can manage admins' })).toBeInTheDocument()
+    // No rows, so none of their actions (Change name among them).
+    expect(screen.queryByRole('button', { name: /^Actions for / })).toBeNull()
   })
 })
 
@@ -254,6 +256,75 @@ describe('A-11 Admins: edit roles', () => {
     expect(own).toBeChecked()
     expect(own).toBeDisabled()
     expect(dialog).toHaveTextContent('You cannot remove your own super admin role.')
+  })
+})
+
+describe('A-11 Admins: change name', () => {
+  async function openChangeName(user: UserEvent, name: string) {
+    await menu(user, name, 'Change name')
+    const dialog = await screen.findByRole('dialog', { name: `Change name for ${name}` })
+    return { dialog, field: within(dialog).getByRole('textbox', { name: 'Name' }) }
+  }
+
+  it('renames an admin and shows the new name in the list', async () => {
+    const { user, identityDb } = await openAdmins()
+    const { field } = await openChangeName(user, 'Priya Mehta')
+    expect(field).toHaveValue('Priya Mehta')
+    await user.clear(field)
+    await user.type(field, '  Priya Mehta-Rao {Enter}')
+    expect(await screen.findByText('Name updated')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.priya)).toMatchObject({ display_name: 'Priya Mehta-Rao', roles: ['vendor_reviewer'], is_active: true })
+    expect(await within(table()).findByText('Priya Mehta-Rao')).toBeInTheDocument()
+  })
+
+  it('shows your own new name in the sidebar too', async () => {
+    const { user } = await openAdmins()
+    const { dialog, field } = await openChangeName(user, 'Naman Sinha')
+    await user.clear(field)
+    await user.type(field, 'Naman S')
+    await user.click(within(dialog).getByRole('button', { name: 'Save name' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Naman Sinha')).toBeNull())
+    // The row and the sidebar.
+    await waitFor(() => expect(screen.getAllByText('Naman S')).toHaveLength(2))
+  })
+
+  it('asks for a name before sending', async () => {
+    const { user, identityDb } = await openAdmins()
+    const { dialog, field } = await openChangeName(user, 'Priya Mehta')
+    await user.clear(field)
+    await user.type(field, '   ')
+    await user.click(within(dialog).getByRole('button', { name: 'Save name' }))
+    await waitFor(() => expect(field).toHaveAccessibleDescription('Add their name.'))
+    expect(field).toHaveFocus()
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.priya)!.display_name).toBe('Priya Mehta')
+  })
+
+  it.each([
+    ['one nobody can read', '\u3164', 'must contain something a reader can see'],
+    ['one with a direction override', 'Priya \u202eatheM', 'must not contain control or invisible formatting characters'],
+    ['one that is too long', 'x'.repeat(201), 'String should have at most 200 characters'],
+  ])('puts what identity-api says about %s on the name field', async (_case, name, message) => {
+    const { user, identityDb } = await openAdmins()
+    const { dialog, field } = await openChangeName(user, 'Priya Mehta')
+    await user.clear(field)
+    await user.click(field)
+    await user.paste(name)
+    await user.click(within(dialog).getByRole('button', { name: 'Save name' }))
+    await waitFor(() => expect(field).toHaveAccessibleDescription(message))
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveFocus()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(identityDb.admins.find((a) => a.id === ADMIN_ID.priya)!.display_name).toBe('Priya Mehta')
+  })
+
+  it('says above the form what is not about the name', async () => {
+    server.use(http.patch('*/v1/admins/:id', () => HttpResponse.json({ error: { code: 'admin_not_found', message: 'Not found', request_id: 'r' } }, { status: 404 })))
+    const { user } = await openAdmins()
+    const { dialog } = await openChangeName(user, 'Priya Mehta')
+    await user.click(within(dialog).getByRole('button', { name: 'Save name' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This admin no longer exists.')
   })
 })
 

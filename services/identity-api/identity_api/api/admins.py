@@ -138,11 +138,7 @@ class CreateAdminRequest(BaseModel):
 class UpdateAdminRequest(BaseModel):
     """Only the fields that are sent change."""
 
-    display_name: DisplayName | None = Field(
-        default=None,
-        description="No screen sends this yet: it is for a super admin calling the API, to "
-        "correct an admin's name after the invitation.",
-    )
+    display_name: DisplayName | None = None
     roles: list[DatabaseText] | None = Field(default=None, min_length=1, max_length=20)
     is_active: bool | None = None
 

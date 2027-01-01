@@ -48,6 +48,7 @@ export const adminsCopy = {
     inactive: 'Deactivated',
   },
   menu: {
+    changeName: 'Change name',
     editRoles: 'Edit roles',
     resetPassword: 'Reset password',
     deactivate: 'Deactivate',
@@ -84,6 +85,13 @@ export const adminsCopy = {
       rolesRequired: 'Choose at least one role.',
       generic: 'Something went wrong. Try again.',
     },
+  },
+  changeName: {
+    title: (name: string) => `Change name for ${name}`,
+    intro: 'This is the name shown across Shazlo One.',
+    submit: 'Save name',
+    submitting: 'Saving…',
+    saved: 'Name updated',
   },
   editRoles: {
     title: (name: string) => `Edit roles for ${name}`,

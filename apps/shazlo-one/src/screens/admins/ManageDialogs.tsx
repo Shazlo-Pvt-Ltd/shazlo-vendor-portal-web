@@ -1,9 +1,15 @@
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography, useMediaQuery, useTheme } from '@mui/material'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography, useMediaQuery, useTheme } from '@mui/material'
 import { Banner, useSnackbar } from '@shazlo/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { z } from 'zod'
+import { useAppContext } from '../../api/context'
+import { ApiError } from '../../api/http'
 import { keys, temporaryPassword, useResetPassword, useRoles, useUpdateAdmin } from '../../api/queries'
 import { adminsCopy } from '../../copy/admins'
+import { fieldProps } from '../../lib/forms'
 import { registerSensitiveReset } from '../../security/sensitiveState'
 import { refusalOf, type Refusal, type Sent } from './refusals'
 import { CopyRow, RoleChecklist, type Admin } from './shared'
@@ -20,7 +26,7 @@ function useRefusal() {
   }
 }
 
-export type DialogKind = 'roles' | 'reset' | 'deactivate'
+export type DialogKind = 'name' | 'roles' | 'reset' | 'deactivate'
 
 /**
  * While `pending`, the dialog around this cannot be closed: what it asked for still happens, and its
@@ -37,6 +43,60 @@ interface DialogProps {
   admin: Admin
   onClose: () => void
   hold: (busy: boolean) => void
+}
+
+const nameSchema = z.object({ display_name: z.string().trim().min(1, adminsCopy.inviteDialog.errors.nameRequired) })
+
+function ChangeName({ admin, self, onClose, hold }: DialogProps & { self: boolean }) {
+  const copy = adminsCopy.changeName
+  const { session } = useAppContext()
+  const update = useUpdateAdmin()
+  const notify = useSnackbar()
+  const refused = useRefusal()
+  const [failure, setFailure] = useState<string | null>(null)
+  const { register, handleSubmit, setError, formState } = useForm<z.infer<typeof nameSchema>>({
+    resolver: zodResolver(nameSchema),
+    defaultValues: { display_name: admin.display_name },
+  })
+  useHold(hold, update.isPending)
+
+  const onSubmit = handleSubmit(async ({ display_name }) => {
+    setFailure(null)
+    try {
+      await update.mutateAsync({ id: admin.id, display_name })
+      // The sidebar and Home show the name the session holds.
+      if (self) void session.renew()
+      notify(copy.saved)
+      onClose()
+    } catch (e) {
+      const message = e instanceof ApiError ? e.fields.display_name : undefined
+      if (message) setError('display_name', { type: 'server', message }, { shouldFocus: true })
+      else setFailure(refused(e).message)
+    }
+  })
+
+  return (
+    <Box component="form" noValidate onSubmit={onSubmit} sx={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+      <DialogTitle>{copy.title(admin.display_name)}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2.5}>
+          <Typography variant="body2" color="textSecondary">
+            {copy.intro}
+          </Typography>
+          {failure && <Banner tone="error" title={failure} />}
+          <TextField label={adminsCopy.inviteDialog.name} autoComplete="off" autoFocus {...fieldProps(register('display_name'), formState.errors.display_name)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button variant="text" onClick={onClose} disabled={formState.isSubmitting} sx={touch}>
+          {adminsCopy.cancel}
+        </Button>
+        <Button type="submit" variant="contained" disabled={formState.isSubmitting} sx={touch}>
+          {formState.isSubmitting ? copy.submitting : copy.submit}
+        </Button>
+      </DialogActions>
+    </Box>
+  )
 }
 
 function EditRoles({ admin, self, onClose, hold }: DialogProps & { self: boolean }) {
@@ -221,6 +281,7 @@ export function ManageDialog({ target, selfId, onClose, onExited }: { target: { 
   const [busy, hold] = useState(false)
   return (
     <Dialog open={Boolean(target?.open)} onClose={busy ? undefined : onClose} fullWidth fullScreen={phone} maxWidth="sm" slotProps={{ transition: { onExited } }}>
+      {target?.kind === 'name' && <ChangeName admin={target.admin} self={target.admin.id === selfId} onClose={onClose} hold={hold} />}
       {target?.kind === 'roles' && <EditRoles admin={target.admin} self={target.admin.id === selfId} onClose={onClose} hold={hold} />}
       {target?.kind === 'reset' && <ResetPassword admin={target.admin} onClose={onClose} hold={hold} />}
       {target?.kind === 'deactivate' && <Deactivate admin={target.admin} onClose={onClose} hold={hold} />}

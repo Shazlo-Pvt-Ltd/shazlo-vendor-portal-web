@@ -69,6 +69,17 @@ function fail(status: number, code: string, message: string, fields?: Record<str
   return HttpResponse.json({ error: { code, message, request_id: crypto.randomUUID(), ...(details ? { details } : {}) } }, { status, headers })
 }
 
+// identity-api's rules for a display name (api/admins.py, DisplayName), with pydantic's types and words.
+// A rough copy of "something a reader can see": enough for the mock.
+function nameProblem(name: string): { type: string; msg: string } | null {
+  const trimmed = name.trim()
+  if (!trimmed) return { type: 'string_too_short', msg: 'String should have at least 1 character' }
+  if ([...trimmed].length > 200) return { type: 'string_too_long', msg: 'String should have at most 200 characters' }
+  if (/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}]/u.test(trimmed)) return { type: 'value_error', msg: 'Value error, must not contain control or invisible formatting characters' }
+  if (!/(?![\u115f\u1160\u3164\uffa0\u2800])[\p{L}\p{N}\p{P}\p{S}]/u.test(trimmed)) return { type: 'value_error', msg: 'Value error, must contain something a reader can see' }
+  return null
+}
+
 const profile = (a: AdminRecord): S['AdminProfile'] => ({ id: a.id, email: a.email, display_name: a.display_name, roles: a.roles, must_change_password: a.must_change_password })
 const out = ({ password: _p, ...a }: AdminRecord): S['AdminOut'] => a
 
@@ -205,6 +216,9 @@ export function createIdentityHandlers(getDb: () => IdentityDb) {
       const a = db.admins.find((x) => x.id === params.id)
       if (!a) return fail(404, 'admin_not_found', 'We could not find that admin.')
       const body = (await request.json()) as S['UpdateAdminRequest']
+      // As identity-api, the body is checked before anything about the admin.
+      const problem = typeof body.display_name === 'string' ? nameProblem(body.display_name) : null
+      if (problem) return HttpResponse.json({ error: { code: 'validation_error', message: 'Request validation failed', request_id: crypto.randomUUID(), details: [{ loc: ['body', 'display_name'], ...problem }] } }, { status: 422 })
       // identity-api's rules (services/admins.py): nobody deactivates themself, and the last active
       // super admin can be neither deactivated nor lose the role.
       const deactivating = body.is_active === false && a.is_active
@@ -216,7 +230,8 @@ export function createIdentityHandlers(getDb: () => IdentityDb) {
       }
       if (body.roles && !body.roles.length) return fail(422, 'validation_error', 'Choose at least one role.', { roles: 'Choose at least one role.' })
       if (unknownRole(body.roles)) return fail(422, 'unknown_role', 'A role in the request does not exist.')
-      Object.assign(a, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)))
+      Object.assign(a, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== null)))
+      a.display_name = a.display_name.trim()
       if (body.is_active === false) for (const [token, owner] of db.refresh) if (owner === a.id) db.refresh.delete(token)
       return HttpResponse.json(out(a))
     }, 'super_admin')),
