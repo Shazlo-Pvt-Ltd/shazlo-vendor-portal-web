@@ -11,6 +11,7 @@ const PAGES = [
   { link: 'Review queue', path: '/queue', heading: 'Review queue' },
   { link: 'All vendors', path: '/vendors', heading: 'All vendors' },
   { link: 'Publishing', path: '/publishing', heading: 'Publishing to the app' },
+  { link: 'Orders', path: '/orders', heading: 'Orders' },
 ] as const
 
 const pages = (page: Page) => page.getByRole('navigation', { name: 'Vendors pages' })
@@ -30,8 +31,8 @@ test('picking pages faster than the module can follow ends on the last one, and 
   const visited: string[] = []
   page.on('framenavigated', (frame) => frame === page.mainFrame() && visited.push(new URL(frame.url()).pathname))
   for (const gap of [0, 50, 120, 250, 400]) {
-    // The three in the module's menu: its dashboard is opened from the sidebar.
-    const picked = [PAGES[1], PAGES[3], PAGES[2], PAGES[1], PAGES[3], PAGES[2]]
+    // The four in the module's menu: its dashboard is opened from the sidebar.
+    const picked = [PAGES[1], PAGES[3], PAGES[2], PAGES[4], PAGES[3], PAGES[2]]
     visited.length = 0
     for (const { link } of picked) {
       await pages(page).getByRole('link', { name: link, exact: true }).click()

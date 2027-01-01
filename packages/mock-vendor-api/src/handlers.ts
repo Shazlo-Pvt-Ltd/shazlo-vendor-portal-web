@@ -1,5 +1,6 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import { ADMIN_IDS, aggregateOf, brandReviewId, checksFor, eventId, percent, productReviewId, type BrandRecord, type CommissionRules, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
+import { createOrderHandlers } from './orderHandlers'
 import type * as S from './types'
 
 const QUEUE_URL = '*/v1/admin/queue'
@@ -387,6 +388,8 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   }
 
   return [
+    ...createOrderHandlers(getDb, (resolver) => guarded((info) => resolver(info)), fail),
+
     // `GET /v1/admin/summary` (services/vendor-api/vendor_api/api/admin_summary.py).
     http.get('*/v1/admin/summary', guarded(() => {
       const db = getDb()

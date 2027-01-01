@@ -1,5 +1,6 @@
 import type { PillStatus } from '@shazlo/ui'
 import type * as M from '../api/model'
+import { ordersCopy } from '../copy/orders'
 
 export type Pill = { status: PillStatus; label: string }
 
@@ -17,6 +18,17 @@ export const outboxPill: Record<M.OutboxStatus, Pill> = {
   retrying: { status: 'publishing', label: 'Retrying' },
   failed: { status: 'suspended', label: 'Failed' },
   delivered: { status: 'live', label: 'Delivered' },
+}
+
+export const orderPill: Record<M.OrderStatus, Pill> = {
+  placed: { status: 'pending', label: ordersCopy.status.placed },
+  confirmed: { status: 'publishing', label: ordersCopy.status.confirmed },
+  shipped: { status: 'editInReview', label: ordersCopy.status.shipped },
+  delivered: { status: 'live', label: ordersCopy.status.delivered },
+  cancelled: { status: 'archived', label: ordersCopy.status.cancelled },
+  return_requested: { status: 'sentBack', label: ordersCopy.status.return_requested },
+  returned: { status: 'sentBack', label: ordersCopy.status.returned },
+  refunded: { status: 'archived', label: ordersCopy.status.refunded },
 }
 
 // The publishing page's filter in its link (?status=…), in tab order. Shazlo One's home links to
@@ -47,6 +59,7 @@ function pillOf<K extends string>(table: Record<K, Pill>, value: string): Pill {
 export const vendorPillOf = (status: string): Pill => pillOf(vendorPill, status)
 export const outboxPillOf = (status: string): Pill => pillOf(outboxPill, status)
 export const decisionPillOf = (decision: string): Pill => pillOf(decisionPill, decision)
+export const orderPillOf = (status: string): Pill => pillOf(orderPill, status)
 
 // "5 h 20 m", "34 h", "2 d 3 h": how long something has waited.
 export function formatWait(ms: number): string {
