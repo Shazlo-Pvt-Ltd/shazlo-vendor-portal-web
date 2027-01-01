@@ -1,0 +1,394 @@
+# The production stack on one VM (#444). docs/go-live.md has the steps, deploy/.env.example every
+# setting. NOT docker-compose.yml at the repository root: that one is for local development (ENV=dev,
+# published database ports, development passwords).
+#
+#   docker compose -f deploy/compose.prod.yml config -q      # checks deploy/.env is complete
+#
+# Only Caddy is published (80 and 443). Postgres and Redis are on a network with no way in or out.
+# Nothing here has a default password: Compose stops, naming the setting, when one is missing.
+# The front ends (seller portal, Shazlo One, Vendors module) are on Vercel.
+name: shazlo
+
+x-logging: &logging
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+# No Linux capabilities, no way to gain rights, and a read-only filesystem except /tmp.
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+
+# The images are built here and named under a host that does not exist, and never pulled, so nobody
+# else's image can take their place. RELEASE is the commit being run (roll back by setting the last one).
+x-identity-image: &identity-image
+  image: shazlo.local/identity-api:${RELEASE:?set RELEASE to the commit you are deploying}
+  pull_policy: never
+
+x-vendor-image: &vendor-image
+  image: shazlo.local/vendor-api:${RELEASE:?set RELEASE to the commit you are deploying}
+  pull_policy: never
+
+# --- settings ---------------------------------------------------------------------------------
+# Postgres is on this machine's private network, so its connections are not TLS
+# (DATABASE_ALLOW_PRIVATE_WITHOUT_TLS accepts a container's own host name and nothing public).
+
+x-prod: &prod
+  ENV: prod
+  DATABASE_ALLOW_PRIVATE_WITHOUT_TLS: "true"
+
+x-mail: &mail
+  EMAIL_BACKEND: smtp
+  SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST (the email provider's server; sign-up needs it)}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  EMAIL_FROM: ${EMAIL_FROM:?set EMAIL_FROM (a sender your email provider allows)}
+  PORTAL_BASE_URL: https://${SELLER_HOST:?set SELLER_HOST (the seller portal)}
+
+# identity-api's, except DATABASE_URL (the service's own login, or the owner's for the seed).
+x-identity-env: &identity-env
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0
+  JWT_ISSUER: https://${IDENTITY_HOST:?set IDENTITY_HOST (identity-api's public name)}
+  JWT_KEYS_DIR: /run/keys
+  JWT_SIGNING_KID: ${IDENTITY_JWT_SIGNING_KID:-}
+  RATE_LIMIT_HMAC_KEY: ${IDENTITY_RATE_LIMIT_HMAC_KEY:?set IDENTITY_RATE_LIMIT_HMAC_KEY (32 or more random characters)}
+  CORS_ALLOWED_ORIGINS: https://${ONE_HOST:?set ONE_HOST (Shazlo One)}
+  TRUSTED_PROXIES: ${EDGE_PROXY_IP:-172.31.250.2}/32
+
+# Every vendor-api process: Redis database 1, shared by the seller app and the admin app (a suspended
+# vendor's sessions are ended through it), and the seller app's token issuer.
+x-vendor-env: &vendor-env
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/1
+  JWT_ISSUER: https://${VENDOR_API_HOST:?set VENDOR_API_HOST (the seller API's public name)}
+  CORE_API_URL: ${CORE_API_URL:-}
+  CORE_SIGNING_KEY_ID: ${CORE_SIGNING_KEY_ID:-}
+  CORE_SIGNING_SECRET: ${CORE_SIGNING_SECRET:-}
+
+services:
+  # The only thing published: TLS, and the three public APIs. Its address on `edge` is fixed, because
+  # identity-api and the seller app trust X-Forwarded-For from that one address.
+  caddy:
+    <<: [*logging, *hardened]
+    image: caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      IDENTITY_HOST: ${IDENTITY_HOST:?set IDENTITY_HOST (identity-api's public name)}
+      VENDOR_API_HOST: ${VENDOR_API_HOST:?set VENDOR_API_HOST (the seller API's public name)}
+      ADMIN_API_HOST: ${ADMIN_API_HOST:?set ADMIN_API_HOST (the admin API's public name)}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL (where certificate warnings are sent)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates and their account: keep them, or every restart asks for new ones.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge:
+        ipv4_address: ${EDGE_PROXY_IP:-172.31.250.2}
+        # The admin app fetches identity-api's public keys by its public name: answered here,
+        # inside the network, with the same certificate.
+        aliases: ["${IDENTITY_HOST:?set IDENTITY_HOST}"]
+
+  postgres:
+    <<: *logging
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 256mb
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (the database superuser's)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the socket answers while the first start is still setting up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [data]
+
+  redis:
+    <<: [*logging, *hardened]
+    image: redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    # The password goes into a file in /tmp, not the command line. AOF so sessions survive a restart.
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        case "$$REDIS_PASSWORD" in *[!A-Za-z0-9._~-]*) echo 'REDIS_PASSWORD may only hold letters, digits and - . _ ~' >&2; exit 1 ;; esac
+        [ "$${#REDIS_PASSWORD}" -ge 16 ] || { echo 'REDIS_PASSWORD must be at least 16 characters' >&2; exit 1; }
+        umask 077
+        printf 'requirepass %s\nappendonly yes\nappendfsync everysec\ndir /data\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [data]
+
+  # --- the apps -----------------------------------------------------------------------------
+
+  identity-api:
+    <<: [*logging, *hardened, *identity-image]
+    build:
+      context: ..
+      dockerfile: services/identity-api/Dockerfile
+    environment:
+      <<: [*prod, *identity-env]
+      DATABASE_URL: postgresql://identity_app:${IDENTITY_APP_DB_PASSWORD:?set IDENTITY_APP_DB_PASSWORD}@postgres:5432/identity
+    volumes:
+      - ${IDENTITY_JWT_KEYS_DIR:?set IDENTITY_JWT_KEYS_DIR (the folder of identity-api's signing key)}:/run/keys:ro
+    depends_on: &depends
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [edge, data]
+
+  # The seller app (ADR 0011): the seller portal's API. The image's default command and healthcheck.
+  vendor-api:
+    <<: [*logging, *hardened, *vendor-image]
+    build:
+      context: ..
+      dockerfile: services/vendor-api/Dockerfile
+    environment:
+      <<: [*prod, *mail, *vendor-env]
+      DATABASE_URL: postgresql://vendor_seller_app:${VENDOR_SELLER_DB_PASSWORD:?set VENDOR_SELLER_DB_PASSWORD}@postgres:5432/vendor
+      JWT_KEYS_DIR: /run/keys
+      JWT_SIGNING_KID: ${VENDOR_JWT_SIGNING_KID:-}
+      PAYOUT_ENCRYPTION_KEYS: ${PAYOUT_ENCRYPTION_KEYS:?set PAYOUT_ENCRYPTION_KEYS (python -m vendor_api.cli generate-payout-key)}
+      PAYOUT_ENCRYPTION_KID: ${PAYOUT_ENCRYPTION_KID:?set PAYOUT_ENCRYPTION_KID}
+      RATE_LIMIT_HMAC_KEY: ${VENDOR_RATE_LIMIT_HMAC_KEY:?set VENDOR_RATE_LIMIT_HMAC_KEY (32 or more random characters)}
+      CORS_ALLOWED_ORIGINS: https://${SELLER_HOST:?set SELLER_HOST (the seller portal)}
+      TRUSTED_PROXIES: ${EDGE_PROXY_IP:-172.31.250.2}/32
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+      CLOUDINARY_ROOT_FOLDER: ${CLOUDINARY_ROOT_FOLDER:-shazlo-prod}
+    volumes:
+      - ${VENDOR_JWT_KEYS_DIR:?set VENDOR_JWT_KEYS_DIR (the folder of vendor-api's own signing key)}:/run/keys:ro
+    depends_on: *depends
+    networks: [edge, data]
+
+  # The admin app: the API of Shazlo One's Vendors module.
+  vendor-admin-api:
+    <<: [*logging, *hardened, *vendor-image]
+    command: ["uvicorn", "vendor_api.admin_main:app", "--host", "0.0.0.0", "--port", "8004", "--no-proxy-headers"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      <<: [*prod, *mail, *vendor-env]
+      DATABASE_URL: postgresql://vendor_admin_app:${VENDOR_ADMIN_DB_PASSWORD:?set VENDOR_ADMIN_DB_PASSWORD}@postgres:5432/vendor
+      IDENTITY_JWKS_URL: https://${IDENTITY_HOST:?set IDENTITY_HOST (identity-api's public name)}/.well-known/jwks.json
+      IDENTITY_ISSUER: https://${IDENTITY_HOST:?set IDENTITY_HOST (identity-api's public name)}
+      ADMIN_CORS_ALLOWED_ORIGINS: https://${VENDORS_HOST:?set VENDORS_HOST (the Vendors module)},https://${ONE_HOST:?set ONE_HOST (Shazlo One)}
+    depends_on: *depends
+    networks: [edge, data]
+
+  # Sends approved content to the central app once CENTRAL_PUBLISHING_ENABLED=true; idle until then.
+  vendor-worker:
+    <<: [*logging, *hardened, *vendor-image]
+    command: ["python", "-m", "vendor_api.worker"]
+    # It finishes the requests in flight on SIGTERM; one may take its whole 30 second deadline.
+    stop_grace_period: 45s
+    healthcheck:
+      disable: true
+    environment:
+      <<: [*prod, *mail, *vendor-env]
+      DATABASE_URL: postgresql://vendor_worker_app:${VENDOR_WORKER_DB_PASSWORD:?set VENDOR_WORKER_DB_PASSWORD}@postgres:5432/vendor
+      CENTRAL_PUBLISHING_ENABLED: ${CENTRAL_PUBLISHING_ENABLED:-false}
+      CENTRAL_API_URL: ${CENTRAL_API_URL:-}
+      CENTRAL_SIGNING_KEY_ID: ${CENTRAL_SIGNING_KEY_ID:-}
+      CENTRAL_SIGNING_SECRET: ${CENTRAL_SIGNING_SECRET:-}
+      RECONCILE_AT: ${RECONCILE_AT:-03:00}
+    depends_on: *depends
+    # `egress` reaches the central app and the mail server; nothing reaches it.
+    networks: [data, egress]
+
+  # Core's signed events (POST /internal/v1/events). Only when Core sends orders: `--profile events`.
+  # Never published and never behind Caddy: connect Core to the `core` network (or another private
+  # link) and have it call http://vendor-events-api:8005. Without INTERNAL_HMAC_SECRET_INBOUND it does
+  # not start.
+  vendor-events-api:
+    <<: [*logging, *hardened, *vendor-image]
+    profiles: [events]
+    command: ["uvicorn", "vendor_api.events_main:app", "--host", "0.0.0.0", "--port", "8005", "--no-proxy-headers"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      <<: [*prod, *mail, *vendor-env]
+      DATABASE_URL: postgresql://vendor_receiver_app:${VENDOR_RECEIVER_DB_PASSWORD:?set VENDOR_RECEIVER_DB_PASSWORD}@postgres:5432/vendor
+      INTERNAL_HMAC_SECRET_INBOUND: ${INTERNAL_HMAC_SECRET_INBOUND:-}
+    depends_on: *depends
+    networks: [data, core]
+
+  # --- one-off jobs: `docker compose -f deploy/compose.prod.yml run --rm <name>` -------------
+
+  # Creates the two databases and their owners, and identity-api's login. Safe to run again.
+  db-setup:
+    <<: *hardened
+    profiles: [tools]
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    user: postgres
+    entrypoint: ["bash", "/scripts/db-setup.sh"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (the database superuser's)}
+      IDENTITY_OWNER_DB_PASSWORD: ${IDENTITY_OWNER_DB_PASSWORD:?set IDENTITY_OWNER_DB_PASSWORD}
+      IDENTITY_APP_DB_PASSWORD: ${IDENTITY_APP_DB_PASSWORD:?set IDENTITY_APP_DB_PASSWORD}
+      VENDOR_OWNER_DB_PASSWORD: ${VENDOR_OWNER_DB_PASSWORD:?set VENDOR_OWNER_DB_PASSWORD}
+      VENDOR_SELLER_DB_PASSWORD: ${VENDOR_SELLER_DB_PASSWORD:?set VENDOR_SELLER_DB_PASSWORD}
+      VENDOR_ADMIN_DB_PASSWORD: ${VENDOR_ADMIN_DB_PASSWORD:?set VENDOR_ADMIN_DB_PASSWORD}
+      VENDOR_WORKER_DB_PASSWORD: ${VENDOR_WORKER_DB_PASSWORD:?set VENDOR_WORKER_DB_PASSWORD}
+      VENDOR_RECEIVER_DB_PASSWORD: ${VENDOR_RECEIVER_DB_PASSWORD:?set VENDOR_RECEIVER_DB_PASSWORD}
+    volumes:
+      - ./scripts:/scripts:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  identity-migrate:
+    <<: [*hardened, *identity-image]
+    profiles: [tools]
+    command: ["alembic", "upgrade", "head"]
+    healthcheck: { disable: true }
+    environment:
+      DATABASE_URL: postgresql://identity_owner:${IDENTITY_OWNER_DB_PASSWORD:?set IDENTITY_OWNER_DB_PASSWORD}@postgres:5432/identity
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  # identity-api's login gets its rights on the tables (services/identity-api/app_login.sql). After
+  # identity-migrate, and again after a release that changes the file.
+  identity-grants:
+    <<: *hardened
+    profiles: [tools]
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    user: postgres
+    command: ["psql", "--no-password", "-X", "-v", "ON_ERROR_STOP=1", "-h", "postgres", "-U", "identity_owner", "-d", "identity", "-f", "/app_login.sql"]
+    environment:
+      PGPASSWORD: ${IDENTITY_OWNER_DB_PASSWORD:?set IDENTITY_OWNER_DB_PASSWORD}
+    volumes:
+      - ../services/identity-api/app_login.sql:/app_login.sql:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  # The first super_admin. SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD come from your shell for this one
+  # run (`run --rm -e SEED_ADMIN_EMAIL -e SEED_ADMIN_PASSWORD identity-seed`), never from a file.
+  identity-seed:
+    <<: [*hardened, *identity-image]
+    profiles: [tools]
+    command: ["python", "-m", "identity_api.cli", "seed"]
+    healthcheck: { disable: true }
+    environment:
+      <<: [*prod, *identity-env]
+      DATABASE_URL: postgresql://identity_owner:${IDENTITY_OWNER_DB_PASSWORD:?set IDENTITY_OWNER_DB_PASSWORD}@postgres:5432/identity
+    depends_on: *depends
+    networks: [data]
+
+  # Migrations, as the owner of the vendor tables. The same service runs other owner commands, e.g.
+  # `run --rm vendor-migrate python -m vendor_api.cli set-commission-rules --max-percent 40 --decimals 2`.
+  vendor-migrate:
+    <<: [*hardened, *vendor-image]
+    profiles: [tools]
+    command: ["alembic", "upgrade", "head"]
+    healthcheck: { disable: true }
+    environment:
+      DATABASE_URL: postgresql://vendor_owner:${VENDOR_OWNER_DB_PASSWORD:?set VENDOR_OWNER_DB_PASSWORD}@postgres:5432/vendor
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  # The four vendor processes' own logins (ADR 0011), after vendor-migrate. Safe to run again.
+  vendor-db-logins:
+    <<: [*hardened, *vendor-image]
+    profiles: [tools]
+    command: ["python", "-m", "vendor_api.cli", "db-logins"]
+    healthcheck: { disable: true }
+    environment:
+      DATABASE_URL: postgresql://vendor_owner:${VENDOR_OWNER_DB_PASSWORD:?set VENDOR_OWNER_DB_PASSWORD}@postgres:5432/vendor
+      VENDOR_SELLER_DB_PASSWORD: ${VENDOR_SELLER_DB_PASSWORD:?set VENDOR_SELLER_DB_PASSWORD}
+      VENDOR_ADMIN_DB_PASSWORD: ${VENDOR_ADMIN_DB_PASSWORD:?set VENDOR_ADMIN_DB_PASSWORD}
+      VENDOR_WORKER_DB_PASSWORD: ${VENDOR_WORKER_DB_PASSWORD:?set VENDOR_WORKER_DB_PASSWORD}
+      VENDOR_RECEIVER_DB_PASSWORD: ${VENDOR_RECEIVER_DB_PASSWORD:?set VENDOR_RECEIVER_DB_PASSWORD}
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  # Both databases into BACKUP_DIR (deploy/scripts/backup.sh). Nightly from cron, and before every
+  # migration.
+  backup:
+    <<: *hardened
+    profiles: [tools]
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    # To write BACKUP_DIR whoever owns it.
+    cap_add: [DAC_OVERRIDE]
+    entrypoint: ["bash", "/scripts/backup.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (the database superuser's)}
+      BACKUP_DIR: /backups
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./scripts:/scripts:ro
+      - ${BACKUP_DIR:?set BACKUP_DIR (a folder on this machine for the dumps)}:/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  # One database back from a dump: `run --rm -e CONFIRM=vendor restore vendor /backups/<file>.dump`,
+  # with the apps stopped (deploy/scripts/restore.sh). The replaced database is kept, renamed.
+  restore:
+    <<: *hardened
+    profiles: [tools]
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    cap_add: [DAC_OVERRIDE]
+    entrypoint: ["bash", "/scripts/restore.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (the database superuser's)}
+    volumes:
+      - ./scripts:/scripts:ro
+      - ${BACKUP_DIR:?set BACKUP_DIR (a folder on this machine for the dumps)}:/backups:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+networks:
+  # Caddy and the three public APIs. Its range is fixed so Caddy's address can be, and Docker gives
+  # the others theirs from the upper half.
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.31.250.0/24}
+          ip_range: ${EDGE_IP_RANGE:-172.31.250.128/25}
+  data:
+    internal: true
+  egress: {}
+  core: {}
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:
