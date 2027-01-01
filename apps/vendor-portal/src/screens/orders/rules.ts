@@ -18,6 +18,12 @@ export function actionsFor(status: OrderStatus): readonly Action[] {
   return []
 }
 
+/** Whether the seller is paid for an order in this state: not for one that is over. */
+export const paysSeller = (status: OrderStatus) => status !== 'cancelled' && status !== 'refunded'
+
+/** Whether the parcel has left the seller. A cancelled order never did. */
+export const hasShipped = (status: OrderStatus) => status === 'shipped' || status === 'delivered' || status === 'return_requested' || status === 'returned' || status === 'refunded'
+
 /** Past the time to confirm it by. */
 export function isOverdue(order: { status: OrderStatus; confirmation_due_at: string | null }, now: number = Date.now()): boolean {
   return order.status === 'placed' && order.confirmation_due_at !== null && Date.parse(order.confirmation_due_at) < now

@@ -727,6 +727,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const order = ownOrder(db, vendor, param(params, 'order_id'))
       if (order instanceof Response) return order
       let reason: string | null = null
+      let courier: { courier_name: string | null; tracking_ref: string | null } | undefined
       // Confirm takes no body and ship may have none.
       const read = action === 'confirm' || (action === 'ship' && (await request.clone().text()) === '') ? null : await readJson(request)
       if (read && !read.ok) return badJson(db)
@@ -737,6 +738,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
           if (!reason) fields.reason = 'String should have at least 1 character'
           else if (reason.length > 1000) fields.reason = 'String should have at most 1000 characters'
         } else {
+          courier = { courier_name: str(read.body.courier_name) || null, tracking_ref: str(read.body.tracking_ref) || null }
           for (const key of ['courier_name', 'tracking_ref']) {
             const value = read.body[key]
             if (value === undefined || value === null) continue
@@ -746,7 +748,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
         }
         if (hasErrors(fields)) return invalid(db, fields)
       }
-      const answer = actOnOrder(order, action, iso(), reason)
+      const answer = actOnOrder(order, action, iso(), reason, courier)
       if (typeof answer === 'string') return fail(db, 409, answer, CORE_REFUSALS[answer])
       return json(db, answer)
     }))

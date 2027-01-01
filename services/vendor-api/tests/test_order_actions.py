@@ -283,6 +283,35 @@ async def test_another_sellers_order_cannot_be_read(
     assert PHONE not in response.text
 
 
+async def test_a_seller_sees_the_courier_of_their_own_order_only(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await make_order(tenants.a, "confirmed")
+
+    async def get(token: str, of: uuid.UUID = order_id) -> httpx.Response:
+        return await tenants.api.http.get(f"/v1/vendor/orders/{of}", headers=bearer(token))
+
+    async def courier(token: str) -> tuple[str | None, str | None]:
+        response = await get(token)
+        assert response.status_code == 200, response.text
+        return response.json()["courier_name"], response.json()["tracking_ref"]
+
+    assert await courier(tenants.a.owner_token) == (None, None)
+    details = {"courier_name": "Bluedart", "tracking_ref": "BD778"}
+    assert (await seller_do(tenants, order_id, "ship", details)).status_code == 200
+    # The copy has not moved on: what was sent is already on the record.
+    assert await courier(tenants.a.staff_token) == ("Bluedart", "BD778")
+    # Our team's correction is what the seller then sees.
+    corrected = {"courier_name": "Delhivery", "tracking_ref": "AB123"}
+    assert (await admin_do(tenants, order_id, "delivery", corrected)).status_code == 200
+    assert await courier(tenants.a.owner_token) == ("Delhivery", "AB123")
+    theirs = await get(tenants.b.owner_token)
+    missing = await get(tenants.b.owner_token, uuid.uuid4())
+    assert theirs.status_code == missing.status_code == 404
+    assert without_request_id(theirs) == without_request_id(missing)
+    assert "AB123" not in theirs.text
+
+
 @pytest.mark.parametrize(
     "body", [None, {}, {"reason": "  "}, {"reason": "x" * 1001}, {"reason": "a\u0000b"}]
 )

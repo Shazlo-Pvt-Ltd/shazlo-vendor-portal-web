@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { delay, http, HttpResponse } from 'msw'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEMO_STAFF } from '../../mocks/db'
+import { formatINR } from '../../lib/format'
 import { demoOrderId } from '../../mocks/orders'
 import { renderApp, type Viewport } from '../../test/render'
 import { setupMockApi } from '../../test/server'
@@ -119,6 +120,77 @@ describe('the order list', () => {
     expect(router.state.location.search).toBe('?page=3')
   })
 
+  it('does not answer for a tab before that tab has loaded', async () => {
+    db().orders = db().orders.filter((o) => o.status !== 'placed')
+    const { user } = await openList()
+    await screen.findByRole('heading', { name: 'No new orders' }, SLOW)
+    server.use(http.get('*/v1/vendor/orders', () => delay('infinite')))
+    await user.click(screen.getByRole('tab', { name: 'All' }))
+    await screen.findByRole('status', { name: 'Loading orders' })
+    expect(screen.queryByRole('heading', { name: 'No orders yet' })).toBeNull()
+  })
+
+  it('does not show one tab’s orders under another while that one loads', async () => {
+    const { user } = await openList()
+    await cards()
+    server.use(http.get('*/v1/vendor/orders', () => delay('infinite')))
+    await user.click(screen.getByRole('tab', { name: 'Delivered' }))
+    await screen.findByRole('status', { name: 'Loading orders' })
+    expect(screen.queryByRole('list', { name: 'Orders' })).toBeNull()
+  })
+
+  it('picks up a new order while it stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await openList()
+      expect(await cards()).toHaveLength(3)
+      db().orders.push({ ...order(NEW), id: demoOrderId(700), number: 'SZ-70000', placed_at: new Date().toISOString() })
+      await act(() => vi.advanceTimersByTimeAsync(61_000))
+      await screen.findByText('Order SZ-70000', undefined, SLOW)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never counts past the total while the next page loads', async () => {
+    const base = order(NEW)
+    for (let i = 0; i < 10; i++) db().orders.push({ ...base, id: demoOrderId(1000 + i), number: `SZ-9${i}` })
+    const { user } = await openList()
+    await screen.findByText('1–10 of 13', undefined, SLOW)
+    server.use(http.get('*/v1/vendor/orders', () => delay('infinite')))
+    await user.click(button('Next'))
+    await screen.findByRole('progressbar', { name: 'Updating orders' })
+    expect(screen.getByText('11–13 of 13')).toBeInTheDocument()
+  })
+
+  it.each([['mobile' as const], ['desktop' as const]])('says nothing is received for a cancelled or refunded order in the list on %s', async (viewport) => {
+    Object.assign(order(NEW), { status: 'refunded' })
+    await openList('/orders?tab=all', viewport)
+    await screen.findAllByText(/SZ-10231/, undefined, SLOW)
+    const row = (number: string) => within(screen.getByText(new RegExp(`${number}$`)).closest(viewport === 'mobile' ? 'li' : 'tr')!)
+    for (const [number, id] of [['SZ-10231', NEW], ['SZ-10237', CANCELLED]] as const) {
+      expect(row(number).queryByText(/You receive/)).toBeNull()
+      expect(row(number).queryByText(formatINR(order(id).vendor_net_paise))).toBeNull()
+    }
+    // The others still say it.
+    expect(row('SZ-10232').getByText(new RegExp(formatINR(order(ONLINE_UNPAID).vendor_net_paise)))).toBeInTheDocument()
+  })
+
+  it('moves one page on a double click of Next or Previous', async () => {
+    const base = order(NEW)
+    for (let i = 0; i < 25; i++) db().orders.push({ ...base, id: demoOrderId(1000 + i), number: `SZ-9${i}` })
+    const { user, router } = await openList()
+    await screen.findByText('1–10 of 28', undefined, SLOW)
+    await user.dblClick(button('Next'))
+    await screen.findByText('11–20 of 28', undefined, SLOW)
+    expect(router.state.location.search).toBe('?page=2')
+    await act(() => router.navigate('/orders?page=3'))
+    await screen.findByText('21–28 of 28', undefined, SLOW)
+    await user.dblClick(button('Previous'))
+    await screen.findByText('11–20 of 28', undefined, SLOW)
+    expect(router.state.location.search).toBe('?page=2')
+  })
+
   it('says when the orders do not load, and tries again', async () => {
     db().faults.push({ path: '/v1/vendor/orders', network: true }, { path: '/v1/vendor/orders', network: true })
     const { user } = await openList()
@@ -159,6 +231,53 @@ describe('one order', () => {
     await openOrder(DELETED_CUSTOMER)
     expect(within(region('Customer')).getByText('The customer’s details are no longer available.')).toBeInTheDocument()
     expect(within(region('Customer')).queryByRole('link')).toBeNull()
+  })
+
+  it.each(['cancelled', 'refunded'] as const)('does not say what the seller receives for a %s order', async (status) => {
+    order(CANCELLED).status = status
+    await openOrder(CANCELLED)
+    const money = within(region('Money'))
+    expect(money.queryByText('You receive')).toBeNull()
+    expect(money.getByText('Total')).toBeInTheDocument()
+  })
+
+  it('stops saying what the seller receives once they cancel', async () => {
+    const { user } = await openOrder(NEW)
+    expect(within(region('Money')).getByText('You receive')).toBeInTheDocument()
+    await user.click(button('Cancel order'))
+    const sheet = within(await screen.findByRole('dialog'))
+    await user.type(sheet.getByRole('textbox', { name: /^Why are you cancelling/ }), 'Out of stock')
+    await user.click(sheet.getByRole('button', { name: 'Cancel order' }))
+    await screen.findByText('Order cancelled.', undefined, SLOW)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW)
+    expect(within(region('Money')).queryByText('You receive')).toBeNull()
+  })
+
+  it('shows the courier and tracking number of a shipped order', async () => {
+    Object.assign(order(SHIPPED), { courier_name: 'Delhivery', tracking_ref: 'AB123456' })
+    await openOrder(SHIPPED)
+    const delivery = within(region('Delivery'))
+    expect(delivery.getByText('Courier')).toBeInTheDocument()
+    expect(delivery.getByText('Delhivery')).toBeInTheDocument()
+    expect(delivery.getByText('Tracking number')).toBeInTheDocument()
+    expect(delivery.getByText('AB123456')).toBeInTheDocument()
+  })
+
+  it('shows only what was given, and nothing when nothing was', async () => {
+    Object.assign(order(SHIPPED), { courier_name: null, tracking_ref: 'AB123456' })
+    const { router } = await openOrder(SHIPPED)
+    expect(within(region('Delivery')).queryByText('Courier')).toBeNull()
+    Object.assign(order(DELETED_CUSTOMER), { courier_name: null, tracking_ref: null })
+    await act(() => router.navigate(`/orders/${DELETED_CUSTOMER}`))
+    await screen.findByRole('heading', { level: 1, name: 'Order SZ-10236' }, SLOW)
+    expect(screen.queryByRole('region', { name: 'Delivery' })).toBeNull()
+  })
+
+  it('shows no courier before the order is shipped', async () => {
+    // Our team may enter the details before the seller marks it.
+    Object.assign(order(CONFIRMED), { courier_name: 'Delhivery', tracking_ref: 'AB123456' })
+    await openOrder(CONFIRMED)
+    expect(screen.queryByRole('region', { name: 'Delivery' })).toBeNull()
   })
 
   it('shows why a cancelled order was cancelled', async () => {
@@ -213,6 +332,7 @@ describe('acting on an order', () => {
     await screen.findByText('Marked as shipped.', undefined, SLOW)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW)
     expect(order(NEW).status).toBe('shipped')
+    expect(await within(await screen.findByRole('region', { name: 'Delivery' })).findByText('Delhivery', undefined, SLOW)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Mark as|Cancel/ })).toBeNull()
     await within(region('History')).findByText('Shipped', undefined, SLOW)
   })
@@ -354,10 +474,25 @@ describe('acting on an order', () => {
     expect(sent).toEqual(['ship'])
   })
 
+  it('goes from the courier to the tracking number on Enter, and ships nothing yet', async () => {
+    const sent = actionsSent()
+    const { user } = await openOrder(CONFIRMED)
+    await user.click(button('Mark as shipped'))
+    const sheet = within(await screen.findByRole('dialog'))
+    await user.type(sheet.getByRole('textbox', { name: 'Courier' }), 'Delhivery{Enter}')
+    expect(sheet.getByRole('textbox', { name: 'Tracking number' })).toHaveFocus()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(sent).toEqual([])
+    // Enter in the last field sends both.
+    await user.keyboard('AB123{Enter}')
+    await screen.findByText('Marked as shipped.', undefined, SLOW)
+    expect(sent).toEqual(['ship'])
+  })
+
   it('ignores a held Enter in the sheet', async () => {
     const { user } = await openOrder(CONFIRMED)
     await user.click(button('Mark as shipped'))
-    const field = within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Courier' })
+    const field = within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Tracking number' })
     expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true })).toBe(false)
     expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true)
   })
@@ -375,6 +510,74 @@ describe('acting on an order', () => {
     expect(order(NEW).status).toBe('placed')
   })
 
+  it('reads the history and the count again once the copy has caught up', async () => {
+    server.use(http.post('*/v1/vendor/orders/:id/confirm', ({ params }) => HttpResponse.json({ id: String(params.id), status: 'confirmed', payment_status: 'pending', version: 2 })))
+    const { user } = await openOrder(NEW, 'desktop')
+    await user.click(button('Confirm order'))
+    await screen.findByText('The phone number will show here shortly.', undefined, SLOW)
+    // Core's event arrives a moment later.
+    const copy = order(NEW)
+    Object.assign(copy, { status: 'confirmed', version: 2 })
+    copy.history.push({ status: 'confirmed', at: new Date().toISOString(), reason: null })
+    await screen.findByRole('link', { name: `Call ${PHONE}` }, SLOW)
+    await within(region('History')).findByText('Confirmed', undefined, SLOW)
+    const nav = screen.getByRole('navigation', { name: 'Seller sections' })
+    await waitFor(() => expect(nav.querySelector('a[href="/orders"]')).toHaveAccessibleName(/2 new/), SLOW)
+  })
+
+  it('does not send the same action again after leaving the order and coming back', async () => {
+    let sent = 0
+    server.use(
+      http.post('*/v1/vendor/orders/:id/confirm', async () => {
+        sent += 1
+        await delay('infinite')
+      }),
+    )
+    const { user, router } = await openOrder(NEW)
+    await user.click(button('Confirm order'))
+    await waitFor(() => expect(sent).toBe(1), SLOW)
+    await act(() => router.navigate('/orders'))
+    await screen.findByRole('heading', { level: 1, name: 'Orders' }, SLOW)
+    await act(() => router.navigate(`/orders/${NEW}`))
+    await screen.findByRole('heading', { level: 1, name: 'Order SZ-10231' }, SLOW)
+    expect(button('Confirm order')).toBeDisabled()
+    expect(button('Cancel order')).toBeDisabled()
+    // Another order is not held up by it.
+    await act(() => router.navigate(`/orders/${CONFIRMED}`))
+    await screen.findByRole('heading', { level: 1, name: 'Order SZ-10234' }, SLOW)
+    expect(button('Mark as shipped')).toBeEnabled()
+  })
+
+  it('says when a refresh did not work, and keeps the focus there', async () => {
+    db().faults.push({ method: 'POST', path: `/v1/vendor/orders/${NEW}/confirm`, network: true })
+    const { user } = await openOrder(NEW)
+    await user.click(button('Confirm order'))
+    await screen.findByRole('button', { name: 'Refresh' }, SLOW)
+    db().faults.push({ method: 'GET', path: `/v1/vendor/orders/${NEW}`, network: true })
+    await user.click(button('Refresh'))
+    const said = await screen.findByText('We could not refresh. Check your connection and try again.', undefined, SLOW)
+    await waitFor(() => expect(said.closest('[tabindex="-1"]')).toHaveFocus())
+  })
+
+  it('brings a sheet’s message into view', async () => {
+    const seen: string[] = []
+    const before = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.textContent ?? '')
+    }
+    try {
+      db().faults.push({ method: 'POST', path: `/v1/vendor/orders/${CONFIRMED}/ship`, status: 503, code: 'service_unavailable', message: 'We could not reach the store system. Nothing was changed. Try again.' })
+      const { user } = await openOrder(CONFIRMED)
+      await user.click(button('Mark as shipped'))
+      const sheet = within(await screen.findByRole('dialog'))
+      await user.click(sheet.getByRole('button', { name: 'Mark as shipped' }))
+      await sheet.findByRole('alert', undefined, SLOW)
+      expect(seen).toContain('We could not reach the store system. Nothing was changed. Try again.')
+    } finally {
+      Element.prototype.scrollIntoView = before
+    }
+  })
+
   it('shows an overdue order as overdue, still open to confirm', async () => {
     await openOrder(OVERDUE)
     expect(screen.getByText('Overdue')).toBeInTheDocument()
@@ -386,8 +589,9 @@ describe('new orders elsewhere in the portal', () => {
   it.each([['mobile' as const], ['desktop' as const]])('are counted on Home on %s, with the first time to confirm by', async (viewport) => {
     const { user, router } = await renderApp({ route: '/', viewport })
     const card = within(await screen.findByRole('region', { name: '3 new orders to confirm' }, SLOW))
-    // One of them is past its time.
-    expect(card.getByText('One is overdue: confirm it now.')).toBeInTheDocument()
+    // Past its time. How many are, the server does not say, so no number is given.
+    expect(card.getByText('A confirm-by time has passed. Confirm now.')).toBeInTheDocument()
+    expect(card.queryByText(/One is|overdue: confirm it/)).toBeNull()
     await user.click(card.getByRole('link', { name: 'See new orders' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/orders'))
   })

@@ -78,7 +78,7 @@ export const ordersCopy = {
   home: {
     title: (n: number) => `${orders(n)} to confirm`,
     soonest: (when: string) => `The first one: confirm by ${when}.`,
-    overdue: 'One is overdue: confirm it now.',
+    overdue: 'A confirm-by time has passed. Confirm now.',
     action: 'See new orders',
     error: 'We could not check for new orders',
   },
@@ -105,6 +105,9 @@ export const ordersCopy = {
     call: (phone: string) => `Call ${phone}`,
     phoneLater: 'The phone number shows here once you confirm the order.',
     phoneComing: 'The phone number will show here shortly.',
+    delivery: 'Delivery',
+    courier: 'Courier',
+    tracking: 'Tracking number',
     history: 'History',
     historyEmpty: 'Nothing has happened to this order yet.',
     historyError: 'The history did not load',
@@ -153,6 +156,7 @@ export const ordersCopy = {
     paymentPending: 'Waiting for the customer’s payment.',
     unanswered: 'This may have been saved. Refresh before trying again.',
     refresh: 'Refresh',
+    refreshFailed: 'We could not refresh. Check your connection and try again.',
   },
 } as const
 

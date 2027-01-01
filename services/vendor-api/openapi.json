@@ -1683,6 +1683,17 @@
             ],
             "title": "Confirmed At"
           },
+          "courier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Courier Name"
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -1771,6 +1782,17 @@
             "title": "Total Paise",
             "type": "integer"
           },
+          "tracking_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Ref"
+          },
           "vendor_net_paise": {
             "title": "Vendor Net Paise",
             "type": "integer"
@@ -1803,7 +1825,9 @@
           "delivered_at",
           "cancelled_at",
           "cancel_reason",
-          "version"
+          "version",
+          "courier_name",
+          "tracking_ref"
         ],
         "title": "OrderDetailOut",
         "type": "object"

@@ -31,6 +31,8 @@ interface SheetProps {
   onClose: () => void
 }
 
+const showProblem = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: 'nearest' })
+
 // A dialog on tablets and laptops; on phones a sheet from the bottom, above the keyboard.
 function Sheet({ open, sending, keepFocus, onClose, onSubmit, title, children, actions, problem }: SheetProps & { onSubmit: (event: FormEvent) => void; title: string; children: ReactNode; actions: ReactNode }) {
   const titleId = useId()
@@ -59,7 +61,8 @@ function Sheet({ open, sending, keepFocus, onClose, onSubmit, title, children, a
         <DialogContent>
           {children}
           {problem && (
-            <Typography role="alert" variant="body2" color="error" sx={{ mt: 2 }}>
+            // On a phone with the keyboard open it is below what shows of the sheet.
+            <Typography ref={showProblem} role="alert" variant="body2" color="error" sx={{ mt: 2 }}>
               {problem.message}
             </Typography>
           )}
@@ -77,6 +80,7 @@ export function ShipSheet({ onSubmit, ...sheet }: SheetProps & { onSubmit: (body
   // Kept while the sheet is closed, so what was typed is still there after a try that failed.
   const [courier, setCourier] = useState('')
   const [tracking, setTracking] = useState('')
+  const trackingInput = useRef<HTMLInputElement>(null)
   return (
     <Sheet
       {...sheet}
@@ -107,12 +111,19 @@ export function ShipSheet({ onSubmit, ...sheet }: SheetProps & { onSubmit: (body
           onChange={(event) => setCourier(event.target.value)}
           error={Boolean(sheet.problem?.fields.courier_name)}
           helperText={sheet.problem?.fields.courier_name ?? copy.courierHint}
+          // "Next" on the phone keyboard: Enter would send the form, and shipping cannot be undone.
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.repeat) return
+            event.preventDefault()
+            trackingInput.current?.focus()
+          }}
           fullWidth
           autoComplete="off"
           sx={inputSx}
           slotProps={{ htmlInput: { maxLength: COURIER_MAX, enterKeyHint: 'next' } }}
         />
         <TextField
+          inputRef={trackingInput}
           label={copy.tracking}
           value={tracking}
           onChange={(event) => setTracking(event.target.value)}

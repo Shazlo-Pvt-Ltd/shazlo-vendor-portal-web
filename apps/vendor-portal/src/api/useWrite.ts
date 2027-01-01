@@ -2,7 +2,7 @@ import { useMutation, type UseMutationOptions } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { currentSessionOwner, holdSession, type SessionHold } from './session'
 
-interface WriteOptions<TData, TVars> extends Pick<UseMutationOptions, 'gcTime' | 'networkMode'> {
+interface WriteOptions<TData, TVars> extends Pick<UseMutationOptions, 'gcTime' | 'mutationKey' | 'networkMode'> {
   /** With more than one step, call `hold.check()` before each later write, and `hold.isSame()` before touching the cache. */
   mutationFn: (vars: TVars, hold: SessionHold) => Promise<TData>
   onSuccess?: (data: TData) => void

@@ -23,7 +23,7 @@ from vendor_api.db.models import (
 )
 from vendor_api.db.scoped import scoped_select
 from vendor_api.services.order_actions import Actor, OrderState, ask_core, order_state
-from vendor_api.services.order_page import OrderHistoryOut, order_history
+from vendor_api.services.order_page import OrderHistoryOut, courier_of, order_history
 
 router = APIRouter(prefix="/vendor/orders", tags=["orders"])
 
@@ -126,6 +126,9 @@ class OrderDetailOut(OrderSummaryOut):
     cancelled_at: datetime | None
     cancel_reason: str | None
     version: int
+    # As last taken by Core, from the seller's ship or our team's correction; null when not given.
+    courier_name: str | None
+    tracking_ref: str | None
 
 
 async def _own_order(db: Db, scope: VendorScope, order_id: uuid.UUID) -> VendorOrder:
@@ -200,6 +203,7 @@ async def get_order(
         .order_by(VendorOrderItem.position)
     )
     address = order.address_snapshot
+    courier_name, tracking_ref = await courier_of(db, order.order_id)
     return OrderDetailOut(
         **_summary(order).model_dump(),
         subtotal_paise=order.subtotal_paise,
@@ -216,6 +220,8 @@ async def get_order(
         cancelled_at=order.cancelled_at,
         cancel_reason=order.cancel_reason,
         version=order.version,
+        courier_name=courier_name,
+        tracking_ref=tracking_ref,
     )
 
 
