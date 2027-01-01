@@ -108,6 +108,23 @@ EXPECTED_COLUMNS: dict[tuple[str, str], set[tuple[str, str]]] = {
         for column in VendorOrder.__table__.columns
         if column.name not in ("customer_name", "customer_phone", "address_snapshot")
     },
+    # The lines and the history of an order, for the admin's order page (0027).
+    ("vendor_order_items", ADMIN_ROLE): {
+        (name, R)
+        for name in (
+            "order_id",
+            "position",
+            "title",
+            "size",
+            "color",
+            "image_url",
+            "unit_price_paise",
+            "quantity",
+        )
+    },
+    ("vendor_order_facts", ADMIN_ROLE): {
+        (name, R) for name in ("order_id", "version", "to_status", "occurred_at", "reason")
+    },
     # Who to email about an order.
     ("vendors", RECEIVER_ROLE): {("id", R), ("name", R), ("email", R)},
     # Who a vendor's users are, for the vendor detail and the review queue; not their password.

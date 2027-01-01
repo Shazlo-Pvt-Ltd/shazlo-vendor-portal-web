@@ -1,10 +1,14 @@
-"""Admins' order routes (`/v1/admin/orders`, design 6). The list leaves out the customer's name,
-phone and address, which the admin login cannot read. The admin who acts is the token's `sub`.
+"""Admins' order routes (`/v1/admin/orders`, design 6). Nothing here carries the customer's name,
+phone or address, which the admin login cannot read. The admin who acts is the token's `sub`.
+
+Core decides whether an order may change (ADR 0008). The two routes that record money are also
+checked here against the copy: the order's total and nothing else is recorded as collected, and a
+refund is only for money received, never more than the total.
 """
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
@@ -12,9 +16,16 @@ from sqlalchemy import func, select
 
 from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
 from vendor_api.api.common import Db, no_store
-from vendor_api.core.errors import ApiError
+from vendor_api.core.errors import ApiError, FieldProblems
 from vendor_api.core.validation import MultilineText, Trimmed, VisibleText
-from vendor_api.db.models import OrderStatus, PaymentMethod, PaymentStatus, VendorOrder
+from vendor_api.db.models import (
+    OrderStatus,
+    PaymentMethod,
+    PaymentStatus,
+    Vendor,
+    VendorOrder,
+    VendorOrderItem,
+)
 from vendor_api.services.order_actions import (
     Actor,
     OrderState,
@@ -22,12 +33,35 @@ from vendor_api.services.order_actions import (
     order_state,
     refund_state,
 )
+from vendor_api.services.order_page import (
+    OrderHistoryOut,
+    Refund,
+    courier_of,
+    order_history,
+    refunds_of,
+    standing_refund,
+)
 
 router = APIRouter(
     prefix="/admin/orders", tags=["admin-orders"], dependencies=[Depends(reviewer_dependency)]
 )
 
 ORDER_NOT_FOUND = ApiError.kind(404, "not_found", "This order was not found.")
+INVALID_TRANSITION = ApiError.kind(
+    409, "invalid_transition", "The order can no longer be changed this way. Reload it."
+)
+REFUND_SENT = ApiError.kind(409, "refund_already_sent", "A refund was already sent for this order.")
+REFUND_UNCONFIRMED = ApiError.kind(
+    409,
+    "refund_unconfirmed",
+    "A refund for this order may already have been made. Reload it, then retry that refund.",
+)
+KEY_REUSED = ApiError.kind(
+    409, "idempotency_conflict", "This request was already used for a different change."
+)
+
+# The states a refund may start from, once the money was received.
+REFUNDABLE = (OrderStatus.DELIVERED, OrderStatus.RETURNED, OrderStatus.CANCELLED)
 
 Reason = Annotated[MultilineText, Trimmed]
 Name = Annotated[VisibleText, Trimmed]
@@ -75,12 +109,51 @@ class AdminOrderOut(BaseModel):
     id: uuid.UUID
     number: str
     vendor_id: uuid.UUID
+    vendor_name: str
     status: OrderStatus
     payment_method: PaymentMethod
     payment_status: PaymentStatus
     total_paise: int
     placed_at: datetime
     confirmation_due_at: datetime | None
+
+
+class AdminOrderItemOut(BaseModel):
+    title: str
+    size: str | None
+    color: str | None
+    image_url: str | None
+    unit_price_paise: int
+    quantity: int
+
+
+class AdminRefundOut(BaseModel):
+    """A refund Core accepted, or one that may have been made."""
+
+    state: Literal["accepted", "unconfirmed"]
+    amount_paise: int
+    reason: str
+    # Send this key, with the same amount and reason, to try an unconfirmed refund again.
+    idempotency_key: uuid.UUID | None
+    requested_at: datetime
+
+
+class AdminOrderDetailOut(AdminOrderOut):
+    subtotal_paise: int
+    delivery_fee_paise: int
+    commission_bps: int
+    commission_paise: int
+    vendor_net_paise: int
+    items: list[AdminOrderItemOut]
+    confirmed_at: datetime | None
+    shipped_at: datetime | None
+    delivered_at: datetime | None
+    cancelled_at: datetime | None
+    cancel_reason: str | None
+    courier_name: str | None
+    tracking_ref: str | None
+    refund: AdminRefundOut | None
+    version: int
 
 
 class AdminOrderPageOut(BaseModel):
@@ -96,6 +169,43 @@ class RefundAcceptedOut(BaseModel):
     order: OrderState | None
 
 
+# Named columns: the admin login has no right on the customer's.
+SUMMARY = (
+    VendorOrder.order_id.label("id"),
+    VendorOrder.number,
+    VendorOrder.vendor_id,
+    Vendor.name.label("vendor_name"),
+    VendorOrder.status,
+    VendorOrder.payment_method,
+    VendorOrder.payment_status,
+    VendorOrder.total_paise,
+    VendorOrder.placed_at,
+    VendorOrder.confirmation_due_at,
+)
+DETAIL = (
+    *SUMMARY,
+    VendorOrder.subtotal_paise,
+    VendorOrder.delivery_fee_paise,
+    VendorOrder.commission_bps,
+    VendorOrder.commission_paise,
+    VendorOrder.vendor_net_paise,
+    VendorOrder.confirmed_at,
+    VendorOrder.shipped_at,
+    VendorOrder.delivered_at,
+    VendorOrder.cancelled_at,
+    VendorOrder.cancel_reason,
+    VendorOrder.version,
+)
+ITEM = (
+    VendorOrderItem.title,
+    VendorOrderItem.size,
+    VendorOrderItem.color,
+    VendorOrderItem.image_url,
+    VendorOrderItem.unit_price_paise,
+    VendorOrderItem.quantity,
+)
+
+
 @router.get("")
 async def list_all_orders(
     response: Response,
@@ -106,18 +216,7 @@ async def list_all_orders(
 ) -> AdminOrderPageOut:
     """Every vendor's orders from the copy, newest first."""
     no_store(response)
-    # Named columns: the admin login has no right on the customer's.
-    query = select(
-        VendorOrder.order_id.label("id"),
-        VendorOrder.number,
-        VendorOrder.vendor_id,
-        VendorOrder.status,
-        VendorOrder.payment_method,
-        VendorOrder.payment_status,
-        VendorOrder.total_paise,
-        VendorOrder.placed_at,
-        VendorOrder.confirmation_due_at,
-    )
+    query = select(*SUMMARY).join(Vendor, Vendor.id == VendorOrder.vendor_id)
     count = select(func.count(VendorOrder.order_id))
     if status is not None:
         query = query.where(VendorOrder.status == status)
@@ -130,6 +229,62 @@ async def list_all_orders(
     )
     items = [AdminOrderOut.model_validate(dict(row)) for row in rows.mappings()]
     return AdminOrderPageOut(items=items, total=total or 0, limit=limit, offset=offset)
+
+
+def _refund_out(refund: Refund | None) -> AdminRefundOut | None:
+    if refund is None:
+        return None
+    return AdminRefundOut(
+        state=refund.state,
+        amount_paise=refund.detail["amount_paise"],
+        reason=refund.detail["reason"],
+        # The admin's part of `refund:{order}:{key}`.
+        idempotency_key=(
+            uuid.UUID(refund.key.rsplit(":", 1)[-1])
+            if refund.state == "unconfirmed" and refund.key is not None
+            else None
+        ),
+        requested_at=refund.requested_at,
+    )
+
+
+@router.get("/{order_id}")
+async def get_any_order(order_id: uuid.UUID, response: Response, db: Db) -> AdminOrderDetailOut:
+    """One order: its items, money, courier and what is known of a refund."""
+    no_store(response)
+    found = await db.execute(
+        select(*DETAIL)
+        .join(Vendor, Vendor.id == VendorOrder.vendor_id)
+        .where(VendorOrder.order_id == order_id)
+    )
+    order = found.mappings().one_or_none()
+    if order is None:
+        raise ORDER_NOT_FOUND
+    items = await db.execute(
+        select(*ITEM).where(VendorOrderItem.order_id == order_id).order_by(VendorOrderItem.position)
+    )
+    courier_name, tracking_ref = await courier_of(db, order_id)
+    return AdminOrderDetailOut.model_validate(
+        {
+            **order,
+            "items": [dict(item) for item in items.mappings()],
+            "courier_name": courier_name,
+            "tracking_ref": tracking_ref,
+            "refund": _refund_out(standing_refund(await refunds_of(db, order_id))),
+        }
+    )
+
+
+@router.get("/{order_id}/events")
+async def get_any_order_history(order_id: uuid.UUID, response: Response, db: Db) -> OrderHistoryOut:
+    """The statuses Core has reported for the order, in Core's order."""
+    no_store(response)
+    placed_at = await db.scalar(
+        select(VendorOrder.placed_at).where(VendorOrder.order_id == order_id)
+    )
+    if placed_at is None:
+        raise ORDER_NOT_FOUND
+    return await order_history(db, order_id, placed_at)
 
 
 async def _vendor_of(db: Db, order_id: uuid.UUID) -> uuid.UUID:
@@ -196,8 +351,30 @@ async def record_payment_collected(
     admin: Reviewer,
     body: PaymentCollectedRequest,
 ) -> OrderState:
-    """Cash or UPI collected on delivery."""
+    """Cash or UPI collected on delivery: the order's total, once it is delivered. A short or
+    over amount is settled with the courier first, not recorded."""
+    # `shipped` passes: the copy may not yet show a delivery Core has just taken, and Core
+    # refuses an order that is not delivered.
     no_store(response)
+    found = await db.execute(
+        select(
+            VendorOrder.status,
+            VendorOrder.payment_method,
+            VendorOrder.payment_status,
+            VendorOrder.total_paise,
+        ).where(VendorOrder.order_id == order_id)
+    )
+    order = found.one_or_none()
+    if order is None:
+        raise ORDER_NOT_FOUND
+    if (
+        order.status not in (OrderStatus.SHIPPED, OrderStatus.DELIVERED)
+        or order.payment_status != PaymentStatus.PENDING
+        or order.payment_method == PaymentMethod.ONLINE
+    ):
+        raise INVALID_TRANSITION
+    if body.amount_paise != order.total_paise:
+        raise FieldProblems({"amount_paise": "Record the order's total."})
     return await _ask(request, db, admin, order_id, "payment-collected", body)
 
 
@@ -225,17 +402,47 @@ async def refund_order(
     idempotency_key: Annotated[uuid.UUID, Header(alias="Idempotency-Key")],
 ) -> RefundAcceptedOut:
     """Send one new `Idempotency-Key` per refund meant, and the same one to try it again: Core
-    then pays it once."""
+    then pays it once. An order is refunded once from here: while one refund is accepted, or may
+    have been made, another key is refused."""
     no_store(response)
+    key = f"refund:{order_id}:{idempotency_key}"
+    # Two admins at once: the second waits until the first is on record (`ask_core` commits it).
+    lock = func.hashtextextended(f"vendor-api:refund:{order_id}", 0)
+    await db.execute(select(func.pg_advisory_xact_lock(lock)))
+    found = await db.execute(
+        select(
+            VendorOrder.vendor_id,
+            VendorOrder.status,
+            VendorOrder.payment_status,
+            VendorOrder.total_paise,
+        ).where(VendorOrder.order_id == order_id)
+    )
+    order = found.one_or_none()
+    if order is None:
+        raise ORDER_NOT_FOUND
+    refunds = await refunds_of(db, order_id)
+    retried = refunds.get(key)
+    if retried is not None:
+        # Made, or maybe: Core answers the same request under the same key without paying twice.
+        if retried.detail != body.model_dump():
+            raise KEY_REUSED
+    else:
+        other = standing_refund(refunds)
+        if other is not None:
+            raise REFUND_SENT if other.state == "accepted" else REFUND_UNCONFIRMED
+        if order.payment_status != PaymentStatus.PAID or order.status not in REFUNDABLE:
+            raise INVALID_TRANSITION
+        if body.amount_paise > order.total_paise:
+            raise FieldProblems({"amount_paise": "Refund the order's total or less."})
     state = await ask_core(
         db,
         request.app.state.core,
         order_id=order_id,
-        vendor_id=await _vendor_of(db, order_id),
+        vendor_id=order.vendor_id,
         actor=Actor("admin", admin.id),
         action="refund",
         read=refund_state,
         detail=body.model_dump(),
-        idempotency_key=f"refund:{order_id}:{idempotency_key}",
+        idempotency_key=key,
     )
     return RefundAcceptedOut(id=order_id, order=state)
