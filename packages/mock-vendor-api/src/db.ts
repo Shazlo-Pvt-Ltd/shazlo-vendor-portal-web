@@ -103,7 +103,7 @@ export interface CommissionRules {
 
 export interface MockVendorApi {
   now: () => Date
-  /** The one row of `commission_rules`: seeded with 40% and two decimals, as migration 0025 does. */
+  /** The one row of `commission_rules`: seeded with 40% and two decimals, as migration 0026 does. */
   commissionRules: CommissionRules
   vendors: VendorRecord[]
   products: ProductRecord[]

@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import type * as M from '../../../api/model'
@@ -37,9 +38,16 @@ export function toApproveBody(values: ApprovalValues) {
 }
 
 export function useApprovalForm(vendor: M.VendorDetail) {
-  return useForm<ApprovalValues>({
+  const form = useForm<ApprovalValues>({
     resolver: zodResolver(approvalSchema(vendor.commission.rules, asksOwnWork(vendor))),
     defaultValues: { commission: rateText(waitingProposal(vendor.commission)), agreement: false, own_work: false },
     mode: 'onChange',
   })
+  // A prefilled rate the rules do not allow is marked on the field, not left to a disabled button.
+  const { trigger, getValues } = form
+  const { max_bps, decimals } = vendor.commission.rules
+  useEffect(() => {
+    if (getValues('commission')) void trigger('commission')
+  }, [max_bps, decimals, trigger, getValues])
+  return form
 }

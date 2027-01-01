@@ -381,6 +381,24 @@ describe('A-09 Commission rules from vendor-api (#351)', { timeout: 30_000 }, ()
     expect(within(card()).getByText('Today’s rules allow whole numbers only, and not 12.5%. Send it back, or set a rate.')).toBeInTheDocument()
   })
 
+  it('says why an approval was refused when the rules changed after the page was read, and reads them again', async () => {
+    const { user, db } = await open(VENDOR_IDS.indigo, 'Indigo Loom')
+    db.commissionRules = { max_bps: 800, step_bps: 100 }
+    await user.click(within(card()).getByRole('button', { name: 'Approve 10%' }))
+    expect(await within(card()).findByText('Today’s rules allow up to 8%, and not 10%. Send it back, or set a rate.')).toBeInTheDocument()
+    expect(within(card()).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Request validation failed')).not.toBeInTheDocument()
+    expect(vendorOf(db, VENDOR_IDS.indigo).commission.state).toBe('proposed')
+  })
+
+  it('marks a prefilled proposal the rules no longer allow on the approval field', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
+    view.db.commissionRules = { max_bps: 800, step_bps: 100 }
+    await screen.findByRole('heading', { level: 1, name: 'Saanjh Label' }, { timeout: 10_000 })
+    const rate = within(screen.getByRole('region', { name: 'Approval settings' })).getByRole('textbox', { name: 'Commission' })
+    await waitFor(() => expect(rate).toHaveAttribute('aria-invalid', 'true'))
+  })
+
   it('still shows an agreed rate the rules no longer allow', async () => {
     const view = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
     view.db.commissionRules = { max_bps: 1000, step_bps: 100 }

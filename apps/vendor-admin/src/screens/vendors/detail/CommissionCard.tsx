@@ -157,7 +157,9 @@ export function CommissionCard({ vendor, primary, onDone, onFailed }: Props) {
       await action.mutateAsync({ step: 'approve', proposed_bps: proposed })
       onDone(copy.approveBanner(name, formatRate(proposed)), copy.approveDone(name, formatRate(proposed)))
     } catch (error) {
-      onFailed(error as Error)
+      // The card has no rate field: say what the field error says, not "Request validation failed".
+      const refused = error instanceof ApiError ? error.fields.proposed_bps : undefined
+      onFailed(refused ? new Error(refused) : (error as Error))
     } finally {
       approving.current = false
     }

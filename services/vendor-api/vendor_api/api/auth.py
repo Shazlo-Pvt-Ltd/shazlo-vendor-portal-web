@@ -297,7 +297,10 @@ async def signup(
             Check("email", body.email.strip().lower(), settings.rate_limit_signup_email),
         ],
     )
-    problems = body.rule_problems(await read_rules(db))
+    rules = await read_rules(db)
+    # Nothing is written yet: end the read, so no connection is held while the password is hashed.
+    await db.commit()
+    problems = body.rule_problems(rules)
     if problems:
         raise FieldProblems(problems)
     if not body.terms_accepted:
