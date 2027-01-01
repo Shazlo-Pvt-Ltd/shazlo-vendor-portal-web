@@ -40,7 +40,7 @@ vendor-api is one package that runs as **two apps**, so the Vendor Portal and Sh
 `vendor_api.events_main:app` (port 8005, `vendor-events-api` in compose) serves `POST /internal/v1/events`, `/health` and `/ready`, and nothing else. It builds the portal's read copy of orders (`vendor_orders`, `vendor_order_items`) and emails the seller about a new order and an overdue confirmation. The contract, signing and answers are in [`contracts/`](../../contracts/README.md).
 
 - **Never publish it.** Core reaches it on the private network. No public hostname or proxy rule may route to port 8005; the seller and admin apps do not have the route.
-- **Settings:** `DATABASE_URL` (its own login), `INTERNAL_HMAC_SECRET_INBOUND` (the secret Core signs with, at least 32 characters; Core calls it `INTERNAL_HMAC_SECRET_OUTBOUND`), the SMTP settings and `PORTAL_BASE_URL`, and the required `REDIS_URL` (unused).
+- **Settings:** `DATABASE_URL` (its own login), `INTERNAL_HMAC_SECRET_INBOUND` (the secret Core signs with, at least 32 characters; Core calls it `INTERNAL_HMAC_SECRET_OUTBOUND`), `INTERNAL_HMAC_KEY_ID_INBOUND` (the `X-Shazlo-Key-Id` Core sends with it, `k1` unless set), the SMTP settings and `PORTAL_BASE_URL`, and the required `REDIS_URL` (unused).
 - **Repeated and late events are harmless:** event ids are stored once, and an order's status, version and times are worked out from everything received about it, also what arrived before the order.
 - **Account deletion:** `customer.deleted` blanks the name, phone and address, also on an order that arrives afterwards. Events themselves are not kept.
 - **Emails** are sent after the commit and retried in memory, like the other apps': a process that stops in between loses the email, not the order.

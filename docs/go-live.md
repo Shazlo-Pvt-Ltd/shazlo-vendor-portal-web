@@ -122,7 +122,7 @@ docker run --rm -v "$DB_CA_FILE:/run/db-ca.pem:ro" -e ENV -e DATABASE_URL -e DAT
 | Seller app | `vendor-api` (default command) | 8002 |
 | Admin app | `vendor-api`, `uvicorn vendor_api.admin_main:app --host 0.0.0.0 --port 8004 --no-proxy-headers`; point the healthcheck at 8004 | 8004 |
 | Worker | `vendor-api`, `python -m vendor_api.worker`; disable the healthcheck; allow 45 seconds to stop | none |
-| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_SECRET_INBOUND`, a `DATABASE_URL` with the `vendor_receiver_app` login (`sslmode=verify-full`, as below) and the seller app's `REDIS_URL`, `JWT_ISSUER`, SMTP and `PORTAL_BASE_URL` settings; run it with the container limits below; point the healthcheck at 8005. **Private network only, never behind a public hostname** | 8005 |
+| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_SECRET_INBOUND` (and `INTERNAL_HMAC_KEY_ID_INBOUND` if Core's key id is not `k1`), a `DATABASE_URL` with the `vendor_receiver_app` login (`sslmode=verify-full`, as below) and the seller app's `REDIS_URL`, `JWT_ISSUER`, SMTP and `PORTAL_BASE_URL` settings; run it with the container limits below; point the healthcheck at 8005. **Private network only, never behind a public hostname** | 8005 |
 
 Put an HTTPS proxy in front of the three APIs. Set `ENV=prod` on every one of them.
 
