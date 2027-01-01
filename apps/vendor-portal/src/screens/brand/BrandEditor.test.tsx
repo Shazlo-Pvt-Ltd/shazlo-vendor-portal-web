@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { contrastRatio, neutral } from '@shazlo/ui'
 import { delay, http } from 'msw'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEMO_STAFF, nextId, type BrandContent, type MockDb } from '../../mocks/db'
@@ -346,6 +347,14 @@ describe('V-05 Brand page: the preview', () => {
     await openBrandPage()
     expect(document.querySelector('img[src^="javascript"]')).toBeNull()
     expect(within(screen.getByRole('group', { name: /^Cover image/ })).getByText('No cover image yet')).toBeInTheDocument()
+  })
+
+  it('writes the empty cover in an ink that passes AA on its background (#449)', async () => {
+    draftOf().banner_asset_id = null
+    await openBrandPage()
+    const text = within(screen.getByRole('group', { name: /^Cover image/ })).getByText('No cover image yet')
+    expect(text).toHaveStyle({ color: neutral.inkSecondary })
+    expect(contrastRatio(neutral.inkSecondary, neutral.placeholder)).toBeGreaterThanOrEqual(4.5)
   })
 
   it('puts the preview under the form behind a button on phones', async () => {
