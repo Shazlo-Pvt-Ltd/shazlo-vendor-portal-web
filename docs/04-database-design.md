@@ -65,7 +65,7 @@
 | 5 | `refresh_tokens` | family_id, subject_type, subject_id, token_hash, expires_at, revoked_at, replaced_by | Unique token_hash; (family_id) |
 | 6 | `vendor_policies` | vendor_id (FK), returnable, return_window_days, return_shipping_paid_by, processing_hours, notes | Unique vendor_id |
 | 7 | `vendor_locations` | vendor_id (FK), label, line1, line2, city, state, pincode, is_default | (vendor_id); unique (vendor_id) where is_default |
-| 8 | `vendor_status_events` (bigint id) | vendor_id (FK), from_status, to_status, actor_id, reason | (vendor_id, id) |
+| 8 | `vendor_status_events` (bigint id) | vendor_id (FK), from_status, to_status, actor_id, reason, own_work_confirmed | (vendor_id, id) |
 | 9 | `categories` | parent_id (FK categories), name, slug, level | Unique slug; (parent_id) |
 | 10 | `products` | vendor_id (FK), title, description, category_id (FK), gender, fabric, attributes, status, rejection_reason, returnable, return_window_days, weight_grams, min_price_paise, max_price_paise, version, published_at | (vendor_id, status); (status, created_at); (category_id) |
 | 11 | `product_variants` | product_id (FK), vendor_id (FK), sku, size, color, price_paise, mrp_paise, is_active | Unique (product_id, size, color); unique (vendor_id, sku); check price_paise > 0, mrp_paise >= price_paise |

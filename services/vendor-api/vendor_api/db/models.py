@@ -215,6 +215,12 @@ class VendorStatusEvent(Base):
         CheckConstraint(_one_of("actor_type", ActorType), name="actor_type_values"),
         # An admin or a vendor user acted as someone; only the system acts as nobody.
         CheckConstraint("actor_type = 'system' OR actor_id IS NOT NULL", name="actor_id_required"),
+        # Only an admin's approval of an application carries the reviewer's tick.
+        CheckConstraint(
+            "own_work_confirmed IS NULL OR (own_work_confirmed AND to_status = 'approved' "
+            "AND actor_type = 'admin' AND from_status IS NOT DISTINCT FROM 'pending')",
+            name="own_work_on_approval",
+        ),
         Index("ix_vendor_status_events_vendor_id_id", "vendor_id", "id"),
         # The admins' summary: the latest application decisions, and those since midnight (#335).
         Index("ix_vendor_status_events_created_at", "created_at"),
@@ -229,6 +235,8 @@ class VendorStatusEvent(Base):
     actor_type: Mapped[str] = mapped_column(String(16))
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     reason: Mapped[str | None] = mapped_column(Text)
+    # The reviewer's word that the applicant's Instagram or website shows their own work.
+    own_work_confirmed: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = _created_at()
 
 

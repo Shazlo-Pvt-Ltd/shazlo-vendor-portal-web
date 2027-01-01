@@ -352,6 +352,7 @@ describe('A-09 Approving an application asks for the rate', { timeout: 30_000 },
     expect(rate).toHaveValue('')
     expect(rate).toHaveAccessibleDescription('The brand did not propose a rate. Enter the one you agreed with them.')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('checkbox', { name: 'I checked that the Instagram or website shows their own work' }))
     const approve = screen.getByRole('button', { name: 'Approve vendor' })
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Enter the commission below to approve.')

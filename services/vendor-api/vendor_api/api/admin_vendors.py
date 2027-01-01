@@ -12,7 +12,15 @@ from datetime import datetime
 from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.api.admin import AdminRequest, Reviewer, reviewer_dependency
@@ -106,6 +114,9 @@ class ApproveVendorRequest(AdminRequest):
     agreement_ref: VisibleText | None = Field(default=None, max_length=100)
     # Must be the email the vendor signed up with: changing the login email is not built.
     owner_email: str | None = Field(default=None, max_length=320)
+    # The reviewer checked that the Instagram or website shows the applicant's own work: needed to
+    # approve a pending vendor that gave a link, and ignored otherwise.
+    own_work_confirmed: StrictBool | None = None
     # The status the reviewer saw: `409 invalid_status_transition` if it is another now.
     expected_status: Literal["pending", "suspended"] | None = None
 
@@ -493,7 +504,8 @@ async def approve_vendor(
     `commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`
     for one that is already approved, or not in `expected_status`; `409 owner_email_unverified` for
     an applicant (a rejected one too) who signed up and has not verified the login email; `422` for
-    an `owner_email` other than the one the vendor signed up with."""
+    an `owner_email` other than the one the vendor signed up with, and for a **pending** vendor that
+    gave an Instagram or website without `own_work_confirmed: true`."""
     return await _change(
         VendorAction.APPROVE,
         vendor_id,
@@ -506,7 +518,12 @@ async def approve_vendor(
         admin,
         commissions,
         expected=VendorStatus(body.expected_status) if body.expected_status else None,
-        terms=ApprovalTerms(body.commission_bps, body.agreement_ref, body.owner_email),
+        terms=ApprovalTerms(
+            body.commission_bps,
+            body.agreement_ref,
+            body.owner_email,
+            bool(body.own_work_confirmed),
+        ),
     )
 
 

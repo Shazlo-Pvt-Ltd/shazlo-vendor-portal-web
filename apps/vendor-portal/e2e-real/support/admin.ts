@@ -44,7 +44,7 @@ async function admin<T>(request: APIRequestContext, method: 'GET' | 'POST', path
 }
 
 export async function approveVendor(request: APIRequestContext, vendorId: string): Promise<void> {
-  await admin(request, 'POST', `/vendors/${vendorId}/approve`, { commission_bps: 1200, agreement_ref: 'e2e', expected_status: 'pending' })
+  await admin(request, 'POST', `/vendors/${vendorId}/approve`, { commission_bps: 1200, agreement_ref: 'e2e', expected_status: 'pending', own_work_confirmed: true })
 }
 
 export async function suspendVendor(request: APIRequestContext, vendorId: string): Promise<void> {

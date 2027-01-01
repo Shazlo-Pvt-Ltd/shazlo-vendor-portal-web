@@ -21,6 +21,7 @@ from factories import (
     submittable_revision,
 )
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 from support import RecordingSender, record_emails
@@ -571,3 +572,96 @@ async def test_two_admins_deciding_one_applicant_at_once_decide_it_once(applican
             .where(VendorStatusEvent.vendor_id.in_(ids))
         )
     assert decided == len(ids)
+
+
+# --- The reviewer's "own work" tick (#438) ------------------------------------------------------
+
+
+async def own_work_stored(session: AsyncSession, vendor_id: uuid.UUID) -> list[bool | None]:
+    events = await session.scalars(
+        select(VendorStatusEvent.own_work_confirmed)
+        .where(VendorStatusEvent.vendor_id == vendor_id)
+        .order_by(VendorStatusEvent.id)
+    )
+    return list(events)
+
+
+@pytest.mark.parametrize("given_in", ["sign_up", "store_details"])
+@pytest.mark.parametrize("unticked", [{}, {"own_work_confirmed": False}])
+async def test_an_application_with_a_link_is_approved_only_with_the_own_work_tick(
+    tenants: Tenants,
+    session: AsyncSession,
+    emails: RecordingSender,
+    given_in: str,
+    unticked: dict[str, Any],
+) -> None:
+    if given_in == "sign_up":
+        vendor = await applicant(session, "indigo", website_or_instagram="@indigo")
+    else:
+        vendor = await applicant(session, "indigo")
+        await ships_from(session, vendor, "Jaipur", instagram_or_website="indigo.example")
+
+    refused = await call(
+        tenants, "POST", f"/{vendor}/approve", {"commission_bps": 1200, **unticked}
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "validation_error"
+    assert [(d["loc"], d["type"]) for d in refused.json()["error"]["details"]] == [
+        (["body", "own_work_confirmed"], "own_work_unconfirmed")
+    ]
+    after = (await call(tenants, "GET", f"/{vendor}")).json()
+    assert (after["status"], after["commission"]["state"]) == ("pending", "not_set")
+    assert await own_work_stored(session, vendor) == []
+    assert emails.sent == []
+
+    approved = await call(tenants, "POST", f"/{vendor}/approve", {"own_work_confirmed": True})
+
+    assert approved.status_code == 200, approved.text
+    assert await own_work_stored(session, vendor) == [True]
+
+
+@pytest.mark.parametrize(
+    ("status", "link"),
+    [("pending", None), ("rejected", "@indigo"), ("suspended", "@indigo")],
+)
+@pytest.mark.parametrize("sent", [{}, {"own_work_confirmed": True}])
+async def test_the_own_work_tick_is_asked_of_nothing_else_and_not_stored(
+    tenants: Tenants,
+    session: AsyncSession,
+    status: str,
+    link: str | None,
+    sent: dict[str, Any],
+) -> None:
+    vendor = await applicant(session, "indigo", status=status, website_or_instagram=link)
+
+    response = await call(tenants, "POST", f"/{vendor}/approve", sent)
+
+    assert response.status_code == 200, response.text
+    assert await own_work_stored(session, vendor) == [None]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"to_status": "pending"},
+        {"from_status": "suspended"},
+        {"actor_type": "vendor"},
+        {"own_work_confirmed": False},
+    ],
+)
+async def test_the_database_keeps_the_tick_on_an_admins_approval_of_an_application(
+    tenants: Tenants, session: AsyncSession, changes: dict[str, Any]
+) -> None:
+    event: dict[str, Any] = {
+        "vendor_id": tenants.a.vendor.id,
+        "from_status": "pending",
+        "to_status": "approved",
+        "actor_type": "admin",
+        "actor_id": uuid.uuid4(),
+        "own_work_confirmed": True,
+    }
+    session.add(VendorStatusEvent(**{**event, **changes}))
+    with pytest.raises(IntegrityError, match="own_work_on_approval"):
+        await session.commit()
+    await session.rollback()

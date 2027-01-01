@@ -162,7 +162,10 @@ async def test_store_details_commission_and_size_charts_end_to_end(
     assert detail["commission"]["agreed_bps"] == 1200
 
     # --- approval, suspension, reinstatement ---------------------------------------------------
-    seen(await w.http.post(f"/v1/admin/vendors/{vendor_id}/approve", json={}, headers=w.admin))
+    # The application has a website, so the reviewer says it shows the brand's own work (#438).
+    approve = f"/v1/admin/vendors/{vendor_id}/approve"
+    seen(await w.http.post(approve, json={}, headers=w.admin), 422)
+    seen(await w.http.post(approve, json={"own_work_confirmed": True}, headers=w.admin))
     login = await w.api.login(OWNER)
     assert login.status_code == 200
     vendor = {"Authorization": f"Bearer {login.json()['access_token']}"}

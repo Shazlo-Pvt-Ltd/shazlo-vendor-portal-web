@@ -608,6 +608,8 @@ async def _work_vendor(
         status=status,
         status_changed_at=now,
         status_reason="dev seed",
+        # A link, so that approving the application asks for the "own work" tick (#438).
+        website_or_instagram="@shazlo.work",
     )
     db.add(vendor)
     await db.flush()
