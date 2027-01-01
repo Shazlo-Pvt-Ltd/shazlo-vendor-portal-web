@@ -24,4 +24,7 @@ export const signedIn = [
   { name: 'change password', path: '/account/password', heading: /^Change password$/ },
   { name: 'help', path: '/help', heading: /^Help & support$/ },
   { name: 'team', path: '/team', heading: /^Team$/ },
+  { name: 'orders', path: '/orders', heading: /^Orders$/ },
+  // The demo seed's order ids are fixed (src/mocks/orders.ts).
+  { name: 'one order', path: '/orders/00000000-0000-4000-9000-000000000001', heading: /^Order SZ-10231$/ },
 ]

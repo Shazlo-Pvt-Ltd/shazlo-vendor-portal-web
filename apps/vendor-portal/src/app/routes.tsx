@@ -28,6 +28,8 @@ const BrandEditor = lazy(() => import('../screens/brand/BrandEditor'))
 const ProductList = lazy(() => import('../screens/products/ProductList'))
 const ProductEditor = lazy(() => import('../screens/products/ProductEditor'))
 const ReviewStatus = lazy(() => import('../screens/review/ReviewStatus'))
+const OrderList = lazy(() => import('../screens/orders/OrderList'))
+const OrderDetail = lazy(() => import('../screens/orders/OrderDetail'))
 const StoreHub = lazy(() => import('../screens/hubs/StoreHub'))
 const AccountHub = lazy(() => import('../screens/hubs/AccountHub'))
 const ChangePassword = lazy(() => import('../screens/account/ChangePassword'))
@@ -40,6 +42,7 @@ const StoreSection = lazy(() => import('../screens/store/StoreSection').then((m)
 const back = {
   home: { to: paths.overview, label: 'Home' },
   products: { to: paths.products, label: 'Products' },
+  orders: { to: paths.orders, label: 'Orders' },
   store: { to: paths.store, label: 'Store' },
   storeDetails: { to: paths.storeDetails, label: 'Store details' },
   account: { to: paths.account, label: 'Account' },
@@ -77,6 +80,9 @@ export const screens: Record<string, Screen> = {
   // The same wrapper as /products/new, so the editor stays mounted when a new product gets its address.
   '/products/:id': { element: <CatalogGate adding={false}><ProductEditor /></CatalogGate>, handle: { crumbs: [productsCrumb], back: back.products, fullScreen: true } },
   '/review': { element: <ReviewStatus />, handle: { crumbs: [{ label: 'Review status' }], back: back.home } },
+  '/orders': { element: <OrderList />, handle: { crumbs: [{ label: 'Orders' }] } },
+  // The page names its own last crumb (the order number) once it has loaded.
+  '/orders/:id': { element: <OrderDetail />, handle: { crumbs: [{ label: 'Orders', to: paths.orders }], back: back.orders } },
   '/store': { element: <StoreHub />, handle: { crumbs: [{ label: 'Store' }] } },
   '/store/details': { element: <StoreDetails />, handle: { crumbs: [{ label: 'Store details' }], back: back.store } },
   // One topic (pickup, payouts…); the page names its own crumb.

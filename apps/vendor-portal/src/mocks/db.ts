@@ -4,6 +4,7 @@ import type { ApiPhotoAngle, ApiSizeChartGroup } from '../api/wire'
 import { sizeCode } from '../lib/catalog'
 import { SEEDED_COMMISSION_RULES, type CommissionRules } from './storeRules'
 import { swatch, type SwatchVariant } from './swatch'
+import { seedOrders, type OrderRecord } from './orders'
 
 // An in-memory stand-in for vendor-api, in vendor-api's own records (revisions, assets,
 // submissions), seeded with Build 2's demo seller, Kalki Studio. It serves the tests and the demo
@@ -230,6 +231,7 @@ export interface MockDb {
   /** What the stand-in Cloudinary received, by public id: the URL it serves the file at. */
   uploads: Map<string, { url: string; bytes: number; format: string }>
   submissions: SubmissionRecord[]
+  orders: OrderRecord[]
   faults: Fault[]
 }
 
@@ -493,6 +495,7 @@ export function createDb({ now = () => new Date() }: { now?: () => Date } = {}):
     assets: new Map(),
     uploads: new Map(),
     submissions: [],
+    orders: [],
     faults: [],
   }
 
@@ -517,6 +520,7 @@ export function createDb({ now = () => new Date() }: { now?: () => Date } = {}):
   db.commissions.set(ruchi.id, NOT_SET)
 
   for (const seed of CATALOGUE) seedProduct(db, kalki.id, seed, t)
+  seedOrders(db, kalki.id, ruchi.id, t)
 
   const coverLive = addAsset(db, kalki.id, 'brand_banner', swatch('kalki-cover-live', 'detail'), at(12 * D))
   const coverDraft = addAsset(db, kalki.id, 'brand_banner', swatch('kalki-cover-draft', 'detail'), at(D))

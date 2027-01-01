@@ -31,6 +31,8 @@ export const portalRoutes: PortalRoute[] = [
   { path: '/products/new', title: 'New product', access: 'authenticated' },
   { path: '/products/:id', title: 'Edit product', access: 'authenticated' },
   { path: '/review', title: 'Review status', access: 'authenticated' },
+  { path: '/orders', title: 'Orders', access: 'authenticated' },
+  { path: '/orders/:id', title: 'Order', access: 'authenticated' },
   { path: '/store', title: 'Store', access: 'authenticated' },
   { path: '/store/details', title: 'Store details', access: 'authenticated' },
   { path: '/store/details/:section', title: 'Store details', access: 'authenticated' },

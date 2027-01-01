@@ -1945,6 +1945,18 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_confirmation_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Confirmation Due At"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -1958,7 +1970,8 @@
           "items",
           "total",
           "limit",
-          "offset"
+          "offset",
+          "next_confirmation_due_at"
         ],
         "title": "OrderPageOut",
         "type": "object"

@@ -62,6 +62,16 @@ export type AssetOut = Real['AssetOut']
 export type AssetKind = Real['AssetKind']
 export type SignResponse = Real['SignResponse']
 
+// ---- orders (issue 459) -------------------------------------------------------------------------------
+export type OrderSummaryOut = Real['OrderSummaryOut']
+export type OrderPageOut = Real['OrderPageOut']
+export type OrderDetailOut = Real['OrderDetailOut']
+export type OrderItemOut = Real['OrderItemOut']
+export type OrderHistoryOut = Real['OrderHistoryOut']
+/** What Core said the order is now, in answer to a confirm, ship or cancel. */
+export type OrderStateOut = Real['OrderState']
+export type ShipOrderBody = Real['ShipOrderRequest']
+
 // ---- brand profile -------------------------------------------------------------------------------
 export type DraftOut = Real['DraftOut']
 export type BrandProfileOut = Real['BrandProfileOut']

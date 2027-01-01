@@ -1669,6 +1669,8 @@ export interface components {
             items: components["schemas"]["OrderSummaryOut"][];
             /** Limit */
             limit: number;
+            /** Next Confirmation Due At */
+            next_confirmation_due_at: string | null;
             /** Offset */
             offset: number;
             /** Total */
