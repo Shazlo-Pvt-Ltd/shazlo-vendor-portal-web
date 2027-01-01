@@ -151,6 +151,16 @@ export interface ApplicationReceipt {
 // ---- commission and me ---------------------------------------------------------------------------
 
 export type CommissionState = 'not_set' | 'proposed' | 'sent_back' | 'agreed'
+/**
+ * What a new rate may be: Shazlo keeps the highest rate and its precision in vendor-api's database
+ * (`commission_rules`, issue 351), so the rate field's hint, check and parsing follow them.
+ */
+export interface CommissionRules {
+  /** The highest rate, in basis points (4000 = 40%). */
+  max_bps: number
+  /** Decimals a rate may have as a percentage: 2 (12.25%), 1 (12.5%) or 0 (12%). */
+  decimals: 0 | 1 | 2
+}
 export interface Commission {
   state: CommissionState
   agreed_bps: number | null
@@ -158,6 +168,8 @@ export interface Commission {
   note: string | null
   /** When the commission last changed; null before it ever did. */
   updated_at: string | null
+  /** What a new proposal may be. The agreed or proposed rate may predate them: it is shown as it is. */
+  rules: CommissionRules
 }
 export interface Me {
   vendor: {
@@ -540,6 +552,7 @@ export interface Schemas {
   VendorApplication: VendorApplication
   ApplicationReceipt: ApplicationReceipt
   CommissionState: CommissionState
+  CommissionRules: CommissionRules
   Commission: Commission
   Me: Me
   Summary: Summary

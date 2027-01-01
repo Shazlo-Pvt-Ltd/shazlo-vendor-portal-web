@@ -64,7 +64,7 @@ These are used as reference only. None of the code is reused.
 ## Phases
 Each phase matches a milestone in this repo. The bullets are the proposed scope; the actual issues are filed when the phase starts.
 
-Status (2026-12-26): Phases 0 to 4, 6 and 7 are delivered. Phase 5 (the vendor portal) is built on the real vendor-api in Build 2's design (#301); its browser tests against the real stack, with the accessibility checks (#223), are in `apps/vendor-portal/e2e-real`. Phases 6 (the Shazlo One shell) and 7 (its Vendors module) run on the real identity-api and vendor-api (#291), with browser tests against that stack (#346, #300); what is left around them is listed under each. Phase 8 has not started. One decision is still open from Phase 4: the central-app team has not signed off [ADR 0003](adr/0003-central-app-publishing-contract.md), so it is still `proposed` (issue #179).
+Status (2026-12-26): Phases 0 to 4, 6 and 7 are delivered. Phase 5 (the vendor portal) is built on the real vendor-api in Build 2's design (#301); its browser tests against the real stack, with the accessibility checks (#223), are in `apps/vendor-portal/e2e-real`. Phases 6 (the Shazlo One shell) and 7 (its Vendors module) run on the real identity-api and vendor-api (#291), with browser tests against that stack (#346, #300); what is left around them is listed under each. Phase 8 has not started. One decision is still open from Phase 4: the central-app team has not signed off [ADR 0003](adr/0003-central-app-publishing-contract.md), so it is still `proposed` (issue #179). On 2026-12-30 the decision-maker chose shared Supabase Postgres tables for products and orders for now, and a products microservice later ([ADR 0012](adr/0012-shared-supabase-products-and-orders-tables.md)); their schemas, the project, credentials and the cut-over are not defined yet.
 
 ### Phase 0: Foundation & security hygiene
 - Repo hygiene: untrack local env files and `node_modules`, fix `.gitignore`, and add `.env.example` files.
@@ -133,6 +133,8 @@ Delivered (as the issues #163 to #170), with these differences from the list abo
 - Unpublish and withdraw events.
 - Stub central receiver for local dev, plus a contract doc to align with the central-app team.
 
+*Update 2026-12-30:* for products and orders this push is to be replaced, for now, by shared Supabase Postgres tables ([ADR 0012](adr/0012-shared-supabase-products-and-orders-tables.md)); nothing changes in the code until their schemas and the cut-over are agreed.
+
 Delivered (as the issues #179 to #189), with these differences from the list above:
 - The worker is `python -m vendor_api.worker` (the `vendor-worker` compose service). It claims with `FOR UPDATE SKIP LOCKED`, sends an aggregate's events one at a time in version order, retries with the 30 s to 24 h backoff and marks an event `dead` after the 8th failed attempt. A request is cut off after 30 s, and a result is recorded only by the worker that still holds the claim (a claim token, migration 0009). The 30-day cleanup of `sent` rows keeps the latest row of each aggregate, which the outbox writer and the reconciliation read.
 - A `401` does not kill the event: the key is the problem, not the event, so it stays `pending` and five in a row pause publishing (the contract and the ADR say so now).
@@ -173,9 +175,12 @@ Status (2026-12-26): delivered (#301; #314, #318 to #320, #327 to #330, #337, #4
 
 - the seller's size chart on a product review (#439);
 - comparing a resubmission with the version sent back (#351, which also asks how precise a commission rate should be);
-- "Copy payload" on the Publishing page, which cannot copy inside the shell's frame (#443);
-- changing the owner's email on approval, and the "own work" and blocked-sellers checks (#438);
+- changing the owner's email on approval, and a blocked-sellers check: not built for launch (#438). The "own work" check is the reviewer's tick;
 - the deciding admin's name in the module's histories, which say "Reviewer" (#446).
+
+Decided (#443, 2026-12-30): the UI offers no way to copy an API payload. The Publishing page's "Copy payload" button and its raw payload view are gone, and the shell frames every module with `allow=""` again (#507's registry `allow` field is removed).
+
+Original plan:
 
 - Scaffold. It accepts auth only through postMessage from the Shazlo-One origin and sets `Content-Security-Policy: frame-ancestors`.
 - Review queue with stats and filters.
@@ -220,7 +225,7 @@ Status: not started. Needs Phase 11. Work: [milestone](https://github.com/Shazlo
 4. Once a phase is closed, the next phase's scope is adjusted for anything learned, and its issues are filed.
 
 ## Open items
-- Central-app sign-off of the ingestion contract. The contract is written ([ADR 0003](adr/0003-central-app-publishing-contract.md) and [the contract folder](adr/0003-contract/README.md)) and vendor-api and `central-stub` implement it; what is open is the central-app team confirming the answers in the ADR (issue #179), after which the ADR becomes `accepted`. Also open: the final category and fabric lists.
+- Central-app sign-off of the ingestion contract. The contract is written ([ADR 0003](adr/0003-central-app-publishing-contract.md) and [the contract folder](adr/0003-contract/README.md)) and vendor-api and `central-stub` implement it; what is open is the central-app team confirming the answers in the ADR (issue #179), after which the ADR becomes `accepted`. Also open: the final category and fabric lists. For products and orders, [ADR 0012](adr/0012-shared-supabase-products-and-orders-tables.md) replaces this with shared Supabase tables for now; its open questions (schemas, owner of the migrations, project, logins, timing) are the next step.
 - Hosting for the FastAPI services and Postgres. Needed by Phase 8.
 - Whether the service behind `/v1/seller-signup/` (called by the legacy sign-up form, removed in #384) holds vendor data we must migrate.
 

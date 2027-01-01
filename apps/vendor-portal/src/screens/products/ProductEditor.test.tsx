@@ -349,22 +349,27 @@ describe('V-07 Product editor', () => {
     expect(record(db, 'KS-AJR-014').status).not.toBe('pending_review')
   })
 
-  it('checks the price against the MRP when sending, not while typing, and only saves a valid price', { timeout: LONG }, async () => {
+  it('checks the price against the MRP when the seller leaves the field, not while typing, and only saves a valid price', { timeout: LONG }, async () => {
     const { user, db } = await renderApp({ route: route('KS-AJR-014') })
     const selling = await screen.findByLabelText('Selling price')
     expect(selling).toHaveAccessibleDescription('What shoppers pay, in rupees.')
 
     await user.clear(selling)
     await user.type(selling, '3,500')
-    await user.tab()
-    expect(selling).toHaveValue('3,500')
     expect(selling).toHaveAttribute('aria-invalid', 'false')
     expect(within(part('Price')).getByText('Fix the selling price to see what you receive.')).toBeInTheDocument()
 
-    await user.click(button('Send for review again'))
+    // Leaving the field shows the error, and the page stops saying "Saved": this price is not stored (#442).
+    await user.tab()
+    expect(selling).toHaveValue('3,500')
     await waitFor(() => expect(selling).toHaveAttribute('aria-invalid', 'true'))
     expect(selling).toHaveAccessibleDescription('Selling price cannot be above the MRP.')
-    expect(selling).toHaveFocus()
+    expect(screen.getByText('Not saved. Fix the highlighted fields.')).toBeInTheDocument()
+    expect(screen.queryByText(/^Saved/)).toBeNull()
+
+    await user.click(button('Send for review again'))
+    await waitFor(() => expect(selling).toHaveFocus())
+    expect(selling).toHaveAccessibleDescription('Selling price cannot be above the MRP.')
     expect(record(db, 'KS-AJR-014').status).toBe('rejected')
 
     // The error goes as soon as the price is fixed.
@@ -373,6 +378,21 @@ describe('V-07 Product editor', () => {
     await waitFor(() => expect(selling).toHaveAttribute('aria-invalid', 'false'))
     expect(within(part('Price')).getByText('You receive ₹1,759 after 12% commission (₹240)')).toBeInTheDocument()
     await waitFor(() => expect(content(db, 'KS-AJR-014').variants.every((v) => v.price_paise === 199900)).toBe(true), SAVED)
+    expect(content(db, 'KS-AJR-014').variants[0]!.mrp_paise).toBe(299900)
+    expect(await screen.findByText('Saved · just now', {}, SAVED)).toBeInTheDocument()
+    expect(screen.queryByText(/^Not saved/)).toBeNull()
+  })
+
+  it('checks the MRP when the seller leaves it too (#442)', { timeout: LONG }, async () => {
+    const { user, db } = await renderApp({ route: route('KS-AJR-014') })
+    const selling = await screen.findByLabelText('Selling price')
+    const mrp = screen.getByLabelText('MRP (optional)')
+    await user.tripleClick(mrp)
+    await user.keyboard('1,000')
+    expect(selling).toHaveAttribute('aria-invalid', 'false')
+    await user.tab()
+    await waitFor(() => expect(selling).toHaveAccessibleDescription('Selling price cannot be above the MRP.'))
+    expect(screen.getByText('Not saved. Fix the highlighted fields.')).toBeInTheDocument()
     expect(content(db, 'KS-AJR-014').variants[0]!.mrp_paise).toBe(299900)
   })
 

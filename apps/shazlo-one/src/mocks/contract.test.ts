@@ -105,6 +105,11 @@ describe('the identity mock against identity-api’s contract', () => {
     expect((await send('get', `/v1/admins/${id}`)).status).toBe(200)
     expect((await send('post', '/v1/admins', { email: 'new.person@shazlo.store', display_name: 'New Person', roles: ['vendor_reviewer'], password: 'a-long-temporary-pass' })).status).toBe(409)
     expect((await send('post', '/v1/admins', { email: 'not-an-email', display_name: '', roles: [], password: 'x' })).status).toBe(422)
+    expect((await send('patch', `/v1/admins/${id}`, { display_name: '  Renamed Person ' })).body.display_name).toBe('Renamed Person')
+    for (const [display_name, type] of [['   ', 'string_too_short'], ['x'.repeat(201), 'string_too_long'], ['\u200d', 'value_error'], ['a\u0007', 'value_error']] as const) {
+      const refused = await send('patch', `/v1/admins/${id}`, { display_name })
+      expect([refused.status, refused.body.error.code, refused.body.error.details[0].loc, refused.body.error.details[0].type]).toEqual([422, 'validation_error', ['body', 'display_name'], type])
+    }
     expect((await send('patch', `/v1/admins/${id}`, { is_active: false })).status).toBe(200)
     expect((await send('patch', `/v1/admins/${id}`, { roles: [] })).status).toBe(422)
     expect((await send('patch', `/v1/admins/${id}`, { roles: ['no_such_role'] })).body.error.code).toBe('unknown_role')

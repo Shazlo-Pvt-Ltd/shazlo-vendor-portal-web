@@ -151,15 +151,6 @@ export default function Publishing() {
     }
   }
 
-  async function copyPayload() {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(detail.data?.payload, null, 2))
-      toast('success', copy.details.copied)
-    } catch {
-      toast('error', copy.details.copyFailed)
-    }
-  }
-
   const errorBanner = query.isError ? (
     <Banner
       tone="error"
@@ -204,7 +195,6 @@ export default function Publishing() {
       retrying={retryOne.isPending && retryOne.variables === shownId}
       retryError={retryError?.id === shownId ? retryError.text : null}
       onRetry={() => selected && void once(selected.id, () => retry(selected))}
-      onCopy={() => void copyPayload()}
       onClose={closeDetails}
     />
   ) : null

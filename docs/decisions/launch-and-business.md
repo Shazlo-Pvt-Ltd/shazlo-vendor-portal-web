@@ -4,6 +4,8 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md). Nothing 
 
 ## #444 Hosting, domains, email and images
 
+**Answered on 2026-12-30 ([A6](answers-2026-12-30.md)):** the domain is `shazlo.store`; images stay on Cloudinary; email "is much later". Sign-up, password reset and staff invites send email, so the email question needs asking again. Hosting was not answered.
+
 **Decision.**
 
 | Item | Choice |
@@ -38,6 +40,8 @@ This meets the two rules in go-live.md: each site and its API share a parent dom
 
 ## #451 Seller terms and commission pages
 
+**Answered on 2026-12-30 ([A12](answers-2026-12-30.md)): not decided.** The answer points at payouts (A11), not at the two pages. Ask again.
+
 **Decision.** Two real pages on the public site, `/seller-terms` and `/seller-commission` (`app/src/App.jsx`). Do **not** point sellers at the consumer `/terms-of-service`: they accept these terms at sign-up.
 
 **Human input:** the text of both, from Naman, with legal review of the terms. Whether any commission figure is published is Naman's call (Q1 says not until final). Sign-up should not open to real sellers before the terms page exists.
@@ -45,6 +49,8 @@ This meets the two rules in go-live.md: each site and its API share a parent dom
 **Can start meanwhile:** the page layout and a test that each footer link opens a page with its own heading, on a branch. Do not merge a page with placeholder terms.
 
 ## #452 Help and support
+
+**Answered on 2026-12-30 ([A23](answers-2026-12-30.md)): no build** until there is a business requirement or user story. The proposal below is kept for the record only.
 
 **Decision.** A short page of expandable questions at `/help`, with the email address shown as selectable text, a "Copy" button and an email link. Only answer from what the product does:
 
@@ -77,6 +83,8 @@ This meets the two rules in go-live.md: each site and its API share a parent dom
 **Done when:** #494 records what the run showed. Someone should still open the deployed portal on a real iPhone.
 
 ## #422 and #286 Repository and history settings
+
+**Answered on 2026-12-30 ([A4, A5](answers-2026-12-30.md)):** the new services use new accounts. The setting asked about is Dependency graph (Settings → Code security), for a repository admin.
 
 **Decision.** Keep **one** required approval (two would stall a small team), and turn on the other protections #422 lists. Do **not** rewrite git history for the leaked credentials: rotation is what makes them useless, and copies already exist.
 

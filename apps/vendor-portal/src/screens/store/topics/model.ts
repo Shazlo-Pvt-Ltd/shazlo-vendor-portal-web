@@ -1,7 +1,7 @@
 import type { Schemas } from '../../../api/model'
 import { catalogCopy } from '../../../copy/catalog'
 import { storeCopy } from '../../../copy/store'
-import { checkCommissionBps, parsePercent } from '../../../lib/commission'
+import { checkCommissionBps, parsePercent, type CommissionRules } from '../../../lib/commission'
 import {
   checkApplication,
   checkBrand,
@@ -205,12 +205,12 @@ export function proposedBps(commission: string): number | null {
   return parsePercent(commission) ?? Number.NaN
 }
 
-// A percentage the seller typed, checked like the API checks basis points.
-export function checkPercent(text: string, key: string): FieldErrors {
+// A percentage the seller typed, checked like the API checks basis points: against the rules it sent.
+export function checkPercent(text: string, key: string, rules: CommissionRules): FieldErrors {
   const bps = proposedBps(text)
   if (bps === null) return {}
   if (Number.isNaN(bps)) return { [key]: catalogCopy.errors.commission.format }
-  const problem = checkCommissionBps(bps)
+  const problem = checkCommissionBps(bps, rules)
   return problem ? { [key]: problem } : {}
 }
 
@@ -220,13 +220,13 @@ export function proposalOf(a: TermsAnswers): number | null {
   return a.commission_choice === 'propose' ? proposedBps(a.commission) : null
 }
 
-export function checkTerms(a: TermsAnswers): FieldErrors {
+export function checkTerms(a: TermsAnswers, rules: CommissionRules): FieldErrors {
   const agreements = pick(checkApplication({ agreed_terms: a.agreed_terms, agreed_price_rule: a.agreed_price_rule }), ['agreed_terms', 'agreed_price_rule'])
   const e = catalogCopy.errors.commission
   const commission: FieldErrors =
     a.commission_choice === '' ? { commission_choice: e.choice }
       : a.commission_choice === 'team' ? {}
-        : a.commission.trim() ? checkPercent(a.commission, 'commission') : { commission: e.required }
+        : a.commission.trim() ? checkPercent(a.commission, 'commission', rules) : { commission: e.required }
   return { ...commission, ...agreements }
 }
 

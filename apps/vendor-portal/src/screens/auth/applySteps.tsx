@@ -8,6 +8,7 @@ import { catalogCopy } from '../../copy/catalog'
 import { onboardingCopy } from '../../copy/onboarding'
 import { storeCopy } from '../../copy/store'
 import { PASSWORD_MAX, PASSWORD_MIN } from '../../lib/account'
+import type { CommissionRules } from '../../lib/commission'
 import { maskPayout } from '../../lib/storeDetails'
 import { PasswordField } from '../../security/PasswordField'
 import { ErrorSummary } from '../store/topics/controls'
@@ -111,12 +112,14 @@ type StepPageProps = {
   errors: Record<string, string>
   ordered: readonly [string, string][]
   notice?: ReactNode
+  /** What a proposed commission rate may be (step 7's hint). */
+  rules: CommissionRules
   onChange: <K extends keyof ApplyDraft>(key: K, value: ApplyDraft[K]) => void
   onBack: () => void
   onContinue: () => void
 }
 
-export function StepPage({ step, draft, headingRef, errors, ordered, notice, onChange, onBack, onContinue }: StepPageProps) {
+export function StepPage({ step, draft, headingRef, errors, ordered, notice, rules, onChange, onBack, onContinue }: StepPageProps) {
   const meta = copy.steps[step - 1]!
   const topic = STEP_TOPICS[step - 1]!
   const submit = (e: FormEvent) => {
@@ -142,7 +145,7 @@ export function StepPage({ step, draft, headingRef, errors, ordered, notice, onC
         {step === 7 ? (
           <Stack spacing={3}>
             <SignupBusinessFields values={draft.business} onChange={(v) => onChange('business', v)} errors={errors} />
-            <TermsFields values={draft.terms} onChange={(v) => onChange('terms', v)} errors={errors} />
+            <TermsFields values={draft.terms} onChange={(v) => onChange('terms', v)} errors={errors} rules={rules} />
           </Stack>
         ) : (
           <>

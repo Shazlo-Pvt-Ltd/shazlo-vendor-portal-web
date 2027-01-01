@@ -87,9 +87,10 @@ describe('toOutboxEvent', () => {
 })
 
 describe('toOutboxDetail', () => {
-  it('keeps the payload and words the history, newest first, naming admins only as Reviewer', () => {
+  it('leaves the payload behind and words the history, newest first, naming admins only as Reviewer', () => {
     const shown = toOutboxDetail(
       detail({
+        payload: { only_in_the_payload: 'not for screens' },
         history: [
           { created_at: '2026-11-01T10:00:00Z', kind: 'attempt', outcome: 'failed for good: HTTP 422', actor_id: null },
           { created_at: '2026-11-02T10:00:00Z', kind: 'retry', outcome: 'put back by an admin', actor_id: 'aaaa' },
@@ -98,7 +99,9 @@ describe('toOutboxDetail', () => {
         ],
       }),
     )
-    expect(shown.payload).toEqual({ title: 'Handloom Shirt' })
+    // No screen shows or copies a payload (#443), so the view model never carries one.
+    expect(shown).not.toHaveProperty('payload')
+    expect(JSON.stringify(shown)).not.toMatch(/only_in_the_payload|not for screens/)
     expect(shown.history.map((h) => h.text)).toEqual(['something newer (Reviewer)', 'Brought forward by Reviewer', 'Put back by Reviewer', 'Failed for good: HTTP 422'])
     expect(shown.history[3]!.at).toBe('2026-11-01T10:00:00Z')
     expect(JSON.stringify(shown.history)).not.toContain('aaaa')

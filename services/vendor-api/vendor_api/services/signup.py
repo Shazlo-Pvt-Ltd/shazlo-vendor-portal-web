@@ -243,7 +243,7 @@ class SignupService:
                 "proposed",
                 ActorType.VENDOR,
                 owner.id,
-                lambda terms: propose(terms, rate),
+                lambda terms, rules: propose(terms, rate, rules),
             )
         token = self._issue_token(db, owner.id, now)
         await db.commit()

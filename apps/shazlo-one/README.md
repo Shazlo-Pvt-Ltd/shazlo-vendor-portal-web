@@ -96,8 +96,7 @@ A module is an entry in a registry file, built into the shell. `VITE_SHELL_REGIS
 ```json
 [{ "id": "vendor-admin", "fallbackTitle": "Vendors", "basePath": "/vendors", "url": "https://vendors.shazlo.store/",
    "roles": ["vendor_reviewer", "super_admin"], "audience": "vendor-api",
-   "summaryUrl": "https://vendor-admin-api.shazlo.store/v1/admin/module-summary",
-   "allow": "clipboard-write" }]
+   "summaryUrl": "https://vendor-admin-api.shazlo.store/v1/admin/module-summary" }]
 ```
 
 - The registry holds only what decides trust: the module's origin (its `url`, with no path: the only origin the
@@ -106,10 +105,6 @@ A module is an entry in a registry file, built into the shell. `VITE_SHELL_REGIS
   development), a host with anything but letters, digits, dots and hyphens, credentials, a query, a duplicate id,
   origin or base path, a base path the shell uses (`/admins`, `/sign-in`, `/change-password`, `/m`) or the
   `identity-api` audience.
-- `allow` is the one browser feature the shell gives a module's frame. Its only value is `clipboard-write` (the
-  Vendors module's **Copy payload**; writing, never reading), and without it the frame gets `allow=""`. Only the
-  Vendors entry has it (`src/app/registry.test.ts` checks every file in `registry/`). A `registry/production.json`
-  copied from an older example needs the line added, or Copy payload says it could not copy.
 - The **manifest** (`<module url>/shazlo-module.json`, no token) gives the module's title, icon and pages. The
   module serves it with CORS for the shell. Without it the module shows under `fallbackTitle` with no pages.
 - The **summary** (`summaryUrl`, with a token of its own) gives the sidebar badge and the module's Home cards.
@@ -147,7 +142,7 @@ What a module sends (a title, a toast, a fatal error's message) is shown as plai
 | Manifests and summaries | `src/api/modules.ts` (5 s limit, one new token on a 401), drawn by `src/shell/ShellLayout.tsx` (sidebar), `src/shell/ModuleNav.tsx` (top bar) and `src/screens/home/ModuleCards.tsx` (Home) |
 | Navigation | `src/shell/ShellLayout.tsx`: the navy sidebar (a phone drawer below 900 px) lists each module as one row, never its pages; the row opens the module's home page, is the current page there and stays highlighted on the module's other pages (`aria-current="true"`). Inside a module the top bar lists its pages (`src/shell/ModuleNav.tsx`, "<title> pages") in a 48 px row under the crumbs, scrolling sideways on phones, once the manifest has named them. The crumbs start with the module's title ("Vendors › Review queue"), a link to its home page, on phones too (a 44 px target there). `src/shell/metrics.ts` holds the header heights behind `--shell-top`, which sizes the module iframe. Focus moves to the page heading when the admin goes to another page or module, never while a module moves between its own pages |
 | Iframe host | `src/shell/ModuleHost.tsx`, one `HostedFrame` per load: the channel listens before the frame has an address; the frame loads the module path of the URL, kept on the module's origin (`frameSrc`); `auth` after `ready`, refreshed at 80% of the token's life or 30 s before its end with backoff (5, 15, 30 s) when that fails; title/URL sync and `navigate` (a page picked while the module is still loading is kept; every shell page sets its own tab title, `src/app/title.ts`, so a module page's never stays behind); toasts; one sign-out however often a module sends `logout`; `token:request` answered once per 30 s and only once it holds a token; a replayed `ready` gets the held token; the 10 s / three-attempt failure panels, a fatal `error` that stops the load for good (its channel is closed, so nothing it sends is heard; no more tokens, and the one it holds running out does not end the session), the version check, the 403 page for `audience_not_allowed`, and no frame for a module on the shell's own origin (`src/shell/refreshSchedule.ts`, `src/shell/moduleText.ts`) |
-| Admin management | `src/screens/Admins.tsx` and `src/screens/admins/*`: paged (50 a page, the page in the address; one past the end moves to the last), refusals in words next to their control (`refusals.ts`: `cannot_deactivate_self`, `last_super_admin`, `admin_not_found`), unbiased temporary passwords that leave the mutation cache as soon as the request ends |
+| Admin management | `src/screens/Admins.tsx` and `src/screens/admins/*`: paged (50 a page, the page in the address; one past the end moves to the last), **Change name** in the row's menu (identity-api's name rules shown on the field; renaming yourself reads the session again), refusals in words next to their control (`refusals.ts`: `cannot_deactivate_self`, `last_super_admin`, `admin_not_found`), unbiased temporary passwords that leave the mutation cache as soon as the request ends |
 | Protocol | `packages/shell-protocol`: `createShellChannel` (exact origin and frame window, 64 KB, strict envelope, hand-written validators) and the registry, manifest and summary schemas |
 | Tests | Against two stand-in modules (`src/test/registry.json`, `src/test/modules.ts`), never a real one; module messages are delivered with the module's origin and window (`src/test/frames.ts`). `src/shell/host.test.tsx` holds the host's hostile cases, `src/session/store.test.ts` the session's, `src/security/*.test.ts` the headers, lint rules and real builds; `src/app/noVendorCode.test.ts` fails if vendor code comes back. The browser tests (`e2e/`, below) frame the real Vendors module against the real APIs |
 | Screens | A-01 sign in, change password, A-02 home, A-11 admins & roles |
@@ -164,7 +159,7 @@ own admin through identity-api with a temporary password, using the seeded super
 | File | What it checks |
 |---|---|
 | `journey.spec.ts` | Sign-in, the forced first-login password change (every page holds a new admin there), Home with the module's summary, opening the module (its frame address and sandbox, a vendor-admin-api `200` with the token the shell sent), the title, address and crumbs following the module, a deep link after a reload, a refused password |
-| `admins.spec.ts` | A super admin invites, edits the roles of, resets the password of and deactivates an admin through Admins & roles; the admin signs in with each temporary password, stays signed in across a reload and signs out |
+| `admins.spec.ts` | A super admin invites, edits the roles of, renames, resets the password of and deactivates an admin through Admins & roles; the admin signs in with each temporary password, stays signed in across a reload and signs out |
 | `session.spec.ts` | With the browser clock moved 4 min 30 s, a fresh module token is exchanged and the module's next call uses it; sign-out in one tab ends the other tab's session and removes its frame; Back after sign-out brings nothing back |
 | `security.spec.ts` | Forged `title`, `toast` and `logout` from the shell's own window are ignored (checked after a real toast from the module, with a watcher for a forged toast the real one replaced); a page on another origin that opens the shell is left without a handle to it; the shell refuses to be framed (`frame-ancestors 'none'`, `X-Frame-Options`, and a real frame checked after its `load`); the module refuses any framer but the shell; no token in an address, a `Referer`, web storage or a readable cookie |
 | `roles.spec.ts` | A vendor reviewer gets the 403 page for Admins & roles (and no admin route is called), opens the Vendors module, and loses the session when deactivated; a super admin sees the list |

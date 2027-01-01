@@ -15,11 +15,11 @@ const SENTENCES = [
   /\.(body|intro|hint|subtitle|text|message|banner)$/,
   /\.(errors|toast)\./,
   /^rateErrors\./,
-  /\.(empty|none|notFoundBody|nothingToExport|copyFailed|exportFailed|changed|withdrawnBody|retriedAll|conflict|alreadyBody|noReason|notLive|noProposal|priceRuleText|proposedHint|noProposalHint|noteHint|noteLong|reasonHint|reasonShort|reasonLong|tryOnHint|shows|showsOnly|aboveMrp|forType|forTypePhoto|missingProduct|missingTryOn|blockedCommission|blockedAgreement|blockedFields)$/,
+  /\.(empty|none|notFoundBody|nothingToExport|exportFailed|changed|withdrawnBody|retriedAll|conflict|alreadyBody|noReason|notLive|noProposal|priceRuleText|proposedHint|noProposalHint|rulesHint|noteHint|noteLong|reasonHint|reasonShort|reasonLong|tryOnHint|shows|showsOnly|aboveMrp|forType|forTypePhoto|missingProduct|missingTryOn|blockedCommission|blockedAgreement|blockedOwnWork|blockedFields|emailHint)$/,
   /^reviewCopy\.decided\.(approved|approvedHeld|sentBack)$/,
   // A toast and a banner's message on the Publishing page.
   /^publishingCopy\.details\.(retried|notFound)$/,
-  /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|approveBanner)$/,
+  /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|proposalAboveMax|proposalTooPrecise|approveBanner)$/,
   /^vendorDetailCopy\.brand\.(live|notLive|waiting|nothingWaiting|error)$/,
   /^vendorDetailCopy\.checks\.(duplicate|gst)\.bad$/,
 ]

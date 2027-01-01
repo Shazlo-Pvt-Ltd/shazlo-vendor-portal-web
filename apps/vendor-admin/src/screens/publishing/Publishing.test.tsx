@@ -91,7 +91,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     const { shell } = renderModule({ route: '/publishing' })
     expect(await screen.findByRole('heading', { level: 1, name: 'Publishing to the app' })).toBeInTheDocument()
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/publishing', title: 'Publishing to the app' }))
-    expect(screen.getByText(/^Approved changes reach the consumer app through the outbox\./)).toBeInTheDocument()
+    expect(screen.getByText('Approved changes reach the consumer app through the outbox. Failed events retry a few times on their own, then wait for you. You can also retry them now.')).toBeInTheDocument()
 
     const delivered = await screen.findByRole('group', { name: 'Delivered in the last 24 h' })
     await waitFor(() => expect(within(delivered).getByText('324')).toBeInTheDocument())
@@ -168,9 +168,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     expect(within(details).getByText('6')).toBeInTheDocument()
     expect(within(details).getByText(/^(Today|Yesterday), \d\d:\d\d$/, { selector: 'dd' })).toBeInTheDocument()
     expect(within(details).getByText('HTTP 500 from central app: embedding service timed out')).toBeInTheDocument()
-    const payload = within(details).getByRole('region', { name: 'Payload' })
-    expect(payload).toHaveAttribute('tabindex', '0')
-    expect(payload).toHaveTextContent('"idempotency_key": "idem_1"')
+    expect(await within(details).findByRole('list', { name: 'History' })).toHaveAttribute('tabindex', '0')
     expect(within(details).getByRole('button', { name: 'Retry now' })).toBeInTheDocument()
     expect(row(table, 'Phulkari Dupatta — Mustard')).toHaveAttribute('aria-selected', 'true')
 
@@ -181,7 +179,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     await waitFor(() => expect(within(details).getByRole('heading', { name: 'Bandhani Silk Dupatta' })).toBeInTheDocument())
     // Delivered events cannot be retried.
     expect(within(details).queryByRole('button', { name: 'Retry now' })).toBeNull()
-    expect(within(details).getByRole('button', { name: 'Copy payload' })).toBeInTheDocument()
+    expect(within(details).queryByRole('button')).toBe(within(details).getByRole('button', { name: 'Close details' }))
 
     await user.click(within(details).getByRole('button', { name: 'Close details' }))
     expect(params(router).get('event')).toBeNull()
@@ -241,20 +239,19 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     expect(screen.getByRole('tab', { name: 'Failed 0' })).toBeInTheDocument()
   })
 
-  it('copies the payload, and says when the copy fails', async () => {
-    const { user, shell } = renderModule({ route: `/publishing?event=${eventId(3)}` })
-    await waitForItems(ALL)
-    // user-event installs its own clipboard; watch that one.
-    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined)
-    const details = await screen.findByRole('region', { name: 'Event details' })
-    await user.click(within(details).getByRole('button', { name: 'Copy payload' }))
-    await waitFor(() => expect(shell.toasts()).toContainEqual({ level: 'success', message: 'Payload copied' }))
-    const copied = JSON.parse(write.mock.calls[0]![0])
-    expect(copied).toMatchObject({ event: 'product.published', idempotency_key: 'idem_3', subject: 'Handloom Cotton Shirt — Rust' })
-
-    write.mockRejectedValueOnce(new Error('Denied'))
-    await user.click(within(details).getByRole('button', { name: 'Copy payload' }))
-    await waitFor(() => expect(shell.toasts()).toContainEqual({ level: 'error', message: 'Could not copy. Select the payload and copy it yourself.' }))
+  it('neither shows an event’s payload nor offers to copy it (#443)', async () => {
+    for (const id of [eventId(1), eventId(3), eventId(5)]) {
+      const { unmount } = renderModule({ route: `/publishing?event=${id}` })
+      await waitForItems(ALL)
+      const details = await screen.findByRole('region', { name: 'Event details' })
+      // The event's own read has arrived: the payload came with it and stayed behind.
+      await waitFor(() => expect(within(details).queryByRole('status', { name: 'Loading the event' })).toBeNull(), { timeout: 10_000 })
+      expect(within(details).queryByRole('region', { name: 'Payload' })).toBeNull()
+      expect(within(details).queryByText(/payload/i)).toBeNull()
+      expect(within(details).queryByRole('button', { name: /copy/i })).toBeNull()
+      expect(details.textContent).not.toMatch(/idempotency_key|idem_\d|docs\/adr\/0003-contract/)
+      unmount()
+    }
   })
 
   it('says when a tab is empty, and shows a load error with a way to try again', async () => {
@@ -402,7 +399,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
     expect(shown).toHaveLength(150)
   })
 
-  it('loads the body and history when an event is opened, newest first', async () => {
+  it('loads the history when an event is opened, newest first', async () => {
     let release = () => {}
     const held = new Promise<void>((resolve) => {
       release = resolve
@@ -418,10 +415,8 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
     // The card is there at once; what has to be fetched shows as loading.
     expect(within(details).getByRole('heading', { name: 'Phulkari Dupatta — Mustard' })).toBeInTheDocument()
     expect(within(details).getByRole('status', { name: 'Loading the event' })).toBeInTheDocument()
-    expect(within(details).getByRole('button', { name: 'Copy payload' })).toBeDisabled()
     release()
-    expect(await within(details).findByRole('region', { name: 'Payload' })).toHaveTextContent('"idempotency_key": "idem_1"')
-    const history = within(details).getByRole('list', { name: 'History' })
+    const history = await within(details).findByRole('list', { name: 'History' })
     const lines = within(history).getAllByRole('listitem').map((li) => li.textContent)
     expect(lines).toHaveLength(2)
     expect(lines[0]).toContain('Failed for good: HTTP 500')
@@ -436,7 +431,7 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
     const details = await screen.findByRole('region', { name: 'Event details' })
     expect(await within(details).findByText('This event did not load', {}, { timeout: 10_000 })).toBeInTheDocument()
     await user.click(within(details).getByRole('button', { name: 'Try again' }))
-    expect(await within(details).findByRole('region', { name: 'Payload' }, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await within(details).findByRole('list', { name: 'History' }, { timeout: 10_000 })).toBeInTheDocument()
   })
 
   it('opens a linked event that is not on the tab or the page', async () => {
@@ -633,15 +628,12 @@ describe('A-10 Publishing against vendor-api', { timeout: 40_000 }, () => {
     expect(await within(details).findByText('x'.repeat(900))).toHaveStyle({ overflowWrap: 'anywhere' })
   })
 
-  it('opens a 256 KB payload and copies all of it', async () => {
-    const { db, user } = renderModule({ route: `/publishing?event=${eventId(1)}` })
+  it('opens an event with a 256 KB payload without writing any of it out', async () => {
+    const { db } = renderModule({ route: `/publishing?event=${eventId(1)}` })
     db.outbox[0]!.payload = { blob: 'x'.repeat(256 * 1024) }
     await waitForItems(ALL)
     const details = await screen.findByRole('region', { name: 'Event details' })
-    await within(details).findByRole('region', { name: 'Payload' }, { timeout: 10_000 })
-    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce(undefined)
-    await user.click(within(details).getByRole('button', { name: 'Copy payload' }))
-    await waitFor(() => expect(write).toHaveBeenCalled())
-    expect(write.mock.calls[0]![0].length).toBeGreaterThan(256 * 1024)
+    await within(details).findByRole('list', { name: 'History' }, { timeout: 10_000 })
+    expect(details.textContent).not.toContain('x'.repeat(64))
   })
 })

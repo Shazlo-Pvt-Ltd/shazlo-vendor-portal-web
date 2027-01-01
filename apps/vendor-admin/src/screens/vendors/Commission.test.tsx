@@ -119,7 +119,7 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     expect(await within(dialog).findByText('Enter the commission, like 12.')).toBeInTheDocument()
     await user.type(rate, '50')
     await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
-    expect(await within(dialog).findByText('Enter a commission between 0% and 40%.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Enter a commission from 0% to 40%, with up to 2 decimals.')).toBeInTheDocument()
     await user.clear(rate)
     await user.type(rate, '12.5')
     await user.type(within(dialog).getByRole('textbox', { name: 'Note to the brand (optional)' }), 'Agreed on the call with Meera.')
@@ -293,7 +293,7 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
     await user.click(within(card()).getByRole('button', { name: 'Change rate' }))
     const dialog = await screen.findByRole('dialog', { name: 'Change the commission for Kalki Studio' })
     const rate = within(dialog).getByRole('textbox', { name: 'Commission' })
-    for (const [typed, message] of [['40.1', 'Enter a commission between 0% and 40%.'], ['12.345', rateErrors.number]] as const) {
+    for (const [typed, message] of [['40.1', 'Enter a commission from 0% to 40%, with up to 2 decimals.'], ['12.345', rateErrors.number]] as const) {
       await user.clear(rate)
       await user.type(rate, typed)
       await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
@@ -303,14 +303,14 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
   })
 
   it('shows vendor-api’s own words for a rate it refuses (422 on commission_bps)', async () => {
-    server.use(http.post('*/v1/admin/vendors/:id/commission/set', () => HttpResponse.json({ error: { code: 'rate_range', message: 'x', request_id: 'r', details: [{ loc: ['body', 'commission_bps'], msg: 'Enter a commission between 0% and 40%.', type: 'value_error' }] } }, { status: 422 })))
+    server.use(http.post('*/v1/admin/vendors/:id/commission/set', () => HttpResponse.json({ error: { code: 'rate_range', message: 'x', request_id: 'r', details: [{ loc: ['body', 'commission_bps'], msg: 'Enter a commission from 0% to 40%, with up to 2 decimals.', type: 'value_error' }] } }, { status: 422 })))
     const { user } = await open(VENDOR_IDS.kalki, 'Kalki Studio')
     await user.click(within(card()).getByRole('button', { name: 'Change rate' }))
     const dialog = await screen.findByRole('dialog', { name: 'Change the commission for Kalki Studio' })
     await user.clear(within(dialog).getByRole('textbox', { name: 'Commission' }))
     await user.type(within(dialog).getByRole('textbox', { name: 'Commission' }), '14')
     await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
-    expect(await within(dialog).findByText('Enter a commission between 0% and 40%.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Enter a commission from 0% to 40%, with up to 2 decimals.')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Save rate' })).toBeEnabled()
   })
 
@@ -328,13 +328,92 @@ describe('A-09 Commission card', { timeout: 30_000 }, () => {
   })
 })
 
+describe('A-09 Commission rules from vendor-api (#351)', { timeout: 30_000 }, () => {
+  it('sets a rate within the rules Shazlo keeps in vendor-api: the highest rate and its decimals', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    view.db.commissionRules = { max_bps: 3000, step_bps: 10 }
+    await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' }, { timeout: 10_000 })
+    const { user, db } = view
+    await user.click(within(card()).getByRole('button', { name: 'Change rate' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Change the commission for Kalki Studio' })
+    const rate = within(dialog).getByRole('textbox', { name: 'Commission' })
+    expect(rate).toHaveAccessibleDescription('Shazlo’s share of each sale, from 0% to 30%, like 12 or 12.5, one decimal at most')
+    for (const typed of ['12.25', '30.5']) {
+      await user.clear(rate)
+      await user.type(rate, typed)
+      await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
+      expect(await within(dialog).findByText('Enter a commission from 0% to 30%, with up to 1 decimal.')).toBeInTheDocument()
+    }
+    expect(vendorOf(db, VENDOR_IDS.kalki).commission.agreed_bps).toBe(1200)
+    await user.clear(rate)
+    await user.type(rate, '12.5')
+    await user.click(within(dialog).getByRole('button', { name: 'Save rate' }))
+    await waitFor(() => expect(vendorOf(db, VENDOR_IDS.kalki).commission.agreed_bps).toBe(1250))
+  })
+
+  it('offers no Approve for a proposal the rules no longer allow, and says why', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.indigo}` })
+    view.db.commissionRules = { max_bps: 800, step_bps: 100 }
+    await screen.findByRole('heading', { level: 1, name: 'Indigo Loom' }, { timeout: 10_000 })
+    const c = card()
+    expect(within(c).getByText('Today’s rules allow up to 8%, and not 10%. Send it back, or set a rate.')).toBeInTheDocument()
+    expect(within(c).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
+    expect(within(c).getByRole('button', { name: 'Send back' })).toBeEnabled()
+    expect(within(c).getByRole('button', { name: 'Set a different rate' })).toBeEnabled()
+  })
+
+  it('says a proposal has more decimals than the rules allow, not that it is too high', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.indigo}` })
+    view.db.commissionRules = { max_bps: 4000, step_bps: 10 }
+    vendorOf(view.db, VENDOR_IDS.indigo).commission.proposed_bps = 1225
+    await screen.findByRole('heading', { level: 1, name: 'Indigo Loom' }, { timeout: 10_000 })
+    const c = card()
+    expect(within(c).getByText('Today’s rules allow 1 decimal at most, and not 12.25%. Send it back, or set a rate.')).toBeInTheDocument()
+    expect(within(c).queryByText(/allow up to/)).not.toBeInTheDocument()
+    expect(within(c).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
+  })
+
+  it('says whole numbers only when the rules allow no decimals', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.indigo}` })
+    view.db.commissionRules = { max_bps: 4000, step_bps: 100 }
+    vendorOf(view.db, VENDOR_IDS.indigo).commission.proposed_bps = 1250
+    await screen.findByRole('heading', { level: 1, name: 'Indigo Loom' }, { timeout: 10_000 })
+    expect(within(card()).getByText('Today’s rules allow whole numbers only, and not 12.5%. Send it back, or set a rate.')).toBeInTheDocument()
+  })
+
+  it('says why an approval was refused when the rules changed after the page was read, and reads them again', async () => {
+    const { user, db } = await open(VENDOR_IDS.indigo, 'Indigo Loom')
+    db.commissionRules = { max_bps: 800, step_bps: 100 }
+    await user.click(within(card()).getByRole('button', { name: 'Approve 10%' }))
+    expect(await within(card()).findByText('Today’s rules allow up to 8%, and not 10%. Send it back, or set a rate.')).toBeInTheDocument()
+    expect(within(card()).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Request validation failed')).not.toBeInTheDocument()
+    expect(vendorOf(db, VENDOR_IDS.indigo).commission.state).toBe('proposed')
+  })
+
+  it('marks a prefilled proposal the rules no longer allow on the approval field', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
+    view.db.commissionRules = { max_bps: 800, step_bps: 100 }
+    await screen.findByRole('heading', { level: 1, name: 'Saanjh Label' }, { timeout: 10_000 })
+    const rate = within(screen.getByRole('region', { name: 'Approval settings' })).getByRole('textbox', { name: 'Commission' })
+    await waitFor(() => expect(rate).toHaveAttribute('aria-invalid', 'true'))
+  })
+
+  it('still shows an agreed rate the rules no longer allow', async () => {
+    const view = renderModule({ route: `/vendors/${VENDOR_IDS.kalki}` })
+    view.db.commissionRules = { max_bps: 1000, step_bps: 100 }
+    await screen.findByRole('heading', { level: 1, name: 'Kalki Studio' }, { timeout: 10_000 })
+    expect(within(card()).getByText('12%')).toBeInTheDocument()
+  })
+})
+
 describe('A-09 Approving an application asks for the rate', { timeout: 30_000 }, () => {
   it('starts from the brand’s proposal', async () => {
     const { user, db } = await open(VENDOR_IDS.saanjh, 'Saanjh Label')
     const approval = screen.getByRole('region', { name: 'Approval settings' })
     const rate = within(approval).getByRole('textbox', { name: 'Commission' })
     expect(rate).toHaveValue('10')
-    expect(rate).toHaveAccessibleDescription('The brand proposed 10%. Change it if you agreed a different rate.')
+    expect(rate).toHaveAccessibleDescription('The brand proposed 10%. Change it if you agreed a different rate. From 0% to 40%, with up to 2 decimals.')
     expect(screen.queryByRole('region', { name: 'Commission' })).not.toBeInTheDocument()
 
     await user.click(within(approval).getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
@@ -350,8 +429,9 @@ describe('A-09 Approving an application asks for the rate', { timeout: 30_000 },
     const { user, db } = await open(VENDOR_IDS.rann, 'Rann Weaves')
     const rate = within(screen.getByRole('region', { name: 'Approval settings' })).getByRole('textbox', { name: 'Commission' })
     expect(rate).toHaveValue('')
-    expect(rate).toHaveAccessibleDescription('The brand did not propose a rate. Enter the one you agreed with them.')
+    expect(rate).toHaveAccessibleDescription('The brand did not propose a rate. Enter the one you agreed with them. From 0% to 40%, with up to 2 decimals.')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('checkbox', { name: 'I checked that the Instagram or website shows their own work' }))
     const approve = screen.getByRole('button', { name: 'Approve vendor' })
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Enter the commission below to approve.')

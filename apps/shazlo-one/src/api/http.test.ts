@@ -71,6 +71,16 @@ describe('toApiError (the shared error envelope of every service)', () => {
 })
 
 describe('createApi', () => {
+  it('says Shazlo could not be reached, not that the admin is offline, when the call never arrives (#442)', async () => {
+    server.use(http.get('*/v1/roles', () => HttpResponse.error(), { once: true }))
+    const api = createApi<paths>({ baseUrl: 'http://identity.test', getToken: () => 't' })
+    await expect(api.call((c) => c.GET('/v1/roles'), { renew: false })).rejects.toMatchObject({
+      status: 0,
+      code: 'network_error',
+      message: 'We could not reach Shazlo. Check your connection, or try again in a minute.',
+    })
+  })
+
   it('tells onForbidden about every 403, and about nothing else', async () => {
     const onForbidden = vi.fn()
     const api = createApi<paths>({ baseUrl: 'http://identity.test', getToken: () => 't', onForbidden })

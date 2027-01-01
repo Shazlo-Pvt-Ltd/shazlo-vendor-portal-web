@@ -153,6 +153,7 @@ class ApprovalTerms:
     commission_bps: int | None = None
     agreement_ref: str | None = None
     owner_email: str | None = None
+    own_work_confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -466,8 +467,8 @@ class VendorAccountService:
         )
 
     async def _checks(self, db: AsyncSession, vendor: Vendor) -> list[Check]:
-        """The automatic checks vendor-api can make. Whether the link shows their own work and a
-        blocked-sellers list are not decided yet (`apps/vendor-admin/openapi/proposed.yaml`)."""
+        """The automatic checks vendor-api can make. Whether the link shows their own work is the
+        reviewer's to say (`own_work_confirmed` on approve); there is no blocked-sellers list."""
         others = Vendor.id != vendor.id
         compared = await db.scalar(select(func.count()).select_from(Vendor).where(others))
         same = [Vendor.email == vendor.email]
@@ -576,6 +577,22 @@ class VendorAccountService:
                     },
                     kind="owner_email_change_unsupported",
                 )
+            # Asked of an application with a link only, and stored only when asked (#438).
+            own_work = None
+            if (
+                action is VendorAction.APPROVE
+                and vendor.status == VendorStatus.PENDING
+                and await self._gave_a_link(db, vendor)
+            ):
+                if terms is None or not terms.own_work_confirmed:
+                    raise FieldProblems(
+                        {
+                            "own_work_confirmed": "Confirm that the Instagram or website shows "
+                            "their own work."
+                        },
+                        kind="own_work_unconfirmed",
+                    )
+                own_work = True
             previous = vendor.status
             now = self._clock()
             vendor.status = rule.target
@@ -590,6 +607,7 @@ class VendorAccountService:
                 actor_type=ActorType.ADMIN,
                 actor_id=admin_id,
                 reason=reason,
+                own_work_confirmed=own_work,
             )
             db.add(audit)
             await db.flush()
@@ -603,7 +621,7 @@ class VendorAccountService:
                     "set",
                     ActorType.ADMIN,
                     admin_id,
-                    lambda current: set_rate(current, rate, None),
+                    lambda current, rules: set_rate(current, rate, None, rules),
                     {"agreement_ref": terms.agreement_ref} if terms.agreement_ref else None,
                 )
             if self._events is not None:
@@ -632,6 +650,15 @@ class VendorAccountService:
                 # The change is committed and refreshing is refused for the new status anyway.
                 logger.warning("could not end the sessions of vendor %s again", vendor.id)
         return VendorChange(vendor, previous, email)
+
+    @staticmethod
+    async def _gave_a_link(db: AsyncSession, vendor: Vendor) -> bool:
+        """Whether the application shows an Instagram or website: the store details' one, else
+        the one given at sign-up, as the admin's page reads it."""
+        saved = await db.scalar(
+            select(StoreDetails.instagram_or_website).where(StoreDetails.vendor_id == vendor.id)
+        )
+        return bool(saved or vendor.website_or_instagram)
 
     @staticmethod
     async def _require_proven_email(db: AsyncSession, vendor_id: uuid.UUID) -> None:

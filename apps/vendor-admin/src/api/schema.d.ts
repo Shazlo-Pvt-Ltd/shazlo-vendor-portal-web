@@ -524,7 +524,8 @@ export interface paths {
          *     `commission_bps` the rate is agreed in the same transaction. `409 invalid_status_transition`
          *     for one that is already approved, or not in `expected_status`; `409 owner_email_unverified` for
          *     an applicant (a rejected one too) who signed up and has not verified the login email; `422` for
-         *     an `owner_email` other than the one the vendor signed up with.
+         *     an `owner_email` other than the one the vendor signed up with, and for a **pending** vendor that
+         *     gave an Instagram or website without `own_work_confirmed: true`.
          */
         post: operations["approve_vendor_v1_admin_vendors__vendor_id__approve_post"];
         delete?: never;
@@ -989,6 +990,8 @@ export interface components {
             commission_bps?: number | null;
             /** Expected Status */
             expected_status?: ("pending" | "suspended") | null;
+            /** Own Work Confirmed */
+            own_work_confirmed?: boolean | null;
             /** Owner Email */
             owner_email?: string | null;
             /** Reason */
@@ -1101,10 +1104,25 @@ export interface components {
             note: string | null;
             /** Proposed Bps */
             proposed_bps: number | null;
+            rules: components["schemas"]["CommissionRulesOut"];
             /** State */
             state: string;
             /** Updated At */
             updated_at: string | null;
+        };
+        /**
+         * CommissionRulesOut
+         * @description What a new rate may be (`commission_rules`): a whole number of basis points from 0 to
+         *     `max_bps`, and a multiple of `step_bps`. Business sets both in the database.
+         */
+        CommissionRulesOut: {
+            /** Max Bps */
+            max_bps: number;
+            /**
+             * Step Bps
+             * @enum {integer}
+             */
+            step_bps: 1 | 10 | 100;
         };
         /**
          * CommissionState

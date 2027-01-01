@@ -8,6 +8,8 @@ import { isSecondary, isSemibold } from '../../test/style'
 
 type User = ReturnType<typeof renderModule>['user']
 
+const OWN_WORK = 'I checked that the Instagram or website shows their own work'
+
 // The first screen in a file compiles on demand; give it room on a busy machine.
 async function heading(name: string) {
   return screen.findByRole('heading', { level: 1, name }, { timeout: 10_000 })
@@ -46,7 +48,10 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
 
     const approval = screen.getByRole('region', { name: 'Approval settings' })
     expect(within(approval).getByRole('textbox', { name: 'Commission' })).toHaveValue('')
-    expect(within(approval).getByRole('textbox', { name: 'Owner login email' })).toHaveValue('aarti@rannweaves.in')
+    const email = within(approval).getByRole('textbox', { name: 'Owner login email' })
+    expect(email).toHaveValue('aarti@rannweaves.in')
+    expect(email).toHaveAttribute('readonly')
+    expect(within(approval).getByRole('checkbox', { name: OWN_WORK })).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Ask for more info' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve vendor' })).toBeDisabled()
@@ -201,6 +206,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '12')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('checkbox', { name: OWN_WORK }))
     const approve = screen.getByRole('button', { name: 'Approve vendor' })
     await waitFor(() => expect(approve).toBeEnabled())
     await user.click(approve)
@@ -221,7 +227,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     expect(document.body.textContent).not.toMatch(/\binvit/i)
   })
 
-  it('approves an owner whose email has any character vendor-api takes', async () => {
+  it('shows the login email as text that cannot be edited, and sends none', async () => {
     let sent: unknown
     server.use(
       http.post('*/v1/admin/vendors/:id/approve', async ({ request }) => {
@@ -232,14 +238,55 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const { user } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
     await heading('Rann Weaves')
     const email = screen.getByRole('textbox', { name: 'Owner login email' })
-    await user.clear(email)
-    await user.type(email, 'orders&returns@brand.in')
+    await user.type(email, 'x')
+    expect(email).toHaveValue('aarti@rannweaves.in')
     await user.type(screen.getByRole('textbox', { name: 'Commission' }), '12')
+    await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('checkbox', { name: OWN_WORK }))
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
+    await waitFor(() => expect(approve).toBeEnabled())
+    await user.click(approve)
+    await waitFor(() => expect(sent).toEqual({ commission_bps: 1200, agreement_ref: 'signed_offline', own_work_confirmed: true, expected_status: 'pending' }))
+  })
+
+  it('keeps Approve disabled until the own-work check is ticked, and says why', async () => {
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+    await heading('Rann Weaves')
+    await user.type(screen.getByRole('textbox', { name: 'Commission' }), '12')
+    await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
+    expect(approve).toBeDisabled()
+    expect(approve).toHaveAccessibleDescription('Tick “I checked that the Instagram or website shows their own work” below to approve.')
+    const tick = screen.getByRole('checkbox', { name: OWN_WORK })
+    await user.click(tick)
+    await waitFor(() => expect(approve).toBeEnabled())
+    await user.click(tick)
+    await waitFor(() => expect(approve).toBeDisabled())
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.rann)!.status).toBe('applied')
+  })
+
+  it('does not ask for the own-work check of an application without a link', async () => {
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
+    await heading('Saanjh Label')
+    expect(screen.queryByRole('checkbox', { name: OWN_WORK })).not.toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
     const approve = screen.getByRole('button', { name: 'Approve vendor' })
     await waitFor(() => expect(approve).toBeEnabled())
     await user.click(approve)
-    await waitFor(() => expect(sent).toMatchObject({ owner_email: 'orders&returns@brand.in' }))
+    await waitFor(() => expect(db.vendors.find((v) => v.id === VENDOR_IDS.saanjh)!.status).toBe('approved'))
+  })
+
+  it('asks for the own-work check when a link was added after the page was read', async () => {
+    const { user, db } = renderModule({ route: `/vendors/${VENDOR_IDS.saanjh}` })
+    await heading('Saanjh Label')
+    db.vendors.find((v) => v.id === VENDOR_IDS.saanjh)!.application.instagram_or_website = '@saanjhlabel'
+    await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    const approve = screen.getByRole('button', { name: 'Approve vendor' })
+    await waitFor(() => expect(approve).toBeEnabled())
+    await user.click(approve)
+    expect(await screen.findByRole('checkbox', { name: OWN_WORK })).toBeInTheDocument()
+    expect(screen.getByText('Confirm that the Instagram or website shows their own work.')).toBeInTheDocument()
+    expect(db.vendors.find((v) => v.id === VENDOR_IDS.saanjh)!.status).toBe('applied')
   })
 
   it('keeps Approve disabled until the settings are valid, and explains why', async () => {
@@ -252,8 +299,8 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.clear(commission)
     await user.type(commission, '50')
-    expect(await screen.findByText('Enter a commission between 0% and 40%.')).toBeInTheDocument()
-    expect(commission).toHaveAccessibleDescription('Enter a commission between 0% and 40%.')
+    expect(await screen.findByText('Enter a commission from 0% to 40%, with up to 2 decimals.')).toBeInTheDocument()
+    expect(commission).toHaveAccessibleDescription('Enter a commission from 0% to 40%, with up to 2 decimals.')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
     expect(approve).toBeDisabled()
     expect(approve).toHaveAccessibleDescription('Fix the approval settings below to approve.')
@@ -277,6 +324,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     const commission = screen.getByRole('textbox', { name: 'Commission' })
     await user.type(commission, '30')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('checkbox', { name: OWN_WORK }))
     await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     expect(await screen.findByText('Commission for this category is capped at 20%.')).toBeInTheDocument()
     await waitFor(() => expect(commission).toHaveFocus())
@@ -302,6 +350,7 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
 
     await user.type(screen.getByRole('textbox', { name: 'Commission' }), '12')
     await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+    await user.click(screen.getByRole('checkbox', { name: OWN_WORK }))
     await user.click(screen.getByRole('button', { name: 'Approve vendor' }))
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('The owner has not verified their email yet. You can approve them once they have.')).toBeInTheDocument()

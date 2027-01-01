@@ -5,6 +5,7 @@ import type {
   AssetOut,
   BrandProfileOut,
   CommissionOut,
+  CommissionRulesOut,
   DraftOut,
   ImportReportOut,
   MeOut,
@@ -33,7 +34,6 @@ import {
   type SubmitRequirement,
 } from '../lib/catalog'
 import { EMAIL_PATTERN } from '../lib/account'
-import { checkCommissionBps } from '../lib/commission'
 import type { FieldErrors } from '../lib/storeDetails'
 import {
   ACCESS_TTL_SECONDS,
@@ -58,7 +58,7 @@ import {
   CHART_GROUPS,
   checkChart,
   checkSection,
-  COMMISSION_MAX_BPS,
+  COMMISSION_CONTRACT_MAX_BPS,
   CommissionRuleError,
   lookupIfsc,
   maskedPayout,
@@ -71,6 +71,8 @@ import {
   normaliseReturns,
   propose,
   readSection,
+  ruleBroken,
+  rulesMessage,
   sendBack,
   setRate,
   type ChartGroup,
@@ -157,7 +159,7 @@ function vendorOf(db: MockDb, user: UserRecord): VendorRecord {
 
 function commissionOf(db: MockDb, vendorId: string): CommissionOut {
   const c = db.commissions.get(vendorId) ?? NOT_SET
-  return { state: c.state, agreed_bps: c.agreed_bps, proposed_bps: c.proposed_bps, note: c.note, updated_at: c.updated_at ?? null }
+  return { state: c.state, agreed_bps: c.agreed_bps, proposed_bps: c.proposed_bps, note: c.note, updated_at: c.updated_at ?? null, rules: { ...db.commissionRules } }
 }
 
 /** The commission as the state machine sees it. */
@@ -753,9 +755,10 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
         const brandRules = checkSection('brand', { sells: b.sells, city: b.city, instagram_or_website: b.website_or_instagram })
         for (const [key, message] of Object.entries(brandRules)) fields[key === 'instagram_or_website' ? 'website_or_instagram' : key] = message
       }
-      if (b.proposed_commission_bps !== undefined && b.proposed_commission_bps !== null) {
-        const problem = checkCommissionBps(b.proposed_commission_bps)
-        if (problem) fields.proposed_commission_bps = problem
+      // Checked against the commission rules in the database (issue 351), with their message.
+      const proposal = b.proposed_commission_bps
+      if (proposal !== undefined && proposal !== null && (typeof proposal !== 'number' || ruleBroken(proposal, db.commissionRules))) {
+        fields.proposed_commission_bps = rulesMessage(db.commissionRules)
       }
       const details = (typeof b.store_details === 'object' && b.store_details !== null ? b.store_details : {}) as Record<string, unknown>
       // Each section is the same body as its PUT, checked by the same rules (an unlisted bank is fine).
@@ -886,7 +889,8 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
 
     http.get(at('/v1/vendor/commission'), authed(({ db, vendor }) => json(db, commissionOf(db, vendor.id)))),
 
-    // Owner only. Pydantic checks the rate (a whole number from 0 to 4000) before the rules run.
+    // Owner only. Pydantic checks the rate (a whole number from 0 to 4000) before the commission
+    // rules in the database (issue 351) run.
     http.post(at('/v1/vendor/commission/proposal'), authed(async ({ db, request, vendor }) => {
       const read = await readJson(request)
       if (!read.ok) return badJson(db)
@@ -895,10 +899,10 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       if (rate === undefined) shape.push({ loc: ['body', 'rate_bps'], msg: 'Field required', type: 'missing' })
       else if (typeof rate !== 'number' || !Number.isInteger(rate)) shape.push({ loc: ['body', 'rate_bps'], msg: 'Input should be a valid integer', type: 'int_type' })
       else if (rate < 0) shape.push({ loc: ['body', 'rate_bps'], msg: 'Input should be greater than or equal to 0', type: 'greater_than_equal' })
-      else if (rate > COMMISSION_MAX_BPS) shape.push({ loc: ['body', 'rate_bps'], msg: `Input should be less than or equal to ${COMMISSION_MAX_BPS}`, type: 'less_than_equal' })
+      else if (rate > COMMISSION_CONTRACT_MAX_BPS) shape.push({ loc: ['body', 'rate_bps'], msg: `Input should be less than or equal to ${COMMISSION_CONTRACT_MAX_BPS}`, type: 'less_than_equal' })
       if (shape.length > 0) return fail(db, 422, 'validation_error', 'Request validation failed', shape)
       try {
-        const next = propose(termsOf(db, vendor.id), rate as number)
+        const next = propose(termsOf(db, vendor.id), rate as number, db.commissionRules)
         db.commissions.set(vendor.id, { ...next, updated_at: iso() })
       } catch (error) {
         return commissionFailure(db, error)
@@ -930,6 +934,9 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
     section('business', (store, b) => {
       store.business = normaliseBusiness(b)
     }, { owner: true }),
+
+    // What a commission rate may be (issue 351): the one row of `commission_rules`.
+    http.get(at('/v1/public/commission-rules'), open(({ db }) => HttpResponse.json({ ...db.commissionRules } satisfies CommissionRulesOut, { headers: { 'X-Request-ID': requestId(db), 'Cache-Control': 'public, max-age=300' } }))),
 
     http.get(at('/v1/public/ifsc/:code'), open(({ db, params }) => {
       const code = param(params, 'code')
@@ -1426,7 +1433,8 @@ export function decide(db: MockDb, target: { productId?: string; brandOf?: strin
 export function decideCommission(db: MockDb, vendorId: string, step: { approve: number } | { sendBack: string } | { set: number; note?: string }): CommissionOut {
   const now = db.now().toISOString()
   const current = termsOf(db, vendorId)
-  const next = 'approve' in step ? approve(current, step.approve) : 'sendBack' in step ? sendBack(current, step.sendBack) : setRate(current, step.set, step.note ?? null)
+  const rules = db.commissionRules
+  const next = 'approve' in step ? approve(current, step.approve, rules) : 'sendBack' in step ? sendBack(current, step.sendBack) : setRate(current, step.set, step.note ?? null, rules)
   db.commissions.set(vendorId, { ...next, updated_at: now })
   return commissionOf(db, vendorId)
 }

@@ -177,7 +177,7 @@ describe('Store details: commission (spec §6)', () => {
     await user.type(field, '45')
     expect(field).toHaveAccessibleDescription('From 0% to 40%, like 12 or 12.5.')
     await user.click(send)
-    expect(field).toHaveAccessibleDescription('Enter a rate from 0% to 40%.')
+    expect(field).toHaveAccessibleDescription('Enter a rate from 0% to 40%, with up to 2 decimals.')
     expect(savedCommission().state).toBe('not_set')
     await user.clear(field)
     await user.type(field, '12.5')
@@ -206,6 +206,42 @@ describe('Store details: commission (spec §6)', () => {
     await user.click(within(commission).getByRole('button', { name: 'Send proposal' }))
     expect(await within(commission).findByText('You proposed 11%. Waiting for Shazlo.')).toBeInTheDocument()
     await waitFor(() => expect(savedCommission()).toMatchObject({ state: 'proposed', proposed_bps: 1100, note: null }))
+  })
+})
+
+describe('Store details: the commission rules (issue 351)', () => {
+  it('takes the highest rate and its decimals from the commission vendor-api sends', async () => {
+    const { user } = await openStoreDetails({
+      prepare: (mock) => {
+        mock.commissionRules = { max_bps: 3000, step_bps: 10 }
+        setCommission({ state: 'not_set', agreed_bps: null, proposed_bps: null, note: null })
+      },
+    })
+    const commission = card('Commission')
+    const field = await within(commission).findByRole('textbox', { name: 'Rate you propose, in %' })
+    const send = within(commission).getByRole('button', { name: 'Send proposal' })
+    expect(field).toHaveAccessibleDescription('From 0% to 30%, like 12 or 12.5. One decimal at most.')
+    for (const typed of ['12.25', '30.5']) {
+      await user.clear(field)
+      await user.type(field, typed)
+      await user.click(send)
+      expect(field).toHaveAccessibleDescription('Enter a rate from 0% to 30%, with up to 1 decimal.')
+    }
+    expect(savedCommission().state).toBe('not_set')
+    await user.clear(field)
+    await user.type(field, '12.5')
+    await user.click(send)
+    expect(await within(commission).findByText('You proposed 12.5%. Waiting for Shazlo.')).toBeInTheDocument()
+  })
+
+  it('still shows an agreed rate the rules no longer allow', async () => {
+    await openStoreDetails({
+      prepare: (mock) => {
+        mock.commissionRules = { max_bps: 3000, step_bps: 100 }
+        setCommission({ state: 'agreed', agreed_bps: 3725, proposed_bps: null, note: null })
+      },
+    })
+    expect(await within(card('Commission')).findByText('37.25% of each sale.')).toBeInTheDocument()
   })
 })
 
@@ -241,8 +277,8 @@ describe('Store details: when things go wrong', () => {
       ['12.555', 'Enter a percentage, like 12 or 12.5.'],
       ['1e1', 'Enter a percentage, like 12 or 12.5.'],
       ['१२', 'Enter a percentage, like 12 or 12.5.'],
-      ['40.01', 'Enter a rate from 0% to 40%.'],
-      ['400', 'Enter a rate from 0% to 40%.'],
+      ['40.01', 'Enter a rate from 0% to 40%, with up to 2 decimals.'],
+      ['400', 'Enter a rate from 0% to 40%, with up to 2 decimals.'],
     ]
     for (const [typed, message] of tries) {
       await user.clear(field)

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
+import type { CommissionRules } from '../../lib/commission'
 import { clearDrafts, takeDraft } from '../../session/drafts'
 import {
   APPLY_DRAFT_KEY,
@@ -17,6 +18,9 @@ import {
 } from './applyModel'
 
 afterEach(() => clearDrafts())
+
+// What vendor-api seeds in `commission_rules` (issue 351): 40%, two decimals.
+const RULES: CommissionRules = { max_bps: 4000, decimals: 2 }
 
 const PASSWORD = 'indigo and madder 26'
 
@@ -39,7 +43,7 @@ function complete(): ApplyDraft {
 describe('what vendor-api would refuse after the last step', () => {
   it.each(['asha@neelthreads.in.', 'asha..k@gmail.com', 'asha@exämple.in', 'asha @neelthreads.in'])('asks for another email than %s on the page that asks for it', (email) => {
     const draft = complete()
-    expect(checkStep(2, { ...draft, contact: { ...draft.contact, email } }).email).toMatch(/^Enter /)
+    expect(checkStep(2, { ...draft, contact: { ...draft.contact, email } }, RULES).email).toMatch(/^Enter /)
   })
 
   it('sends text without the hidden characters a paste brings along', () => {
@@ -52,7 +56,7 @@ describe('what vendor-api would refuse after the last step', () => {
 describe('every answer is needed, with real exceptions only', () => {
   it('names every missing answer of every step, in page order', () => {
     const blank = emptyDraft()
-    const keys = (step: number) => Object.keys(checkStep(step, blank)).sort((a, b) => orderOfStep(step).indexOf(a) - orderOfStep(step).indexOf(b))
+    const keys = (step: number) => Object.keys(checkStep(step, blank, RULES)).sort((a, b) => orderOfStep(step).indexOf(a) - orderOfStep(step).indexOf(b))
     expect(keys(1)).toEqual(['brand_name', 'sells', 'city'])
     expect(keys(2)).toEqual(['name', 'phone', 'email', 'password'])
     expect(keys(3)).toEqual(['mode'])
@@ -63,25 +67,25 @@ describe('every answer is needed, with real exceptions only', () => {
   })
 
   it('leaves the Instagram or website as the one optional answer', () => {
-    expect(checkStep(1, { ...complete(), brand: { ...complete().brand, instagram_or_website: '' } })).toEqual({})
-    expect(firstProblem(complete())).toBeNull()
+    expect(checkStep(1, { ...complete(), brand: { ...complete().brand, instagram_or_website: '' } }, RULES)).toEqual({})
+    expect(firstProblem(complete(), RULES)).toBeNull()
   })
 
   it('asks for the legal business name, within its length', () => {
     const draft = complete()
-    expect(checkStep(7, { ...draft, business: { ...draft.business, legal_name: '   ' } })).toEqual({ legal_name: 'Add your legal business name.' })
-    expect(checkStep(7, { ...draft, business: { ...draft.business, legal_name: 'N'.repeat(121) } })).toEqual({ legal_name: 'Keep the legal name under 120 characters.' })
+    expect(checkStep(7, { ...draft, business: { ...draft.business, legal_name: '   ' } }, RULES)).toEqual({ legal_name: 'Add your legal business name.' })
+    expect(checkStep(7, { ...draft, business: { ...draft.business, legal_name: 'N'.repeat(121) } }, RULES)).toEqual({ legal_name: 'Keep the legal name under 120 characters.' })
   })
 
   it('asks whether the business is registered for GST, and for the number only when it is', () => {
     const draft = complete()
     const business = (b: Partial<ApplyDraft['business']>) => ({ ...draft, business: { ...draft.business, ...b } })
-    expect(checkStep(7, business({ gst_registered: null }))).toEqual({ gst_registered: 'Say whether your business is registered for GST.' })
-    expect(checkStep(7, business({ gst_registered: true, gstin: ' ' }))).toEqual({ gstin: 'Enter your GST number.' })
-    expect(checkStep(7, business({ gst_registered: true, gstin: '24ABCDE1234F1Z0' }))).toEqual({ gstin: 'Check your GST number. It has 15 characters, like 24ABCDE1234F1Z6.' })
-    expect(checkStep(7, business({ gst_registered: true, gstin: '24aakfk1234l1zd' }))).toEqual({})
+    expect(checkStep(7, business({ gst_registered: null }), RULES)).toEqual({ gst_registered: 'Say whether your business is registered for GST.' })
+    expect(checkStep(7, business({ gst_registered: true, gstin: ' ' }), RULES)).toEqual({ gstin: 'Enter your GST number.' })
+    expect(checkStep(7, business({ gst_registered: true, gstin: '24ABCDE1234F1Z0' }), RULES)).toEqual({ gstin: 'Check your GST number. It has 15 characters, like 24ABCDE1234F1Z6.' })
+    expect(checkStep(7, business({ gst_registered: true, gstin: '24aakfk1234l1zd' }), RULES)).toEqual({})
     // Not registered: a number typed before the seller changed their answer is neither checked nor sent.
-    expect(checkStep(7, business({ gst_registered: false, gstin: 'not a number' }))).toEqual({})
+    expect(checkStep(7, business({ gst_registered: false, gstin: 'not a number' }), RULES)).toEqual({})
     expect(toApplication(business({ gst_registered: false, gstin: '24aakfk1234l1zd' }))).not.toHaveProperty('gstin')
     expect(toApplication(business({ gst_registered: true, gstin: '24aakfk1234l1zd' }))).toMatchObject({ legal_name: 'Neel Threads', gstin: '24AAKFK1234L1ZD' })
   })
@@ -89,14 +93,25 @@ describe('every answer is needed, with real exceptions only', () => {
   it('asks how to set the commission, and for the rate only when the seller proposes one', () => {
     const draft = complete()
     const terms = (t: Partial<ApplyDraft['terms']>) => ({ ...draft, terms: { ...draft.terms, ...t } })
-    expect(checkStep(7, terms({ commission_choice: '' }))).toEqual({ commission_choice: 'Choose how we set your commission.' })
-    expect(checkStep(7, terms({ commission_choice: 'propose', commission: '' }))).toEqual({ commission: 'Enter the rate you propose, like 12 or 12.5.' })
-    expect(checkStep(7, terms({ commission_choice: 'propose', commission: '45' }))).toEqual({ commission: 'Enter a rate from 0% to 40%.' })
-    expect(checkStep(7, terms({ commission_choice: 'propose', commission: '12.5' }))).toEqual({})
+    expect(checkStep(7, terms({ commission_choice: '' }), RULES)).toEqual({ commission_choice: 'Choose how we set your commission.' })
+    expect(checkStep(7, terms({ commission_choice: 'propose', commission: '' }), RULES)).toEqual({ commission: 'Enter the rate you propose, like 12 or 12.5.' })
+    expect(checkStep(7, terms({ commission_choice: 'propose', commission: '45' }), RULES)).toEqual({ commission: 'Enter a rate from 0% to 40%, with up to 2 decimals.' })
+    expect(checkStep(7, terms({ commission_choice: 'propose', commission: '12.5' }), RULES)).toEqual({})
     expect(toApplication(terms({ commission_choice: 'propose', commission: '12.5' })).proposed_commission_bps).toBe(1250)
     // Agreeing it with the team: a rate typed before is neither checked nor sent.
-    expect(checkStep(7, terms({ commission_choice: 'team', commission: '99' }))).toEqual({})
+    expect(checkStep(7, terms({ commission_choice: 'team', commission: '99' }), RULES)).toEqual({})
     expect(toApplication(terms({ commission_choice: 'team', commission: '12.5' }))).not.toHaveProperty('proposed_commission_bps')
+  })
+
+  it('checks a proposed rate against the rules vendor-api sends (issue 351)', () => {
+    const draft = complete()
+    const terms = (commission: string) => ({ ...draft, terms: { ...draft.terms, commission_choice: 'propose' as const, commission } })
+    const oneDecimalTo30: CommissionRules = { max_bps: 3000, decimals: 1 }
+    expect(checkStep(7, terms('12.25'), oneDecimalTo30)).toEqual({ commission: 'Enter a rate from 0% to 30%, with up to 1 decimal.' })
+    expect(checkStep(7, terms('31'), oneDecimalTo30)).toEqual({ commission: 'Enter a rate from 0% to 30%, with up to 1 decimal.' })
+    expect(checkStep(7, terms('12.5'), oneDecimalTo30)).toEqual({})
+    expect(checkStep(7, terms('12.25'), RULES)).toEqual({})
+    expect(firstProblem(terms('12.25'), oneDecimalTo30)).toEqual({ step: 7, errors: { commission: 'Enter a rate from 0% to 30%, with up to 1 decimal.' } })
   })
 
   it('lists the business and commission answers in page order', () => {
@@ -108,10 +123,10 @@ describe('the Contact step asks for a password', () => {
   it('checks it with the contact details, after the email', () => {
     expect(orderOfStep(2)).toEqual(['name', 'phone', 'email', 'password'])
     const draft = complete()
-    expect(checkStep(2, { ...draft, password: '' })).toEqual({ password: 'Choose a password.' })
-    expect(checkStep(2, { ...draft, password: 'short' })).toEqual({ password: 'Use at least 12 characters.' })
-    expect(checkStep(2, { ...draft, password: ' Asha@NeelThreads.in ' }).password).toBe('Your password cannot be your email address.')
-    expect(checkStep(2, draft)).toEqual({})
+    expect(checkStep(2, { ...draft, password: '' }, RULES)).toEqual({ password: 'Choose a password.' })
+    expect(checkStep(2, { ...draft, password: 'short' }, RULES)).toEqual({ password: 'Use at least 12 characters.' })
+    expect(checkStep(2, { ...draft, password: ' Asha@NeelThreads.in ' }, RULES).password).toBe('Your password cannot be your email address.')
+    expect(checkStep(2, draft, RULES)).toEqual({})
   })
 
   it('names the password among the values of the step, so a fixed message clears', () => {
@@ -119,7 +134,7 @@ describe('the Contact step asks for a password', () => {
   })
 
   it('is caught before sending when it is missing (a draft brought back has none)', () => {
-    expect(firstProblem({ ...complete(), password: '' })).toEqual({ step: 2, errors: { password: 'Choose a password.' } })
+    expect(firstProblem({ ...complete(), password: '' }, RULES)).toEqual({ step: 2, errors: { password: 'Choose a password.' } })
   })
 
   it('goes to the API exactly as typed', () => {

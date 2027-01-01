@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Schemas } from '../api/model'
 import { validApplication } from '../test/fixtures'
-import { checkCommissionBps, formatBps, parsePercent, sellerReceives } from './commission'
+import { checkCommissionBps, formatBps, parsePercent, rangeMessage, sellerReceives, stepBps, type CommissionRules } from './commission'
+
+// What vendor-api seeds in `commission_rules` (issue 351): 40%, two decimals.
+const SEEDED: CommissionRules = { max_bps: 4000, decimals: 2 }
 import {
   checkApplication,
   checkBrand,
@@ -153,9 +156,12 @@ describe('checkApplication', () => {
     const fields = checkApplication({ delivery: { mode: 'shazlo', pickup_address: { line1: 'x', area: 'y', city: 'z', pin: '1' } }, returns: { window_days: 7 }, payout: { method: 'upi', upi_id: '' }, proposed_commission_bps: 4001, gstin: 'nope' })
     expect(Object.keys(fields).sort()).toEqual([
       'agreed_price_rule', 'agreed_terms', 'brand_name', 'city', 'delivery.pickup_address.pin', 'email', 'gstin', 'owner_name',
-      'pay_on_delivery', 'payout.upi_id', 'phone', 'proposed_commission_bps', 'returns.condition', 'returns.refund_days', 'sells',
+      'pay_on_delivery', 'payout.upi_id', 'phone', 'returns.condition', 'returns.refund_days', 'sells',
     ])
-    expect(fields.proposed_commission_bps).toBe('Enter a rate from 0% to 40%.')
+  })
+
+  it('leaves a proposed rate to the commission rules (checked with the typed text by checkTerms)', () => {
+    expect(checkApplication({ ...validApplication, proposed_commission_bps: 4001 })).toEqual({})
   })
 })
 
@@ -186,13 +192,13 @@ describe('commission helpers', () => {
     expect(parsePercent(' 12.5 %')).toBe(1250)
     expect(parsePercent('12.555')).toBeNull()
     expect(parsePercent('twelve')).toBeNull()
-    expect(checkCommissionBps(4000)).toBeNull()
-    expect(checkCommissionBps(4001)).toBe('Enter a rate from 0% to 40%.')
-    expect(checkCommissionBps(12.5)).toBe('Enter a rate from 0% to 40%.')
+    expect(checkCommissionBps(4000, SEEDED)).toBeNull()
+    expect(checkCommissionBps(4001, SEEDED)).toBe('Enter a rate from 0% to 40%, with up to 2 decimals.')
+    expect(checkCommissionBps(12.5, SEEDED)).toBe('Enter a rate from 0% to 40%, with up to 2 decimals.')
   })
 
   it('shows what the seller receives only once a rate is agreed', () => {
-    const agreed: Schemas['Commission'] = { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null }
+    const agreed: Schemas['Commission'] = { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null, rules: SEEDED }
     expect(sellerReceives(249_900, agreed)).toEqual({ bps: 1200, commission: 29_988, receive: 219_912 })
     expect(sellerReceives(249_900, { ...agreed, state: 'not_set', agreed_bps: null })).toBeNull()
     expect(sellerReceives(249_900, { ...agreed, state: 'proposed', agreed_bps: null, proposed_bps: 1000 })).toBeNull()
@@ -217,16 +223,33 @@ describe('trying to break the commission rules', () => {
     expect(parsePercent(typed)).toBe(bps)
   })
 
-  it('allows 0% to 40% in whole basis points only', () => {
-    expect(checkCommissionBps(0)).toBeNull()
-    expect(checkCommissionBps(4000)).toBeNull()
-    for (const bad of [-1, 4001, 12.5, Number.NaN, Infinity, '1200', null, undefined]) expect(checkCommissionBps(bad)).not.toBeNull()
+  it('allows 0% to 40% in whole basis points only, under the seeded rules', () => {
+    expect(checkCommissionBps(0, SEEDED)).toBeNull()
+    expect(checkCommissionBps(4000, SEEDED)).toBeNull()
+    for (const bad of [-1, 4001, 12.5, Number.NaN, Infinity, '1200', null, undefined]) expect(checkCommissionBps(bad, SEEDED)).not.toBeNull()
+  })
+
+  it('follows the rules vendor-api sends: the highest rate and its decimals (issue 351)', () => {
+    const oneDecimal = { max_bps: 3000, decimals: 1 } as const
+    const whole = { max_bps: 2500, decimals: 0 } as const
+    for (const ok of [0, 10, 1250, 3000]) expect(checkCommissionBps(ok, oneDecimal)).toBeNull()
+    for (const bad of [1, 1225, 3010]) expect(checkCommissionBps(bad, oneDecimal)).toBe('Enter a rate from 0% to 30%, with up to 1 decimal.')
+    for (const ok of [0, 100, 2500]) expect(checkCommissionBps(ok, whole)).toBeNull()
+    for (const bad of [50, 1250, 2600]) expect(checkCommissionBps(bad, whole)).toBe('Enter a rate from 0% to 25%, in whole numbers.')
+    expect(rangeMessage({ max_bps: 3750, decimals: 1 })).toBe('Enter a rate from 0% to 37.5%, with up to 1 decimal.')
+    expect(stepBps(SEEDED)).toBe(1)
+    expect(stepBps(oneDecimal)).toBe(10)
+    expect(stepBps(whole)).toBe(100)
+  })
+
+  it('reads every typed percentage exactly, without float drift', () => {
+    for (let bps = 0; bps <= 4000; bps++) expect(parsePercent(formatBps(bps))).toBe(bps)
   })
 
   it('never shows a payout without an agreed rate, and pays out every paisa', () => {
-    expect(sellerReceives(219_900, { state: 'proposed', agreed_bps: null, proposed_bps: 1000, note: null, updated_at: null })).toBeNull()
-    expect(sellerReceives(0, { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null })).toBeNull()
-    const odd = sellerReceives(99_999, { state: 'agreed', agreed_bps: 1250, proposed_bps: null, note: null, updated_at: null })!
+    expect(sellerReceives(219_900, { state: 'proposed', agreed_bps: null, proposed_bps: 1000, note: null, updated_at: null, rules: SEEDED })).toBeNull()
+    expect(sellerReceives(0, { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null, rules: SEEDED })).toBeNull()
+    const odd = sellerReceives(99_999, { state: 'agreed', agreed_bps: 1250, proposed_bps: null, note: null, updated_at: null, rules: SEEDED })!
     expect(odd.commission + odd.receive).toBe(99_999)
     expect(formatBps(1)).toBe('0.01%')
   })

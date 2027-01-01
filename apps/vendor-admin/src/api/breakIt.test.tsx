@@ -115,7 +115,7 @@ describe('break-it: vendor-api is down or slow', () => {
     const { user } = renderModule({ route: '/queue' })
     // A network failure is retried twice before it is shown.
     const alert = await screen.findByRole('alert', {}, { timeout: 12_000 })
-    expect(alert).toHaveTextContent('You seem to be offline. Check your connection and try again.')
+    expect(alert).toHaveTextContent('We could not reach Shazlo. Check your connection, or try again in a minute.')
     server.resetHandlers()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await queueTable()).toBeInTheDocument()

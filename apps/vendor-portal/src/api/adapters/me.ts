@@ -4,8 +4,8 @@
  * out from the store details, the published brand page and the product counts
  * (`GET /v1/vendor/products?status=…&limit=1` totals).
  */
-import type { Commission, CommissionState, Me, StoreDetails } from '../model'
-import type { MeIn } from '../wire'
+import type { Commission, CommissionRules, CommissionState, Me, StoreDetails } from '../model'
+import type { CommissionRulesOut, MeIn } from '../wire'
 import { isoOrNull, oneOf } from './common'
 
 /** Live products to aim for on Home's setup list. */
@@ -14,6 +14,30 @@ export const LIVE_TARGET = 10
 const COMMISSION_STATES = ['not_set', 'proposed', 'sent_back', 'agreed'] as const satisfies readonly CommissionState[]
 
 const bps = (value: unknown): number | null => (Number.isInteger(value) && (value as number) >= 0 ? (value as number) : null)
+
+/**
+ * What vendor-api allowed before the rules moved to its database (issue 351): 0-40%, two decimals. Only
+ * for an answer that carries no usable rules (an older API, or none yet): vendor-api checks every
+ * rate itself, so a stale hint costs a 422, never a wrong rate.
+ */
+export const FALLBACK_COMMISSION_RULES: CommissionRules = { max_bps: 4000, decimals: 2 }
+
+/** Basis points per step of a rate → decimals of a percent. */
+function decimalsOfStep(step: unknown): CommissionRules['decimals'] | null {
+  if (step === 1) return 2
+  if (step === 10) return 1
+  if (step === 100) return 0
+  return null
+}
+
+/** `rules` of a commission answer, or `GET /v1/public/commission-rules`. Rules that do not make sense are not half-used: the fallback replaces them whole. */
+export function commissionRulesFromApi(value: unknown): CommissionRules {
+  const r = typeof value === 'object' && value !== null ? (value as Partial<Record<keyof CommissionRulesOut, unknown>>) : {}
+  const decimals = decimalsOfStep(r.step_bps)
+  const max = r.max_bps
+  if (decimals === null || typeof max !== 'number' || !Number.isInteger(max) || max <= 0 || max % 10 ** (2 - decimals) !== 0) return FALLBACK_COMMISSION_RULES
+  return { max_bps: max, decimals }
+}
 
 /** There is no default rate: anything unreadable is "not set". */
 export function commissionFromApi(value: unknown): Commission {
@@ -24,6 +48,7 @@ export function commissionFromApi(value: unknown): Commission {
     proposed_bps: bps(c.proposed_bps),
     note: typeof c.note === 'string' ? c.note : null,
     updated_at: isoOrNull(c.updated_at),
+    rules: commissionRulesFromApi(c.rules),
   }
 }
 
@@ -34,8 +59,12 @@ export function vendorStatusFromApi(value: unknown): Me['vendor']['status'] {
 
 export interface MeParts {
   me: MeIn
-  /** `GET /v1/vendor/commission`; null when it could not be read (there is no default rate). */
-  commission: unknown
+  /**
+   * `GET /v1/vendor/commission`, already read by commissionFromApi (the same read feeds
+   * `useCommission`); null when it could not be read (there is no default rate). Never adapted twice:
+   * its `rules` are a view model by then.
+   */
+  commission: Commission | null
   store: StoreDetails | null
   /** A version of the brand page has been approved. */
   brandLive: boolean
@@ -43,8 +72,8 @@ export interface MeParts {
   counts: { all: number; approved: number }
 }
 
-export function meFromApi({ me, commission: rawCommission, store, brandLive, counts }: MeParts): Me {
-  const commission = commissionFromApi(rawCommission)
+export function meFromApi({ me, commission: read, store, brandLive, counts }: MeParts): Me {
+  const commission = read ?? commissionFromApi(null)
   const email = typeof me.user?.email === 'string' ? me.user.email : ''
   const contact = store?.contact
   const isContact = contact !== null && contact !== undefined && contact.email.trim().toLowerCase() === email.trim().toLowerCase()

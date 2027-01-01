@@ -86,6 +86,8 @@ test.describe('the admin’s work in Vendors', () => {
 
     await frame.getByRole('textbox', { name: /^Commission/ }).fill('14')
     await frame.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }).check()
+    await expect(frame.getByRole('button', { name: 'Approve vendor' })).toBeDisabled()
+    await frame.getByRole('checkbox', { name: 'I checked that the Instagram or website shows their own work' }).check()
     await frame.getByRole('button', { name: 'Approve vendor' }).click()
     await expect(page.getByRole('status').filter({ hasText: `Approved ${work.pending_vendor.name}` })).toBeVisible()
 

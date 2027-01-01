@@ -265,6 +265,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/commission-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Commission Rules
+         * @description What a commission rate may be: from 0 to `max_bps` basis points, in steps of
+         *     `step_bps` (1, 10 or 100: two, one or no decimals of a percent). Sign-up's rate field reads it
+         *     before any account exists; signed-in screens get the same rules with each commission answer.
+         *     Business sets them in the database. Limited per IP.
+         */
+        get: operations["commission_rules_v1_public_commission_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/ifsc/{code}": {
         parameters: {
             query?: never;
@@ -1212,10 +1235,25 @@ export interface components {
             note: string | null;
             /** Proposed Bps */
             proposed_bps: number | null;
+            rules: components["schemas"]["CommissionRulesOut"];
             /** State */
             state: string;
             /** Updated At */
             updated_at: string | null;
+        };
+        /**
+         * CommissionRulesOut
+         * @description What a new rate may be (`commission_rules`): a whole number of basis points from 0 to
+         *     `max_bps`, and a multiple of `step_bps`. Business sets both in the database.
+         */
+        CommissionRulesOut: {
+            /** Max Bps */
+            max_bps: number;
+            /**
+             * Step Bps
+             * @enum {integer}
+             */
+            step_bps: 1 | 10 | 100;
         };
         /** ContactIn */
         ContactIn: {
@@ -2831,6 +2869,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commission_rules_v1_public_commission_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommissionRulesOut"];
                 };
             };
         };

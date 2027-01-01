@@ -11,7 +11,7 @@ import { AdminStatus, initials, RolePill, type Admin } from './shared'
 const copy = adminsCopy.table
 // Column visibility hides the last sign-in column on tablets.
 const features = tableFeatures({ columnVisibilityFeature })
-export type RowAction = 'roles' | 'reset' | 'deactivate' | 'reactivate'
+export type RowAction = 'name' | 'roles' | 'reset' | 'deactivate' | 'reactivate'
 
 const layout: Record<string, { width?: number | string }> = {
   roles: { width: 220 },
@@ -153,6 +153,7 @@ function RowMenu({ anchor, admin, self, onClose, onAction }: { anchor: HTMLEleme
   )
   return (
     <Menu anchorEl={anchor} open={Boolean(anchor && admin)} onClose={onClose} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+      {item(m.changeName, 'name')}
       {item(m.editRoles, 'roles')}
       {item(m.resetPassword, 'reset', self ? m.selfReset : undefined)}
       {admin?.is_active === false ? item(m.reactivate, 'reactivate') : item(m.deactivate, 'deactivate', self ? m.selfDeactivate : undefined)}

@@ -381,7 +381,11 @@ async def test_a_proposal_racing_an_approval_is_never_approved_unseen(own_engine
         async with AsyncSession(engine, expire_on_commit=False) as db:
             try:
                 return await service.decide(
-                    db, vendor_id, uuid.uuid4(), "approved", lambda t: approve(t, 1000)
+                    db,
+                    vendor_id,
+                    uuid.uuid4(),
+                    "approved",
+                    lambda t, rules: approve(t, 1000, rules),
                 )
             except Exception as error:  # the 409 when the brand got there first
                 return error

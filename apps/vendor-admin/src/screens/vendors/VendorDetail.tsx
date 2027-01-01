@@ -15,7 +15,7 @@ import { phoneFullWidth, scrollingTabs } from '../../lib/responsive'
 import { vendorPillOf } from '../../lib/status'
 import { useModuleTitle, useRuntime } from '../../runtime/runtime'
 import { ApplicationTab, ExternalLink } from './detail/ApplicationTab'
-import { apiFieldToForm, toApproveBody, useApprovalForm, type ApprovalValues } from './detail/approval'
+import { apiFieldToForm, asksOwnWork, toApproveBody, useApprovalForm, type ApprovalValues } from './detail/approval'
 import { ActivityTab, BrandTab } from './detail/OtherTabs'
 import { ProductsTab, type ProductsOutcome } from './detail/ProductsTab'
 import { VendorActionDialog, type DialogKind } from './dialogs'
@@ -87,7 +87,7 @@ function VendorView({ vendor }: { vendor: Vendor }) {
   const closeDialog = () => setDialog((d) => d && { ...d, open: false })
   const approveAction = useVendorAction(vendor.id)
   const form = useApprovalForm(vendor)
-  const [agreement, commission] = useWatch({ control: form.control, name: ['agreement', 'commission'] })
+  const [agreement, commission, ownWork] = useWatch({ control: form.control, name: ['agreement', 'commission', 'own_work'] })
   const { isValid } = form.formState
 
   const open = isApplication(vendor)
@@ -141,7 +141,7 @@ function VendorView({ vendor }: { vendor: Vendor }) {
   }
 
   // The first thing that stops approval, in the order the card asks for it.
-  const blockedReason = !commission.trim() ? vendorActionsCopy.approve.blockedCommission : !agreement ? vendorActionsCopy.approve.blockedAgreement : vendorActionsCopy.approve.blockedFields
+  const blockedReason = !commission.trim() ? vendorActionsCopy.approve.blockedCommission : !agreement ? vendorActionsCopy.approve.blockedAgreement : asksOwnWork(vendor) && !ownWork ? vendorActionsCopy.approve.blockedOwnWork : vendorActionsCopy.approve.blockedFields
 
   const onCommissionDone = (banner: string, message: string) => {
     setOutcome({ tone: 'success', text: banner })

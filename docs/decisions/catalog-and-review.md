@@ -4,6 +4,8 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 
 ## #437 Stock and price on a live product
 
+**Answered on 2026-12-30 ([A15](answers-2026-12-30.md)): no build.** No stock or price changes before 15 January; every change to a live product stays reviewed. The proposal below is kept for the record only.
+
 **Decision.** On a product that is live, a change to the **stock, selling price or MRP of a size that is already live** applies at once. Everything else still waits for review: title, description, photos, category, gender, colours, material, returns, and adding, removing or renaming a size.
 
 **Why.** It is what the documents already record ([open-questions.md](../open-questions.md) Q11 and Q39, [02](../02-user-flows.md), [05](../05-api-design.md) 5.3). Today's code sends everything to review, so every stock update needs an admin.
@@ -27,6 +29,8 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 **Unblocks:** #456.
 
 ## #441 Price range on the brand page
+
+**Answered on 2026-12-30 ([A16](answers-2026-12-30.md)): no build.** A price range is not required. The proposal below is kept for the record only.
 
 **Decision.** Require it. Both prices must be above 0, and the highest not below the lowest, before a brand page can be sent for review **and** before it can be approved. Add "Lowest price (₹)" and "Highest price (₹)" to the seller's brand page editor. Saving a draft without them stays allowed.
 
@@ -52,6 +56,8 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 
 ## #438 Vendor approval rules
 
+**Answered on 2026-12-30 ([A17](answers-2026-12-30.md)): not decided.** The question was not understood; ask again with an example of each check. The proposal below was built in #516 as a working default, which is not an agreement: change it if the answer differs.
+
 **Decision.**
 1. **Owner email:** an admin cannot change it. Show it read-only in the approval settings. The server already refuses a different address; keep that.
 2. **Own work:** the reviewer confirms it with a required tick, "I checked that the Instagram or website shows their own work", when approving a **pending** application that has a link. It is not asked on reactivation.
@@ -64,6 +70,8 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 **Done when:** approve without the tick is refused by the API and the button explains why; the tick is stored; the email field cannot be edited; the checks card lists only server checks.
 
 ## #351 Commission precision and sent-back comparison
+
+**Answered on 2026-12-30 ([A18, B10](answers-2026-12-30.md)).** Precision: the allowed range and decimals come from the database, not from code (built in #518). The sent-back comparison was not understood: leave it as it is and ask again. The proposal below is replaced.
 
 **Decision.** Rates keep **two decimals** (1 basis point), which the card, the form and the database already accept; correct the "tenths" wording where found. The comparison with the sent-back version is **not built**: remove `sent_back` from `compare_label`.
 

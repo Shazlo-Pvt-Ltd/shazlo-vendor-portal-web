@@ -1,7 +1,7 @@
 import { Box, Button, Card, IconButton, Skeleton, Stack, Typography } from '@mui/material'
-import { Banner, fontFamily, neutral, radius, StatusPill } from '@shazlo/ui'
-import { Copy, RefreshCw, X } from 'lucide-react'
-import { useId, useMemo, useRef, type ReactNode, type Ref } from 'react'
+import { Banner, neutral, StatusPill } from '@shazlo/ui'
+import { RefreshCw, X } from 'lucide-react'
+import { useId, useRef, type ReactNode, type Ref } from 'react'
 import type * as M from '../../../api/model'
 import { publishingCopy } from '../../../copy/publishing'
 import { formatCount, formatRelative, formatStamp } from '../../../lib/format'
@@ -29,7 +29,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-// The payload and history come from the event's own read, which the card waits for.
+// The history comes from the event's own read, which the card waits for. The payload is never shown (#443).
 type Detail = { data: M.OutboxDetail | undefined; error: Error | null; missing: boolean; isFetching: boolean; refetch: () => unknown }
 
 type Props = {
@@ -38,7 +38,6 @@ type Props = {
   retrying: boolean
   retryError: string | null
   onRetry: () => void
-  onCopy: () => void
   onClose: () => void
 }
 
@@ -86,37 +85,6 @@ function SectionLabel({ id, children }: { id?: string; children: string }) {
   )
 }
 
-function Payload({ payload }: { payload: M.OutboxDetail['payload'] }) {
-  // A payload can be hundreds of kilobytes: written out once, not on every render.
-  const text = useMemo(() => JSON.stringify(payload, null, 2), [payload])
-  return (
-    <Box>
-      <SectionLabel>{copy.payload}</SectionLabel>
-      <Box
-        component="pre"
-        role="region"
-        aria-label={copy.payload}
-        tabIndex={0}
-        sx={{
-          ...scrollBoxSx,
-          p: 1.5,
-          maxHeight: 280,
-          fontFamily: fontFamily.mono,
-          fontSize: 12,
-          lineHeight: '18px',
-          whiteSpace: 'pre',
-          bgcolor: neutral.canvas,
-          color: neutral.ink,
-          border: `1px solid ${neutral.line}`,
-          borderRadius: `${radius.control}px`,
-        }}
-      >
-        {text}
-      </Box>
-    </Box>
-  )
-}
-
 // What happened to the event, newest first.
 function History({ entries }: { entries: M.OutboxDetail['history'] }) {
   const labelId = useId()
@@ -139,8 +107,8 @@ function History({ entries }: { entries: M.OutboxDetail['history'] }) {
   )
 }
 
-// The chosen event: what was sent, how it went, and the two things a reviewer can do about it.
-export function EventDetails({ event, detail, retrying, retryError, onRetry, onCopy, onClose }: Props) {
+// The chosen event: what it is, how it went, and the retry a reviewer can ask for.
+export function EventDetails({ event, detail, retrying, retryError, onRetry, onClose }: Props) {
   const headingId = useId()
   const retryRef = useRef<HTMLButtonElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -206,19 +174,15 @@ export function EventDetails({ event, detail, retrying, retryError, onRetry, onC
           </Banner>
         )}
 
-        {data ? <Payload payload={data.payload} /> : detail.error || detail.missing ? <LoadError detail={detail} /> : <Loading />}
-        {data && data.history.length > 0 && <History entries={data.history} />}
+        {data ? data.history.length > 0 && <History entries={data.history} /> : detail.error || detail.missing ? <LoadError detail={detail} /> : <Loading />}
 
-        <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
-          {event.status !== 'delivered' && !detail.missing && (
+        {event.status !== 'delivered' && !detail.missing && (
+          <Box>
             <Button ref={retryRef} variant="contained" startIcon={<RefreshCw {...icon} />} {...onePress(onRetry)} disabled={retrying}>
               {retrying ? copy.retrying : copy.retry}
             </Button>
-          )}
-          <Button variant="outlined" startIcon={<Copy {...icon} />} onClick={onCopy} disabled={!data}>
-            {copy.copy}
-          </Button>
-        </Stack>
+          </Box>
+        )}
       </Stack>
     </Card>
   )
