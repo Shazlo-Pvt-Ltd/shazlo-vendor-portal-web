@@ -41,6 +41,7 @@ describe('shazlo-module.json', () => {
     expect(manifest!.links.map((l) => [l.label, l.path])).toEqual([
       ['Review queue', '/queue'],
       ['All vendors', '/vendors'],
+      ['Orders', '/orders'],
       ['Publishing', '/publishing'],
     ])
   })
