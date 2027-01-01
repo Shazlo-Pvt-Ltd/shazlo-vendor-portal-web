@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from shazlo_security.signing import sign_v1, sign_v2
 
+from vendor_api.db.models import COMMISSION_CONTRACT_MAX_BPS
 from vendor_api.services.central_contract import WEBSITE_URL, Contract, contract, formats_in
 
 CONTRACT = Path(__file__).resolve().parents[3] / "docs" / "adr" / "0003-contract"
@@ -346,3 +347,11 @@ def test_the_readmes_test_vector_body_is_a_valid_event() -> None:
     _, _, body, _ = vector()
     event = json.loads(body)
     assert validator(event["type"]).is_valid(event)
+
+
+def test_the_commission_rules_never_allow_a_rate_the_contract_refuses() -> None:
+    """`commission_rules.max_bps` is capped by a CHECK at COMMISSION_CONTRACT_MAX_BPS (#351): an
+    agreed rate above the contract's maximum could not be published."""
+    schema = load(SCHEMAS / "vendor.commission_changed.schema.json")
+    rate = schema["allOf"][1]["properties"]["payload"]["properties"]["commission_bps"]
+    assert (rate["minimum"], rate["maximum"]) == (0, COMMISSION_CONTRACT_MAX_BPS)

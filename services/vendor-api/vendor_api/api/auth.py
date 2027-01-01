@@ -35,7 +35,7 @@ from vendor_api.api.deps import (
 from vendor_api.core.errors import ApiError, FieldProblems, error_response
 from vendor_api.core.settings import Settings
 from vendor_api.core.validation import VisibleText
-from vendor_api.db.models import COMMISSION_MAX_BPS, Vendor, VendorUser
+from vendor_api.db.models import Vendor, VendorUser
 from vendor_api.db.session import SessionFactory, get_session, get_session_factory
 from vendor_api.services.auth import (
     INVALID_CURRENT_PASSWORD,
@@ -44,6 +44,7 @@ from vendor_api.services.auth import (
     AuthService,
     AuthSession,
 )
+from vendor_api.services.commission import Rules, read_rules
 from vendor_api.services.credentials import CredentialService
 from vendor_api.services.email import EmailService, OutgoingEmail
 from vendor_api.services.signup import SignupData, SignupService
@@ -220,16 +221,17 @@ class SignupRequest(BaseModel):
             sells=self.sells, city=self.city, instagram_or_website=self.website_or_instagram
         )
 
-    def rule_problems(self) -> dict[str, str]:
+    def rule_problems(self, rules: Rules) -> dict[str, str]:
         """Every store-details and commission rule broken, by field, with the messages of
-        Store details. Depends on the request alone, never on who is registered."""
+        Store details. Depends on the request and the commission `rules` alone, never on who is
+        registered."""
         out = {
             "website_or_instagram" if key == "instagram_or_website" else key: message
             for key, message in check_brand(self.brand_section()).items()
         }
         rate = self.proposed_commission_bps
-        if rate is not None and not 0 <= rate <= COMMISSION_MAX_BPS:
-            out["proposed_commission_bps"] = "Enter a commission between 0% and 40%."
+        if rate is not None and not rules.allows(rate):
+            out["proposed_commission_bps"] = rules.message()
         details = self.store_details
         for section in ("delivery", "returns", "payment", "payout", "business"):
             body = getattr(details, section, None)
@@ -295,7 +297,7 @@ async def signup(
             Check("email", body.email.strip().lower(), settings.rate_limit_signup_email),
         ],
     )
-    problems = body.rule_problems()
+    problems = body.rule_problems(await read_rules(db))
     if problems:
         raise FieldProblems(problems)
     if not body.terms_accepted:

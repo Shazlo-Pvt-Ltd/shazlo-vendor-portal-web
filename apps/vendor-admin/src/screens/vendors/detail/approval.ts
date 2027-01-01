@@ -9,11 +9,12 @@ import { isApplication } from '../list/VendorTable'
 const e = vendorDetailCopy.approval.errors
 export const AGREEMENT_REF = 'signed_offline'
 
-// Commission is typed as a percentage (the API takes basis points), so "12.5" stays exact.
-// There is no default rate: the field starts from the brand's proposal, or empty.
-const approvalSchema = (asksOwnWork: boolean) =>
+// Commission is typed as a percentage (the API takes basis points), so "12.5" stays exact, and
+// follows the commission rules vendor-api sends (#351). There is no default rate: the field starts
+// from the brand's proposal, or empty.
+const approvalSchema = (rules: M.CommissionRules, asksOwnWork: boolean) =>
   z.object({
-    commission: rateField,
+    commission: rateField(rules),
     agreement: z.boolean().refine((v) => v, e.agreement),
     own_work: z.boolean().refine((v) => v || !asksOwnWork, e.ownWork),
   })
@@ -37,7 +38,7 @@ export function toApproveBody(values: ApprovalValues) {
 
 export function useApprovalForm(vendor: M.VendorDetail) {
   return useForm<ApprovalValues>({
-    resolver: zodResolver(approvalSchema(asksOwnWork(vendor))),
+    resolver: zodResolver(approvalSchema(vendor.commission.rules, asksOwnWork(vendor))),
     defaultValues: { commission: rateText(waitingProposal(vendor.commission)), agreement: false, own_work: false },
     mode: 'onChange',
   })

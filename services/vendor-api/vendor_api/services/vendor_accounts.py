@@ -621,7 +621,7 @@ class VendorAccountService:
                     "set",
                     ActorType.ADMIN,
                     admin_id,
-                    lambda current: set_rate(current, rate, None),
+                    lambda current, rules: set_rate(current, rate, None, rules),
                     {"agreement_ref": terms.agreement_ref} if terms.agreement_ref else None,
                 )
             if self._events is not None:

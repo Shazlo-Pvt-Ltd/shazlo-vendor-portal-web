@@ -7,6 +7,7 @@ import type { Schemas } from '../../../api/model'
 import { useIfsc } from '../../../api/queries'
 import { catalogCopy } from '../../../copy/catalog'
 import { storeCopy as copy } from '../../../copy/store'
+import type { CommissionRules } from '../../../lib/commission'
 import { DELIVERY_DAYS, DELIVERY_MODES, PAYOUT_METHODS, REFUND_DAYS, RETURN_CONDITIONS, RETURN_WINDOWS, type FieldErrors } from '../../../lib/storeDetails'
 import { CheckGroup, CheckOption, ChoiceGroup, FieldGroup, keyboards, PlacesField, TextInput, type Option } from './controls'
 import {
@@ -293,7 +294,8 @@ export function SignupBusinessFields({ values, onChange, errors }: FieldsProps<S
 
 // ---- Commission and agreements (sign-up only) ----------------------------------------------------
 
-export function TermsFields({ values, onChange, errors }: FieldsProps<TermsAnswers>) {
+// `rules`: what a proposed rate may be (vendor-api's commission rules, issue 351), for the hint.
+export function TermsFields({ values, onChange, errors, rules }: FieldsProps<TermsAnswers> & { rules: CommissionRules }) {
   const set = (patch: Partial<TermsAnswers>) => onChange({ ...values, ...patch })
   const t = copy.terms
   const choices: Option<CommissionChoice>[] = [
@@ -311,7 +313,7 @@ export function TermsFields({ values, onChange, errors }: FieldsProps<TermsAnswe
             value={values.commission}
             onChange={(commission) => set({ commission })}
             error={errors.commission}
-            hint={t.rateHint}
+            hint={t.rateHint(rules)}
             autoComplete="off"
             attrs={keyboards.decimal}
             end={<InputAdornment position="end">%</InputAdornment>}

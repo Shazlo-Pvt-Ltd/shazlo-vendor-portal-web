@@ -678,6 +678,9 @@
             ],
             "title": "Proposed Bps"
           },
+          "rules": {
+            "$ref": "#/components/schemas/CommissionRulesOut"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -700,9 +703,34 @@
           "agreed_bps",
           "proposed_bps",
           "note",
-          "updated_at"
+          "updated_at",
+          "rules"
         ],
         "title": "CommissionOut",
+        "type": "object"
+      },
+      "CommissionRulesOut": {
+        "description": "What a new rate may be (`commission_rules`): a whole number of basis points from 0 to\n`max_bps`, and a multiple of `step_bps`. Business sets both in the database.",
+        "properties": {
+          "max_bps": {
+            "title": "Max Bps",
+            "type": "integer"
+          },
+          "step_bps": {
+            "enum": [
+              1,
+              10,
+              100
+            ],
+            "title": "Step Bps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_bps",
+          "step_bps"
+        ],
+        "title": "CommissionRulesOut",
         "type": "object"
       },
       "ContactIn": {
@@ -4723,6 +4751,28 @@
         "summary": "Verify Email",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/public/commission-rules": {
+      "get": {
+        "description": "What a commission rate may be: from 0 to `max_bps` basis points, in steps of\n`step_bps` (1, 10 or 100: two, one or no decimals of a percent). Sign-up's rate field reads it\nbefore any account exists; signed-in screens get the same rules with each commission answer.\nBusiness sets them in the database. Limited per IP.",
+        "operationId": "commission_rules_v1_public_commission_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommissionRulesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Commission Rules",
+        "tags": [
+          "public"
         ]
       }
     },

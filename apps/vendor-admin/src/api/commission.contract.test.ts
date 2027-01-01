@@ -22,7 +22,7 @@ describe('mock vendor-api: POST /v1/admin/vendors/{id}/commission/*', () => {
   it('answers with the CommissionOut keys, which the adapter reads', async () => {
     const r = await post(VENDOR_IDS.indigo, 'approve', { proposed_bps: 1000 })
     expect(r.status).toBe(200)
-    expect(Object.keys(r.body).sort()).toEqual(['agreed_bps', 'note', 'proposed_bps', 'state', 'updated_at'])
+    expect(Object.keys(r.body).sort()).toEqual(['agreed_bps', 'note', 'proposed_bps', 'rules', 'state', 'updated_at'])
     expect(toCommission(r.body as never)).toMatchObject({ state: 'agreed', agreed_bps: 1000, proposed_bps: null })
   })
 

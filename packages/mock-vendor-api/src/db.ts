@@ -95,8 +95,16 @@ export interface SizeChartRecord {
   updated_at: string
 }
 
+/** vendor-api's `commission_rules` (#351): a rate is 0 to `max_bps`, a multiple of `step_bps`. */
+export interface CommissionRules {
+  max_bps: number
+  step_bps: 1 | 10 | 100
+}
+
 export interface MockVendorApi {
   now: () => Date
+  /** The one row of `commission_rules`: seeded with 40% and two decimals, as migration 0025 does. */
+  commissionRules: CommissionRules
   vendors: VendorRecord[]
   products: ProductRecord[]
   brands: BrandRecord[]
@@ -521,5 +529,5 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
 
   const sizeCharts = KALKI_CHARTS.map((c) => ({ ...c, vendorId: VENDOR_IDS.kalki, updated_at: at(20 * D) }))
 
-  return { now, vendors, products, brands, outbox, decisions, sizeCharts, seq: 100 }
+  return { now, commissionRules: { max_bps: 4000, step_bps: 1 }, vendors, products, brands, outbox, decisions, sizeCharts, seq: 100 }
 }

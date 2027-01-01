@@ -11,7 +11,7 @@ const LATER = '2026-10-02T09:00:00Z'
 const vendor = (changes: Partial<Detail> = {}): Detail => ({
   id: 'v1', name: 'Indigo', slug: 'indigo', contact_name: 'Asha', email: 'owner@indigo.test', phone: '+919876543210', product_type: 'apparel',
   website_or_instagram: '@indigo', price_min_paise: 1, price_max_paise: 2, status: 'pending', status_reason: null, status_changed_at: null, status_changed_by: null, created_at: AT,
-  commission: { state: 'not_set', agreed_bps: null, proposed_bps: null, note: null, updated_at: null },
+  commission: { state: 'not_set', agreed_bps: null, proposed_bps: null, note: null, updated_at: null, rules: { max_bps: 4000, step_bps: 1 } },
   city: null, sells: null, live_products: 0, info_requested_at: null, owner_email_verified: true, events: [], commission_events: [], brand_live: false, checks: [], terms_accepted_at: null, price_rule_accepted_at: null,
   ...changes,
 })

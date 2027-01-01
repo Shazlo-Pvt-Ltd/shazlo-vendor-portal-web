@@ -19,7 +19,7 @@ from vendor_api.cli import _print_resync
 from vendor_api.db.models import ActorType, Commission, OutboxEvent, Vendor
 from vendor_api.db.session import async_url
 from vendor_api.services.central_events import iso, load_commission
-from vendor_api.services.commission import CommissionService, Terms, set_rate
+from vendor_api.services.commission import CommissionService, Rules, Terms, set_rate
 from vendor_api.services.outbox import OutboxWriter
 from vendor_api.services.reconciliation import Report, Scope
 
@@ -181,7 +181,7 @@ async def test_reconciliation_sends_a_rate_agreed_before_there_were_events(
         "set",
         ActorType.ADMIN,
         ADMIN_ID,
-        lambda terms: set_rate(terms, 1300, None),
+        lambda terms, rules: set_rate(terms, 1300, None, rules),
     )
     await session.commit()
     assert await events(session) == []
@@ -262,7 +262,11 @@ async def test_two_changes_at_once_get_two_versions(committed: tuple[Any, uuid.U
     async def change(rate: int) -> None:
         async with AsyncSession(engine, expire_on_commit=False) as db:
             await service.decide(
-                db, vendor_id, ADMIN_ID, "set", lambda terms: set_rate(terms, rate, None)
+                db,
+                vendor_id,
+                ADMIN_ID,
+                "set",
+                lambda terms, rules: set_rate(terms, rate, None, rules),
             )
 
     await asyncio.gather(change(1000), change(2000))
@@ -278,8 +282,8 @@ async def test_two_changes_at_once_get_two_versions(committed: tuple[Any, uuid.U
 # --- Since when the rate is in force ------------------------------------------------------------
 
 
-def to_rate(rate: int) -> Callable[[Terms], Terms]:
-    return lambda terms: set_rate(terms, rate, None)
+def to_rate(rate: int) -> Callable[[Terms, Rules], Terms]:
+    return lambda terms, rules: set_rate(terms, rate, None, rules)
 
 
 async def in_force_since(engine: Any, vendor_id: uuid.UUID) -> tuple[int, datetime]:

@@ -131,6 +131,7 @@ describe('the mock API against the contract', () => {
     expect((await send('post', '/v1/auth/login', { body: { email: DEMO_LOGIN.email, password: 'wrong-password' } })).status).toBe(401)
     expect((await send('post', '/v1/auth/login', { body: { email: 'x' } })).status).toBe(422)
     expect((await send('get', '/v1/vendor/me')).status).toBe(401)
+    ok((await send('get', '/v1/public/commission-rules')).status)
     ok((await send('get', '/v1/public/ifsc/HDFC0001234')).status)
     expect((await send('get', '/v1/public/ifsc/NOPE')).status).toBe(422)
     expect((await send('get', '/v1/public/ifsc/ZZZZ0001234')).status).toBe(404)

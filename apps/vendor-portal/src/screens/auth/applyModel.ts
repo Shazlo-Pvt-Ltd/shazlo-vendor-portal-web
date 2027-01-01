@@ -1,6 +1,7 @@
 import { ApiError } from '../../api/errors'
 import type { Schemas } from '../../api/model'
 import { checkEmail, checkNewPassword } from '../../lib/account'
+import type { CommissionRules } from '../../lib/commission'
 import {
   normaliseBusiness,
   normaliseContact,
@@ -103,8 +104,8 @@ export function orderOfStep(step: number): readonly string[] {
   return topic ? FIELD_ORDER[topic] : []
 }
 
-// What Continue checks on a step, keyed by field.
-export function checkStep(step: number, d: ApplyDraft): FieldErrors {
+// What Continue checks on a step, keyed by field. `rules`: what a proposed rate may be (step 7).
+export function checkStep(step: number, d: ApplyDraft, rules: CommissionRules): FieldErrors {
   switch (step) {
     case 1: return checkTopic('brand', d.brand, { storeName: true })
     case 2: return { ...checkTopic('contact', d.contact), ...loginProblem(d.contact.email), ...passwordProblem(d.password, d.contact.email) }
@@ -112,7 +113,7 @@ export function checkStep(step: number, d: ApplyDraft): FieldErrors {
     case 4: return checkTopic('returns', d.returns)
     case 5: return checkTopic('payment', d.payment)
     case 6: return checkTopic('payout', d.payout)
-    case 7: return { ...checkSignupBusiness(d.business), ...checkTerms(d.terms) }
+    case 7: return { ...checkSignupBusiness(d.business), ...checkTerms(d.terms, rules) }
   }
   return {}
 }
@@ -131,9 +132,9 @@ function passwordProblem(password: string, email: string): FieldErrors {
 
 // Before sending, every step again: a restored draft may have skipped one, and the password and
 // account numbers are never kept. The first step with problems, or null.
-export function firstProblem(d: ApplyDraft): { step: number; errors: FieldErrors } | null {
+export function firstProblem(d: ApplyDraft, rules: CommissionRules): { step: number; errors: FieldErrors } | null {
   for (let step = 1; step <= STEP_COUNT; step++) {
-    const errors = checkStep(step, d)
+    const errors = checkStep(step, d, rules)
     if (hasErrors(errors)) return { step, errors }
   }
   return null

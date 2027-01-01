@@ -7,9 +7,12 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 from shazlo_security.rate_limit import Check
 
+from vendor_api.api.common import Db
 from vendor_api.api.deps import ClientIp, Limits
+from vendor_api.api.views import CommissionRulesOut, rules_out
 from vendor_api.core.errors import ApiError
 from vendor_api.core.settings import Settings
+from vendor_api.services.commission import read_rules
 from vendor_api.services.ifsc_directory import IfscFormatError, lookup_ifsc
 
 router = APIRouter(prefix="/public", tags=["public"])
@@ -45,3 +48,21 @@ async def ifsc_lookup(
     # The directory is static, so a browser may keep an answer for a day.
     response.headers["Cache-Control"] = "public, max-age=86400"
     return IfscBankOut(ifsc=found.ifsc, bank=found.bank, branch=found.branch)
+
+
+@router.get("/commission-rules")
+async def commission_rules(
+    request: Request, response: Response, db: Db, limits: Limits, ip: ClientIp
+) -> CommissionRulesOut:
+    """What a commission rate may be: from 0 to `max_bps` basis points, in steps of
+    `step_bps` (1, 10 or 100: two, one or no decimals of a percent). Sign-up's rate field reads it
+    before any account exists; signed-in screens get the same rules with each commission answer.
+    Business sets them in the database. Limited per IP."""
+    settings = cast(Settings, request.app.state.settings)
+    await limits.check(
+        "commission_rules", [Check("ip", ip, settings.rate_limit_commission_rules_ip)]
+    )
+    rules = await read_rules(db)
+    # The rules change seldom, and a stale answer only changes a hint: the API checks every rate.
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return rules_out(rules)

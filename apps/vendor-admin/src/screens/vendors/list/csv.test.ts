@@ -15,7 +15,7 @@ const vendor: M.VendorSummary = {
   live_products: 18,
   since: '2026-10-01T00:00:00Z',
   commission_bps: 1200,
-  commission: { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null },
+  commission: { state: 'agreed', agreed_bps: 1200, proposed_bps: null, note: null, updated_at: null, rules: { max_bps: 4000, decimals: 2 } },
 }
 const column = (n: number) => (csv: string) => csv.split('\r\n')[1]!.split(',')[n]
 const sellsColumn = column(5)

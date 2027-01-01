@@ -9,6 +9,7 @@ import sys
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -18,15 +19,17 @@ from psycopg import sql
 from shazlo_security.keys import KeyConfigError, new_kid, write_new_key
 from shazlo_security.passwords import PasswordService
 from sqlalchemy import create_engine as create_sync_engine
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.security import password_config
 from vendor_api.core.settings import get_settings
-from vendor_api.db.models import Product, Vendor, VendorStatus
+from vendor_api.db.models import COMMISSION_CONTRACT_MAX_BPS, Product, Vendor, VendorStatus
 from vendor_api.db.roles import APPS, LOGIN_NAME, LOGINS, App, password_problems
 from vendor_api.db.session import create_engine, create_sessionmaker, sync_url
 from vendor_api.openapi import OPENAPI_PATHS, SURFACES, Surface, build_openapi
+from vendor_api.services.commission import RULES_MISSING, Rules
 from vendor_api.services.email import EmailTemplate, build_sender
 from vendor_api.services.outbox import OutboxWriter
 from vendor_api.services.payout_cipher import parse_keys
@@ -445,6 +448,63 @@ def _db_logins(only: list[App]) -> list[str]:
     return done
 
 
+STEP_OF_DECIMALS = {2: 1, 1: 10, 0: 100}
+
+
+def _commission_rules(max_percent: str, decimals: int) -> Rules:
+    """The rules from what was typed, checked as the database checks them (exactly: "37.5" is 3750
+    basis points, never a float)."""
+    step = STEP_OF_DECIMALS[decimals]
+    try:
+        bps = Decimal(max_percent.strip().rstrip("%")) * 100
+    except InvalidOperation:
+        raise CommandError(
+            f"--max-percent must be a percentage, like 40 ({max_percent!r})"
+        ) from None
+    if bps != bps.to_integral_value() or not 0 < bps <= COMMISSION_CONTRACT_MAX_BPS:
+        raise CommandError(
+            f"--max-percent must be above 0 and at most {COMMISSION_CONTRACT_MAX_BPS // 100}, "
+            "with up to 2 decimals (the publishing contract takes rates up to 40%)"
+        )
+    if int(bps) % step:
+        raise CommandError(f"--max-percent must itself have at most {decimals} decimals")
+    return Rules(int(bps), step)
+
+
+def _set_commission_rules(rules: Rules) -> list[str]:
+    """Changes the one row of `commission_rules`, as the owner of the tables (the apps may only
+    read it). Stored rates are left alone: only new ones are checked against the rules."""
+    engine = create_sync_engine(sync_url(_owner_database_url()))
+    try:
+        with engine.begin() as connection:
+            changed = connection.execute(
+                text("UPDATE commission_rules SET max_bps = :max, step_bps = :step"),
+                {"max": rules.max_bps, "step": rules.step_bps},
+            )
+            if changed.rowcount != 1:
+                raise CommandError(RULES_MISSING)
+            breaking = connection.scalar(
+                text(
+                    "SELECT count(*) FROM commissions WHERE agreed_bps > :max "
+                    "OR agreed_bps % :step <> 0 OR proposed_bps > :max OR proposed_bps % :step <> 0"
+                ),
+                {"max": rules.max_bps, "step": rules.step_bps},
+            )
+    except DBAPIError as error:
+        # The server's reason only (for example: permission denied for an app's login).
+        reason = getattr(getattr(error.orig, "diag", None), "message_primary", None)
+        raise CommandError(f"Postgres refused: {reason or type(error.orig).__name__}") from None
+    finally:
+        engine.dispose()
+    lines = [f"Commission rates may now be {rules.describe()}."]
+    if breaking:
+        lines.append(
+            f"{breaking} brand(s) have an agreed or proposed rate these rules do not allow: it "
+            "stays as it is; a proposal must be sent back or replaced by a rate you set."
+        )
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vendor_api.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -518,6 +578,21 @@ def main(argv: list[str] | None = None) -> int:
     logins.add_argument(
         "--app", choices=APPS, action="append", help="only this app's login (repeatable)"
     )
+    rules = commands.add_parser(
+        "set-commission-rules",
+        help="set the highest commission rate and its decimals (run as the owner of the tables); "
+        "stored rates are left as they are",
+    )
+    rules.add_argument(
+        "--max-percent", required=True, help="the highest rate, in percent (above 0, at most 40)"
+    )
+    rules.add_argument(
+        "--decimals",
+        type=int,
+        choices=sorted(STEP_OF_DECIMALS),
+        required=True,
+        help="how many decimals a rate may have as a percentage",
+    )
     export = commands.add_parser(
         "export-openapi",
         help="write openapi.json (seller app) and openapi.admin.json (admin app); with --check,"
@@ -575,6 +650,9 @@ def main(argv: list[str] | None = None) -> int:
             for line in _db_logins(args.app or list(APPS)):
                 print(line)
             print("Give each app its own login in DATABASE_URL; keep the owner for migrations.")
+        elif args.command == "set-commission-rules":
+            for line in _set_commission_rules(_commission_rules(args.max_percent, args.decimals)):
+                print(line)
         elif args.command == "send-test-email":
             _send_test_email(args.to, args.template)
         elif args.command == "generate-payout-key":

@@ -1,5 +1,5 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import { ADMIN_IDS, aggregateOf, brandReviewId, checksFor, eventId, percent, productReviewId, type BrandRecord, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
+import { ADMIN_IDS, aggregateOf, brandReviewId, checksFor, eventId, percent, productReviewId, type BrandRecord, type CommissionRules, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
 import type * as S from './types'
 
 const QUEUE_URL = '*/v1/admin/queue'
@@ -18,7 +18,9 @@ const REASON_CODES = ['photos', 'try_on_photos', 'price', 'category', 'prohibite
 const COMMISSION_URL = '*/v1/admin/vendors/:id/commission/:step'
 const REASON_MIN = 10
 const NOTE_MAX = 600
-const MAX_BPS = 4000
+// The publishing contract's cap (ADR 0003): the request models take no rate above it; the commission
+// rules (#351) narrow it.
+const CONTRACT_MAX_BPS = 4000
 // The most reviews one bulk approval takes.
 const BULK_MAX = 100
 const INACTIVE: Partial<Record<S.VendorStatus, string>> = { suspended: 'is suspended', rejected: 'was rejected' }
@@ -63,12 +65,24 @@ function fail(status: number, code: string, message: string, fields?: Record<str
 
 const ref = (v: VendorRecord): S.VendorRef => ({ id: v.id, name: v.brand_name })
 
-// A rate from the admin: whole basis points from 0 to 40%.
-function rateProblem(bps: unknown) {
+// "Enter a commission from 0% to 40%, with up to 2 decimals." (services/commission.py `Rules.message`).
+export function rulesMessage(rules: CommissionRules): string {
+  const decimals = rules.step_bps === 1 ? 2 : rules.step_bps === 10 ? 1 : 0
+  return `Enter a commission from 0% to ${percent(rules.max_bps)}, ${decimals === 0 ? 'in whole numbers' : `with up to ${decimals} decimal${decimals === 1 ? '' : 's'}`}.`
+}
+
+const allowed = (bps: number, rules: CommissionRules) => Number.isInteger(bps) && bps >= 0 && bps <= rules.max_bps && bps % rules.step_bps === 0
+
+// A rate from the admin: whole basis points the commission rules in the database allow (#351).
+function rateProblem(bps: unknown, rules: CommissionRules) {
   // vendor-api's StrictInt: a number, never a numeric string.
-  if (typeof bps !== 'number' || !Number.isInteger(bps) || bps < 0 || bps > MAX_BPS) return fail(422, 'validation_error', 'Check the commission.', { commission_bps: 'Enter a commission between 0% and 40%.' })
+  if (typeof bps !== 'number' || !Number.isInteger(bps) || bps < 0 || bps > CONTRACT_MAX_BPS) return fail(422, 'validation_error', 'Check the commission.', { commission_bps: rulesMessage(rules) })
+  if (!allowed(bps, rules)) return fail(422, 'validation_error', 'Request validation failed', { commission_bps: rulesMessage(rules) })
   return null
 }
+
+// The brand's commission as vendor-api answers it: with the rules a new rate must follow.
+const commissionOut = (db: MockVendorApi, v: VendorRecord) => ({ ...v.commission, rules: { ...db.commissionRules } })
 
 type BulkItem = { review_id: string; version: number }
 
@@ -324,7 +338,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       status_changed_at: decided?.at ?? null,
       status_changed_by: decided ? (reviewerIds.get(decided.by) ?? null) : null,
       created_at: v.since,
-      commission: v.commission,
+      commission: commissionOut(getDb(), v),
       city: v.city,
       sells: v.sells,
       live_products: v.status === 'approved' ? v.live_products : 0,
@@ -662,7 +676,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         if (v.status === 'approved') return refuse()
         if (v.status !== 'suspended' && !v.email_verified) return fail(409, 'owner_email_unverified', 'The owner has not verified their email yet. Approve them once they have')
         if (body.commission_bps !== undefined) {
-          const problem = rateProblem(body.commission_bps)
+          const problem = rateProblem(body.commission_bps, db.commissionRules)
           if (problem) return problem
         }
         if (typeof body.owner_email === 'string' && body.owner_email.trim().toLowerCase() !== v.email.toLowerCase()) {
@@ -713,10 +727,15 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       const step = String(params.step)
       if (step === 'approve') {
         const seen = body.proposed_bps
-        if (typeof seen !== 'number' || !Number.isInteger(seen) || seen < 0 || seen > MAX_BPS) return fail(422, 'validation_error', 'Check the commission.', { proposed_bps: 'Enter a commission between 0% and 40%.' })
+        if (typeof seen !== 'number' || !Number.isInteger(seen) || seen < 0 || seen > CONTRACT_MAX_BPS) return fail(422, 'validation_error', 'Check the commission.', { proposed_bps: rulesMessage(db.commissionRules) })
         const proposed = v.commission.proposed_bps
         if (v.commission.state !== 'proposed' || proposed == null) return fail(409, 'no_proposal', 'There is no proposed rate waiting.')
         if (proposed !== seen) return fail(409, 'commission_changed', 'The brand changed its proposal since you looked. Review it again.')
+        // Proposed before the rules changed: agreeing it would be a new rate they do not allow.
+        if (!allowed(proposed, db.commissionRules)) {
+          const rule = rulesMessage(db.commissionRules).replace(/^Enter a commission /, '').replace(/\.$/, '')
+          return fail(422, 'validation_error', 'Request validation failed', { proposed_bps: `The rules now allow a commission ${rule}, and this proposal is not. Send it back, or set a rate.` })
+        }
         agree(v, proposed, null)
         v.history.unshift({ at: iso(), event: 'commission_approved', by: reviewer, note: `${percent(proposed)}${was}` })
       } else if (step === 'send-back') {
@@ -727,7 +746,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
         v.commission = { ...v.commission, state: 'sent_back', note, updated_at: iso() }
         v.history.unshift({ at: iso(), event: 'commission_sent_back', by: reviewer, note })
       } else if (step === 'set') {
-        const problem = rateProblem(body.commission_bps)
+        const problem = rateProblem(body.commission_bps, db.commissionRules)
         if (problem) return problem
         const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim() : null
         if (note && note.length > NOTE_MAX) return fail(422, 'validation_error', 'Shorten the note.', { note: `Keep the note to ${NOTE_MAX} characters.` })
@@ -737,7 +756,7 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       } else {
         return fail(404, 'not_found', 'Unknown action.')
       }
-      return HttpResponse.json(v.commission)
+      return HttpResponse.json(commissionOut(db, v))
     })),
 
     // `POST /v1/admin/reviews/bulk-approve`: several product reviews, each decided on its own, so one

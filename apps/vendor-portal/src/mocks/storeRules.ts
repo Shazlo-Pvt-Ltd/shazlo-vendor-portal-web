@@ -345,7 +345,15 @@ export function lookupIfsc(raw: string): { ifsc: string; bank: string; branch: n
 
 // ---- commission (services/commission.py) --------------------------------------------------------
 
-export const COMMISSION_MAX_BPS = 4000
+/** vendor-api's `commission_rules` (issue 351): a rate is 0 to `max_bps`, a multiple of `step_bps`. */
+export interface CommissionRules {
+  max_bps: number
+  step_bps: 1 | 10 | 100
+}
+/** What migration 0025 seeds: 40%, two decimals. */
+export const SEEDED_COMMISSION_RULES: CommissionRules = { max_bps: 4000, step_bps: 1 }
+/** The publishing contract's cap (ADR 0003): the request models and the stored rates never go above it. The rules narrow it. */
+export const COMMISSION_CONTRACT_MAX_BPS = 4000
 const NOTE_MIN = 10
 const NOTE_MAX = 600
 
@@ -363,8 +371,29 @@ export class CommissionRuleError extends Error {
   }
 }
 
-function checkRate(rate: number, field: string): void {
-  if (!Number.isInteger(rate) || rate < 0 || rate > COMMISSION_MAX_BPS) throw new CommissionRuleError(422, 'rate_range', 'Enter a commission between 0% and 40%.', field)
+/** 1200 → "12%", 1250 → "12.5%": exact (services/commission.py `percent_text`). */
+export function percentText(bps: number): string {
+  const whole = Math.floor(bps / 100)
+  const part = bps % 100
+  return part === 0 ? `${whole}%` : `${whole}.${String(part).padStart(2, '0').replace(/0$/, '')}%`
+}
+
+/** "Enter a commission from 0% to 40%, with up to 2 decimals." (`Rules.message`). */
+export function rulesMessage(rules: CommissionRules): string {
+  const decimals = rules.step_bps === 1 ? 2 : rules.step_bps === 10 ? 1 : 0
+  const span = `from 0% to ${percentText(rules.max_bps)}`
+  return `Enter a commission ${span}, ${decimals === 0 ? 'in whole numbers' : `with up to ${decimals} decimal${decimals === 1 ? '' : 's'}`}.`
+}
+
+/** The rule a rate breaks (`rate_range` or `rate_precision`), or null when the rules allow it. */
+export function ruleBroken(rate: number, rules: CommissionRules): 'rate_range' | 'rate_precision' | null {
+  if (!Number.isInteger(rate) || rate < 0 || rate > rules.max_bps) return 'rate_range'
+  return rate % rules.step_bps === 0 ? null : 'rate_precision'
+}
+
+function checkRate(rate: number, field: string, rules: CommissionRules): void {
+  const code = ruleBroken(rate, rules)
+  if (code) throw new CommissionRuleError(422, code, rulesMessage(rules), field)
 }
 
 function cleanNote(note: string | null | undefined, required: boolean): string | null {
@@ -374,8 +403,8 @@ function cleanNote(note: string | null | undefined, required: boolean): string |
   return text || null
 }
 
-export function propose(terms: Terms, rate: number): Terms {
-  checkRate(rate, 'rate_bps')
+export function propose(terms: Terms, rate: number, rules: CommissionRules): Terms {
+  checkRate(rate, 'rate_bps', rules)
   if (terms.agreed_bps !== null && rate === terms.agreed_bps) throw new CommissionRuleError(422, 'same_as_agreed', 'That is already your agreed rate.', 'rate_bps')
   return { state: 'proposed', agreed_bps: terms.agreed_bps, proposed_bps: rate, note: null }
 }
@@ -385,10 +414,15 @@ function waiting(terms: Terms): number {
   return terms.proposed_bps
 }
 
-/** Shazlo agrees the proposal it saw; a brand that changed it meanwhile gets it reviewed again. */
-export function approve(terms: Terms, seen: number): Terms {
+/**
+ * Shazlo agrees the proposal it saw; a brand that changed it meanwhile gets it reviewed again. A
+ * proposal the rules no longer allow (they changed since) cannot be agreed: 422 on `proposed_bps`.
+ */
+export function approve(terms: Terms, seen: number, rules: CommissionRules): Terms {
   const proposed = waiting(terms)
   if (proposed !== seen) throw new CommissionRuleError(409, 'commission_changed', 'The brand changed its proposal since you looked. Review it again.')
+  const code = ruleBroken(proposed, rules)
+  if (code) throw new CommissionRuleError(422, code, `The rules now allow a commission ${rulesMessage(rules).replace(/^Enter a commission /, '').replace(/\.$/, '')}, and this proposal is not. Send it back, or set a rate.`, 'proposed_bps')
   return { state: 'agreed', agreed_bps: proposed, proposed_bps: null, note: null }
 }
 
@@ -397,9 +431,9 @@ export function sendBack(terms: Terms, note: string): Terms {
   return { ...terms, state: 'sent_back', note: cleanNote(note, true) }
 }
 
-export function setRate(terms: Terms, rate: number, note: string | null = null): Terms {
+export function setRate(terms: Terms, rate: number, note: string | null, rules: CommissionRules): Terms {
   void terms
-  checkRate(rate, 'commission_bps')
+  checkRate(rate, 'commission_bps', rules)
   return { state: 'agreed', agreed_bps: rate, proposed_bps: null, note: cleanNote(note, false) }
 }
 

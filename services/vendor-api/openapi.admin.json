@@ -939,6 +939,9 @@
             ],
             "title": "Proposed Bps"
           },
+          "rules": {
+            "$ref": "#/components/schemas/CommissionRulesOut"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -961,9 +964,34 @@
           "agreed_bps",
           "proposed_bps",
           "note",
-          "updated_at"
+          "updated_at",
+          "rules"
         ],
         "title": "CommissionOut",
+        "type": "object"
+      },
+      "CommissionRulesOut": {
+        "description": "What a new rate may be (`commission_rules`): a whole number of basis points from 0 to\n`max_bps`, and a multiple of `step_bps`. Business sets both in the database.",
+        "properties": {
+          "max_bps": {
+            "title": "Max Bps",
+            "type": "integer"
+          },
+          "step_bps": {
+            "enum": [
+              1,
+              10,
+              100
+            ],
+            "title": "Step Bps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_bps",
+          "step_bps"
+        ],
+        "title": "CommissionRulesOut",
         "type": "object"
       },
       "CommissionState": {

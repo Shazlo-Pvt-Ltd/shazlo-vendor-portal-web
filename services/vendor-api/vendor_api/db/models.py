@@ -1240,13 +1240,53 @@ class CommissionState(StrEnum):
     AGREED = "agreed"  # a rate is in force
 
 
-COMMISSION_MAX_BPS = 4000  # 40%
+# The publishing contract's cap: ADR 0003's `vendor.commission_changed` takes `commission_bps` up
+# to 4000, so no stored rate (the `commissions` checks, the request models) and no
+# `commission_rules.max_bps` may be above it. The rates that may be entered now are narrower and
+# come from `commission_rules` (#351), never from the code.
+COMMISSION_CONTRACT_MAX_BPS = 4000
+# Basis points per step of an allowed rate: 1 is two decimals of a percent, 10 one, 100 none.
+COMMISSION_STEPS = (1, 10, 100)
 COMMISSION_NOTE_MAX = 600
+
+
+class CommissionRules(Base):
+    """What a commission rate may be (#351): the highest rate and how precise it may be. Business
+    decides both (payouts are made in the payment provider's dashboard; the rate here is shown and
+    published), so they live in the database, not the code.
+
+    One row. The migration seeds it (40%, two decimals); whoever administers the database changes it
+    (`python -m vendor_api.cli set-commission-rules`, or SQL as the owner of the tables). The apps
+    only read it. Only new rates are checked against it: a stored rate it no longer allows stays
+    readable and is shown as it is.
+    """
+
+    __tablename__ = "commission_rules"
+    __table_args__ = (
+        CheckConstraint("id", name="one_row"),
+        CheckConstraint(
+            f"max_bps > 0 AND max_bps <= {COMMISSION_CONTRACT_MAX_BPS}", name="max_range"
+        ),
+        CheckConstraint(
+            f"step_bps IN ({', '.join(str(step) for step in COMMISSION_STEPS)})",
+            name="step_values",
+        ),
+        # The highest rate is itself one that may be entered.
+        CheckConstraint("max_bps % step_bps = 0", name="max_on_step"),
+    )
+
+    id: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text("true"))
+    max_bps: Mapped[int] = mapped_column(Integer)
+    step_bps: Mapped[int] = mapped_column(Integer)
+    # Kept by a trigger (migration 0026), so an UPDATE in SQL dates itself too.
+    updated_at: Mapped[datetime] = _updated_at()
 
 
 class Commission(Base):
     """The commission agreed with one brand, in basis points (1200 = 12%). There is no default
-    rate: a vendor without a row is `not_set`.
+    rate: a vendor without a row is `not_set`. The database holds any rate the publishing contract
+    takes (0 to 4000); the rates that may be proposed or agreed now are those `commission_rules`
+    allows.
 
     `agreed_bps` is the rate in force and survives a new proposal: a brand that proposes again
     keeps its agreed rate until Shazlo approves the new one. Changes are audited in
@@ -1257,11 +1297,11 @@ class Commission(Base):
     __table_args__ = (
         CheckConstraint(_one_of("state", CommissionState), name="state_values"),
         CheckConstraint(
-            f"agreed_bps IS NULL OR agreed_bps BETWEEN 0 AND {COMMISSION_MAX_BPS}",
+            f"agreed_bps IS NULL OR agreed_bps BETWEEN 0 AND {COMMISSION_CONTRACT_MAX_BPS}",
             name="agreed_range",
         ),
         CheckConstraint(
-            f"proposed_bps IS NULL OR proposed_bps BETWEEN 0 AND {COMMISSION_MAX_BPS}",
+            f"proposed_bps IS NULL OR proposed_bps BETWEEN 0 AND {COMMISSION_CONTRACT_MAX_BPS}",
             name="proposed_range",
         ),
         CheckConstraint(
