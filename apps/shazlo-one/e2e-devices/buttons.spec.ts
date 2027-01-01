@@ -64,6 +64,8 @@ for (const [name, path, row] of [
   ['review queue', '/queue'],
   ['vendor list', '/vendors'],
   ['publishing', '/publishing'],
+  ['orders', '/orders'],
+  ['an order', '/orders', 'a[href*="/orders/0a0d"]'],
   ['a product review', '/queue', 'a[href*="/review/product/"]'],
   ['a brand page review', '/queue', 'a[href*="/review/brand/"]'],
   ['a vendor', '/vendors', 'a[href*="/vendors/"]'],
