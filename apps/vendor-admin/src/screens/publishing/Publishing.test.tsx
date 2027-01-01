@@ -91,7 +91,7 @@ describe('A-10 Publishing to the app', { timeout: 40_000 }, () => {
     const { shell } = renderModule({ route: '/publishing' })
     expect(await screen.findByRole('heading', { level: 1, name: 'Publishing to the app' })).toBeInTheDocument()
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: '/publishing', title: 'Publishing to the app' }))
-    expect(screen.getByText(/^Approved changes reach the consumer app through the outbox\./)).toBeInTheDocument()
+    expect(screen.getByText('Approved changes reach the consumer app through the outbox. Failed events retry a few times on their own, then wait for you. You can also retry them now.')).toBeInTheDocument()
 
     const delivered = await screen.findByRole('group', { name: 'Delivered in the last 24 h' })
     await waitFor(() => expect(within(delivered).getByText('324')).toBeInTheDocument())

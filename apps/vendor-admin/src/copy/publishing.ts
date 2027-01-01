@@ -5,7 +5,7 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en
 
 export const publishingCopy = {
   title: 'Publishing to the app',
-  subtitle: 'Approved changes reach the consumer app through the outbox. Failed events retry on their own; you can also retry them now.',
+  subtitle: 'Approved changes reach the consumer app through the outbox. Failed events retry a few times on their own, then wait for you. You can also retry them now.',
   retryAll: (failed: number) => (failed > 0 ? `Retry all failed (${failed.toLocaleString('en-IN')})` : 'Retry all failed'),
   retryAllRunning: 'Retrying…',
   nothingFailed: 'Nothing has failed',

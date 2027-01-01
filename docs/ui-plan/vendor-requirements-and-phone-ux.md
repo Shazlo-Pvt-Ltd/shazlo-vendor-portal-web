@@ -30,7 +30,7 @@ What the evidence says, and what we do with it:
 | Finding | Source | What we do |
 |---|---|---|
 | One thing per page; autosave; a "Check your answers" page before sending | GOV.UK form structure, check answers; NN/g wizards | Sign-up and store details are short pages with *Step x of y* in plain text |
-| Check answers when the person taps Continue, not while typing or on leaving a field | GOV.UK validation | Forms validate on Continue / Save / Submit; an error clears as soon as it is fixed |
+| Check answers when the person taps Continue, not while typing or on leaving a field | GOV.UK validation | Forms validate on Continue / Save / Submit; an error clears as soon as it is fixed. Exceptions: the product's colours and prices are checked on leaving the field, because one that fails is not saved (#442) |
 | Mark optional fields with "(optional)"; never asterisks | GOV.UK question pages | No `required` asterisks anywhere; optional fields say so |
 | Radios or chips beat dropdowns when there are few options | GOV.UK select | Gender, delivery choice, returns, colours, product type use chips/radios |
 | `inputmode="numeric"` (not `type="number"`) for price, stock, PIN, account number; real `autocomplete` values | GOV.UK text input; web.dev forms | Applied to every numeric and contact field |

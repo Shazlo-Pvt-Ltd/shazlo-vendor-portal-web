@@ -364,7 +364,7 @@ describe('A-09 Approving several products at once', { timeout: 40_000 }, () => {
     // Offline, then back: trying again goes through.
     server.use(http.post(ROUTE, () => HttpResponse.error()))
     await user.click(within(dialog).getByRole('button', { name: 'Approve 2 products' }))
-    expect(await within(dialog).findByText('You seem to be offline. Check your connection and try again.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('We could not reach Shazlo. Check your connection, or try again in a minute.')).toBeInTheDocument()
     server.resetHandlers()
     await user.click(within(dialog).getByRole('button', { name: 'Approve 2 products' }))
     expect(await screen.findByText('Approved 2 products from Kalki Studio. They are being published to the Shazlo app.')).toBeInTheDocument()
