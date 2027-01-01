@@ -154,7 +154,7 @@ export function OrderDialog({ kind, open, order, onClose, onDone, onRefused, onE
   const paise = toPaise(typed ?? '')
   const shown = paise ? formatINR(paise) : null
   const title = { deliver: copy.deliver.title, courier: copy.courier.title, cancel: copy.cancel.title, collected: copy.collected.title, refund: copy.refund.title }[kind](order.number)
-  const body = kind === 'refund' && maybeMade ? copy.refund.lockedBody : copy[kind].body
+  const body = kind === 'refund' && maybeMade ? copy.refund.lockedBody : kind === 'refund' && order.status === 'cancelled' ? copy.refund.cancelledBody : copy[kind].body
   const confirm = {
     deliver: copy.deliver.confirm,
     courier: copy.courier.confirm,
