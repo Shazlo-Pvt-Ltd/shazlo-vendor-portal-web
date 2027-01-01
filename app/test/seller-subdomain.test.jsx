@@ -19,7 +19,7 @@ const portalLink = () => screen.getByRole('link', { name: 'Open Vendor Portal' }
 describe('seller subdomain (#384)', () => {
   it.each(['/', '/seller', '/anything/else?x=1'])('shows the way to the Vendor Portal at %s, and no sign-up form', (path) => {
     const { container } = visit(`https://seller.shazlo.store${path}`)
-    expect(portalLink().getAttribute('href')).toBe('https://vendors.shazlo.store')
+    expect(portalLink().getAttribute('href')).toBe('https://seller.shazlo.store')
     expect(screen.getByRole('heading', { name: 'Sell on Shazlo' })).toBeTruthy()
     expect(container.querySelectorAll('input, form')).toHaveLength(0)
     expect(fetch).not.toHaveBeenCalled()

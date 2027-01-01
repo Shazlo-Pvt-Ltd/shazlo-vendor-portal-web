@@ -27,7 +27,7 @@ describe('no clear-text or private-network address in app/src (#384)', () => {
   })
 
   it.each([
-    'https://vendors.shazlo.store',
+    'https://seller.shazlo.store',
     'xmlns="http://www.w3.org/2000/svg"',
     'localStorage.getItem("shadow_user")',
     'version 110.0.0.1',

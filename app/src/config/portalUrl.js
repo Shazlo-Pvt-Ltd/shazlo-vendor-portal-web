@@ -1,6 +1,6 @@
 // Where sellers sign up and sign in. VITE_PORTAL_URL changes it (a staging portal, say); only an
 // https address without a user name in it is taken, anything else means the live portal.
-const DEFAULT_PORTAL_URL = "https://vendors.shazlo.store";
+const DEFAULT_PORTAL_URL = "https://seller.shazlo.store";
 
 export function portalUrl() {
   const value = String(import.meta.env.VITE_PORTAL_URL ?? "").trim();
