@@ -17,7 +17,7 @@ import { focusHeading } from '../../shell/pageFocus'
 import { StickyFooter } from '../../shell/StickyFooter'
 import { CancelSheet, ShipSheet, type SheetProblem } from './ActionSheets'
 import { ConfirmBy, OrderStatusPill } from './parts'
-import { actionFailure, actionsFor, isOrderId, paysSeller, telHref, type Action } from './rules'
+import { actionFailure, actionsFor, hasShipped, isOrderId, paysSeller, telHref, type Action } from './rules'
 
 const copy = ordersCopy.detail
 const touch = { minHeight: 44 } as const
@@ -56,7 +56,7 @@ function Line({ label, value, strong }: { label: string; value: string; strong?:
       <Typography component="dt" variant="body1" sx={strong ? emphasis.semibold : undefined}>
         {label}
       </Typography>
-      <Typography component="dd" variant="body1" sx={{ ...tabular, m: 0, textAlign: 'right', ...(strong && emphasis.semibold) }}>
+      <Typography component="dd" variant="body1" sx={{ ...tabular, m: 0, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere', ...(strong && emphasis.semibold) }}>
         {value}
       </Typography>
     </Box>
@@ -123,6 +123,20 @@ function Customer({ order }: { order: Order }) {
           <PhoneLine order={order} />
         </>
       )}
+    </SectionCard>
+  )
+}
+
+// The courier and tracking number, once the order has left the seller. Both are optional.
+function Delivery({ order }: { order: Order }) {
+  const { courier_name: courier, tracking_ref: tracking } = order
+  if (!hasShipped(order.status) || (!courier && !tracking)) return null
+  return (
+    <SectionCard title={copy.delivery}>
+      <Stack component="dl" spacing={0.75} sx={{ m: 0 }}>
+        {courier && <Line label={copy.courier} value={courier} />}
+        {tracking && <Line label={copy.tracking} value={tracking} />}
+      </Stack>
     </SectionCard>
   )
 }
@@ -400,6 +414,7 @@ function Detail({ id }: { id: string }) {
           {column(
             <>
               <Customer order={order} />
+              <Delivery order={order} />
               <Money order={order} />
               {!desktop && <History id={id} />}
             </>,

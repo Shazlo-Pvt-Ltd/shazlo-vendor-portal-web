@@ -1589,6 +1589,8 @@ export interface components {
             confirmation_due_at: string | null;
             /** Confirmed At */
             confirmed_at: string | null;
+            /** Courier Name */
+            courier_name: string | null;
             /** Customer Name */
             customer_name: string | null;
             /** Customer Phone */
@@ -1620,6 +1622,8 @@ export interface components {
             subtotal_paise: number;
             /** Total Paise */
             total_paise: number;
+            /** Tracking Ref */
+            tracking_ref: string | null;
             /** Vendor Net Paise */
             vendor_net_paise: number;
             /** Version */

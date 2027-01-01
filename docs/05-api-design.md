@@ -289,7 +289,7 @@ Valid rows become `draft` products; stock columns in the CSV are applied through
 | Method and path | Purpose | Rules |
 | --- | --- | --- |
 | `GET /api/v1/vendor/orders?status=&limit=&offset=` | Own orders (read copy) | Newest first; with `total` and `next_confirmation_due_at`, the soonest confirm-by time of all `placed` orders |
-| `GET /api/v1/vendor/orders/{id}` | Detail with items, address, payment method and status | Customer phone is shown only after `confirmed` `[Assumption]` |
+| `GET /api/v1/vendor/orders/{id}` | Detail with items, address, payment method, status and courier details | Customer phone is shown only after `confirmed` `[Assumption]` |
 | `POST /api/v1/vendor/orders/{id}/confirm` | `placed` to `confirmed` | **Calls core.** `409 payment_pending` for an unpaid `online` order, `invalid_transition`; returns the new order state |
 | `POST /api/v1/vendor/orders/{id}/cancel` | Cancel with `reason` | **Calls core.** From `placed` or `confirmed` only; core releases stock |
 | `POST /api/v1/vendor/orders/{id}/ship` | `confirmed` to `shipped`; optional `courier_name`, `tracking_ref` | **Calls core.** Core commits the stock reservation |

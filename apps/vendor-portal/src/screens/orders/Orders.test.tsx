@@ -253,6 +253,33 @@ describe('one order', () => {
     expect(within(region('Money')).queryByText('You receive')).toBeNull()
   })
 
+  it('shows the courier and tracking number of a shipped order', async () => {
+    Object.assign(order(SHIPPED), { courier_name: 'Delhivery', tracking_ref: 'AB123456' })
+    await openOrder(SHIPPED)
+    const delivery = within(region('Delivery'))
+    expect(delivery.getByText('Courier')).toBeInTheDocument()
+    expect(delivery.getByText('Delhivery')).toBeInTheDocument()
+    expect(delivery.getByText('Tracking number')).toBeInTheDocument()
+    expect(delivery.getByText('AB123456')).toBeInTheDocument()
+  })
+
+  it('shows only what was given, and nothing when nothing was', async () => {
+    Object.assign(order(SHIPPED), { courier_name: null, tracking_ref: 'AB123456' })
+    const { router } = await openOrder(SHIPPED)
+    expect(within(region('Delivery')).queryByText('Courier')).toBeNull()
+    Object.assign(order(DELETED_CUSTOMER), { courier_name: null, tracking_ref: null })
+    await act(() => router.navigate(`/orders/${DELETED_CUSTOMER}`))
+    await screen.findByRole('heading', { level: 1, name: 'Order SZ-10236' }, SLOW)
+    expect(screen.queryByRole('region', { name: 'Delivery' })).toBeNull()
+  })
+
+  it('shows no courier before the order is shipped', async () => {
+    // Our team may enter the details before the seller marks it.
+    Object.assign(order(CONFIRMED), { courier_name: 'Delhivery', tracking_ref: 'AB123456' })
+    await openOrder(CONFIRMED)
+    expect(screen.queryByRole('region', { name: 'Delivery' })).toBeNull()
+  })
+
   it('shows why a cancelled order was cancelled', async () => {
     await openOrder(CANCELLED)
     expect(screen.getAllByText('Reason: This size is out of stock.').length).toBeGreaterThan(0)
@@ -305,6 +332,7 @@ describe('acting on an order', () => {
     await screen.findByText('Marked as shipped.', undefined, SLOW)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW)
     expect(order(NEW).status).toBe('shipped')
+    expect(await within(await screen.findByRole('region', { name: 'Delivery' })).findByText('Delhivery', undefined, SLOW)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Mark as|Cancel/ })).toBeNull()
     await within(region('History')).findByText('Shipped', undefined, SLOW)
   })

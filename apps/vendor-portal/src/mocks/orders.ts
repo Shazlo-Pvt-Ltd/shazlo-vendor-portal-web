@@ -34,6 +34,7 @@ interface Seed {
   customer: string | null
   lines: [sku: string, size: string, quantity: number][]
   reason?: string
+  courier?: [name: string, tracking: string]
 }
 
 const SEEDS: Seed[] = [
@@ -41,7 +42,7 @@ const SEEDS: Seed[] = [
   { n: 2, status: 'placed', method: 'online', ago: 5, dueIn: 19, customer: 'Arjun Mehta', lines: [['KS-LCS-031', 'S', 1]] },
   { n: 3, status: 'placed', method: 'upi_on_delivery', ago: 30, dueIn: -6, customer: 'Farah Sheikh', lines: [['KS-CHK-018', 'L', 1]] },
   { n: 4, status: 'confirmed', ago: 26, customer: 'Sneha Iyer', lines: [['KS-SNG-008', 'M', 1]] },
-  { n: 5, status: 'shipped', method: 'online', payment: 'paid', ago: 3 * 24, customer: 'Rahul Verma', lines: [['KS-KLM-002', 'One size', 1]] },
+  { n: 5, status: 'shipped', method: 'online', payment: 'paid', ago: 3 * 24, customer: 'Rahul Verma', lines: [['KS-KLM-002', 'One size', 1]], courier: ['Delhivery', 'DL48151623'] },
   { n: 6, status: 'delivered', payment: 'paid', ago: 9 * 24, customer: null, lines: [['KS-SHB-036', 'One size', 2]] },
   { n: 7, status: 'cancelled', ago: 11 * 24, customer: 'Neha Kapoor', lines: [['KS-KNT-012', 'S', 1]], reason: 'This size is out of stock.' },
   { n: 8, status: 'return_requested', payment: 'paid', ago: 13 * 24, customer: 'Ishita Rao', lines: [['KS-DAB-016', 'M', 1]] },
@@ -87,6 +88,7 @@ interface NewOrder {
   placedAt: number
   dueAt: number | null
   reason: string | null
+  courier?: [name: string, tracking: string]
 }
 
 function orderOf(o: NewOrder): OrderRecord {
@@ -123,6 +125,8 @@ function orderOf(o: NewOrder): OrderRecord {
     delivered_at: at('delivered'),
     cancelled_at: at('cancelled'),
     cancel_reason: o.reason,
+    courier_name: o.courier?.[0] ?? null,
+    tracking_ref: o.courier?.[1] ?? null,
     version: history.length,
     history,
   }
@@ -145,6 +149,7 @@ export function seedOrders(db: MockDb, vendorId: string, otherVendorId: string, 
         placedAt: now - seed.ago * H,
         dueAt: now + (seed.dueIn ?? 24 - seed.ago) * H,
         reason: seed.reason ?? null,
+        courier: seed.courier,
       }),
     )
   }
@@ -173,14 +178,18 @@ const FROM: Record<keyof typeof NEXT, ReadonlySet<Status>> = {
 }
 
 /** What Core would answer: its refusal's code, or the order's new state (the order is changed). */
-export function actOnOrder(order: OrderRecord, action: keyof typeof NEXT, at: string, reason: string | null): 'invalid_transition' | 'payment_pending' | OrderStateOut {
+export function actOnOrder(order: OrderRecord, action: keyof typeof NEXT, at: string, reason: string | null, courier?: { courier_name: string | null; tracking_ref: string | null }): 'invalid_transition' | 'payment_pending' | OrderStateOut {
   if (!FROM[action].has(order.status)) return 'invalid_transition'
   if (action === 'confirm' && order.payment_method === 'online' && order.payment_status !== 'paid') return 'payment_pending'
   order.status = NEXT[action]
   order.version += 1
   order.history.push({ status: order.status, at, reason })
   if (action === 'confirm') order.confirmed_at = at
-  if (action === 'ship') order.shipped_at = at
+  if (action === 'ship') {
+    order.shipped_at = at
+    // A ship with no courier details leaves what is known.
+    if (courier?.courier_name || courier?.tracking_ref) Object.assign(order, courier)
+  }
   if (action === 'cancel') {
     order.cancelled_at = at
     order.cancel_reason = reason
