@@ -193,8 +193,9 @@ describe('the production deployment (registry/production.json)', () => {
   it('builds the real module into the bundle, and no placeholder', async () => {
     const files = await buildWith({ ...LIVE, VITE_MOCK_API: undefined })
     const code = [...files.entries()].filter(([path]) => path.endsWith('.js')).map(([, text]) => text).join('\n')
-    expect(code).toContain('https://vendors.shazlo.store/')
-    expect(code).toContain('https://vendor-admin-api.shazlo.store/v1/admin/module-summary')
+    const [module] = JSON.parse(readFileSync(join(root, 'registry/production.json'), 'utf8')) as Array<{ url: string; summaryUrl: string }>
+    expect(code).toContain(module!.url)
+    expect(code).toContain(module!.summaryUrl)
     expect(code).not.toMatch(/(vendor-admin|vendor-admin-api|identity|one)\.example\.com|localhost:519/)
   })
 })

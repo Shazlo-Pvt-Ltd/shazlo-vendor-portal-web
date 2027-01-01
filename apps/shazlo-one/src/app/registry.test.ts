@@ -24,8 +24,9 @@ describe('module registry files', () => {
 
   it('has the production registry, with the approved shazlo.store hosts (#350)', () => {
     const entries = parseRegistry(all[PRODUCTION], 'production')
-    expect(entries.map((e) => [e.id, e.basePath, e.url, e.summaryUrl, e.audience, e.roles])).toEqual([
-      ['vendor-admin', '/vendors', 'https://vendors.shazlo.store/', 'https://vendor-admin-api.shazlo.store/v1/admin/module-summary', 'vendor-api', ['vendor_reviewer', 'super_admin']],
+    // Hosts only: the module's own paths are the registry's to say (noVendorCode.test.ts).
+    expect(entries.map((e) => [e.id, e.url, new URL(e.summaryUrl!).origin, e.audience, e.roles])).toEqual([
+      ['vendor-admin', 'https://vendors.shazlo.store/', 'https://vendor-admin-api.shazlo.store', 'vendor-api', ['vendor_reviewer', 'super_admin']],
     ])
   })
 

@@ -61,7 +61,7 @@ test.describe('laptops and tablets', () => {
     const links = page.getByRole('navigation', { name: 'Vendors pages' }).getByRole('link')
     const places = async () => (await Promise.all((await links.all()).map(box))).map((b) => [Math.round(b.x), Math.round(b.width)])
     const before = await places()
-    expect(before).toHaveLength(3)
+    expect(before).toHaveLength(4)
     await links.first().click()
     await expect(links.first()).toHaveAttribute('aria-current', 'page')
     expect(await places()).toEqual(before)

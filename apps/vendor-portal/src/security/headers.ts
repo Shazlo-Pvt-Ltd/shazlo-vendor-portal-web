@@ -9,7 +9,7 @@ export type HeaderMode = 'production' | 'preview' | 'development'
 export const CLOUDINARY_UPLOAD_ORIGIN = 'https://api.cloudinary.com'
 export const CLOUDINARY_CDN_ORIGIN = 'https://res.cloudinary.com'
 
-/** The seller API's production origin (#350): the committed `vercel.json` is written for it. The Vercel build writes the deployment's own. */
+/** The seller API's production origin (issue 350): the committed `vercel.json` is written for it. The Vercel build writes the deployment's own. */
 export const PRODUCTION_API_ORIGIN = 'https://vendor-api.shazlo.store'
 
 export interface HeaderOptions {
