@@ -33,11 +33,12 @@ type Action = { kind: OrderDialogKind; label: string }
 export function actionsFor(order: M.Order, copied: M.Order['payment_status'] = order.payment_status): Action[] {
   const words = ordersCopy.actions
   const actions: Action[] = []
-  const { status, payment_status: payment, refund } = order
+  const { status, payment_status: payment, refund, collection } = order
   if (status === 'shipped') actions.push({ kind: 'deliver', label: words.deliver })
   if (status === 'confirmed' || status === 'shipped') actions.push({ kind: 'courier', label: words.courier })
   if (status === 'placed' || status === 'confirmed') actions.push({ kind: 'cancel', label: words.cancel })
-  if (status === 'delivered' && payment === 'pending' && order.payment_method !== 'online') actions.push({ kind: 'collected', label: words.collected })
+  if (collection?.state === 'unconfirmed' && collection.idempotency_key && payment === 'pending') actions.push({ kind: 'collected', label: words.retryCollected })
+  else if (!collection && status === 'delivered' && payment === 'pending' && order.payment_method !== 'online') actions.push({ kind: 'collected', label: words.collected })
   // Without its key (recorded before vendor-api kept it) it cannot be sent again as it was.
   if (refund?.state === 'unconfirmed' && refund.idempotency_key && payment !== 'refunded') actions.push({ kind: 'refund', label: words.retryRefund })
   else if (!refund && payment === 'paid' && copied === 'paid' && REFUNDABLE.includes(status)) actions.push({ kind: 'refund', label: words.refund })
@@ -100,6 +101,9 @@ function Items({ items }: { items: M.Order['items'] }) {
 
 // The figures Core recorded, as it recorded them: nothing is worked out here.
 function Money({ order }: { order: M.Order }) {
+  // What was recorded as collected, once Core took it or the money shows as received.
+  const { collection, payment_status: payment } = order
+  const collected = collection && (collection.state === 'accepted' || payment === 'paid' || payment === 'refunded') ? collection : null
   return (
     <SectionCard title={<CardTitle icon={ReceiptIndianRupee}>{copy.money}</CardTitle>}>
       <Lines>
@@ -112,6 +116,8 @@ function Money({ order }: { order: M.Order }) {
         <Line term={copy.vendorReceives}>{formatINR(order.vendor_net_paise)}</Line>
         <Line term={copy.paymentMethod}>{methodOf(order.payment_method)}</Line>
         <Line term={copy.paymentStatus}>{paymentOf(order.payment_status)}</Line>
+        {collected && <Line term={copy.collected}>{formatINR(collected.amount_paise)}</Line>}
+        {collected && <Line term={copy.reference}>{collected.reference}</Line>}
       </Lines>
     </SectionCard>
   )
@@ -269,6 +275,7 @@ function OrderView({ order, answered, onAnswered }: { order: M.Order; answered: 
 
   const pending = shown.refund?.state === 'unconfirmed' && shown.payment_status !== 'refunded' ? shown.refund : null
   const sent = shown.refund?.state === 'accepted' ? shown.refund : null
+  const unsettled = shown.collection?.state === 'unconfirmed' && shown.payment_status === 'pending' ? shown.collection : null
 
   return (
     <>
@@ -292,6 +299,7 @@ function OrderView({ order, answered, onAnswered }: { order: M.Order; answered: 
             </Banner>
           </Box>
         )}
+        {unsettled && <Banner tone="warning" title={(unsettled.idempotency_key ? ordersCopy.paymentUnconfirmed : ordersCopy.paymentUnknown).text(formatINR(unsettled.amount_paise), unsettled.reference)} />}
         {pending && <Banner tone="warning" title={(pending.idempotency_key ? ordersCopy.unconfirmed : ordersCopy.unknown).text(formatINR(pending.amount_paise))}>{pending.reason}</Banner>}
         {sent && <Banner tone="info" title={ordersCopy.refunded.text(formatINR(sent.amount_paise))}>{sent.reason}</Banner>}
         <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 3fr) minmax(0, 2fr)' }, alignItems: 'start' }}>

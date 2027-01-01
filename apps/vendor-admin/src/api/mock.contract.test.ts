@@ -236,9 +236,13 @@ async function scenario(drift: (db: MockVendorApi) => RequestHandler[] = () => [
   ok((await send('post', `${order(ORDER_IDS.confirmed)}/cancel`, { body: { reason: 'Out of stock.' } })).status)
   expect((await send('post', `${order(ORDER_IDS.shipped)}/cancel`, { body: { reason: 'Too late to cancel.' } })).status).toBe(409)
   ok((await send('post', `${order(ORDER_IDS.shipped)}/deliver`, { body: {} })).status)
-  expect((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: { amount_paise: 1, reference: 'UTR 1' } })).status).toBe(422)
-  ok((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: { amount_paise: 105_000, reference: 'UTR 1' } })).status)
   const key = (n: number) => ({ 'Idempotency-Key': `6b0f0000-0000-4000-8000-${String(n).padStart(12, '0')}` })
+  const collected = { amount_paise: 105_000, reference: 'UTR 1' }
+  expect((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: collected })).status).toBe(422)
+  expect((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: { ...collected, amount_paise: 1 }, headers: key(9) })).status).toBe(422)
+  ok((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: collected, headers: key(9) })).status)
+  expect((await send('post', `${order(ORDER_IDS.shipped)}/payment-collected`, { body: collected, headers: key(8) })).status).toBe(409)
+  ok((await send('get', order(ORDER_IDS.shipped))).status)
   const refund = { amount_paise: 50_000, reason: 'Arrived damaged.' }
   expect((await send('post', `${order(ORDER_IDS.paid)}/refund`, { body: refund })).status).toBe(422)
   expect((await send('post', `${order(ORDER_IDS.paid)}/refund`, { body: { ...refund, amount_paise: 105_001 }, headers: key(1) })).status).toBe(422)

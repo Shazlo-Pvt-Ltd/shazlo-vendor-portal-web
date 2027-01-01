@@ -3,7 +3,9 @@ phone or address, which the admin login cannot read. The admin who acts is the t
 
 Core decides whether an order may change (ADR 0008). The two routes that record money are also
 checked here against the copy: the order's total and nothing else is recorded as collected, and a
-refund is only for money received, never more than the total.
+refund is only for money received, never more than the total. Each is taken once per order: both
+need an `Idempotency-Key`, and while one is accepted, or may have been made, another key is
+refused (the copy lags behind Core, so the record of actions is what says no).
 """
 
 import uuid
@@ -36,12 +38,12 @@ from vendor_api.services.order_actions import (
     refund_state,
 )
 from vendor_api.services.order_page import (
+    MoneyCommand,
     OrderHistoryOut,
-    Refund,
     courier_of,
+    money_commands,
     order_history,
-    refunds_of,
-    standing_refund,
+    standing,
 )
 
 router = APIRouter(
@@ -63,12 +65,25 @@ REFUND_IN_PROGRESS = ApiError.kind(
     "refund_in_progress",
     "This refund is still being sent. Wait a minute, then reload the order.",
 )
+PAYMENT_RECORDED = ApiError.kind(
+    409, "payment_already_recorded", "A payment was already recorded for this order. Reload it."
+)
+PAYMENT_UNCONFIRMED = ApiError.kind(
+    409,
+    "payment_unconfirmed",
+    "A payment for this order may already have been recorded. Reload it, then retry that record.",
+)
+PAYMENT_IN_PROGRESS = ApiError.kind(
+    409,
+    "payment_in_progress",
+    "This payment is still being recorded. Wait a minute, then reload the order.",
+)
 KEY_REUSED = ApiError.kind(
     409, "idempotency_conflict", "This request was already used for a different change."
 )
 
 # Well past `COMMAND_DEADLINE`: after this, a request with no result is not still on its way.
-REFUND_SENDING = timedelta(seconds=30)
+SENDING = timedelta(seconds=30)
 
 # The states a refund may start from, once the money was received.
 REFUNDABLE = (OrderStatus.DELIVERED, OrderStatus.RETURNED, OrderStatus.CANCELLED)
@@ -148,6 +163,17 @@ class AdminRefundOut(BaseModel):
     requested_at: datetime
 
 
+class AdminCollectionOut(BaseModel):
+    """A collected payment Core took, or may have."""
+
+    state: Literal["accepted", "unconfirmed"]
+    amount_paise: int
+    reference: str
+    # Send this key, with the same amount and reference, to try an unconfirmed record again.
+    idempotency_key: uuid.UUID | None
+    requested_at: datetime
+
+
 class AdminOrderDetailOut(AdminOrderOut):
     subtotal_paise: int
     delivery_fee_paise: int
@@ -163,6 +189,7 @@ class AdminOrderDetailOut(AdminOrderOut):
     courier_name: str | None
     tracking_ref: str | None
     refund: AdminRefundOut | None
+    collection: AdminCollectionOut | None
     version: int
 
 
@@ -241,26 +268,40 @@ async def list_all_orders(
     return AdminOrderPageOut(items=items, total=total or 0, limit=limit, offset=offset)
 
 
-def _refund_out(refund: Refund | None) -> AdminRefundOut | None:
+def _retry_key(command: MoneyCommand) -> uuid.UUID | None:
+    """The admin's part of `{action}:{order}:{key}`, for one that may be sent again."""
+    if command.state != "unconfirmed" or command.key is None:
+        return None
+    return uuid.UUID(command.key.rsplit(":", 1)[-1])
+
+
+def _refund_out(refund: MoneyCommand | None) -> AdminRefundOut | None:
     if refund is None:
         return None
     return AdminRefundOut(
         state=refund.state,
         amount_paise=refund.detail["amount_paise"],
         reason=refund.detail["reason"],
-        # The admin's part of `refund:{order}:{key}`.
-        idempotency_key=(
-            uuid.UUID(refund.key.rsplit(":", 1)[-1])
-            if refund.state == "unconfirmed" and refund.key is not None
-            else None
-        ),
+        idempotency_key=_retry_key(refund),
         requested_at=refund.requested_at,
+    )
+
+
+def _collection_out(payment: MoneyCommand | None) -> AdminCollectionOut | None:
+    if payment is None:
+        return None
+    return AdminCollectionOut(
+        state=payment.state,
+        amount_paise=payment.detail["amount_paise"],
+        reference=payment.detail["reference"],
+        idempotency_key=_retry_key(payment),
+        requested_at=payment.requested_at,
     )
 
 
 @router.get("/{order_id}")
 async def get_any_order(order_id: uuid.UUID, response: Response, db: Db) -> AdminOrderDetailOut:
-    """One order: its items, money, courier and what is known of a refund."""
+    """One order: its items, money, courier and what is known of a payment and a refund."""
     no_store(response)
     found = await db.execute(
         select(*DETAIL)
@@ -280,7 +321,10 @@ async def get_any_order(order_id: uuid.UUID, response: Response, db: Db) -> Admi
             "items": [dict(item) for item in items.mappings()],
             "courier_name": courier_name,
             "tracking_ref": tracking_ref,
-            "refund": _refund_out(standing_refund(await refunds_of(db, order_id))),
+            "refund": _refund_out(standing(await money_commands(db, order_id, "refund"))),
+            "collection": _collection_out(
+                standing(await money_commands(db, order_id, "payment-collected"))
+            ),
         }
     )
 
@@ -352,6 +396,12 @@ async def admin_cancel_order(
     return await _ask(request, db, admin, order_id, "cancel", body)
 
 
+async def _one_at_a_time(db: Db, action: str, order_id: uuid.UUID) -> None:
+    """Two admins at once: the second waits until the first is on record (`ask_core` commits it)."""
+    lock = func.hashtextextended(f"vendor-api:{action}:{order_id}", 0)
+    await db.execute(select(func.pg_advisory_xact_lock(lock)))
+
+
 @router.post("/{order_id}/payment-collected")
 async def record_payment_collected(
     order_id: uuid.UUID,
@@ -360,32 +410,71 @@ async def record_payment_collected(
     db: Db,
     admin: Reviewer,
     body: PaymentCollectedRequest,
+    idempotency_key: Annotated[uuid.UUID, Header(alias="Idempotency-Key")],
 ) -> OrderState:
     """Cash or UPI collected on delivery: the order's total, once it is delivered. A short or
-    over amount is settled with the courier first, not recorded."""
-    # `shipped` passes: the copy may not yet show a delivery Core has just taken, and Core
-    # refuses an order that is not delivered.
+    over amount is settled with the courier first, not recorded.
+
+    Send one new `Idempotency-Key` per record meant, and the same one to try it again. An order's
+    payment is recorded once from here, as a refund is."""
     no_store(response)
+    key = f"collected:{order_id}:{idempotency_key}"
+    await _one_at_a_time(db, "collected", order_id)
     found = await db.execute(
         select(
+            VendorOrder.vendor_id,
             VendorOrder.status,
             VendorOrder.payment_method,
             VendorOrder.payment_status,
             VendorOrder.total_paise,
+            VendorOrder.version,
         ).where(VendorOrder.order_id == order_id)
     )
     order = found.one_or_none()
     if order is None:
         raise ORDER_NOT_FOUND
-    if (
-        order.status not in (OrderStatus.SHIPPED, OrderStatus.DELIVERED)
-        or order.payment_status != PaymentStatus.PENDING
-        or order.payment_method == PaymentMethod.ONLINE
-    ):
-        raise INVALID_TRANSITION
-    if body.amount_paise != order.total_paise:
-        raise FieldProblems({"amount_paise": "Record the order's total."})
-    return await _ask(request, db, admin, order_id, "payment-collected", body)
+    payments = await money_commands(db, order_id, "payment-collected")
+    retried = payments.get(key)
+    if retried is not None:
+        if retried.detail != body.model_dump():
+            raise KEY_REUSED
+        if retried.state == "accepted":
+            # The copy may not show the money yet; its version stays, so no screen takes this
+            # for newer than what it has.
+            paid = order.payment_status
+            return OrderState(
+                id=order_id,
+                status=order.status,
+                payment_status=PaymentStatus.PAID if paid == PaymentStatus.PENDING else paid,
+                version=order.version,
+            )
+        if await _being_sent(db, order_id, key):
+            raise PAYMENT_IN_PROGRESS
+    else:
+        other = standing(payments)
+        if other is not None:
+            raise PAYMENT_RECORDED if other.state == "accepted" else PAYMENT_UNCONFIRMED
+        # `shipped` passes: the copy may not yet show a delivery Core has just taken, and Core
+        # refuses an order that is not delivered.
+        if (
+            order.status not in (OrderStatus.SHIPPED, OrderStatus.DELIVERED)
+            or order.payment_status != PaymentStatus.PENDING
+            or order.payment_method == PaymentMethod.ONLINE
+        ):
+            raise INVALID_TRANSITION
+        if body.amount_paise != order.total_paise:
+            raise FieldProblems({"amount_paise": "Record the order's total."})
+    return await ask_core(
+        db,
+        request.app.state.core,
+        order_id=order_id,
+        vendor_id=order.vendor_id,
+        actor=Actor("admin", admin.id),
+        action="payment-collected",
+        read=order_state,
+        detail=body.model_dump(),
+        idempotency_key=key,
+    )
 
 
 @router.post("/{order_id}/delivery")
@@ -402,14 +491,14 @@ async def record_delivery_details(
 
 
 async def _being_sent(db: Db, order_id: uuid.UUID, key: str) -> bool:
-    """Whether a refund under this key was asked for moments ago and has no result yet."""
+    """Whether a command under this key was asked for moments ago and has no result yet."""
     result = aliased(VendorOrderAction)
     waiting = exists().where(
         VendorOrderAction.order_id == order_id,
         VendorOrderAction.idempotency_key == key,
         VendorOrderAction.actor_type == "admin",
         VendorOrderAction.result == "requested",
-        VendorOrderAction.created_at > func.now() - REFUND_SENDING,
+        VendorOrderAction.created_at > func.now() - SENDING,
         ~exists().where(
             result.order_id == order_id,
             result.command_id == VendorOrderAction.command_id,
@@ -436,9 +525,7 @@ async def refund_order(
     record, and one still waiting for Core is not sent a second time."""
     no_store(response)
     key = f"refund:{order_id}:{idempotency_key}"
-    # Two admins at once: the second waits until the first is on record (`ask_core` commits it).
-    lock = func.hashtextextended(f"vendor-api:refund:{order_id}", 0)
-    await db.execute(select(func.pg_advisory_xact_lock(lock)))
+    await _one_at_a_time(db, "refund", order_id)
     found = await db.execute(
         select(
             VendorOrder.vendor_id,
@@ -450,7 +537,7 @@ async def refund_order(
     order = found.one_or_none()
     if order is None:
         raise ORDER_NOT_FOUND
-    refunds = await refunds_of(db, order_id)
+    refunds = await money_commands(db, order_id, "refund")
     retried = refunds.get(key)
     if retried is not None:
         # Made, or maybe: Core answers the same request under the same key without paying twice.
@@ -461,7 +548,7 @@ async def refund_order(
         if await _being_sent(db, order_id, key):
             raise REFUND_IN_PROGRESS
     else:
-        other = standing_refund(refunds)
+        other = standing(refunds)
         if other is not None:
             raise REFUND_SENT if other.state == "accepted" else REFUND_UNCONFIRMED
         if order.payment_status != PaymentStatus.PAID or order.status not in REFUNDABLE:

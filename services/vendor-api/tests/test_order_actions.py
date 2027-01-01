@@ -203,7 +203,7 @@ async def admin_do(
     body: dict[str, Any],
     key: str | None = None,
 ) -> httpx.Response:
-    headers = {"Idempotency-Key": key or str(uuid.uuid4())} if action == "refund" else {}
+    headers = {"Idempotency-Key": key or str(uuid.uuid4())} if action in ACTION_STATE else {}
     return await tenants.api.http.post(
         f"/v1/admin/orders/{order_id}/{action}",
         json=body,
@@ -995,6 +995,7 @@ async def test_an_admin_reads_an_order_without_the_customers_details(
         }
     ]
     assert (body["courier_name"], body["tracking_ref"], body["refund"]) == (None, None, None)
+    assert body["collection"] is None
     for private in (*PRIVATE, "customer"):
         assert private not in response.text
     listed = await tenants.api.http.get("/v1/admin/orders", headers=admin_headers(tenants))
@@ -1416,6 +1417,137 @@ async def test_a_refund_still_waiting_for_core_is_not_sent_a_second_time(
     assert len(await recorded(session)) == 1
 
 
+# --- Money collected: recorded once -------------------------------------------------------------
+
+COLLECTED = {"amount_paise": 105_000, "reference": "UTR 4021"}
+PAID_STATE = {"status": "delivered", "payment_status": "paid", "version": 2}
+
+
+async def collect(
+    tenants: Tenants,
+    order_id: uuid.UUID,
+    key: str,
+    reference: str = "UTR 4021",
+    admin: uuid.UUID | None = None,
+) -> httpx.Response:
+    return await tenants.api.http.post(
+        f"/v1/admin/orders/{order_id}/payment-collected",
+        json={**COLLECTED, "reference": reference},
+        headers={**admin_headers(tenants, admin), "Idempotency-Key": key},
+    )
+
+
+async def collection_of(tenants: Tenants, order_id: uuid.UUID) -> dict[str, Any] | None:
+    shown: dict[str, Any] | None = (await read_order(tenants, order_id)).json()["collection"]
+    if shown is not None:
+        shown.pop("requested_at")
+    return shown
+
+
+async def test_a_second_payment_is_not_recorded_while_the_copy_still_says_pending(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    order_id = await make_order(tenants.a, "delivered")
+    core.state = PAID_STATE
+    first = str(uuid.uuid4())
+    assert (await collect(tenants, order_id, first)).status_code == 200
+    for other in (None, uuid.uuid4()):
+        response = await collect(tenants, order_id, str(uuid.uuid4()), "UTR 9", admin=other)
+        assert response.status_code == 409, response.text
+        assert error_code(response) == "payment_already_recorded"
+    assert [c.headers["Idempotency-Key"] for c in core.received] == [
+        f"collected:{order_id}:{first}"
+    ]
+    assert await collection_of(tenants, order_id) == {
+        "state": "accepted",
+        "amount_paise": 105_000,
+        "reference": "UTR 4021",
+        "idempotency_key": None,
+    }
+
+
+@pytest.mark.parametrize("copied", ["pending", "paid"])
+async def test_a_recorded_payment_asked_for_again_is_answered_from_the_record(
+    tenants: Tenants,
+    core: Core,
+    make_order: Callable[..., Any],
+    session: AsyncSession,
+    copied: str,
+) -> None:
+    order_id = await make_order(tenants.a, "delivered")
+    core.state = PAID_STATE
+    key = str(uuid.uuid4())
+    assert (await collect(tenants, order_id, key)).status_code == 200
+    await session.execute(
+        update(VendorOrder).where(VendorOrder.order_id == order_id).values(payment_status=copied)
+    )
+    await session.commit()
+    again = await collect(tenants, order_id, key)
+    assert again.status_code == 200, again.text
+    assert again.json() == {
+        "id": str(order_id),
+        "status": "delivered",
+        "payment_status": "paid",
+        "version": 1,
+    }
+    assert len(core.received) == 1
+    changed = await collect(tenants, order_id, key, "UTR 9")
+    assert (changed.status_code, error_code(changed)) == (409, "idempotency_conflict")
+
+
+async def test_a_payment_that_may_have_been_recorded_can_only_be_sent_again_as_it_was(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await make_order(tenants.a, "delivered")
+    key = str(uuid.uuid4())
+    core.broken = "lost"
+    assert (await collect(tenants, order_id, key)).status_code == 503
+    assert await collection_of(tenants, order_id) == {
+        "state": "unconfirmed",
+        "amount_paise": 105_000,
+        "reference": "UTR 4021",
+        "idempotency_key": key,
+    }
+    sent = len(core.received)
+    new = await collect(tenants, order_id, str(uuid.uuid4()), admin=uuid.uuid4())
+    assert (new.status_code, error_code(new)) == (409, "payment_unconfirmed")
+    changed = await collect(tenants, order_id, key, "UTR 9")
+    assert (changed.status_code, error_code(changed)) == (409, "idempotency_conflict")
+    assert len(core.received) == sent
+    core.broken, core.state = None, PAID_STATE
+    assert (await collect(tenants, order_id, key, admin=uuid.uuid4())).status_code == 200
+    assert {c.headers["Idempotency-Key"] for c in core.received} == {f"collected:{order_id}:{key}"}
+    assert (await collection_of(tenants, order_id) or {})["state"] == "accepted"
+
+
+@pytest.mark.parametrize("failure", ["refused", "down"])
+async def test_a_payment_that_was_not_recorded_can_be_recorded_anew(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], failure: str
+) -> None:
+    order_id = await make_order(tenants.a, "shipped")
+    if failure == "refused":
+        core.refuse = (409, "invalid_transition")
+    else:
+        core.broken = "down"
+    assert (await collect(tenants, order_id, str(uuid.uuid4()))).status_code in (409, 503)
+    assert await collection_of(tenants, order_id) is None
+    core.refuse, core.broken, core.state = None, None, PAID_STATE
+    assert (await collect(tenants, order_id, str(uuid.uuid4()), "UTR 9")).status_code == 200
+
+
+async def test_a_payment_without_a_key_is_refused(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+) -> None:
+    order_id = await make_order(tenants.a, "delivered")
+    response = await tenants.api.http.post(
+        f"/v1/admin/orders/{order_id}/payment-collected",
+        json=COLLECTED,
+        headers=admin_headers(tenants),
+    )
+    assert response.status_code == 422, response.text
+    assert core.received == []
+
+
 @pytest.mark.parametrize(
     ("method", "suffix"),
     [
@@ -1497,18 +1629,35 @@ async def committed_order(migrated_db: str) -> AsyncIterator[tuple[AsyncEngine, 
 
 
 @pytest.mark.parametrize("one_key", [False, True], ids=["four-dialogs", "one-key"])
-async def test_two_admins_refunding_at_the_same_moment_reach_core_once(
-    tenants: Tenants, committed_order: tuple[AsyncEngine, uuid.UUID], one_key: bool
+@pytest.mark.parametrize("action", ["refund", "payment-collected"])
+async def test_two_admins_moving_money_at_the_same_moment_reach_core_once(
+    tenants: Tenants,
+    committed_order: tuple[AsyncEngine, uuid.UUID],
+    one_key: bool,
+    action: str,
 ) -> None:
     """Real connections and commits on the admin app's database role, as in production. One key
     is a retry pressed while the first request is still with Core."""
     engine, order_id = committed_order
+    accepted = 202
+    if action == "payment-collected":
+        accepted = 200
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "UPDATE vendor_orders SET status = 'delivered', payment_status = 'pending', "
+                    "payment_method = 'cod' WHERE order_id = :o"
+                ),
+                {"o": order_id},
+            )
     received: list[str] = []
 
     async def slow_core(request: httpx.Request) -> httpx.Response:
         received.append(request.headers["Idempotency-Key"])
         await asyncio.sleep(0.2)
-        return httpx.Response(202, json={})
+        if action == "refund":
+            return httpx.Response(202, json={})
+        return httpx.Response(200, json={"order_id": str(order_id), **PAID_STATE})
 
     client = CoreClient(
         "https://core.test",
@@ -1532,10 +1681,16 @@ async def test_two_admins_refunding_at_the_same_moment_reach_core_once(
     try:
         shared = str(uuid.uuid4())
         keys = [shared if one_key else str(uuid.uuid4()) for _ in range(4)]
+        send = refund if action == "refund" else collect
         answers = await asyncio.gather(
-            *(refund(tenants, order_id, key, admin=uuid.uuid4()) for key in keys)
+            *(send(tenants, order_id, key, admin=uuid.uuid4()) for key in keys)
         )
     finally:
         await client.close()
-    assert sorted(a.status_code for a in answers) == [202, 409, 409, 409]
     assert len(received) == 1
+    statuses = sorted(a.status_code for a in answers)
+    if one_key:
+        # A retry that arrives after Core's answer is answered from the record.
+        assert set(statuses) <= {accepted, 409} and accepted in statuses, statuses
+    else:
+        assert statuses == [accepted, 409, 409, 409]

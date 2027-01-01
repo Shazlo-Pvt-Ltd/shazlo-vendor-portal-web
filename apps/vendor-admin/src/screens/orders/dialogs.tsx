@@ -77,7 +77,7 @@ type Props = {
 }
 
 // One action on one order: the order's number and total, what happens, and its fields. Mounted anew
-// each time it is opened, so a refund gets one new key and keeps it while it is tried again.
+// each time it is opened, so a payment or a refund gets one new key and keeps it while tried again.
 export function OrderDialog({ kind, open, order, onClose, onDone, onRefused, onExited }: Props) {
   const titleId = useId()
   const bodyId = useId()
@@ -86,8 +86,10 @@ export function OrderDialog({ kind, open, order, onClose, onDone, onRefused, onE
   const action = useOrderAction(order.id)
   const [key] = useState(() => crypto.randomUUID())
   const total = order.total_paise
-  // A refund that may have been made is sent again only as it was, under its own key.
-  const maybeMade = kind === 'refund' && order.refund?.state === 'unconfirmed' ? order.refund : null
+  // A payment or refund that may have been taken is sent again only as it was, under its own key.
+  const oldRefund = kind === 'refund' && order.refund?.state === 'unconfirmed' ? order.refund : null
+  const oldPayment = kind === 'collected' && order.collection?.state === 'unconfirmed' ? order.collection : null
+  const maybeMade = oldRefund ?? oldPayment
   const schema = useMemo(() => schemaOf(kind, total), [kind, total])
   const { register, handleSubmit, setError, setValue, clearErrors, control, formState } = useForm<Values>({
     resolver: zodResolver(schema),
@@ -104,8 +106,9 @@ export function OrderDialog({ kind, open, order, onClose, onDone, onRefused, onE
   useEffect(() => {
     if (!maybeMade) return
     setValue('amount', rupeeText(maybeMade.amount_paise))
-    setValue('reason', maybeMade.reason)
-    clearErrors(['amount', 'reason'])
+    if ('reason' in maybeMade) setValue('reason', maybeMade.reason)
+    else setValue('reference', maybeMade.reference)
+    clearErrors(['amount', 'reason', 'reference'])
   }, [maybeMade, setValue, clearErrors])
 
   const requestOf = (values: Values): OrderAction => {
@@ -117,10 +120,12 @@ export function OrderDialog({ kind, open, order, onClose, onDone, onRefused, onE
       case 'cancel':
         return { action: 'cancel', body: { reason: values.reason.trim() } }
       case 'collected':
-        return { action: 'payment-collected', body: { amount_paise: toPaise(values.amount)!, reference: values.reference.trim() } }
+        return oldPayment?.idempotency_key
+          ? { action: 'payment-collected', key: oldPayment.idempotency_key, body: { amount_paise: oldPayment.amount_paise, reference: oldPayment.reference } }
+          : { action: 'payment-collected', key, body: { amount_paise: toPaise(values.amount)!, reference: values.reference.trim() } }
       case 'refund':
-        return maybeMade?.idempotency_key
-          ? { action: 'refund', key: maybeMade.idempotency_key, body: { amount_paise: maybeMade.amount_paise, reason: maybeMade.reason } }
+        return oldRefund?.idempotency_key
+          ? { action: 'refund', key: oldRefund.idempotency_key, body: { amount_paise: oldRefund.amount_paise, reason: oldRefund.reason } }
           : { action: 'refund', key, body: { amount_paise: toPaise(values.amount)!, reason: values.reason.trim() } }
     }
   }
@@ -154,7 +159,7 @@ export function OrderDialog({ kind, open, order, onClose, onDone, onRefused, onE
   const paise = toPaise(typed ?? '')
   const shown = paise ? formatINR(paise) : null
   const title = { deliver: copy.deliver.title, courier: copy.courier.title, cancel: copy.cancel.title, collected: copy.collected.title, refund: copy.refund.title }[kind](order.number)
-  const body = kind === 'refund' && maybeMade ? copy.refund.lockedBody : kind === 'refund' && order.status === 'cancelled' ? copy.refund.cancelledBody : copy[kind].body
+  const body = oldRefund ? copy.refund.lockedBody : oldPayment ? copy.collected.lockedBody : kind === 'refund' && order.status === 'cancelled' ? copy.refund.cancelledBody : copy[kind].body
   const confirm = {
     deliver: copy.deliver.confirm,
     courier: copy.courier.confirm,

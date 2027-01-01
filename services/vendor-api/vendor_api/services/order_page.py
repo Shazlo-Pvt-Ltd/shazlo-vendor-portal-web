@@ -1,5 +1,5 @@
 """What an order's page reads besides the order: its history (from Core's events), its courier
-details and what is known about a refund (both from the record of actions).
+details and what is known about money collected and refunded (all from the record of actions).
 
 Every query names its columns: the admin app's database role has no right on the others.
 """
@@ -110,7 +110,9 @@ async def courier_of(db: AsyncSession, order_id: uuid.UUID) -> tuple[str | None,
 
 
 @dataclass(frozen=True)
-class Refund:
+class MoneyCommand:
+    """A collected payment or a refund that Core took, or may have."""
+
     # `accepted` by Core, or `unconfirmed`: it may have been made.
     state: Literal["accepted", "unconfirmed"]
     # None for one recorded before the key was kept (0027): it cannot be sent again.
@@ -119,11 +121,13 @@ class Refund:
     requested_at: datetime
 
 
-async def refunds_of(db: AsyncSession, order_id: uuid.UUID) -> dict[str, Refund]:
-    """The order's refunds that were made or may have been, by the key each was sent with. One
+async def money_commands(
+    db: AsyncSession, order_id: uuid.UUID, action: Literal["payment-collected", "refund"]
+) -> dict[str, MoneyCommand]:
+    """The order's `action`s that were made or may have been, by the key each was sent with. One
     that Core refused, or never received, is not among them."""
-    found: dict[str, Refund] = {}
-    for command in await _commands(db, order_id, "refund"):
+    found: dict[str, MoneyCommand] = {}
+    for command in await _commands(db, order_id, action):
         if command.actor_type != "admin":
             continue
         # One recorded without its key stands on its own.
@@ -132,18 +136,18 @@ async def refunds_of(db: AsyncSession, order_id: uuid.UUID) -> dict[str, Refund]
         if known is not None and known.state == "accepted":
             continue
         if command.result == "done":
-            found[key] = Refund("accepted", command.key, command.detail, command.requested_at)
+            found[key] = MoneyCommand("accepted", command.key, command.detail, command.requested_at)
         elif command.result in (None, "unconfirmed") or command.code == "idempotency_conflict":
             # A key Core says it knows with another body was taken by it.
             detail = known.detail if known is not None else command.detail
-            found[key] = Refund("unconfirmed", command.key, detail, command.requested_at)
+            found[key] = MoneyCommand("unconfirmed", command.key, detail, command.requested_at)
         elif command.result == "refused":
             # Core answers a key it has acted on with that answer again, never with a refusal.
             found.pop(key, None)
     return found
 
 
-def standing_refund(refunds: dict[str, Refund]) -> Refund | None:
+def standing(commands: dict[str, MoneyCommand]) -> MoneyCommand | None:
     """The one that says whether another may be started: an accepted one before an unconfirmed."""
-    ordered = sorted(refunds.values(), key=lambda refund: refund.state != "accepted")
+    ordered = sorted(commands.values(), key=lambda command: command.state != "accepted")
     return ordered[0] if ordered else None

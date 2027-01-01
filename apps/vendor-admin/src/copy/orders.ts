@@ -76,6 +76,8 @@ export const ordersCopy = {
     historyBanner: 'We could not load the history',
     historyText: 'Nothing reported yet.',
     noTime: 'Time not reported',
+    collected: 'Collected',
+    reference: 'Remittance or UTR number',
   },
 
   actionsLabel: 'Order actions',
@@ -86,7 +88,10 @@ export const ordersCopy = {
     collected: 'Payment collected',
     refund: 'Refund',
     retryRefund: 'Retry refund',
+    retryCollected: 'Retry payment record',
   },
+  paymentUnconfirmed: { text: (amount: string, reference: string) => `A payment of ${amount} with reference ${reference} was recorded and is not confirmed. Retry it with the same amount and reference.` },
+  paymentUnknown: { text: (amount: string, reference: string) => `A payment of ${amount} with reference ${reference} was recorded and is not confirmed. Check with the store system before doing anything else.` },
   refunded: { text: (amount: string) => `A refund of ${amount} was sent. The payment status changes when the store system reports the money paid back.` },
   unconfirmed: { text: (amount: string) => `A refund of ${amount} was asked for and is not confirmed. Retry it with the same amount and reason.` },
 
@@ -126,6 +131,7 @@ export const ordersCopy = {
       reference: 'Remittance or UTR number',
       confirm: (amount: string) => `Record ${amount}`,
       confirmPlain: 'Record payment',
+      lockedBody: 'This payment may already have been recorded. Send it again as it was: it is recorded only once.',
     },
     refund: {
       title: (number: string) => `Refund ${number}`,

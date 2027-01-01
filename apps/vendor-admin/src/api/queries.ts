@@ -454,8 +454,8 @@ export type OrderAction =
   | { action: 'deliver'; body: { note?: string } }
   | { action: 'cancel'; body: { reason: string } }
   | { action: 'delivery'; body: { courier_name: string; tracking_ref: string } }
-  | { action: 'payment-collected'; body: { amount_paise: number; reference: string } }
-  // One key per refund meant: sent again with it, Core pays once.
+  // One key per record or refund meant: sent again with it, it is taken once.
+  | { action: 'payment-collected'; body: { amount_paise: number; reference: string }; key: string }
   | { action: 'refund'; body: { amount_paise: number; reason: string }; key: string }
 
 // Answers what Core says the order is now; a refund Core has only accepted says nothing (null).
@@ -477,7 +477,7 @@ export function useOrderAction(id: string) {
         case 'delivery':
           return api.call((c) => c.POST('/v1/admin/orders/{order_id}/delivery', { params: path, body: a.body }))
         case 'payment-collected':
-          return api.call((c) => c.POST('/v1/admin/orders/{order_id}/payment-collected', { params: path, body: a.body }))
+          return api.call((c) => c.POST('/v1/admin/orders/{order_id}/payment-collected', { params: { ...path, header: { 'Idempotency-Key': a.key } }, body: a.body }))
         case 'refund':
           return (await api.call((c) => c.POST('/v1/admin/orders/{order_id}/refund', { params: { ...path, header: { 'Idempotency-Key': a.key } }, body: a.body }))).order
       }
