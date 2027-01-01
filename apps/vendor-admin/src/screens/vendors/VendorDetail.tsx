@@ -8,6 +8,7 @@ import { ApiError } from '../../api/http'
 import { useVendor, useVendorAction } from '../../api/queries'
 import type * as M from '../../api/model'
 import { modulePaths } from '../../app/routes'
+import { useOneAtATime } from '../../components/press'
 import { TabLabel, tabSx, tabsSx } from '../../components/tabs'
 import { vendorActionsCopy, vendorDetailCopy as copy } from '../../copy/vendors'
 import { formatDate } from '../../lib/format'
@@ -106,7 +107,7 @@ function VendorView({ vendor }: { vendor: Vendor }) {
       { replace: true },
     )
 
-  const approve = form.handleSubmit(async (values: ApprovalValues) => {
+  const sendApproval = useOneAtATime(async (values: ApprovalValues) => {
     setOutcome(null)
     try {
       await approveAction.mutateAsync({ action: 'approve', body: toApproveBody(values) })
@@ -124,6 +125,7 @@ function VendorView({ vendor }: { vendor: Vendor }) {
       requestAnimationFrame(() => form.setFocus(first))
     }
   })
+  const approve = form.handleSubmit(sendApproval)
 
   const onDone = (kind: DialogKind) => {
     closeDialog()

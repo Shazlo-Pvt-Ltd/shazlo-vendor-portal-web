@@ -441,6 +441,25 @@ describe('A-06 Send back', () => {
     expect(screen.getByText('Someone else decided this while you were reviewing.')).toBeInTheDocument()
   })
 
+  it('sends it back once for two clicks that land before the button redraws, and blames nobody else', async () => {
+    let rejections = 0
+    server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/reject`, () => void (rejections += 1)))
+    const { user, shell } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    await user.click(screen.getByRole('button', { name: 'Send back' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('radio', { name: 'Product photos' }))
+    const send = within(dialog).getByRole('button', { name: 'Send back to seller' })
+    act(() => {
+      send.click()
+      send.click()
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText(/^Sent back\. /)).toBeInTheDocument()
+    expect(rejections).toBe(1)
+    expect(shell.toasts()).toHaveLength(1)
+    expect(screen.queryByText('Someone else decided this while you were reviewing.')).not.toBeInTheDocument()
+  })
+
   it('closes without sending on Cancel', async () => {
     const { user, db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     await user.click(screen.getByRole('button', { name: 'Send back' }))

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { ApiError, mayWorkAgain } from '../../api/http'
 import { useVendorAction } from '../../api/queries'
 import type * as M from '../../api/model'
-import { useFocusAfter } from '../../components/press'
+import { useFocusAfter, useOneAtATime } from '../../components/press'
 import { REASON_MAX, REASON_MIN, vendorActionsCopy } from '../../copy/vendors'
 import { fieldProps, noAsterisk } from '../../lib/forms'
 import { usePhone } from '../../lib/responsive'
@@ -60,7 +60,7 @@ export function ReasonDialog({ open, title, body, label, confirm, pending, max =
     if (open) reset({ text: '' })
   }, [open, reset])
 
-  const submit = handleSubmit(async ({ text }) => {
+  const send = useOneAtATime(async ({ text }: ReasonValues) => {
     try {
       const fieldError = await onSubmit(text.trim())
       if (fieldError) setError('text', { type: 'server', message: fieldError }, { shouldFocus: true })
@@ -68,6 +68,7 @@ export function ReasonDialog({ open, title, body, label, confirm, pending, max =
       setError('root.server', { type: 'server', message: (error as Error).message })
     }
   })
+  const submit = handleSubmit(send)
 
   return (
     <Dialog open={open} onClose={busy ? undefined : onCancel} aria-labelledby={titleId} aria-describedby={bodyId} maxWidth="sm" fullWidth fullScreen={phone}>
@@ -146,15 +147,15 @@ type ActionProps = {
 // (`onFailed`), which says so in a banner or a toast.
 export function VendorActionDialog({ vendor, kind, open, onClose, onDone, onFailed }: ActionProps) {
   const action = useVendorAction(vendor.id)
+  const reactivate = useOneAtATime(async () => {
+    try {
+      onDone('reactivate', await action.mutateAsync({ action: 'reactivate' }))
+    } catch (error) {
+      onFailed('reactivate', error as Error)
+    }
+  })
 
   if (kind === 'reactivate') {
-    const run = async () => {
-      try {
-        onDone(kind, await action.mutateAsync({ action: 'reactivate' }))
-      } catch (error) {
-        onFailed(kind, error as Error)
-      }
-    }
     return (
       <ConfirmDialog
         open={open}
@@ -164,7 +165,7 @@ export function VendorActionDialog({ vendor, kind, open, onClose, onDone, onFail
         pendingLabel={copy.reactivate.pending}
         pending={action.isPending}
         onCancel={onClose}
-        onConfirm={() => void run()}
+        onConfirm={() => void reactivate()}
       />
     )
   }

@@ -12,6 +12,16 @@ export const onePress = (press: () => void) => ({
   },
 })
 
+// A request whose button is not yet disabled when the second click lands: while one is out, another
+// call waits on that same one instead of sending again.
+export function useOneAtATime<A extends unknown[], R>(send: (...args: A) => Promise<R>) {
+  const out = useRef<Promise<R> | null>(null)
+  return (...args: A) =>
+    (out.current ??= send(...args).finally(() => {
+      out.current = null
+    }))
+}
+
 // A button is disabled while it works, and a browser drops the focus of a disabled button: to the
 // page, or in a dialog to what holds the button. When the work is done, put the keyboard back on the
 // first of these that can take it.
