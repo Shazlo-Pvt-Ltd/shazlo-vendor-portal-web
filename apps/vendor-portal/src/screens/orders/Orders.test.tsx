@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEMO_STAFF } from '../../mocks/db'
+import { formatINR } from '../../lib/format'
 import { demoOrderId } from '../../mocks/orders'
 import { renderApp, type Viewport } from '../../test/render'
 import { setupMockApi } from '../../test/server'
@@ -162,6 +163,34 @@ describe('the order list', () => {
     expect(screen.getByText('11–13 of 13')).toBeInTheDocument()
   })
 
+  it.each([['mobile' as const], ['desktop' as const]])('says nothing is received for a cancelled or refunded order in the list on %s', async (viewport) => {
+    Object.assign(order(NEW), { status: 'refunded' })
+    await openList('/orders?tab=all', viewport)
+    await screen.findAllByText(/SZ-10231/, undefined, SLOW)
+    const row = (number: string) => within(screen.getByText(new RegExp(`${number}$`)).closest(viewport === 'mobile' ? 'li' : 'tr')!)
+    for (const [number, id] of [['SZ-10231', NEW], ['SZ-10237', CANCELLED]] as const) {
+      expect(row(number).queryByText(/You receive/)).toBeNull()
+      expect(row(number).queryByText(formatINR(order(id).vendor_net_paise))).toBeNull()
+    }
+    // The others still say it.
+    expect(row('SZ-10232').getByText(new RegExp(formatINR(order(ONLINE_UNPAID).vendor_net_paise)))).toBeInTheDocument()
+  })
+
+  it('moves one page on a double click of Next or Previous', async () => {
+    const base = order(NEW)
+    for (let i = 0; i < 25; i++) db().orders.push({ ...base, id: demoOrderId(1000 + i), number: `SZ-9${i}` })
+    const { user, router } = await openList()
+    await screen.findByText('1–10 of 28', undefined, SLOW)
+    await user.dblClick(button('Next'))
+    await screen.findByText('11–20 of 28', undefined, SLOW)
+    expect(router.state.location.search).toBe('?page=2')
+    await act(() => router.navigate('/orders?page=3'))
+    await screen.findByText('21–28 of 28', undefined, SLOW)
+    await user.dblClick(button('Previous'))
+    await screen.findByText('11–20 of 28', undefined, SLOW)
+    expect(router.state.location.search).toBe('?page=2')
+  })
+
   it('says when the orders do not load, and tries again', async () => {
     db().faults.push({ path: '/v1/vendor/orders', network: true }, { path: '/v1/vendor/orders', network: true })
     const { user } = await openList()
@@ -202,6 +231,26 @@ describe('one order', () => {
     await openOrder(DELETED_CUSTOMER)
     expect(within(region('Customer')).getByText('The customer’s details are no longer available.')).toBeInTheDocument()
     expect(within(region('Customer')).queryByRole('link')).toBeNull()
+  })
+
+  it.each(['cancelled', 'refunded'] as const)('does not say what the seller receives for a %s order', async (status) => {
+    order(CANCELLED).status = status
+    await openOrder(CANCELLED)
+    const money = within(region('Money'))
+    expect(money.queryByText('You receive')).toBeNull()
+    expect(money.getByText('Total')).toBeInTheDocument()
+  })
+
+  it('stops saying what the seller receives once they cancel', async () => {
+    const { user } = await openOrder(NEW)
+    expect(within(region('Money')).getByText('You receive')).toBeInTheDocument()
+    await user.click(button('Cancel order'))
+    const sheet = within(await screen.findByRole('dialog'))
+    await user.type(sheet.getByRole('textbox', { name: /^Why are you cancelling/ }), 'Out of stock')
+    await user.click(sheet.getByRole('button', { name: 'Cancel order' }))
+    await screen.findByText('Order cancelled.', undefined, SLOW)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), SLOW)
+    expect(within(region('Money')).queryByText('You receive')).toBeNull()
   })
 
   it('shows why a cancelled order was cancelled', async () => {
@@ -512,8 +561,9 @@ describe('new orders elsewhere in the portal', () => {
   it.each([['mobile' as const], ['desktop' as const]])('are counted on Home on %s, with the first time to confirm by', async (viewport) => {
     const { user, router } = await renderApp({ route: '/', viewport })
     const card = within(await screen.findByRole('region', { name: '3 new orders to confirm' }, SLOW))
-    // One of them is past its time.
-    expect(card.getByText('One is overdue: confirm it now.')).toBeInTheDocument()
+    // Past its time. How many are, the server does not say, so no number is given.
+    expect(card.getByText('A confirm-by time has passed. Confirm now.')).toBeInTheDocument()
+    expect(card.queryByText(/One is|overdue: confirm it/)).toBeNull()
     await user.click(card.getByRole('link', { name: 'See new orders' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/orders'))
   })

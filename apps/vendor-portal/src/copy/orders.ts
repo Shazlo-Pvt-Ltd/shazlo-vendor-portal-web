@@ -78,7 +78,7 @@ export const ordersCopy = {
   home: {
     title: (n: number) => `${orders(n)} to confirm`,
     soonest: (when: string) => `The first one: confirm by ${when}.`,
-    overdue: 'One is overdue: confirm it now.',
+    overdue: 'A confirm-by time has passed. Confirm now.',
     action: 'See new orders',
     error: 'We could not check for new orders',
   },

@@ -17,7 +17,7 @@ import { focusHeading } from '../../shell/pageFocus'
 import { StickyFooter } from '../../shell/StickyFooter'
 import { CancelSheet, ShipSheet, type SheetProblem } from './ActionSheets'
 import { ConfirmBy, OrderStatusPill } from './parts'
-import { actionFailure, actionsFor, isOrderId, telHref, type Action } from './rules'
+import { actionFailure, actionsFor, isOrderId, paysSeller, telHref, type Action } from './rules'
 
 const copy = ordersCopy.detail
 const touch = { minHeight: 44 } as const
@@ -72,7 +72,7 @@ function Money({ order }: { order: Order }) {
         <Line label={copy.deliveryFee} value={formatINR(order.delivery_fee_paise)} />
         <Line label={copy.total} value={formatINR(order.total_paise)} />
         <Line label={copy.commission(formatBps(order.commission_bps))} value={formatINR(order.commission_paise)} />
-        <Line label={copy.receive} value={formatINR(order.vendor_net_paise)} strong />
+        {paysSeller(order.status) && <Line label={copy.receive} value={formatINR(order.vendor_net_paise)} strong />}
         <Line label={copy.payment} value={paymentLine(order.payment_method, order.payment_status)} />
       </Stack>
     </SectionCard>

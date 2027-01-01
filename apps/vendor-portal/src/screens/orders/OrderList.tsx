@@ -1,7 +1,7 @@
 import { Box, Button, Card, CardActionArea, LinearProgress, Link, Skeleton, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, Typography, useMediaQuery } from '@mui/material'
 import { type Theme } from '@mui/material/styles'
 import { Banner, brand, emphasis, EmptyState, neutral, PageHeader, roomToPress } from '@shazlo/ui'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, type MouseEvent } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router'
 import type { OrderSummary } from '../../api/model'
 import { ORDER_MAX_PAGE, ORDER_PAGE_SIZE, useNewOrders, useOrders } from '../../api/queries'
@@ -9,6 +9,7 @@ import { paths } from '../../app/paths'
 import { ordersCopy as copy, paymentLine, type OrderTab } from '../../copy/orders'
 import { formatCount, formatINR, formatStamp } from '../../lib/format'
 import { ConfirmBy, OrderStatusPill } from './parts'
+import { paysSeller } from './rules'
 
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const
 
@@ -57,9 +58,11 @@ function Cards({ orders }: { orders: OrderSummary[] }) {
                 <Typography variant="body1" sx={tabular}>
                   {copy.total(formatINR(order.total_paise))}
                 </Typography>
-                <Typography variant="body1" sx={tabular}>
-                  {copy.receive(formatINR(order.vendor_net_paise))}
-                </Typography>
+                {paysSeller(order.status) && (
+                  <Typography variant="body1" sx={tabular}>
+                    {copy.receive(formatINR(order.vendor_net_paise))}
+                  </Typography>
+                )}
               </Stack>
               <Typography variant="body2" color="textSecondary" component="div" sx={{ mt: 0.5 }}>
                 {paymentLine(order.payment_method, order.payment_status)}
@@ -103,7 +106,7 @@ function OrderTable({ orders }: { orders: OrderSummary[] }) {
                 {formatINR(order.total_paise)}
               </TableCell>
               <TableCell align="right" sx={tabular}>
-                {formatINR(order.vendor_net_paise)}
+                {formatINR(paysSeller(order.status) ? order.vendor_net_paise : null)}
               </TableCell>
               <TableCell>{paymentLine(order.payment_method, order.payment_status)}</TableCell>
               <TableCell>
@@ -135,16 +138,20 @@ function Pagination({ page, shown, total, onPage }: { page: number; shown: numbe
   // While the next page loads, `shown` is still the last page's.
   const to = Math.min((page - 1) * ORDER_PAGE_SIZE + shown, total)
   const button = { minHeight: { xs: 44, md: 32 } }
+  // The second click of a double click would skip a page.
+  const move = (next: number) => (event: MouseEvent) => {
+    if (event.detail <= 1) onPage(next)
+  }
   return (
     <Stack component="nav" aria-label={copy.pagination.label} direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'space-between', px: { xs: 0, md: 2 }, py: 1.5, borderTop: { md: `1px solid ${neutral.line}` } }}>
       <Typography variant="body2" color="textSecondary" role="status" sx={tabular}>
         {copy.pagination.showing(from, to, total)}
       </Typography>
       <Stack direction="row" spacing={1}>
-        <Button variant="outlined" size="small" disabled={page <= 1} onClick={() => onPage(page - 1)} sx={button}>
+        <Button variant="outlined" size="small" disabled={page <= 1} onClick={move(page - 1)} sx={button}>
           {copy.pagination.previous}
         </Button>
-        <Button variant="outlined" size="small" disabled={to >= total} onClick={() => onPage(page + 1)} sx={button}>
+        <Button variant="outlined" size="small" disabled={to >= total} onClick={move(page + 1)} sx={button}>
           {copy.pagination.next}
         </Button>
       </Stack>
