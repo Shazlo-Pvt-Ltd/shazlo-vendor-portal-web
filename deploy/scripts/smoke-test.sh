@@ -19,7 +19,10 @@ project=${SMOKE_PROJECT:-shzsmoke}
 http_port=${SMOKE_HTTP_PORT:-80}
 https_port=${SMOKE_HTTPS_PORT:-443}
 edge=${SMOKE_EDGE_PREFIX:-172.31.250}
-work=${SMOKE_WORKDIR:-$(mktemp -d)}
+work=${SMOKE_WORKDIR:-}
+made_work='' # the folder this run made, to be removed with the stack
+[[ -n $work ]] || made_work=$(mktemp -d)
+work=${work:-$made_work}
 mkdir -p "$work/backups"
 
 identity=identity.shazlo.internal
@@ -97,6 +100,8 @@ cleanup() {
   if [[ ${SMOKE_KEEP:-} == 1 ]]; then exit "$status"; fi
   dc --profile events --profile tools down -v --remove-orphans > /dev/null 2>&1 || true
   docker volume rm "${project}_identity-keys" "${project}_vendor-keys" "${project}_smoke-ca" > /dev/null 2>&1 || true
+  # Its passwords, keys and dumps.
+  [[ -z $made_work ]] || rm -rf -- "$made_work" || true
   exit "$status"
 }
 trap cleanup EXIT
@@ -260,6 +265,9 @@ if job restore identity "/backups/$identity_dump" > /dev/null 2>&1; then die "re
 if job -e CONFIRM=identity restore identity "/backups/$vendor_dump" > /dev/null 2>&1; then die "restore put the vendor dump into identity"; fi
 job -e CONFIRM=identity restore identity "/backups/$identity_dump"
 job -e CONFIRM=vendor restore vendor "/backups/$vendor_dump"
+# Before db-setup runs again: the restored database is no more open than the one it replaced.
+may=$(dc exec -T postgres psql -U postgres -d postgres -tAc "SELECT has_database_privilege('vendor_owner', 'identity', 'CONNECT')" < /dev/null)
+[[ $may == f ]] || die "after the restore, another service's login may connect to identity"
 job db-setup
 dc up -d --wait
 for host in "$identity" "$seller" "$admin"; do
