@@ -2,8 +2,6 @@
 its signature and the receiver app over the test's session, as the receiver's database role."""
 
 import copy
-import hashlib
-import hmac
 import json
 import time
 import uuid
@@ -14,6 +12,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI
+from shazlo_security.signing import RequestSigner, SigningKey
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from support import RECEIVER_ROLE, sessions_as
@@ -34,6 +33,7 @@ from vendor_api.services.email import EmailService, EmailTemplate
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts" / "events"
 SECRET = "test-core-to-vendor-secret-0123456789abcdef"  # noqa: S105
+KEY_ID = "k1"
 PATH = "/internal/v1/events"
 VENDOR_ID = uuid.UUID("9b2f1c3e-0d4a-4c1e-8f6a-2b7d5e9a1c30")  # the examples' vendor
 CUSTOMER_ID = "3c0f7a52-6d8e-4b1a-9f2c-5a7e1d4b8c60"
@@ -65,14 +65,21 @@ def changed(name: str, event_id: str | None = None, **payload: Any) -> dict[str,
 
 
 def headers(
-    body: bytes, *, secret: str = SECRET, timestamp: int | None = None, service: str = "core"
+    body: bytes,
+    *,
+    secret: str = SECRET,
+    key_id: str = KEY_ID,
+    timestamp: int | None = None,
+    service: str = "core",
+    method: str = "POST",
+    target: str = PATH,
 ) -> dict[str, str]:
-    stamp = str(int(time.time()) if timestamp is None else timestamp)
-    signature = hmac.new(secret.encode(), stamp.encode() + b"." + body, hashlib.sha256)
+    """What Core sends: ADR 0003's `v2=` signature over the method, path, query and body."""
+    stamp = int(time.time()) if timestamp is None else timestamp
+    signer = RequestSigner(SigningKey(key_id, secret.encode()), lambda: stamp)
     return {
         "X-Service": service,
-        "X-Timestamp": stamp,
-        "X-Signature": signature.hexdigest(),
+        **signer.headers(method, target.encode(), body),
         "Content-Type": "application/json",
     }
 

@@ -1,5 +1,7 @@
 """`POST /internal/v1/events` (issue #457): who may send, and what an event changes."""
 
+import hashlib
+import hmac
 import itertools
 import json
 import logging
@@ -9,6 +11,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import httpx
 import pytest
 from order_events_support import (
     CUSTOMER_ID,
@@ -25,6 +28,7 @@ from order_events_support import (
     tables,
 )
 from shazlo_security.asgi import security_headers
+from shazlo_security.signing import sign_v1
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,6 +76,11 @@ def body_of(event: dict[str, Any]) -> bytes:
     return json.dumps(event).encode()
 
 
+def without(sent: dict[str, str], name: str) -> dict[str, str]:
+    assert name in sent
+    return {key: value for key, value in sent.items() if key != name}
+
+
 @pytest.mark.parametrize(
     "tamper",
     [
@@ -80,12 +89,15 @@ def body_of(event: dict[str, Any]) -> bytes:
         lambda body: (body, headers(body, timestamp=int(time.time()) - 62)),
         lambda body: (body, headers(body, timestamp=int(time.time()) + 62)),
         lambda body: (body, headers(body, service="vendor")),
-        lambda body: (body, {**headers(body), "X-Signature": "0" * 64}),
-        lambda body: (body, {**headers(body), "X-Signature": "é".encode("latin-1") * 64}),
-        lambda body: (body, {**headers(body), "X-Timestamp": "soon"}),
-        lambda body: (body, {**headers(body), "X-Timestamp": str(int(time.time()) - 1)}),
-        lambda body: (body, {k: v for k, v in headers(body).items() if k != "X-Signature"}),
-        lambda body: (body, {k: v for k, v in headers(body).items() if k != "X-Timestamp"}),
+        lambda body: (body, headers(body, key_id="k9")),
+        lambda body: (body, {**headers(body), "X-Shazlo-Signature": "v2=" + "0" * 64}),
+        lambda body: (body, {**headers(body), "X-Shazlo-Signature": b"v2=" + b"\xe9" * 64}),
+        lambda body: (body, {**headers(body), "X-Shazlo-Timestamp": "soon"}),
+        lambda body: (body, {**headers(body), "X-Shazlo-Timestamp": str(int(time.time()) - 1)}),
+        lambda body: (body, without(headers(body), "X-Shazlo-Signature")),
+        lambda body: (body, without(headers(body), "X-Shazlo-Timestamp")),
+        lambda body: (body, without(headers(body), "X-Shazlo-Key-Id")),
+        lambda body: (body, without(headers(body), "X-Service")),
         lambda body: (body, {}),
     ],
     ids=[
@@ -94,12 +106,15 @@ def body_of(event: dict[str, Any]) -> bytes:
         "old",
         "future",
         "wrong-sender",
+        "unknown-key",
         "wrong-signature",
         "not-ascii",
         "bad-timestamp",
         "timestamp-changed",
         "no-signature",
         "no-timestamp",
+        "no-key-id",
+        "no-sender",
         "bare",
     ],
 )
@@ -112,6 +127,125 @@ async def test_an_unsigned_or_old_request_is_refused_and_stores_nothing(
     assert response.json()["error"]["code"] == "unauthenticated"
     assert await nothing_stored(session)
     assert receiver.emails.sent == []
+
+
+def unsigned_path_headers(body: bytes) -> dict[str, str]:
+    """The form design 8.1 had: a hex HMAC over `timestamp.body`, with no method or path."""
+    stamp = str(int(time.time()))
+    signature = hmac.new(SECRET.encode(), f"{stamp}.".encode() + body, hashlib.sha256)
+    return {"X-Service": "core", "X-Timestamp": stamp, "X-Signature": signature.hexdigest()}
+
+
+def v1_headers(body: bytes) -> dict[str, str]:
+    """ADR 0003's old `v1=`, in the new headers: it does not cover the path either."""
+    sent = headers(body)
+    return sent | {
+        "X-Shazlo-Signature": sign_v1(SECRET.encode(), int(sent["X-Shazlo-Timestamp"]), body)
+    }
+
+
+def bare_hex_headers(body: bytes) -> dict[str, str]:
+    old = unsigned_path_headers(body)
+    return headers(body) | {
+        "X-Shazlo-Timestamp": old["X-Timestamp"],
+        "X-Shazlo-Signature": old["X-Signature"],
+    }
+
+
+@pytest.mark.parametrize("old_form", [unsigned_path_headers, v1_headers, bare_hex_headers])
+async def test_a_signature_that_leaves_the_path_unsigned_is_refused(
+    receiver: Receiver, session: AsyncSession, old_form: Callable[[bytes], dict[str, str]]
+) -> None:
+    body = body_of(example("order-placed"))
+    response = await receiver.post(body, old_form(body))
+    assert response.status_code == 401
+    assert await nothing_stored(session)
+
+
+@pytest.mark.parametrize(
+    ("method", "target"),
+    [
+        ("PUT", PATH),
+        ("GET", PATH),
+        ("POST", "/internal/v1/versions"),
+        ("POST", "/internal/v1/orders/11111111-1111-4111-8111-111111111111/cancel"),
+        ("POST", PATH + "/"),
+        ("POST", PATH + "?replay=1"),
+        ("POST", "/internal/v1/%65vents"),
+    ],
+)
+async def test_a_signature_made_for_another_request_is_refused(
+    receiver: Receiver, session: AsyncSession, method: str, target: str
+) -> None:
+    body = body_of(example("order-placed"))
+    response = await receiver.post(body, headers(body, method=method, target=target))
+    assert response.status_code == 401
+    assert await nothing_stored(session)
+
+
+@pytest.mark.parametrize(
+    ("method", "target", "answer"),
+    [
+        # The app routes these to the events handler, which sees that it is not what was signed.
+        ("POST", PATH + "?replay=1", 401),
+        ("POST", "/internal/v1/%65vents", 401),
+        ("PUT", PATH, 405),
+        ("PATCH", PATH, 405),
+        ("DELETE", PATH, 405),
+        ("POST", "/internal/v1/versions", 404),
+    ],
+)
+async def test_a_captured_request_cannot_be_sent_elsewhere(
+    receiver: Receiver, session: AsyncSession, method: str, target: str, answer: int
+) -> None:
+    body = body_of(example("order-placed"))
+    captured = headers(body)
+    response = await receiver.http.request(method, target, content=body, headers=captured)
+    assert response.status_code == answer
+    assert await nothing_stored(session)
+
+
+async def test_a_captured_request_repeated_as_it_was_changes_nothing(
+    receiver: Receiver, session: AsyncSession
+) -> None:
+    body = body_of(example("order-placed"))
+    captured = headers(body)
+    assert (await receiver.post(body, captured)).json() == {"status": "accepted"}
+    stored = await tables(session)
+    assert (await receiver.post(body, captured)).json() == {"status": "duplicate"}
+    assert await tables(session) == stored
+    assert len(receiver.emails.sent) == 1
+
+
+async def test_the_configured_key_id_is_the_one_accepted(
+    settings: Settings, override: Callable[..., Settings]
+) -> None:
+    app = create_events_app(
+        override(
+            settings,
+            internal_hmac_secret_inbound=SECRET,
+            internal_hmac_key_id_inbound="core-2",
+        ),
+        readiness_checks={},
+    )
+    # A body that is no event: 422 means the signature passed, and nothing reaches the database.
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://vendor-events"
+    ) as http:
+        for key_id, answer in (("core-2", 422), ("k1", 401)):
+            sent = headers(b"[]", key_id=key_id)
+            response = await http.post(PATH, content=b"[]", headers=sent)
+            assert response.status_code == answer, key_id
+
+
+def test_the_key_id_defaults_to_k1_and_a_bad_one_is_refused(
+    settings: Settings, override: Callable[..., Settings]
+) -> None:
+    for unset in ({}, {"internal_hmac_key_id_inbound": " "}):
+        made = override(settings, internal_hmac_secret_inbound=SECRET, **unset)
+        assert made.internal_hmac_key_id_inbound == "k1"
+    with pytest.raises(ValueError, match="INTERNAL_HMAC_KEY_ID_INBOUND"):
+        override(settings, internal_hmac_secret_inbound=SECRET, internal_hmac_key_id_inbound="a b")
 
 
 async def test_nothing_is_parsed_before_the_signature(receiver: Receiver) -> None:

@@ -334,8 +334,9 @@ class Settings(BaseSettings):
 
     # The secret Core signs its events with (docs/05-api-design.md section 8.1): one per
     # direction, at least 32 characters. Only the events app reads it, and it refuses to start
-    # without one.
+    # without one. The key id is the one Core sends as X-Shazlo-Key-Id.
     internal_hmac_secret_inbound: SecretStr | None = None
+    internal_hmac_key_id_inbound: str = "k1"
 
     @field_validator("reconcile_at")
     @classmethod
@@ -594,6 +595,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_internal_secret(self) -> Self:
+        # `INTERNAL_HMAC_KEY_ID_INBOUND=` copied from .env.example means the default.
+        key_id = self.internal_hmac_key_id_inbound.strip() or "k1"
+        try:
+            check_key_id(key_id)
+        except ValueError as error:
+            raise ValueError(f"INTERNAL_HMAC_KEY_ID_INBOUND: {error}") from None
+        self.internal_hmac_key_id_inbound = key_id
         secret = self.internal_hmac_secret_inbound
         if secret is None or not secret.get_secret_value().strip():
             self.internal_hmac_secret_inbound = None  # copied empty from .env.example: not set
