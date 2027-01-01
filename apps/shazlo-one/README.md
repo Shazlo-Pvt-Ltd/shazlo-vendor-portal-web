@@ -96,8 +96,7 @@ A module is an entry in a registry file, built into the shell. `VITE_SHELL_REGIS
 ```json
 [{ "id": "vendor-admin", "fallbackTitle": "Vendors", "basePath": "/vendors", "url": "https://vendors.shazlo.store/",
    "roles": ["vendor_reviewer", "super_admin"], "audience": "vendor-api",
-   "summaryUrl": "https://vendor-admin-api.shazlo.store/v1/admin/module-summary",
-   "allow": "clipboard-write" }]
+   "summaryUrl": "https://vendor-admin-api.shazlo.store/v1/admin/module-summary" }]
 ```
 
 - The registry holds only what decides trust: the module's origin (its `url`, with no path: the only origin the
@@ -106,10 +105,6 @@ A module is an entry in a registry file, built into the shell. `VITE_SHELL_REGIS
   development), a host with anything but letters, digits, dots and hyphens, credentials, a query, a duplicate id,
   origin or base path, a base path the shell uses (`/admins`, `/sign-in`, `/change-password`, `/m`) or the
   `identity-api` audience.
-- `allow` is the one browser feature the shell gives a module's frame. Its only value is `clipboard-write` (the
-  Vendors module's **Copy payload**; writing, never reading), and without it the frame gets `allow=""`. Only the
-  Vendors entry has it (`src/app/registry.test.ts` checks every file in `registry/`). A `registry/production.json`
-  copied from an older example needs the line added, or Copy payload says it could not copy.
 - The **manifest** (`<module url>/shazlo-module.json`, no token) gives the module's title, icon and pages. The
   module serves it with CORS for the shell. Without it the module shows under `fallbackTitle` with no pages.
 - The **summary** (`summaryUrl`, with a token of its own) gives the sidebar badge and the module's Home cards.

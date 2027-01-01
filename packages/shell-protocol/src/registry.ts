@@ -22,10 +22,6 @@ const entry = z
     audience: z.string().regex(/^[a-z][a-z0-9-]{1,63}$/),
     // The module backend's summary (summary.ts), read with the module's token. Optional.
     summaryUrl: z.string().min(1).optional(),
-    // The one browser feature a module's frame may be given (ADR 0001 §5): writing to the clipboard,
-    // never reading it. Without it the frame gets none. One exact value, not a list or a policy string,
-    // so a registry cannot ask for anything more.
-    allow: z.literal('clipboard-write').optional(),
   })
   .strict()
 

@@ -47,11 +47,10 @@ function historyText({ kind, outcome }: WireEntry): string {
   return /\bby an admin\b/.test(outcome) ? sentence.replace(/\bby an admin\b/, `by ${REVIEWER}`) : `${outcome} (${REVIEWER})`
 }
 
-/** One event with its body and its history, newest first as the vendor page lists a history. */
+/** One event with its history, newest first as the vendor page lists a history. The payload stays behind (#443). */
 export function toOutboxDetail(wire: WireDetail): M.OutboxDetail {
   return {
     ...toOutboxEvent(wire),
-    payload: wire.payload,
     history: (wire.history ?? []).map((entry) => ({ at: entry.created_at, text: historyText(entry) })).reverse(),
   }
 }

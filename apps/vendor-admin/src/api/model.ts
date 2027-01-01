@@ -408,11 +408,8 @@ export type OutboxEvent = {
     next_attempt_at: string | null;
     last_error: string | null;
 };
-/** @description An opened event: what was sent, and what happened to it, newest first */
+/** @description An opened event: what happened to it, newest first. Never its payload: no screen shows or copies one (#443) */
 export type OutboxDetail = OutboxEvent & {
-    payload: {
-        [key: string]: unknown;
-    };
     history: {
         /** Format: date-time */
         at: string;

@@ -58,7 +58,6 @@ export const publishingCopy = {
     lastAttempt: 'Last attempt',
     nextAttempt: 'Next attempt',
     lastError: 'Last error',
-    payload: 'Payload',
     history: 'History',
     loading: 'Loading the event',
     loadFailed: 'This event did not load',
@@ -68,9 +67,6 @@ export const publishingCopy = {
     retrying: 'Retrying…',
     retried: 'Back in the queue. It is sent again within a minute.',
     retryFailed: 'The retry did not go through',
-    copy: 'Copy payload',
-    copied: 'Payload copied',
-    copyFailed: 'Could not copy. Select the payload and copy it yourself.',
     close: 'Close details',
   },
 

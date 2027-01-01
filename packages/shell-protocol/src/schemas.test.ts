@@ -109,19 +109,9 @@ describe('parseRegistry', () => {
     expect(() => parseRegistry([{ ...vendors, ...change }], 'production')).toThrow(message)
   })
 
-  it('grants a module only the clipboard-write feature, and only when its entry asks', () => {
-    const [asks, silent] = parseRegistry([{ ...vendors, allow: 'clipboard-write' }, marketing], 'production')
-    expect(asks?.allow).toBe('clipboard-write')
-    expect(silent?.allow).toBeUndefined()
-  })
-
-  it.each(['', 'clipboard-read', 'camera', 'clipboard-write *', 'clipboard-write; camera', 'clipboard-write; clipboard-read', 'Clipboard-Write', ['clipboard-write'], true, null])('refuses allow %j', (allow) => {
-    expect(() => parseRegistry([{ ...vendors, allow }], 'production')).toThrow(/allow/)
-  })
-
-  it.each(['__proto__', 'constructor', 'Allow', 'allow ', 'allowfullscreen', 'permissions', 'sandbox'])('takes no frame permission under the key %j', (key) => {
-    // As a registry file is read: JSON keeps "__proto__" as a key of its own.
-    const raw: unknown = JSON.parse(`{${JSON.stringify(key)}:{"allow":"camera"},${JSON.stringify(vendors).slice(1)}`)
+  it.each(['allow', '__proto__', 'constructor', 'Allow', 'allow ', 'allowfullscreen', 'permissions', 'sandbox'])('takes no frame permission under the key %j', (key) => {
+    // As a registry file is read: JSON keeps "__proto__" as a key of its own. Every frame gets allow="".
+    const raw: unknown = JSON.parse(`{${JSON.stringify(key)}:${key === 'allow' ? '"clipboard-write"' : '{"allow":"camera"}'},${JSON.stringify(vendors).slice(1)}`)
     expect(() => parseRegistry([raw], 'production')).toThrow(/Unrecognized key/)
   })
 
