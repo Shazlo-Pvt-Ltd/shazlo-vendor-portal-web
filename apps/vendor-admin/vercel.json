@@ -11,7 +11,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://res.cloudinary.com; font-src 'self'; connect-src https://vendor-admin-api.example.com; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors https://one.example.com; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://res.cloudinary.com; font-src 'self'; connect-src https://vendor-admin-api.shazlo.store; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors https://one.shazlo.store; upgrade-insecure-requests"
         },
         {
           "key": "Referrer-Policy",
@@ -36,7 +36,7 @@
       "headers": [
         {
           "key": "Access-Control-Allow-Origin",
-          "value": "https://one.example.com"
+          "value": "https://one.shazlo.store"
         },
         {
           "key": "Vary",

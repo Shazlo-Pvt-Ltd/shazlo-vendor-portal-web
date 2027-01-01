@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseRegistry, registryCsp } from '@shazlo/shell-protocol'
-import { contentSecurityPolicy, HSTS, PLACEHOLDER_IDENTITY_ORIGIN, securityHeaders, vercelHeaders, type HeaderOptions } from './headers'
+import { contentSecurityPolicy, HSTS, PRODUCTION_IDENTITY_ORIGIN, securityHeaders, vercelHeaders, type HeaderOptions } from './headers'
 
 const directives = (policy: string) => Object.fromEntries(policy.split('; ').map((d) => { const [name, ...values] = d.split(' '); return [name!, values] }))
 
@@ -80,9 +80,19 @@ describe('the Content-Security-Policy', () => {
 describe('vercel.json', () => {
   const committed = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8')) as { headers: unknown; rewrites: unknown }
 
-  it('holds the headers written from the one policy, for the placeholder origin and no modules', () => {
-    // `npm run headers:placeholder` rewrites it; the Vercel build writes the real origin and registry.
-    expect(committed.headers).toEqual(vercelHeaders({ identityOrigin: PLACEHOLDER_IDENTITY_ORIGIN, frameOrigins: [], moduleConnectOrigins: [] }))
+  it('holds the headers written from the one policy, for the production origins and registry', () => {
+    // `npm run headers:production` rewrites it; the Vercel build writes that deployment's own.
+    const registry = JSON.parse(readFileSync(new URL('../../registry/production.json', import.meta.url), 'utf8')) as unknown
+    const csp = registryCsp(parseRegistry(registry, 'production'))
+    expect(PRODUCTION_IDENTITY_ORIGIN).toBe('https://identity.shazlo.store')
+    expect(committed.headers).toEqual(vercelHeaders({ identityOrigin: PRODUCTION_IDENTITY_ORIGIN, frameOrigins: csp.frameSrc, moduleConnectOrigins: csp.connectSrc }))
+  })
+
+  it('names the real origins and no placeholder', () => {
+    const policy = directives((committed.headers as Array<{ headers: Array<{ key: string; value: string }> }>)[0]!.headers.find((h) => h.key === 'Content-Security-Policy')!.value)
+    expect(policy['frame-src']).toEqual(['https://vendors.shazlo.store'])
+    expect(policy['connect-src']).toEqual(['https://identity.shazlo.store', 'https://vendors.shazlo.store', 'https://vendor-admin-api.shazlo.store'])
+    expect(JSON.stringify(committed)).not.toMatch(/example\.(com|test)|localhost/)
   })
 
   it('sends every page to the app, so a deep link loads it', () => {

@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,9 +12,10 @@ vi.setConfig({ testTimeout: 300_000 })
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const outDirs: string[] = []
+// Removing several builds takes longer than the default 10 seconds on a busy machine.
 afterAll(() => {
   for (const dir of outDirs) rmSync(dir, { recursive: true, force: true })
-})
+}, 120_000)
 
 /** Builds with these settings into a temporary folder and returns every file's text by path. */
 async function buildWith(settings: Record<string, string | undefined>): Promise<Map<string, string>> {
@@ -144,6 +146,56 @@ describe('a demo build', () => {
     expect(code).toMatch(/setupWorker|shazloOneResetDemo/)
     // Even the demo writes no mock token to storage: that is for the dev server only.
     expect(code).not.toContain('shazlo.one.mock-identity.v1')
+  })
+})
+
+// #350: the deployment that will go live, built with the committed production registry and the
+// approved identity-api host: nothing of it may name a placeholder or a developer's machine.
+describe('the production deployment (registry/production.json)', () => {
+  const LIVE = { VITE_IDENTITY_API_URL: 'https://identity.shazlo.store', VITE_SHELL_REGISTRY: 'registry/production.json' }
+  const repo = join(root, '../..')
+
+  const policyOf = (headers: Array<{ key: string; value: string }>) =>
+    Object.fromEntries(headers.find((h) => h.key === 'Content-Security-Policy')!.value.split('; ').map((d) => { const [name, ...values] = d.split(' '); return [name!, values] }))
+
+  /** scripts/write-vercel-headers.mjs as the Vercel build runs it, on a copy of what it reads and writes. */
+  function vercelBuildHeaders(env: Record<string, string>, args: string[] = []) {
+    const copy = mkdtempSync(join(tmpdir(), 'shazlo-one-headers-'))
+    outDirs.push(copy)
+    const app = join(copy, 'apps/shazlo-one')
+    for (const file of ['package.json', 'vercel.json', 'scripts/write-vercel-headers.mjs', 'src/config/env.ts', 'src/security/headers.ts', 'registry/production.json']) {
+      mkdirSync(join(app, file, '..'), { recursive: true })
+      cpSync(join(root, file), join(app, file))
+    }
+    mkdirSync(join(copy, 'packages/shell-protocol/src'), { recursive: true })
+    cpSync(join(repo, 'packages/shell-protocol/src/registry.ts'), join(copy, 'packages/shell-protocol/src/registry.ts'))
+    // The script's only package import (zod, through the registry parser).
+    cpSync(join(repo, 'node_modules/zod'), join(copy, 'node_modules/zod'), { recursive: true })
+    writeFileSync(join(copy, 'packages/shell-protocol/package.json'), '{"type":"module"}')
+    writeFileSync(join(app, 'vercel.json'), '{ "rewrites": [] }\n')
+    execFileSync(process.execPath, [join(app, 'scripts/write-vercel-headers.mjs'), ...args], { cwd: app, env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', ...env }, stdio: 'pipe' })
+    return (JSON.parse(readFileSync(join(app, 'vercel.json'), 'utf8')) as { headers: Array<{ headers: Array<{ key: string; value: string }> }> }).headers
+  }
+
+  it('gets a Content-Security-Policy that frames and calls only the real origins', () => {
+    const headers = vercelBuildHeaders({ VERCEL: '1', ...LIVE })
+    const policy = policyOf(headers[0]!.headers)
+    expect(policy['frame-src']).toEqual(['https://vendors.shazlo.store'])
+    expect(policy['connect-src']).toEqual(['https://identity.shazlo.store', 'https://vendors.shazlo.store', 'https://vendor-admin-api.shazlo.store'])
+    expect(JSON.stringify(policy)).not.toMatch(/example\.(com|test)|localhost|http:|\*/)
+  })
+
+  it('is what `npm run headers:production` commits', () => {
+    const committed = (JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8')) as { headers: unknown }).headers
+    expect(vercelBuildHeaders({}, ['--production'])).toEqual(committed)
+  })
+
+  it('builds the real module into the bundle, and no placeholder', async () => {
+    const files = await buildWith({ ...LIVE, VITE_MOCK_API: undefined })
+    const code = [...files.entries()].filter(([path]) => path.endsWith('.js')).map(([, text]) => text).join('\n')
+    expect(code).toContain('https://vendors.shazlo.store/')
+    expect(code).toContain('https://vendor-admin-api.shazlo.store/v1/admin/module-summary')
+    expect(code).not.toMatch(/(vendor-admin|vendor-admin-api|identity|one)\.example\.com|localhost:519/)
   })
 })
 

@@ -1,0 +1,11 @@
+[
+  {
+    "id": "vendor-admin",
+    "fallbackTitle": "Vendors",
+    "basePath": "/vendors",
+    "url": "https://vendors.shazlo.store/",
+    "roles": ["vendor_reviewer", "super_admin"],
+    "audience": "vendor-api",
+    "summaryUrl": "https://vendor-admin-api.shazlo.store/v1/admin/module-summary"
+  }
+]
