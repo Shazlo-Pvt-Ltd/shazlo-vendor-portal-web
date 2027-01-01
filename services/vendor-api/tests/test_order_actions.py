@@ -14,7 +14,7 @@ import httpx
 import pytest
 from conftest import Tenant, Tenants
 from shazlo_security.signing import RequestSigner, SigningKey
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -1261,6 +1261,34 @@ async def test_a_refund_with_no_recorded_result_counts_as_maybe_made(
     shown = (await read_order(tenants, order_id)).json()["refund"]
     assert (shown["state"], shown["idempotency_key"]) == ("unconfirmed", str(key))
     assert (await refund(tenants, order_id, str(key), 500)).status_code == 202
+
+
+async def test_a_shipped_cash_order_is_delivered_collected_and_refunded(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    """The whole path of #460 against the stand-in Core, whose events move the copy."""
+    order_id = await make_order(tenants.a, "shipped")
+
+    async def core_reports(**values: Any) -> None:
+        await session.execute(
+            update(VendorOrder).where(VendorOrder.order_id == order_id).values(**values)
+        )
+        await session.commit()
+
+    assert (await admin_do(tenants, order_id, "deliver", {})).status_code == 200
+    await core_reports(status="delivered", version=2)
+    core.state = {"status": "delivered", "payment_status": "paid", "version": 3}
+    money = {"amount_paise": 105_000, "reference": "UTR 4021"}
+    assert (await admin_do(tenants, order_id, "payment-collected", money)).status_code == 200
+    await core_reports(payment_status="paid", version=3)
+    assert (await refund(tenants, order_id, str(uuid.uuid4()), 50_000)).status_code == 202
+    again = await refund(tenants, order_id, str(uuid.uuid4()), 50_000)
+    assert (again.status_code, error_code(again)) == (409, "refund_already_sent")
+    shown = (await read_order(tenants, order_id)).json()
+    assert (shown["status"], shown["payment_status"]) == ("delivered", "paid")
+    assert (shown["refund"]["state"], shown["refund"]["amount_paise"]) == ("accepted", 50_000)
+    sent = [command.path.rsplit("/", 1)[-1] for command in core.received]
+    assert sent == ["deliver", "payment-collected", "refund"]
 
 
 async def test_refunds_recorded_before_the_key_was_kept_still_read(
