@@ -48,9 +48,12 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/product/${rev(PRODUCT_IDS.ajrakh)}`, title: AJRAKH }))
   })
 
-  it('offers no comparison with the version sent back: vendor-api compares with the live version only', async () => {
-    await open(PRODUCT_IDS.ajrakh, AJRAKH)
+  it('shows a resubmission without a comparison, and keeps the send-back reason in the history', async () => {
+    const { db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     expect(screen.queryByRole('region', { name: /^Compared with the/ })).toBeNull()
+    expect(screen.getByText(/The back photo is missing and there are only 3 try-on photos/)).toBeInTheDocument()
+    // The demo data holds an earlier version only where it is the live one.
+    for (const product of db.products.filter((p) => p.resubmission > 0)) expect(product.compareTo).toBeNull()
   })
 
   it('shows what the product is: gender, type, colours with swatches, material and description', async () => {

@@ -272,7 +272,7 @@ export type ProductReview = {
     submitted: ProductVersion;
     compare_to: ProductVersion | null;
     /** @enum {string|null} */
-    compare_label: "sent_back" | "live" | null;
+    compare_label: "live" | null;
     history: History;
     prev: ReviewRef | null;
     next: ReviewRef | null;

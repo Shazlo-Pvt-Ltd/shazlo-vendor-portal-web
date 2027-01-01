@@ -141,10 +141,8 @@ export const reviewCopy = {
       failed: (name: string) => `${name} photo could not be loaded`,
     },
     compare: {
-      sentBack: 'Compared with the version you sent back',
       live: 'Compared with the live version',
       field: 'Field',
-      sentBackColumn: 'Sent-back version',
       liveColumn: 'Live version',
       thisColumn: 'This submission',
       changed: 'Changed',

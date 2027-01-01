@@ -124,13 +124,13 @@ describe('Photos, when the server names the slots and keeps try-on photos', () =
 })
 
 describe('Comparison, when the server keeps stock and try-on photos', () => {
-  it('compares with the sent-back version and marks the rows that changed', () => {
+  it('compares with the live version and marks the rows that changed', () => {
     const before = version({ photos: [photo('a', 'front'), photo('c', 'detail'), photo('d', 'worn'), photo('e', 'extra')], try_on_photos: tryOn(3), variants: stock([4, 8, 10, 6, 0]) })
-    show(<CompareCard label="sent_back" before={before} after={version()} />)
+    show(<CompareCard before={before} after={version()} />)
     const table = within(screen.getByRole('region', { name: /^Compared with the/ })).getByRole('table')
     const row = (field: RegExp) => within(table).getByRole('rowheader', { name: field }).closest('tr')!
     const cells = (r: HTMLElement) => within(r).getAllByRole('cell').map((c) => c.textContent)
-    expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Field', 'Sent-back version', 'This submission'])
+    expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Field', 'Live version', 'This submission'])
     expect(within(table).getAllByText('Changed')).toHaveLength(3)
     expect(cells(row(/^Product photos/))).toEqual(['Front, detail, worn, extra', 'Front, back, detail, worn, extra'])
     expect(cells(row(/^Try-on photos/))).toEqual(['3 photos', '5 photos'])
@@ -141,7 +141,7 @@ describe('Comparison, when the server keeps stock and try-on photos', () => {
 
   it('compares sizes without stock by their names only', () => {
     const noStock = (v: M.ProductVersion) => ({ ...v, variants: v.variants.map((x) => ({ ...x, stock: null })), try_on_photos: null })
-    show(<CompareCard label="live" before={noStock(version())} after={noStock(version({ variants: stock([1, 1, 1]) }))} />)
+    show(<CompareCard before={noStock(version())} after={noStock(version({ variants: stock([1, 1, 1]) }))} />)
     const table = within(screen.getByRole('region', { name: /^Compared with the/ })).getByRole('table')
     const sizes = within(table).getByRole('rowheader', { name: /^Sizes and stock/ }).closest('tr')!
     expect(within(sizes).getAllByRole('cell').map((c) => c.textContent)).toEqual(['XS · S · M · L · XL', 'XS · S · M'])
