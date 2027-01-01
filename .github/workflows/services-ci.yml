@@ -349,3 +349,16 @@ jobs:
       - name: Clean up
         if: always()
         run: docker compose --profile full down -v
+
+  # deploy/ (#444): the stack go-live.md deploys, run from empty on throwaway keys in production
+  # mode, with its backup restored. It is also where the two images are built and run as Compose builds
+  # them. test/contracts/production-stack.test.js checks the files themselves.
+  production-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash deploy/scripts/smoke-test.sh

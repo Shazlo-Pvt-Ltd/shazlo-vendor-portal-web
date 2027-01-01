@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readEnv } from '../config/env'
-import { CLOUDINARY_CDN_ORIGIN, contentSecurityPolicy, PLACEHOLDER_API_ORIGIN, PLACEHOLDER_SHELL_ORIGIN, securityHeaders, vercelHeaders, type HeaderOptions } from './headers'
+import { CLOUDINARY_CDN_ORIGIN, contentSecurityPolicy, PRODUCTION_API_ORIGIN, PRODUCTION_SHELL_ORIGIN, securityHeaders, vercelHeaders, type HeaderOptions } from './headers'
 
 const directives = (policy: string) => Object.fromEntries(policy.split('; ').map((d) => { const [name, ...values] = d.split(' '); return [name!, values] }))
 const production: HeaderOptions = { mode: 'production', shellOrigin: 'https://one.shazlo.store', apiOrigin: 'https://vendor-admin-api.shazlo.store' }
@@ -38,8 +38,10 @@ describe('the Content-Security-Policy', () => {
 describe('vercel.json', () => {
   const committed = JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8')) as { headers: unknown }
 
-  it('holds the headers written from the one policy, for the placeholder origins', () => {
-    expect(committed.headers).toEqual(vercelHeaders({ shellOrigin: PLACEHOLDER_SHELL_ORIGIN, apiOrigin: PLACEHOLDER_API_ORIGIN }))
+  it('holds the headers written from the one policy, for the production origins (#350)', () => {
+    expect([PRODUCTION_SHELL_ORIGIN, PRODUCTION_API_ORIGIN]).toEqual(['https://one.shazlo.store', 'https://vendor-admin-api.shazlo.store'])
+    expect(committed.headers).toEqual(vercelHeaders({ shellOrigin: PRODUCTION_SHELL_ORIGIN, apiOrigin: PRODUCTION_API_ORIGIN }))
+    expect(JSON.stringify(committed)).not.toMatch(/example\.(com|test)|localhost/)
   })
 
   it('lets the shell, and only the shell, read the manifest', () => {

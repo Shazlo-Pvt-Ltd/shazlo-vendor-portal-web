@@ -1,0 +1,51 @@
+# TLS and the reverse proxy for the three public APIs (#444, docs/go-live.md). Caddy gets and renews
+# each certificate itself; ports 80 and 443 must reach this machine from the internet, and each name's
+# A record must point at it. The three front ends are on Vercel, not here. The host names come from
+# deploy/.env.
+#
+# Caddy replaces any X-Forwarded-For a client sends with the address it saw, and identity-api and the
+# seller app believe the header only from Caddy's own address (TRUSTED_PROXIES in compose.prod.yml).
+# Do not put another proxy or CDN in front without changing both.
+{
+	email {$ACME_EMAIL}
+	# No admin endpoint: a change to this file is applied by restarting the container.
+	admin off
+	servers {
+		timeouts {
+			read_header 30s
+			read_body 120s
+			idle 5m
+		}
+	}
+}
+
+(api) {
+	# Core's routes belong to the events app, which is on a private network and never routed here.
+	@internal path /internal /internal/*
+	respond @internal 404
+}
+
+{$IDENTITY_HOST} {
+	import api
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy identity-api:8001
+}
+
+{$VENDOR_API_HOST} {
+	import api
+	# Product files are imported here (IMPORT_MAX_BYTES, 2 MB).
+	request_body {
+		max_size 3MB
+	}
+	reverse_proxy vendor-api:8002
+}
+
+{$ADMIN_API_HOST} {
+	import api
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy vendor-admin-api:8004
+}

@@ -14,7 +14,7 @@
     "api:proposed:check": "openapi-typescript openapi/proposed.yaml -o src/api/proposed.d.ts --check",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "headers:placeholder": "node scripts/write-vercel-headers.mjs --placeholder"
+    "headers:production": "node scripts/write-vercel-headers.mjs --production"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

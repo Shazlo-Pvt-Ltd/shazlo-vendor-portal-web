@@ -9,7 +9,7 @@ import {
   CLOUDINARY_CDN_ORIGIN,
   CLOUDINARY_UPLOAD_ORIGIN,
   HSTS,
-  PLACEHOLDER_API_ORIGIN,
+  PRODUCTION_API_ORIGIN,
   contentSecurityPolicy,
   securityHeaders,
   vercelHeaders,
@@ -87,7 +87,7 @@ describe('the web app and the demo service worker', () => {
 
   it('never relaxes production or the committed vercel.json for the demo', () => {
     expect(contentSecurityPolicy({ apiOrigin: API, mode: 'production', demo: true })).toBe(contentSecurityPolicy({ apiOrigin: API, mode: 'production' }))
-    expect(JSON.stringify(vercelHeaders(PLACEHOLDER_API_ORIGIN))).not.toContain("connect-src 'self'")
+    expect(JSON.stringify(vercelHeaders(PRODUCTION_API_ORIGIN))).not.toContain("connect-src 'self'")
   })
 })
 
@@ -144,7 +144,13 @@ describe('vercel.json', () => {
   }
 
   it('carries exactly the production headers, for every path', () => {
-    expect(config.headers).toEqual(vercelHeaders(PLACEHOLDER_API_ORIGIN))
+    expect(config.headers).toEqual(vercelHeaders(PRODUCTION_API_ORIGIN))
+  })
+
+  it('names the real seller API (#350) and no placeholder', () => {
+    expect(PRODUCTION_API_ORIGIN).toBe('https://vendor-api.shazlo.store')
+    expect(JSON.stringify(config)).toContain('connect-src https://vendor-api.shazlo.store https://api.cloudinary.com;')
+    expect(JSON.stringify(config)).not.toMatch(/example\.(com|test)|localhost/)
   })
 
   it('still rewrites every path to the single page', () => {
@@ -188,7 +194,7 @@ describe('the Vercel prebuild step', () => {
       expect(run(dir, { VERCEL: '1', VITE_VENDOR_API_URL: 'https://api.real.test' }).status).toBe(0)
       const written = JSON.parse(readFileSync(join(dir, 'vercel.json'), 'utf8')) as { headers: unknown; rewrites: unknown }
       expect(written.headers).toEqual(vercelHeaders('https://api.real.test'))
-      expect(JSON.stringify(written.headers)).not.toContain('api.example.com')
+      expect(JSON.stringify(written.headers)).not.toContain(PRODUCTION_API_ORIGIN)
     })
   })
 

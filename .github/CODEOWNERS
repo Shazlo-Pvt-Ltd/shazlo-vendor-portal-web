@@ -44,3 +44,5 @@
 # The local stack the services run in.
 /docker-compose.yml       @pratika719 @suryaraj09
 /docker/                  @pratika719 @suryaraj09
+# The production stack: what is published, who is trusted, how backups are made and restored (#444).
+/deploy/                  @pratika719 @suryaraj09

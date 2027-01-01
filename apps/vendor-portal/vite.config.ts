@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 import { demoOnlyWorker } from './src/security/demoOnlyWorker'
-import { securityHeaders, PLACEHOLDER_API_ORIGIN } from './src/security/headers'
+import { securityHeaders, PRODUCTION_API_ORIGIN } from './src/security/headers'
 
 /** The API origin from VITE_VENDOR_API_URL; the local default keeps `npm run dev` working unconfigured. */
 function apiOrigin(value: string | undefined, fallback: string): string {
@@ -50,7 +50,7 @@ export default defineConfig(({ mode }) => {
       proxy: {},
       allowedHosts: [],
       // `vite preview` serves the production build, so it gets the production policy (minus HSTS).
-      headers: securityHeaders({ apiOrigin: apiOrigin(env.VITE_VENDOR_API_URL, PLACEHOLDER_API_ORIGIN), mode: 'preview', demo }),
+      headers: securityHeaders({ apiOrigin: apiOrigin(env.VITE_VENDOR_API_URL, PRODUCTION_API_ORIGIN), mode: 'preview', demo }),
     },
   }
 })

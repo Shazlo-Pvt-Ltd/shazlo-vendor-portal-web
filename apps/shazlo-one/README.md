@@ -44,7 +44,7 @@ half-working shell). `.env.example` lists them.
 |---|---|---|
 | `VITE_MOCK_API` | unset or `on`: the browser mock; `off`: the real identity-api | unset or `off`: no mock. Only `on`, by name, builds a demo with the mock and its demo passwords. Any other value fails |
 | `VITE_IDENTITY_API_URL` | optional: without it the shell calls its own origin and Vite forwards `/v1` (below) | required (unless a demo): identity-api's https origin with a plain host (letters, digits, dots, hyphens), no path, query or credentials |
-| `VITE_SHELL_REGISTRY` | optional: `registry/mock.json` with the mock, `registry/development.json` without | required: a registry of exact https URLs (`registry/example.production.json` is the one CI builds with; copy it to `registry/production.json`, put the deployed hostnames of the Vendors module and the admin app in it, and set `VITE_SHELL_REGISTRY=registry/production.json` in the hosting project's build settings) |
+| `VITE_SHELL_REGISTRY` | optional: `registry/mock.json` with the mock, `registry/development.json` without | required: a registry of exact https URLs. Production's is `registry/production.json` (below); `registry/example.production.json` is the one CI builds with |
 
 The mock sits behind a build-time constant (`__MOCK_API__`), so a production build without it contains none of
 its code, its handlers, the demo passwords or `mockServiceWorker.js`. `src/security/build.test.ts` builds the
@@ -110,6 +110,22 @@ A module is an entry in a registry file, built into the shell. `VITE_SHELL_REGIS
 - The **summary** (`summaryUrl`, with a token of its own) gives the sidebar badge and the module's Home cards.
   One that fails or takes over 5 seconds shows an error on that module's card and no badge, never a 0.
 
+## Production
+
+The approved names (#350, [the decision](../../docs/decisions/launch-and-business.md)). Each site and the API it
+holds a cookie with share a parent domain, and the module has its own origin.
+
+| Build | Setting | Value |
+|---|---|---|
+| Shazlo One (this app) | `VITE_IDENTITY_API_URL` | `https://identity.shazlo.store` |
+| | `VITE_SHELL_REGISTRY` | `registry/production.json`: the Vendors module at `https://vendors.shazlo.store/`, its summary on `https://vendor-admin-api.shazlo.store` |
+| Vendors module (`apps/vendor-admin`) | `VITE_SHELL_ORIGIN` | `https://one.shazlo.store` |
+| | `VITE_VENDOR_API_URL` | `https://vendor-admin-api.shazlo.store` |
+| Seller portal (`apps/vendor-portal`) | `VITE_VENDOR_API_URL` | `https://vendor-api.shazlo.store` |
+
+The APIs' side of the same names (CORS, issuers) is in [go-live.md](../../docs/go-live.md) and
+`deploy/.env.example`. A module that moves is a change to `registry/production.json` and a new build.
+
 ## Security headers
 
 `src/security/headers.ts` is the one policy, used by the dev server, `vite preview` and production:
@@ -120,8 +136,8 @@ registry's origins (`'none'` without any), no workers except the demo's mock, `C
 same-origin` (a page that opened the shell keeps no handle to its tab), and HSTS with
 `upgrade-insecure-requests` in production. `npm run build` first runs `scripts/write-vercel-headers.mjs`: on
 Vercel it writes `vercel.json`'s headers for that build's identity-api origin and registry (and fails on a bad
-one); elsewhere it leaves the committed file, which holds the policy for the placeholder origin and no modules
-(`npm run headers:placeholder` rewrites it, and a test keeps it in step).
+one); elsewhere it leaves the committed file, which holds the policy for the production names above
+(`npm run headers:production` rewrites it, and a test keeps it in step).
 
 ## Security rules
 
