@@ -283,7 +283,7 @@ describe('Order actions', { timeout: 60_000 }, () => {
     ]) {
       await user.clear(refundAmount)
       await user.type(refundAmount, typed!)
-      await user.click(within(d).getByRole('button', { name: /^Refund|Send refund/ }))
+      await user.click(within(d).getByRole('button', { name: /^(?:Refund|Send refund)/ }))
       expect(await within(d).findByText(says!)).toBeInTheDocument()
     }
     expect(refunded).toHaveLength(0)
