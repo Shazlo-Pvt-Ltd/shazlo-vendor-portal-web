@@ -173,8 +173,7 @@ Status (2026-12-26): delivered. The shell in `apps/shazlo-one` is the one from B
 ### Phase 7: Vendor admin module
 Status (2026-12-26): delivered (#301; #314, #318 to #320, #327 to #330, #337, #421, #431). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and every screen reads vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The shell's browser tests work through the module on the real stack (#346, #445, #300). Not built, each waiting on a decision:
 
-- the seller's size chart on a product review (#439);
-- comparing a resubmission with the version sent back (#351, which also asks how precise a commission rate should be);
+- comparing a resubmission with the version sent back (#351);
 - changing the owner's email on approval, and a blocked-sellers check: not built for launch (#438). The "own work" check is the reviewer's tick;
 - the deciding admin's name in the module's histories, which say "Reviewer" (#446).
 
