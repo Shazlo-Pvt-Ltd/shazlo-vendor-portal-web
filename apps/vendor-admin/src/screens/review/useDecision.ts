@@ -2,6 +2,7 @@ import type { UseMutationResult } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { ApiError } from '../../api/http'
 import type * as M from '../../api/model'
+import { useOneAtATime } from '../../components/press'
 import { useRuntime } from '../../runtime/runtime'
 
 export type Outcome = { decision: M.Decision['decision']; next: M.ReviewRef | null }
@@ -63,7 +64,7 @@ export function useDecision({
   }
 
   // Resolves when the dialog can close; throws field errors and other failures back to the dialog.
-  const sendBack = async (body: M.RejectBody) => {
+  const sendBack = useOneAtATime(async (body: M.RejectBody) => {
     setFailure(null)
     try {
       const d = await reject.mutateAsync(body)
@@ -73,7 +74,7 @@ export function useDecision({
       if (isConflict(error)) return onConflict()
       throw error
     }
-  }
+  })
 
   return { outcome, conflict, failure, refusals, approving: approve.isPending, approve: runApprove, sendBack }
 }

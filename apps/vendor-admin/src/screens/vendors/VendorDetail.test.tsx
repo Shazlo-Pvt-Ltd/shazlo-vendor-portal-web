@@ -1,5 +1,5 @@
 import { VENDOR_IDS, PRODUCT_IDS, brandReviewId, productReviewId } from '@shazlo/mock-vendor-api'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { renderModule } from '../../test/render'
@@ -449,6 +449,77 @@ describe('A-09 Vendor detail', { timeout: 40_000 }, () => {
     await user.click(within(await screen.findByRole('dialog', { name: 'Reactivate Trendz Outlet?' })).getByRole('button', { name: 'Reactivate vendor' }))
     expect(await screen.findByText(/^Reactivated Trendz Outlet\./)).toBeInTheDocument()
     expect(db.vendors.find((v) => v.id === VENDOR_IDS.trendz)!.status).toBe('approved')
+  })
+
+  // Two clicks before the button redraws: the second request would be refused, and that refusal
+  // would be shown over an action that worked.
+  describe('one press is one request', () => {
+    const clickTwice = (button: HTMLElement) =>
+      act(() => {
+        button.click()
+        button.click()
+      })
+    const counted = (path: string) => {
+      const sent = { count: 0 }
+      server.use(http.post(path, () => void (sent.count += 1)))
+      return sent
+    }
+
+    it('approving an application', async () => {
+      const sent = counted('*/v1/admin/vendors/:id/approve')
+      const { user, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+      await heading('Rann Weaves')
+      await user.type(screen.getByRole('textbox', { name: 'Commission' }), '12')
+      await user.click(screen.getByRole('checkbox', { name: 'Vendor agreement signed (offline)' }))
+      await user.click(screen.getByRole('checkbox', { name: OWN_WORK }))
+      const approve = screen.getByRole('button', { name: 'Approve vendor' })
+      await waitFor(() => expect(approve).toBeEnabled())
+      clickTwice(approve)
+      expect(await screen.findByText('Approved Rann Weaves. Aarti Chauhan has been emailed that the account is approved.')).toBeInTheDocument()
+      await waitFor(() => expect(within(header()).getByText('Approved')).toBeInTheDocument())
+      expect(sent.count).toBe(1)
+      expect(shell.toasts()).toEqual([{ level: 'success', message: 'Approved Rann Weaves' }])
+    })
+
+    it('reactivating', async () => {
+      const sent = counted('*/v1/admin/vendors/:id/approve')
+      const { user, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.trendz}` })
+      await heading('Trendz Outlet')
+      await user.click(screen.getByRole('button', { name: 'Reactivate' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Reactivate Trendz Outlet?' })
+      clickTwice(within(dialog).getByRole('button', { name: 'Reactivate vendor' }))
+      expect(await screen.findByText(/^Reactivated Trendz Outlet\./)).toBeInTheDocument()
+      expect(sent.count).toBe(1)
+      expect(shell.toasts()).toHaveLength(1)
+    })
+
+    it('rejecting with a reason', async () => {
+      const sent = counted('*/v1/admin/vendors/:id/reject')
+      const { user, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+      await heading('Rann Weaves')
+      await user.click(screen.getByRole('button', { name: 'Reject' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Reject Rann Weaves?' })
+      await user.type(within(dialog).getByRole('textbox', { name: 'Reason for rejecting' }), 'We are not taking shawls this season.')
+      clickTwice(within(dialog).getByRole('button', { name: 'Reject application' }))
+      expect(await screen.findByText('Rejected Rann Weaves. Aarti Chauhan has been emailed your reason.')).toBeInTheDocument()
+      await waitFor(() => expect(within(header()).getByText('Rejected')).toBeInTheDocument())
+      expect(sent.count).toBe(1)
+      expect(shell.toasts()).toHaveLength(1)
+    })
+
+    it('asking for more information, which the server would send twice', async () => {
+      const sent = counted('*/v1/admin/vendors/:id/request-info')
+      const { user, shell } = renderModule({ route: `/vendors/${VENDOR_IDS.rann}` })
+      await heading('Rann Weaves')
+      await user.click(screen.getByRole('button', { name: 'Ask for more info' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Ask Rann Weaves for more information' })
+      await user.type(within(dialog).getByRole('textbox', { name: 'What do you need to know?' }), 'Do you weave the wool shawls yourselves?')
+      clickTwice(within(dialog).getByRole('button', { name: 'Send question' }))
+      expect(await screen.findByText('Asked Rann Weaves for more information. Aarti Chauhan gets your question by email.')).toBeInTheDocument()
+      await waitFor(() => expect(within(header()).getByText('More info asked')).toBeInTheDocument())
+      expect(sent.count).toBe(1)
+      expect(shell.toasts()).toHaveLength(1)
+    })
   })
 
   it('shows a rejected vendor’s recorded reason and offers no actions', async () => {
