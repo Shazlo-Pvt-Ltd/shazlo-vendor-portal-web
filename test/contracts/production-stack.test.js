@@ -61,7 +61,15 @@ describe('deploy/compose.prod.yml', () => {
       if (name !== 'caddy') expect(resolved(name), name).not.toMatch(/^\s+ports:/m)
     }
     const ports = [...services.caddy.split(/^ {4}ports:\n/m)[1].matchAll(/^ {6}- "([^"]+)"$/gm)].map(([, port]) => port)
-    expect(ports).toEqual(['80:80', '443:443', '443:443/udp'])
+    expect(ports).toEqual(['0.0.0.0:80:80', '0.0.0.0:443:443', '0.0.0.0:443:443/udp'])
+  })
+
+  // The stack's networks have no IPv6, so Docker would relay an IPv6 client through its own proxy:
+  // Caddy would see the bridge's gateway for every one of them, and they would share one rate limit.
+  it('takes IPv4 clients only, and go-live asks for no IPv6 record', () => {
+    const goLive = read('docs/go-live.md')
+    expect(goLive).toContain('Add no AAAA record')
+    expect(goLive).not.toMatch(/and AAAA, if/)
   })
 
   it('gives no container the host network, privileges or the Docker socket', () => {

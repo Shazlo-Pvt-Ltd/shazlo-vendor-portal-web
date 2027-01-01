@@ -81,10 +81,12 @@ services:
       VENDOR_API_HOST: ${VENDOR_API_HOST:?set VENDOR_API_HOST (the seller API's public name)}
       ADMIN_API_HOST: ${ADMIN_API_HOST:?set ADMIN_API_HOST (the admin API's public name)}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL (where certificate warnings are sent)}
+    # IPv4 only. The networks have no IPv6, so Docker would relay an IPv6 client through its own
+    # proxy and Caddy would see one address for all of them: one shared rate limit.
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+      - "0.0.0.0:443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The certificates and their account: keep them, or every restart asks for new ones.
