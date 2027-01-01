@@ -63,7 +63,7 @@ dc() { docker compose -f deploy/compose.prod.yml "$@"; }
 ### Step 1: the machine and the names
 
 1. Create the VM, install Docker Engine and the Compose plugin (`docker compose version`: 2.24 or later), and turn on the provider's automatic security updates.
-2. Point A records (and AAAA, if the VM has IPv6 that reaches it) for `identity`, `vendor-api` and `vendor-admin-api.shazlo.store` at the VM.
+2. Point A records for `identity`, `vendor-api` and `vendor-admin-api.shazlo.store` at the VM. Add no AAAA record: the stack listens on IPv4 only, because Docker would hand every IPv6 client to Caddy under one address, and they would share one sign-in limit.
 3. In the provider's firewall allow 80/tcp, 443/tcp and 443/udp from anywhere, SSH from you only, and nothing else. Docker publishes ports past a host firewall such as `ufw`, so use the provider's.
 
 ### Step 2: the code and the settings file

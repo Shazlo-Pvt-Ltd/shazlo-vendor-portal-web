@@ -8,9 +8,9 @@
 # (drop it yourself once you are sure). A failed restore leaves the database as it was.
 #
 # The database must exist (db-setup makes it), and so must the roles the dump names: on a new server,
-# run db-setup, the migrations and db-logins before this. Run db-setup again afterwards, which
-# re-applies who may connect. Settings: PGHOST, PGUSER (a superuser) and PGPASSWORD (or PGPASSFILE);
-# PGPORT.
+# run db-setup, the migrations and db-logins before this. The new database is given the old one's
+# rules on who may connect; run db-setup again afterwards all the same. Settings: PGHOST, PGUSER (a
+# superuser) and PGPASSWORD (or PGPASSFILE); PGPORT.
 set -euo pipefail
 
 fail() {
@@ -54,6 +54,13 @@ query "CREATE DATABASE \"$new\" OWNER \"$owner\" TEMPLATE template0"
 if ! pg_restore --no-password --exit-on-error --single-transaction --dbname="$new" "$dump"; then
   query "DROP DATABASE \"$new\""
   fail "the dump did not go in; $db is as it was"
+fi
+# A new database lets every login connect, and a dump says nothing about who may: where the old one
+# had its own rules (identity: db-setup), the new one gets them before it takes the name.
+grants=$(query "SELECT format('GRANT %s ON DATABASE %I TO %s', a.privilege_type, '$new', CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END) FROM pg_database AS d, aclexplode(d.datacl) AS a WHERE d.datname = '$db'")
+if [[ -n $grants ]]; then
+  query "BEGIN; REVOKE ALL ON DATABASE \"$new\" FROM PUBLIC; ${grants//$'\n'/; }; COMMIT" ||
+    fail "could not copy who may connect; $db is as it was, the restored one is $new"
 fi
 # Both renames or neither.
 query "BEGIN; ALTER DATABASE \"$db\" RENAME TO \"$old\"; ALTER DATABASE \"$new\" RENAME TO \"$db\"; COMMIT" ||
