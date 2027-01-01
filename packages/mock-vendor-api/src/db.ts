@@ -1,5 +1,6 @@
 import type * as S from './types'
 import { chartPhoto, swatch } from './swatch'
+import { seedOrders, type OrderRecord } from './orders'
 
 // Seed data for the admin side of vendor-api: vendors with their sign-up details and commission,
 // products waiting for review, brand-page drafts and outbox events. Kalki Studio matches the seller
@@ -111,6 +112,7 @@ export interface MockVendorApi {
   outbox: OutboxRecord[]
   decisions: Decision[]
   sizeCharts: SizeChartRecord[]
+  orders: OrderRecord[]
   seq: number
 }
 
@@ -529,5 +531,5 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
 
   const sizeCharts = KALKI_CHARTS.map((c) => ({ ...c, vendorId: VENDOR_IDS.kalki, updated_at: at(20 * D) }))
 
-  return { now, commissionRules: { max_bps: 4000, step_bps: 1 }, vendors, products, brands, outbox, decisions, sizeCharts, seq: 100 }
+  return { now, commissionRules: { max_bps: 4000, step_bps: 1 }, vendors, products, brands, outbox, decisions, sizeCharts, orders: seedOrders(t, { kalki: VENDOR_IDS.kalki, nila: VENDOR_IDS.nila }), seq: 100 }
 }
