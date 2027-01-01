@@ -584,16 +584,22 @@ async def test_an_admin_action_on_an_unknown_order_is_not_found(
     assert core.received == []
 
 
-async def test_a_double_clicked_refund_reaches_core_under_one_key(
-    tenants: Tenants, core: Core, make_order: Callable[..., Any]
+async def test_an_accepted_refund_asked_for_again_is_not_sent_to_core_again(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
 ) -> None:
+    """The record says Core took it, so no repeat depends on Core knowing the key."""
     order_id = await paid_order(make_order, tenants.a)
     body = {"amount_paise": 100, "reason": "Damaged"}
     key = str(uuid.uuid4())
     for _ in range(2):
-        assert (await admin_do(tenants, order_id, "refund", body, key)).status_code == 202
+        response = await admin_do(tenants, order_id, "refund", body, key)
+        assert response.status_code == 202, response.text
+    assert response.json() == {"id": str(order_id), "order": None}
     keys = [command.headers["Idempotency-Key"] for command in core.received]
-    assert keys == [f"refund:{order_id}:{key}"] * 2
+    assert keys == [f"refund:{order_id}:{key}"]
+    assert [row.result for row in await recorded(session)] == ["requested", "done"]
+    changed = await admin_do(tenants, order_id, "refund", {**body, "amount_paise": 200}, key)
+    assert (changed.status_code, error_code(changed)) == (409, "idempotency_conflict")
 
 
 async def test_a_refund_without_a_key_is_refused(
@@ -1193,9 +1199,9 @@ async def test_a_second_admin_does_not_repeat_a_refund(
     shown = (await read_order(tenants, order_id)).json()["refund"]
     assert (shown["state"], shown["amount_paise"], shown["reason"]) == ("accepted", 500, "Damaged")
     assert shown["idempotency_key"] is None
-    # The same refund asked for again is Core's to recognise.
+    # The same refund asked for again is answered from the record.
     assert (await refund(tenants, order_id, first, 500)).status_code == 202
-    assert core.received[1].headers["Idempotency-Key"] == f"refund:{order_id}:{first}"
+    assert len(core.received) == 1
 
 
 async def test_a_refund_that_may_have_been_made_can_only_be_sent_again_as_it_was(
@@ -1274,6 +1280,7 @@ async def test_a_refund_with_no_recorded_result_counts_as_maybe_made(
     key = uuid.uuid4()
     session.add(
         VendorOrderAction(
+            created_at=datetime.now(UTC) - timedelta(minutes=5),
             command_id=uuid.uuid4(),
             order_id=order_id,
             vendor_id=tenants.a.vendor.id,
@@ -1383,6 +1390,59 @@ async def test_the_seller_login_cannot_settle_an_admins_refund(
     assert (response.status_code, error_code(response)) == (409, "refund_unconfirmed")
 
 
+async def test_a_refund_still_waiting_for_core_is_not_sent_a_second_time(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], session: AsyncSession
+) -> None:
+    """Asked moments ago with no result yet: a retry now would be a second request in flight."""
+    order_id = await paid_order(make_order, tenants.a)
+    key = uuid.uuid4()
+    session.add(
+        VendorOrderAction(
+            command_id=uuid.uuid4(),
+            order_id=order_id,
+            vendor_id=tenants.a.vendor.id,
+            action="refund",
+            actor_type="admin",
+            actor_id=uuid.uuid4(),
+            result="requested",
+            detail={"amount_paise": 500, "reason": "Damaged"},
+            idempotency_key=f"refund:{order_id}:{key}",
+        )
+    )
+    await session.commit()
+    response = await refund(tenants, order_id, str(key), 500, admin=uuid.uuid4())
+    assert (response.status_code, error_code(response)) == (409, "refund_in_progress")
+    assert core.received == []
+    assert len(await recorded(session)) == 1
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [
+        ("GET", ""),
+        ("GET", "/{id}"),
+        ("GET", "/{id}/events"),
+        ("POST", "/{id}/deliver"),
+        ("POST", "/{id}/cancel"),
+        ("POST", "/{id}/payment-collected"),
+        ("POST", "/{id}/delivery"),
+        ("POST", "/{id}/refund"),
+    ],
+)
+async def test_an_admin_without_the_role_is_refused_on_every_order_route(
+    tenants: Tenants, core: Core, make_order: Callable[..., Any], method: str, suffix: str
+) -> None:
+    order_id = await paid_order(make_order, tenants.a)
+    response = await tenants.api.http.request(
+        method,
+        "/v1/admin/orders" + suffix.format(id=order_id),
+        json={} if method == "POST" else None,
+        headers=bearer(tenants.identity.token([]), **{"Idempotency-Key": str(uuid.uuid4())}),
+    )
+    assert response.status_code == 403, response.text
+    assert core.received == []
+
+
 @pytest.fixture
 async def committed_order(migrated_db: str) -> AsyncIterator[tuple[AsyncEngine, uuid.UUID]]:
     """A paid, cancelled order that is really committed, for requests on their own connections."""
@@ -1436,10 +1496,12 @@ async def committed_order(migrated_db: str) -> AsyncIterator[tuple[AsyncEngine, 
         await engine.dispose()
 
 
+@pytest.mark.parametrize("one_key", [False, True], ids=["four-dialogs", "one-key"])
 async def test_two_admins_refunding_at_the_same_moment_reach_core_once(
-    tenants: Tenants, committed_order: tuple[AsyncEngine, uuid.UUID]
+    tenants: Tenants, committed_order: tuple[AsyncEngine, uuid.UUID], one_key: bool
 ) -> None:
-    """Real connections and commits on the admin app's database role, as in production."""
+    """Real connections and commits on the admin app's database role, as in production. One key
+    is a retry pressed while the first request is still with Core."""
     engine, order_id = committed_order
     received: list[str] = []
 
@@ -1468,8 +1530,10 @@ async def test_two_admins_refunding_at_the_same_moment_reach_core_once(
     admin_app.state.core = client
     admin_app.dependency_overrides[get_session] = own_session
     try:
+        shared = str(uuid.uuid4())
+        keys = [shared if one_key else str(uuid.uuid4()) for _ in range(4)]
         answers = await asyncio.gather(
-            *(refund(tenants, order_id, str(uuid.uuid4()), admin=uuid.uuid4()) for _ in range(4))
+            *(refund(tenants, order_id, key, admin=uuid.uuid4()) for key in keys)
         )
     finally:
         await client.close()

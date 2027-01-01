@@ -235,7 +235,8 @@ export interface paths {
          * Refund Order
          * @description Send one new `Idempotency-Key` per refund meant, and the same one to try it again: Core
          *     then pays it once. An order is refunded once from here: while one refund is accepted, or may
-         *     have been made, another key is refused.
+         *     have been made, another key is refused. An accepted one asked for again is answered from the
+         *     record, and one still waiting for Core is not sent a second time.
          */
         post: operations["refund_order_v1_admin_orders__order_id__refund_post"];
         delete?: never;
