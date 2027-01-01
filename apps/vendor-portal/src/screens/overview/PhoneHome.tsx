@@ -13,6 +13,7 @@ import { useHeld } from '../../session/AuthProvider'
 import { setupSteps } from '../../shell/setup'
 import { subjectHref } from '../review/items'
 import { isSuperseded } from '../review/rules'
+import { NewOrdersCard } from './NewOrdersCard'
 
 const copy = overviewCopy.home
 const SHOWN = 3
@@ -210,6 +211,7 @@ export function PhoneHome() {
     <>
       <PageHeader title={overviewCopy.title} subtitle={<Subtitle />} />
       <Stack spacing={3}>
+        <NewOrdersCard />
         <NextStep />
         <SetupTasks />
         <NeedsChanges />

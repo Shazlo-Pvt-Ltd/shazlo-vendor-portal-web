@@ -12,6 +12,7 @@ import { useHeld } from '../../session/AuthProvider'
 import { useNavMode } from '../../shell/layout'
 import { SetupBanner } from '../../shell/SetupBanner'
 import { BrandCard } from './BrandCard'
+import { NewOrdersCard } from './NewOrdersCard'
 import { PhoneHome } from './PhoneHome'
 import { RecentDecisions } from './RecentDecisions'
 
@@ -104,6 +105,7 @@ function WideOverview() {
         }
       />
       <Stack spacing={{ xs: 2.5, md: 3 }}>
+        <NewOrdersCard />
         {sentBack > 0 && <SentBackBanner count={sentBack} desktop={desktop} />}
         <Figures summary={summary} desktop={desktop} />
         <Box sx={{ display: 'grid', gridTemplateColumns: desktop ? 'minmax(0, 2fr) minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: { xs: 2.5, md: 3 }, alignItems: 'start' }}>

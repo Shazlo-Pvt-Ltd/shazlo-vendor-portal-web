@@ -20,7 +20,7 @@ describe('desktop shell (1024 px and wider)', () => {
     const nav = await screen.findByRole('navigation', { name: 'Seller sections' })
     expect(nav.closest('[data-nav]')).toHaveAttribute('data-nav', 'sidebar')
     expect(within(nav).getByRole('link', { name: /Home/ })).toHaveAttribute('aria-current', 'page')
-    for (const name of [/Brand page/, /Products/, /Bulk import/, /Review status/, /Team/, /Help & support/]) {
+    for (const name of [/Brand page/, /Products/, /^Orders/, /Bulk import/, /Review status/, /Team/, /Help & support/]) {
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
     }
     expect(within(nav).getByRole('link', { name: 'Store details' })).toHaveAttribute('href', '/store/details')
@@ -121,7 +121,7 @@ describe('tablet shell (600–1023 px)', () => {
     renderPortal({ route: '/', width: TABLET })
     const rail = await screen.findByRole('navigation', { name: 'Seller sections' })
     expect(rail.closest('[data-nav]')).toHaveAttribute('data-nav', 'rail')
-    expect(linkNames(rail)).toEqual(['Home', 'Products', 'Review', 'Brand page', 'Store details', 'Account'])
+    expect(linkNames(rail)).toEqual(['Home', 'Orders', 'Products', 'Review', 'Brand page', 'Store details', 'Account'])
     expect(within(rail).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull()
   })
@@ -143,10 +143,10 @@ describe('tablet shell (600–1023 px)', () => {
 })
 
 describe('phone shell (under 600 px)', () => {
-  it('has four places in the tab bar: no Add tab, no More, no badges', async () => {
+  it('has five places in the tab bar: no Add tab, no More, no badge while nothing waits', async () => {
     renderPortal({ route: '/products', width: PHONE })
     const tabs = await screen.findByRole('navigation', { name: 'Main' })
-    expect(linkNames(tabs)).toEqual(['Home', 'Products', 'Store', 'Account'])
+    expect(linkNames(tabs)).toEqual(['Home', 'Orders', 'Products', 'Store', 'Account'])
     expect(within(tabs).queryAllByRole('button')).toHaveLength(0)
     expect(within(tabs).getByRole('link', { name: 'Products' })).toHaveAttribute('aria-current', 'page')
     expect(tabs.querySelector('.MuiBadge-badge')).toBeNull()

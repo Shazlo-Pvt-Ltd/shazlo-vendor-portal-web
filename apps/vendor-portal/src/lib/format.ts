@@ -57,6 +57,16 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
   return day(then, now)
 }
 
+// A time to act by, ahead or just gone: "today, 18:00", "tomorrow, 10:00", "3 Nov, 12:00".
+export function formatDue(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso)
+  const ahead = daysApart(now, then)
+  const time = clock.format(then)
+  if (ahead === 0) return `today, ${time}`
+  if (ahead === 1) return `tomorrow, ${time}`
+  return `${day(then, now)}, ${time}`
+}
+
 export function payout(pricePaise: number, commissionBps: number): { commission: number; receive: number } {
   const commission = Math.round((pricePaise * commissionBps) / 10_000)
   return { commission, receive: pricePaise - commission }

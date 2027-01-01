@@ -1,13 +1,14 @@
 import { Avatar, Box, Breadcrumbs, Divider, IconButton, Link, List, ListItemButton, ListItemIcon, ListItemText, Stack, Typography } from '@mui/material'
 import { alpha, type Theme } from '@mui/material/styles'
 import { Banner, brand, Logo, neutral, radius, roomToPress } from '@shazlo/ui'
-import { ChevronLeft, CircleUserRound, ExternalLink, FileSpreadsheet, HelpCircle, History, House, Landmark, LayoutGrid, LogOut, Package, SlidersHorizontal, Store, Users, type LucideIcon } from 'lucide-react'
+import { ChevronLeft, CircleUserRound, ExternalLink, FileSpreadsheet, HelpCircle, History, House, Landmark, LayoutGrid, LogOut, Package, ShoppingBag, SlidersHorizontal, Store, Users, type LucideIcon } from 'lucide-react'
 import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useMatches, useNavigationType } from 'react-router'
-import { useSummary } from '../api/queries'
+import { useNewOrders, useSummary } from '../api/queries'
 import { usePageCrumb, type RouteHandle } from '../app/crumbs'
 import { paths } from '../app/paths'
 import { frameCopy } from '../copy/frame'
+import { ordersCopy } from '../copy/orders'
 import { shellCopy as copy } from '../copy/shell'
 import { srOnly } from '../lib/a11y'
 import { useSession } from '../session/AuthProvider'
@@ -24,6 +25,7 @@ type NavItem = { to: string; label: string; icon: LucideIcon; match: (path: stri
 const under = (path: string, base: string) => path === base || path.startsWith(`${base}/`)
 const isHome = (p: string) => p === paths.overview
 const isProducts = (p: string) => under(p, paths.products) && p !== paths.bulkImport
+const isOrders = (p: string) => under(p, paths.orders)
 const isStoreDetails = (p: string) => under(p, paths.store)
 const isAccount = (p: string) => under(p, paths.account) || under(p, paths.team) || under(p, paths.payouts) || under(p, paths.help)
 
@@ -40,15 +42,32 @@ const display = (size: 'body1' | 'body2') => (t: Theme) => ({
   letterSpacing: 0,
 })
 
+// Orders, with the number waiting to be confirmed while there are any.
+function useOrdersItem(): NavItem {
+  const waiting = useNewOrders().data?.count
+  return { to: paths.orders, label: copy.orders, icon: ShoppingBag, count: waiting || undefined, countLabel: ordersCopy.navCount, match: isOrders }
+}
+
+// The count on a tab or rail icon. The link's name says it in words ("Orders, 2 new").
+function CountBadge({ count }: { count: number }) {
+  return (
+    <Box component="span" aria-hidden="true" sx={{ position: 'absolute', top: -2, right: 6, minWidth: 18, height: 18, px: 0.5, borderRadius: 9, display: 'grid', placeItems: 'center', bgcolor: brand.cream, color: brand.brown, border: `1px solid ${brand.brown}`, typography: 'caption', fontSize: 11, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+      {count > 99 ? '99+' : count}
+    </Box>
+  )
+}
+
 // ---- desktop (1024 px and wider): the Build 2 sidebar ----------------------------------------
 
 function useSidebarNav() {
   const summary = useSummary().data
   const { role } = useSession()
+  const orders = useOrdersItem()
   const main: NavItem[] = [
     { to: paths.overview, label: copy.home, icon: LayoutGrid, match: isHome },
     { to: paths.brand, label: copy.brand, icon: Store, match: (p) => under(p, paths.brand) },
     { to: paths.products, label: copy.products, icon: Package, count: summary?.products.all, match: isProducts },
+    orders,
     { to: paths.bulkImport, label: copy.bulkImport, icon: FileSpreadsheet, match: (p) => p === paths.bulkImport },
     { to: paths.review, label: copy.review, icon: History, count: summary?.reviews_waiting, countLabel: copy.reviewCount, match: (p) => under(p, paths.review) },
   ]
@@ -198,8 +217,8 @@ function Sidebar({ onSignOut }: { onSignOut: () => void }) {
 
 // ---- tablet (600–1023 px): a navigation rail ---------------------------------------------------
 
+const RAIL_HOME: NavItem = { to: paths.overview, label: copy.home, icon: House, match: (p) => isHome(p) }
 const RAIL: NavItem[] = [
-  { to: paths.overview, label: copy.home, icon: House, match: (p) => isHome(p) },
   { to: paths.products, label: copy.products, icon: Package, match: (p) => under(p, paths.products) },
   { to: paths.review, label: copy.reviewShort, icon: History, match: (p) => under(p, paths.review) },
   { to: paths.brand, label: copy.brand, icon: Store, match: (p) => under(p, paths.brand) },
@@ -208,10 +227,21 @@ const RAIL: NavItem[] = [
 ]
 
 // The icon sits in a pill; the current place gets a navy pill with an off-white icon (11:1).
-function NavIcon({ icon: Icon, active, width }: { icon: LucideIcon; active: boolean; width: number }) {
+function NavIcon({ icon: Icon, active, width, count }: { icon: LucideIcon; active: boolean; width: number; count?: number }) {
   return (
-    <Box component="span" sx={{ display: 'grid', placeItems: 'center', width, height: 30, borderRadius: 15, bgcolor: active ? brand.navy : 'transparent', color: active ? brand.offWhite : 'inherit' }}>
+    <Box component="span" sx={{ position: 'relative', display: 'grid', placeItems: 'center', width, height: 30, borderRadius: 15, bgcolor: active ? brand.navy : 'transparent', color: active ? brand.offWhite : 'inherit' }}>
       <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+      {count != null && <CountBadge count={count} />}
+    </Box>
+  )
+}
+
+// Read after the label of a tab or rail item that has a count.
+function SpokenCount({ item }: { item: NavItem }) {
+  if (item.count == null || !item.countLabel) return null
+  return (
+    <Box component="span" sx={srOnly}>
+      {`, ${item.countLabel(item.count)}`}
     </Box>
   )
 }
@@ -230,6 +260,7 @@ const navLinkSx = {
 
 function NavRail() {
   const { pathname } = useLocation()
+  const orders = useOrdersItem()
   return (
     <Box
       component="aside"
@@ -241,13 +272,14 @@ function NavRail() {
       </Box>
       <Box component="nav" aria-label={copy.sectionsLabel} sx={{ flex: 1, overflowY: 'auto', pt: 1 }}>
         <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-          {RAIL.map((item) => {
+          {[RAIL_HOME, orders, ...RAIL].map((item) => {
             const active = item.match(pathname)
             return (
               <li key={item.to}>
                 <Box component={RouterLink} to={item.to} aria-current={active ? 'page' : undefined} sx={{ ...navLinkSx, minHeight: 60, mx: 0.5, px: 0.5, py: 0.75, color: active ? neutral.ink : neutral.inkSecondary }}>
-                  <NavIcon icon={item.icon} active={active} width={52} />
+                  <NavIcon icon={item.icon} active={active} width={52} count={item.count} />
                   {item.label}
+                  <SpokenCount item={item} />
                 </Box>
               </li>
             )
@@ -260,9 +292,10 @@ function NavRail() {
 
 // ---- phone (under 600 px): bottom tab bar ------------------------------------------------------
 
-// Places, not actions (Apple HIG): no Add tab, no badges. Review lives under Home on phones.
+// Places, not actions (Apple HIG): no Add tab. The one badge is the orders waiting to be confirmed
+// (docs/decisions/orders-and-payouts.md). Review lives under Home on phones.
+const TAB_HOME: NavItem = { to: paths.overview, label: copy.home, icon: House, match: (p) => isHome(p) || under(p, paths.review) }
 const TABS: NavItem[] = [
-  { to: paths.overview, label: copy.home, icon: House, match: (p) => isHome(p) || under(p, paths.review) },
   { to: paths.products, label: copy.products, icon: Package, match: (p) => under(p, paths.products) },
   { to: paths.store, label: copy.store, icon: Store, match: (p) => isStoreDetails(p) || under(p, paths.brand) },
   { to: paths.account, label: copy.account, icon: CircleUserRound, match: isAccount },
@@ -270,6 +303,7 @@ const TABS: NavItem[] = [
 
 function TabBar() {
   const { pathname } = useLocation()
+  const orders = useOrdersItem()
   return (
     <Box
       component="nav"
@@ -277,13 +311,14 @@ function TabBar() {
       sx={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 20, bgcolor: neutral.surface, borderTop: `1px solid ${neutral.line}`, pb: 'env(safe-area-inset-bottom, 0px)', px: 'env(safe-area-inset-left, 0px)' }}
     >
       <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex' }}>
-        {TABS.map((item) => {
+        {[TAB_HOME, orders, ...TABS].map((item) => {
           const active = item.match(pathname)
           return (
             <Box component="li" key={item.to} sx={{ flex: 1, minWidth: 0 }}>
               <Box component={RouterLink} to={item.to} aria-current={active ? 'page' : undefined} sx={{ ...navLinkSx, height: TAB_BAR_HEIGHT, color: active ? neutral.ink : neutral.inkSecondary }}>
-                <NavIcon icon={item.icon} active={active} width={56} />
+                <NavIcon icon={item.icon} active={active} width={56} count={item.count} />
                 {item.label}
+                <SpokenCount item={item} />
               </Box>
             </Box>
           )

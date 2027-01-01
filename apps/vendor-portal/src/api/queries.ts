@@ -42,6 +42,13 @@ import type {
   ImportMode,
   ImportReport,
   Me,
+  NewOrders,
+  OrderAction,
+  OrderDetail,
+  OrderHistoryEntry,
+  OrderPage,
+  OrderState,
+  OrderStatus,
   PhotoAngle,
   Product,
   ProductPage,
@@ -102,6 +109,13 @@ export const keys = {
   sizeChart: (group: Schemas['SizeChartGroup']) => ['size-chart', group] as const,
   sizeChartRaw: (group: Schemas['SizeChartGroup']) => ['size-chart-raw', group] as const,
   team: ['team'] as const,
+  orders: (status: OrderStatus | undefined, page: number) => ['orders', status ?? 'all', page] as const,
+  newOrders: ['orders', 'new-count'] as const,
+  allOrders: ['orders'] as const,
+  order: (id: string) => ['order', id] as const,
+  orderHistory: (id: string) => ['order-history', id] as const,
+  orderAnswer: (id: string) => ['order-answer', id] as const,
+  allOrderAnswers: ['order-answer'] as const,
 }
 
 /** How long a read made for another read (counts, a product's details, the store details) is reused. */
@@ -1132,3 +1146,133 @@ export function useSetUserDisabled() {
   })
 }
 
+// ---- orders (issue 459) -------------------------------------------------------------------------------
+
+// vendor-api holds a copy of each order that Core's events keep up to date, and Core owns every
+// order's state. So an action shows what Core answered, and reads again until the copy has it.
+
+/** A new order can arrive while the seller is on another page: the count is read again this often. */
+const NEW_ORDERS_EVERY_MS = 60_000
+/** While the copy is behind Core's answer, the order is read again this often. */
+const AWAITING_EVERY_MS = 5_000
+
+export const ORDER_PAGE_SIZE = 10
+/** vendor-api pages at most 100,000 orders in (`offset`). */
+export const ORDER_MAX_PAGE = 100_000 / ORDER_PAGE_SIZE
+
+/** How many orders wait to be confirmed, and by when the first must be. */
+export function useNewOrders() {
+  return useQuery<NewOrders>({
+    queryKey: keys.newOrders,
+    queryFn: async ({ signal }) => {
+      const page = await callObject(client().GET('/v1/vendor/orders', { params: { query: { status: 'placed', limit: 1 } }, signal }))
+      return { count: Number.isInteger(page.total) ? page.total : 0, next_due_at: page.next_confirmation_due_at ?? null }
+    },
+    refetchInterval: NEW_ORDERS_EVERY_MS,
+  })
+}
+
+export function useOrders(status: OrderStatus | undefined, page: number) {
+  return useQuery<OrderPage>({
+    queryKey: keys.orders(status, page),
+    // Offline the read fails and the screen says so, instead of waiting without a word.
+    networkMode: 'always',
+    queryFn: async ({ signal }) => {
+      const query = { ...(status ? { status } : {}), limit: ORDER_PAGE_SIZE, offset: (page - 1) * ORDER_PAGE_SIZE }
+      const answer = await callObject(client().GET('/v1/vendor/orders', { params: { query }, signal }))
+      if (!Array.isArray(answer.items)) throw unreadable()
+      return { items: answer.items, total: answer.total }
+    },
+    placeholderData: keepPreviousData,
+  })
+}
+
+// Core's answer to an action laid over the order as the copy still has it. Once the copy reaches
+// that version the answer no longer counts.
+function withAnswer(order: Omit<OrderDetail, 'awaiting_update'>, answer: OrderState | undefined): OrderDetail {
+  if (!answer || answer.version <= order.version) return { ...order, awaiting_update: false }
+  const over = answer.status === 'cancelled' || answer.status === 'refunded'
+  return {
+    ...order,
+    status: answer.status,
+    payment_status: answer.payment_status,
+    // A cancelled or refunded order has nothing left to deliver: no number to call.
+    customer_phone: over ? null : order.customer_phone,
+    awaiting_update: true,
+  }
+}
+
+export function useOrder(id: string, enabled = true) {
+  const qc = useQueryClient()
+  return useQuery<OrderDetail>({
+    queryKey: keys.order(id),
+    enabled,
+    networkMode: 'always',
+    queryFn: async ({ signal }) => {
+      const order = await callObject(client().GET('/v1/vendor/orders/{order_id}', { params: { path: { order_id: id } }, signal }))
+      if (!Array.isArray(order.items)) throw unreadable()
+      return withAnswer(order, qc.getQueryData<OrderState>(keys.orderAnswer(id)))
+    },
+    refetchInterval: (query) => (query.state.data?.awaiting_update ? AWAITING_EVERY_MS : false),
+  })
+}
+
+export function useOrderHistory(id: string, enabled = true) {
+  return useQuery<OrderHistoryEntry[]>({
+    queryKey: keys.orderHistory(id),
+    enabled,
+    networkMode: 'always',
+    queryFn: async ({ signal }) => {
+      const answer = await callObject(client().GET('/v1/vendor/orders/{order_id}/events', { params: { path: { order_id: id } }, signal }))
+      if (!Array.isArray(answer.events)) throw unreadable()
+      return answer.events
+    },
+  })
+}
+
+/** Reads the order, its history and the lists again (after a refusal, or when the seller asks). */
+export function useRefreshOrder(id: string) {
+  const qc = useQueryClient()
+  return () => {
+    void qc.invalidateQueries({ queryKey: keys.orderHistory(id) })
+    void qc.invalidateQueries({ queryKey: keys.allOrders })
+    return qc.refetchQueries({ queryKey: keys.order(id) }, { throwOnError: true })
+  }
+}
+
+/**
+ * Asks for an order to be confirmed, shipped or cancelled. Never sent again by itself: an answer
+ * that does not arrive may still have been saved, and the screen says so.
+ */
+export function useOrderAction(id: string) {
+  const qc = useQueryClient()
+  return useWrite({
+    // Offline it fails at once, instead of waiting and being sent later without a word.
+    networkMode: 'always',
+    mutationFn: async (input: OrderAction): Promise<OrderState> => {
+      const params = { path: { order_id: id } }
+      const answer = await callObject(
+        input.action === 'confirm'
+          ? client().POST('/v1/vendor/orders/{order_id}/confirm', { params })
+          : input.action === 'ship'
+            ? client().POST('/v1/vendor/orders/{order_id}/ship', { params, body: input.body })
+            : client().POST('/v1/vendor/orders/{order_id}/cancel', { params, body: input.body }),
+      )
+      if (typeof answer.status !== 'string' || !Number.isInteger(answer.version)) throw unreadable()
+      return answer
+    },
+    onSuccess: (answer) => {
+      // Kept until the seller signs out, which clears the cache.
+      qc.setQueryDefaults(keys.allOrderAnswers, { gcTime: Infinity })
+      qc.setQueryData(keys.orderAnswer(id), answer)
+      qc.setQueryData<OrderDetail>(keys.order(id), (order) => order && withAnswer(order, answer))
+      void qc.invalidateQueries({ queryKey: keys.order(id) })
+      void qc.invalidateQueries({ queryKey: keys.orderHistory(id) })
+      void qc.invalidateQueries({ queryKey: keys.allOrders })
+    },
+    // Whatever was answered, or not: what is kept is read again the next time it is shown.
+    onSettled: () => {
+      for (const queryKey of [keys.order(id), keys.orderHistory(id), keys.allOrders]) void qc.invalidateQueries({ queryKey, refetchType: 'none' })
+    },
+  })
+}

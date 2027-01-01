@@ -5,6 +5,7 @@ export const shellCopy = {
   home: 'Home',
   brand: 'Brand page',
   products: 'Products',
+  orders: 'Orders',
   bulkImport: 'Bulk import',
   review: 'Review status',
   reviewShort: 'Review',

@@ -14,6 +14,8 @@ export const paths = {
   product: (id: string) => `/products/${encodeURIComponent(id)}`,
   bulkImport: '/products/import',
   review: '/review',
+  orders: '/orders',
+  order: (id: string) => `/orders/${encodeURIComponent(id)}`,
   // The phone Store tab: Brand page, Store details and Commission.
   store: '/store',
   storeDetails: '/store/details',
