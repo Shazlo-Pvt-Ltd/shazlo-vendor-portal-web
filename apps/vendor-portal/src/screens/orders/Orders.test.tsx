@@ -233,11 +233,12 @@ describe('one order', () => {
     expect(within(region('Customer')).queryByRole('link')).toBeNull()
   })
 
-  it.each(['cancelled', 'refunded'] as const)('does not say what the seller receives for a %s order', async (status) => {
+  it.each(['cancelled', 'returned', 'refunded'] as const)('shows no commission and nothing received for a %s order', async (status) => {
     order(CANCELLED).status = status
     await openOrder(CANCELLED)
     const money = within(region('Money'))
     expect(money.queryByText('You receive')).toBeNull()
+    expect(money.queryByText(/^Commission/)).toBeNull()
     expect(money.getByText('Total')).toBeInTheDocument()
   })
 

@@ -19,7 +19,7 @@ export function actionsFor(status: OrderStatus): readonly Action[] {
 }
 
 /** Whether the seller is paid for an order in this state: not for one that is over. */
-export const paysSeller = (status: OrderStatus) => status !== 'cancelled' && status !== 'refunded'
+export const paysSeller = (status: OrderStatus) => status !== 'cancelled' && status !== 'returned' && status !== 'refunded'
 
 /** Whether the parcel has left the seller. A cancelled order never did. */
 export const hasShipped = (status: OrderStatus) => status === 'shipped' || status === 'delivered' || status === 'return_requested' || status === 'returned' || status === 'refunded'
