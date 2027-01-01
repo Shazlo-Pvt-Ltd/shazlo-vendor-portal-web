@@ -1,34 +1,39 @@
 """Who may call `/internal/v1/*` (docs/05-api-design.md section 8.1).
 
-`X-Signature` is the hex HMAC-SHA256, under the secret of the Core to vendor direction, of
-`X-Timestamp + "." + raw body`. It is checked over the bytes as received, before they are parsed,
-and compared in constant time.
+Core signs as ADR 0003 section 2 says (`shazlo_security.signing`): `v2=` over the timestamp, method,
+path, query and raw body, under the secret of the Core to vendor direction. It is checked over the
+bytes as received, before they are parsed, and compared in constant time. `v1=`, which leaves the
+method and path unsigned, is not accepted.
 """
 
-import hashlib
-import hmac
-import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
+
+from shazlo_security.signing import RequestVerifier, SignatureError, SigningKey
 
 SENDER = "core"
-# A request signed more than this many seconds ago, or ahead of this clock, is refused.
-TOLERANCE_SECONDS = 60
-_TIMESTAMP = re.compile(r"[1-9][0-9]{0,11}")
-_SIGNATURE = re.compile(r"[0-9a-f]{64}")
 
 
-def refusal(headers: Mapping[str, str], body: bytes, secret: bytes, now: float) -> str | None:
+def verifier(key_id: str, secret: bytes, clock: Callable[[], float] = time.time) -> RequestVerifier:
+    """Accepts `v2=` only, signed at most 60 seconds from `clock`."""
+    return RequestVerifier([SigningKey(key_id, secret)], clock, accept_v1=False)
+
+
+def refusal(
+    checked: RequestVerifier,
+    headers: Mapping[str, str],
+    body: bytes,
+    *,
+    method: str,
+    target: bytes,
+) -> str | None:
     """Why the request is refused, as a fixed word for the log, or None when Core signed it.
-    `headers` must look names up case-insensitively (Starlette's do)."""
+    `target` is the path and query as received, still percent-encoded. `headers` must look names
+    up case-insensitively (Starlette's do)."""
     if headers.get("X-Service") != SENDER:
         return "sender"
-    timestamp = headers.get("X-Timestamp", "")
-    signature = headers.get("X-Signature", "")
-    if not _TIMESTAMP.fullmatch(timestamp) or not _SIGNATURE.fullmatch(signature):
-        return "malformed"
-    if abs(now - int(timestamp)) > TOLERANCE_SECONDS:
-        return "timestamp"
-    expected = hmac.new(secret, timestamp.encode("ascii") + b"." + body, hashlib.sha256)
-    if not hmac.compare_digest(expected.hexdigest(), signature):
-        return "signature"
+    try:
+        checked.verify(headers, body, method=method, target=target)
+    except SignatureError as error:
+        return error.code
     return None

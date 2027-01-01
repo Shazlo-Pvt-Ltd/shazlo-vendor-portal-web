@@ -239,6 +239,7 @@ services:
       <<: [*prod, *mail, *vendor-env]
       DATABASE_URL: postgresql://vendor_receiver_app:${VENDOR_RECEIVER_DB_PASSWORD:?set VENDOR_RECEIVER_DB_PASSWORD}@postgres:5432/vendor
       INTERNAL_HMAC_SECRET_INBOUND: ${INTERNAL_HMAC_SECRET_INBOUND:-}
+      INTERNAL_HMAC_KEY_ID_INBOUND: ${INTERNAL_HMAC_KEY_ID_INBOUND:-k1}
     depends_on: *depends
     networks: [data, core]
 

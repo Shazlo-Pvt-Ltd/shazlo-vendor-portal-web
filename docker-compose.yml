@@ -219,6 +219,7 @@ services:
       JWT_ISSUER: http://localhost:${VENDOR_API_PORT:-8002}
       # The secret Core signs with (a development value, refused in prod).
       INTERNAL_HMAC_SECRET_INBOUND: ${INTERNAL_HMAC_SECRET_INBOUND:-internal-dev-secret-core-to-vendor-change-me}
+      INTERNAL_HMAC_KEY_ID_INBOUND: ${INTERNAL_HMAC_KEY_ID_INBOUND:-k1}
       EMAIL_BACKEND: smtp
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"

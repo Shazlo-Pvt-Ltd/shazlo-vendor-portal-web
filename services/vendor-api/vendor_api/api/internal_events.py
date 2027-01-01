@@ -5,7 +5,6 @@ seller app nor the admin app has this route.
 """
 
 import logging
-import time
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
@@ -35,8 +34,14 @@ async def receive_event(
     db: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, str]:
     body = await request.body()
+    # The path and query as received, still percent-encoded: what Core signed.
+    target = request.scope["raw_path"] + b"?" + request.scope["query_string"]
     refused = internal_auth.refusal(
-        request.headers, body, request.app.state.inbound_secret, time.time()
+        request.app.state.inbound_verifier,
+        request.headers,
+        body,
+        method=request.method,
+        target=target,
     )
     if refused is not None:
         logger.warning("internal request refused", extra={"reason": refused})

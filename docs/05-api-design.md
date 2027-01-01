@@ -342,17 +342,20 @@ Not public. Defined as OpenAPI and JSON Schema files in `contracts/` (owned by t
 
 ### 8.1 Authentication
 
-Every internal request and event delivery carries:
+Every internal request and event delivery is signed as [ADR 0003](adr/0003-contract/README.md#2-transport-and-signing) section 2 says, in both directions, and carries:
 
 | Header | Value |
 | --- | --- |
+| `X-Shazlo-Key-Id` | Which shared secret signed the request (for example `k1`) |
+| `X-Shazlo-Timestamp` | Unix seconds when it was signed |
+| `X-Shazlo-Signature` | `v2=` and the lowercase hex of `HMAC_SHA256(secret_for_that_direction, signing string)` |
 | `X-Service` | `core` or `vendor` (the sender) |
-| `X-Timestamp` | Unix seconds |
-| `X-Signature` | Hex `HMAC_SHA256(secret_for_that_direction, timestamp + "." + raw body)` |
 | `X-Request-Id` | The original request id, for tracing across both services |
 | `X-Actor` (commands only) | `vendor_user:<id>` or `admin_user:<id>`, recorded in core's status events and audit log |
 
-The receiver rejects a timestamp more than 60 seconds old or a bad signature with `401 unauthenticated`. There is one secret per direction. Internal routes never accept user tokens and are reachable only on the Docker network (`architecture.md` section 10).
+The signing string is `"v2\n" timestamp "\n" METHOD "\n" path[?sorted-query] "\n" raw body`, so a signature is good for one method and path only. Only the three `X-Shazlo-*` values and the request itself are covered: `X-Service`, `X-Request-Id`, `X-Actor` and `Idempotency-Key` are sent but not signed. A worked test vector for Core's events is in [`contracts/`](../contracts/README.md#test-vector).
+
+The receiver rejects a timestamp more than 60 seconds from its clock, an unknown key id or a bad signature with `401 unauthenticated`. The earlier form (`X-Signature` over `timestamp.body`, which left the path unsigned, #382) is not accepted. There is one secret per direction. Internal routes never accept user tokens and are reachable only on the Docker network (`architecture.md` section 10). HTTPS is required outside development.
 
 ### 8.2 Commands: vendor-admin to core (synchronous)
 
@@ -373,7 +376,7 @@ The receiver rejects a timestamp more than 60 seconds old or a bad signature wit
 
 Every command carries an `Idempotency-Key` where repeating would matter (refund, stock bulk). Repeating a state change on an order that is already in that state returns the order with `200`. Timeouts: 3 seconds; on timeout vendor-admin returns `service_unavailable` to the portal and changes nothing.
 
-*As built in vendor-api (#456):* commands are signed like the events ([ADR 0003](adr/0003-central-app-publishing-contract.md) section 2: `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp`, `X-Shazlo-Signature: v2=`), not with `X-Timestamp`/`X-Signature` of 8.1, which leave the path unsigned (#382). Core has to verify this form. `X-Service`, `X-Request-Id`, `X-Actor` and `Idempotency-Key` are sent but not signed. The 3 seconds cover all retries of one command. When a request was sent and no answer came, or the answer was a server failure, the seller is told it may have been saved, not that nothing changed.
+*As built in vendor-api (#456):* commands are signed as 8.1 says (`v2=`). Core has to verify this form. The 3 seconds cover all retries of one command. When a request was sent and no answer came, or the answer was a server failure, the seller is told it may have been saved, not that nothing changed.
 
 ### 8.3 Event delivery
 

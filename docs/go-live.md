@@ -244,7 +244,7 @@ What each process reads. The production stack sets these from `deploy/.env`; ano
 | Seller app | `vendor-api` (default command) | 8002 |
 | Admin app | `vendor-api`, `uvicorn vendor_api.admin_main:app --host 0.0.0.0 --port 8004 --no-proxy-headers`; healthcheck on 8004 | 8004 |
 | Worker | `vendor-api`, `python -m vendor_api.worker`; no healthcheck; allow 45 seconds to stop | none |
-| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; **private network only, never behind a public hostname** | 8005 |
+| Events app (when Core sends orders) | `vendor-api`, `uvicorn vendor_api.events_main:app --host 0.0.0.0 --port 8005 --no-proxy-headers`; set `INTERNAL_HMAC_KEY_ID_INBOUND` if Core's key id is not `k1`; **private network only, never behind a public hostname** | 8005 |
 
 | Proxy limit | Value |
 |---|---|

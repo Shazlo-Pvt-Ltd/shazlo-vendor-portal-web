@@ -1,6 +1,9 @@
 """Core's event schemas (contracts/events) against the examples and the receiver."""
 
+import hashlib
+import hmac
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -16,6 +19,7 @@ from order_events_support import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vendor_api.core.settings import Settings
+from vendor_api.services import internal_auth
 from vendor_api.services.order_events import EVENT_TYPES
 
 
@@ -49,6 +53,35 @@ async def receiver(
 ) -> AsyncIterator[Receiver]:
     async for made in make_receiver(settings, override, session):
         yield made
+
+
+async def test_the_documented_test_vector(receiver: Receiver) -> None:
+    """contracts/README.md gives Core one signed request: the bytes, and the signature worked
+    out here with nothing of ours, must be what the receiver takes."""
+    readme = (CONTRACTS.parent / "README.md").read_text(encoding="utf-8")
+
+    def documented(label: str) -> str:
+        (value,) = re.findall(rf"^{re.escape(label)}: +(\S+)$", readme, flags=re.MULTILINE)
+        return str(value)
+
+    (body,) = re.findall(r'^\{"event_id".*\}$', readme, flags=re.MULTILINE)
+    secret, timestamp = documented("secret"), int(documented("timestamp"))
+    message = f"v2\n{timestamp}\nPOST\n/internal/v1/events\n{body}".encode()
+    signature = "v2=" + hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+    assert documented("signature") == signature
+    assert int(documented("body bytes")) == len(body.encode())
+
+    receiver.app.state.inbound_verifier = internal_auth.verifier(
+        documented("key id"), secret.encode(), clock=lambda: timestamp
+    )
+    sent = {
+        "X-Service": "core",
+        "X-Shazlo-Key-Id": documented("key id"),
+        "X-Shazlo-Timestamp": str(timestamp),
+        "X-Shazlo-Signature": signature,
+    }
+    response = await receiver.post(body.encode(), sent)
+    assert (response.status_code, response.json()) == (200, {"status": "accepted"})
 
 
 def without_each_required_field() -> list[tuple[str, str, str]]:
