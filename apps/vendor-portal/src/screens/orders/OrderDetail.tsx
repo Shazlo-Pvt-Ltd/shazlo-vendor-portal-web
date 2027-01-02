@@ -71,8 +71,8 @@ function Money({ order }: { order: Order }) {
         <Line label={copy.subtotal} value={formatINR(order.subtotal_paise)} />
         <Line label={copy.deliveryFee} value={formatINR(order.delivery_fee_paise)} />
         <Line label={copy.total} value={formatINR(order.total_paise)} />
-        {paysSeller(order.status) && <Line label={copy.commission(formatBps(order.commission_bps))} value={formatINR(order.commission_paise)} />}
-        {paysSeller(order.status) && <Line label={copy.receive} value={formatINR(order.vendor_net_paise)} strong />}
+        {paysSeller(order) && <Line label={copy.commission(formatBps(order.commission_bps))} value={formatINR(order.commission_paise)} />}
+        {paysSeller(order) && <Line label={copy.receive} value={formatINR(order.vendor_net_paise)} strong />}
         <Line label={copy.payment} value={paymentLine(order.payment_method, order.payment_status)} />
       </Stack>
     </SectionCard>

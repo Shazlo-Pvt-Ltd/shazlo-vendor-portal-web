@@ -58,7 +58,7 @@ function Cards({ orders }: { orders: OrderSummary[] }) {
                 <Typography variant="body1" sx={tabular}>
                   {copy.total(formatINR(order.total_paise))}
                 </Typography>
-                {paysSeller(order.status) && (
+                {paysSeller(order) && (
                   <Typography variant="body1" sx={tabular}>
                     {copy.receive(formatINR(order.vendor_net_paise))}
                   </Typography>
@@ -106,7 +106,7 @@ function OrderTable({ orders }: { orders: OrderSummary[] }) {
                 {formatINR(order.total_paise)}
               </TableCell>
               <TableCell align="right" sx={tabular}>
-                {formatINR(paysSeller(order.status) ? order.vendor_net_paise : null)}
+                {formatINR(paysSeller(order) ? order.vendor_net_paise : null)}
               </TableCell>
               <TableCell>{paymentLine(order.payment_method, order.payment_status)}</TableCell>
               <TableCell>

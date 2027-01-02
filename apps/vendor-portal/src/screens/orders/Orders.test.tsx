@@ -176,6 +176,16 @@ describe('the order list', () => {
     expect(row('SZ-10232').getByText(new RegExp(formatINR(order(ONLINE_UNPAID).vendor_net_paise)))).toBeInTheDocument()
   })
 
+  it.each([['mobile' as const], ['desktop' as const]])('says nothing is received once the payment is refunded, whatever the status says, on %s', async (viewport) => {
+    Object.assign(order(NEW), { status: 'delivered', payment_status: 'refunded' })
+    await openList('/orders?tab=all', viewport)
+    await screen.findAllByText(/SZ-10231/, undefined, SLOW)
+    const row = within(screen.getByText(/SZ-10231$/).closest<HTMLElement>(viewport === 'mobile' ? 'li' : 'tr')!)
+    expect(row.getByText(/Payment refunded/)).toBeInTheDocument()
+    expect(row.queryByText(/You receive/)).toBeNull()
+    expect(row.queryByText(formatINR(order(NEW).vendor_net_paise))).toBeNull()
+  })
+
   it('moves one page on a double click of Next or Previous', async () => {
     const base = order(NEW)
     for (let i = 0; i < 25; i++) db().orders.push({ ...base, id: demoOrderId(1000 + i), number: `SZ-9${i}` })
@@ -240,6 +250,16 @@ describe('one order', () => {
     expect(money.queryByText('You receive')).toBeNull()
     expect(money.queryByText(/^Commission/)).toBeNull()
     expect(money.getByText('Total')).toBeInTheDocument()
+  })
+
+  it.each(['placed', 'delivered', 'return_requested'] as const)('shows no commission and nothing received for a %s order whose payment was refunded', async (status) => {
+    Object.assign(order(NEW), { status, payment_status: 'refunded' })
+    await openOrder(NEW)
+    const money = within(region('Money'))
+    expect(money.queryByText('You receive')).toBeNull()
+    expect(money.queryByText(/^Commission/)).toBeNull()
+    expect(money.getByText('Total')).toBeInTheDocument()
+    expect(money.getByText(/Payment refunded/)).toBeInTheDocument()
   })
 
   it('stops saying what the seller receives once they cancel', async () => {

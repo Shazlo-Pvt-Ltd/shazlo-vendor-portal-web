@@ -1,5 +1,5 @@
 import { ApiError } from '../../api/errors'
-import type { OrderStatus } from '../../api/model'
+import type { OrderStatus, PaymentStatus } from '../../api/model'
 import { ordersCopy } from '../../copy/orders'
 import { failureOf } from '../../lib/failure'
 
@@ -18,8 +18,9 @@ export function actionsFor(status: OrderStatus): readonly Action[] {
   return []
 }
 
-/** Whether the seller is paid for an order in this state: not for one that is over. */
-export const paysSeller = (status: OrderStatus) => status !== 'cancelled' && status !== 'returned' && status !== 'refunded'
+/** Whether the seller is paid for this order: not for one that is over, or whose payment went back. */
+export const paysSeller = ({ status, payment_status }: { status: OrderStatus; payment_status: PaymentStatus }) =>
+  status !== 'cancelled' && status !== 'returned' && status !== 'refunded' && payment_status !== 'refunded'
 
 /** Whether the parcel has left the seller. A cancelled order never did. */
 export const hasShipped = (status: OrderStatus) => status === 'shipped' || status === 'delivered' || status === 'return_requested' || status === 'returned' || status === 'refunded'
