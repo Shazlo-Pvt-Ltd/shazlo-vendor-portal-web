@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "msw": "^3.0.12"
+    "msw": "^3.0.13"
   },
   "devDependencies": {
     "tsx": "^4.23.16",
