@@ -420,7 +420,7 @@ describe('Order actions', { timeout: 60_000 }, () => {
     order.refunds.push({ key: crypto.randomUUID(), amount_paise: 50_000, reason: 'Arrived damaged.', state: 'accepted', requested_at: '2026-11-21T09:00:00Z' })
     await act(() => view.router.navigate(`/orders/${ORDER_IDS.unpaid}`))
     await heading('SZ-1044')
-    expect(screen.getByText('A refund of ₹500 was sent.')).toBeInTheDocument()
+    expect(screen.getByText('A refund of ₹500 was sent')).toBeInTheDocument()
     expect(screen.queryByText(/payment status changes/)).not.toBeInTheDocument()
   })
 
