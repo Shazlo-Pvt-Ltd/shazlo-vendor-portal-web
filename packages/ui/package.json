@@ -36,7 +36,7 @@
     "vite": "^8.4.4"
   },
   "dependencies": {
-    "@fontsource/bodoni-moda": "5.3.1",
+    "@fontsource/bodoni-moda": "6.0.0",
     "@fontsource/ovo": "5.3.1",
     "@fontsource/schoolbell": "5.3.1",
     "lucide-react": "^1.94.0"
