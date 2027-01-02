@@ -3,12 +3,12 @@ name = "identity-api"
 version = "0.0.0"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.162.0",
-    "uvicorn>=0.54.0",
-    "pydantic-settings>=2.7",
+    "fastapi>=0.168.5",
+    "uvicorn>=0.58.0",
+    "pydantic-settings>=2.16.4",
     "asyncpg>=0.32.0",
-    "redis>=5.2",
-    "sqlalchemy[asyncio]>=2.1.8",
+    "redis>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
     "alembic>=1.20.1",
     # 2.10.1+: 2.10.0 checks `iss` as a partial match (CVE-2024-53861).
     "pyjwt[crypto]>=2.15.1",
@@ -17,11 +17,11 @@ dependencies = [
     # a plain requirement could install someone else's package. They come from the repository
     # path via requirements-shared.txt (and the Dockerfile builds it from the path).
     # Sync driver for Alembic; the app itself uses asyncpg.
-    "psycopg[binary]>=3.3.8",
+    "psycopg[binary]>=3.3.11",
 ]
 
 [project.optional-dependencies]
-dev = ["ruff", "mypy", "pytest", "pytest-asyncio>=1.4.1.post1", "pytest-cov>=7", "httpx>=0.28.1", "fakeredis[lua]>=2.41"]
+dev = ["ruff", "mypy", "pytest", "pytest-asyncio>=1.4.1.post1", "pytest-cov>=7", "httpx>=0.28.1", "fakeredis[lua]>=2.42.0"]
 
 [tool.setuptools.packages.find]
 include = ["identity_api*"]

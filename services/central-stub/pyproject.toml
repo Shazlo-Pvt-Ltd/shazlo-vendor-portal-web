@@ -3,9 +3,9 @@ name = "central-stub"
 version = "0.0.0"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115",
-    "uvicorn>=0.32",
-    "pydantic-settings>=2.7",
+    "fastapi>=0.168.5",
+    "uvicorn>=0.58.0",
+    "pydantic-settings>=2.16.4",
     # Validates events against the contract's JSON Schemas (docs/adr/0003-contract/schemas).
     "jsonschema>=4.23",
     "rfc3339-validator>=0.1.4",
