@@ -5,9 +5,9 @@
 # could be satisfied from PyPI, where the name is not ours (dependency confusion). Installing
 # from the path means no index is ever asked for it. `compat` keeps it visible to mypy.
 #
-# Put `--config-settings` before `-e`, never after the path. Dependabot reads everything after `-e`
-# up to a `[`, `#`, quote or `;` as the path, so a flag after the path becomes part of it and
-# every pip update fails with "path based dependencies could not be retrieved". pip accepts
-# options in any order. test/contracts/requirements-shared.test.js checks this.
---config-settings editable_mode=compat -e ../../packages/py-auth[fastapi]
---config-settings editable_mode=compat -e ../../packages/py-security
+# Each line starts with `-e` and quotes the path, for Dependabot: it only downloads a package, and
+# keeps the line away from its own pip parser, when the line starts with `-e`; and it reads the path
+# up to the closing quote, so the option after it is left alone. test/contracts/requirements-shared.test.js
+# checks this.
+-e "../../packages/py-auth[fastapi]" --config-settings editable_mode=compat
+-e "../../packages/py-security" --config-settings editable_mode=compat

@@ -2,5 +2,9 @@
 #   pip install --require-hashes -r requirements-dev.txt
 #   pip install --no-deps -r requirements-shared.txt && pip install --no-deps -e .
 # Not in pyproject.toml's dependencies on purpose (dependency confusion; see
-# services/vendor-api/requirements-shared.txt). Put `--config-settings` before `-e`.
---config-settings editable_mode=compat -e ../../packages/py-security
+# services/vendor-api/requirements-shared.txt).
+# Each line starts with `-e` and quotes the path, for Dependabot: it only downloads a package, and
+# keeps the line away from its own pip parser, when the line starts with `-e`; and it reads the path
+# up to the closing quote, so the option after it is left alone. test/contracts/requirements-shared.test.js
+# checks this.
+-e "../../packages/py-security" --config-settings editable_mode=compat
