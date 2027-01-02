@@ -101,7 +101,7 @@ services:
 
   postgres:
     <<: *logging
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     security_opt: ["no-new-privileges:true"]
     shm_size: 256mb
     environment:
@@ -249,7 +249,7 @@ services:
   db-setup:
     <<: *hardened
     profiles: [tools]
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     user: postgres
     entrypoint: ["bash", "/scripts/db-setup.sh"]
     environment:
@@ -283,7 +283,7 @@ services:
   identity-grants:
     <<: *hardened
     profiles: [tools]
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     user: postgres
     command: ["psql", "--no-password", "-X", "-v", "ON_ERROR_STOP=1", "-h", "postgres", "-U", "identity_owner", "-d", "identity", "-f", "/app_login.sql"]
     environment:
@@ -341,7 +341,7 @@ services:
   backup:
     <<: *hardened
     profiles: [tools]
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     # To write BACKUP_DIR whoever owns it.
     cap_add: [DAC_OVERRIDE]
     entrypoint: ["bash", "/scripts/backup.sh"]
@@ -363,7 +363,7 @@ services:
   restore:
     <<: *hardened
     profiles: [tools]
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     cap_add: [DAC_OVERRIDE]
     entrypoint: ["bash", "/scripts/restore.sh"]
     environment:
