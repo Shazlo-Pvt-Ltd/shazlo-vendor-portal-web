@@ -416,7 +416,8 @@ export interface paths {
          * @description Sends the draft for review. It needs at least one category (a draft with none takes them
          *     from who the store details say the brand sells for), and only one version can be in
          *     review at a time (409 `review_pending`). While it waits, the vendor can keep editing a new
-         *     draft. The submitted version can no longer be changed.
+         *     draft. The submitted version can no longer be changed. A draft that matches the live page is
+         *     not sent (409 `nothing_to_submit`), unless the last version sent was turned down.
          */
         post: operations["submit_v1_vendor_brand_profile_submit_post"];
         delete?: never;

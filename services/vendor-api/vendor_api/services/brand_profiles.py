@@ -35,6 +35,11 @@ REVIEW_PENDING = ApiError.kind(
     "A version of the brand profile is already in review. "
     "You can keep editing the draft, but submit it after that review is decided",
 )
+NOTHING_CHANGED = ApiError.kind(
+    409,
+    "nothing_to_submit",
+    "There are no changes to send for review: this draft matches your live brand page",
+)
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,8 @@ class BrandProfileService:
                 raise ApiError(
                     422, "profile_incomplete", "Add at least one category before you submit"
                 )
+            if await self._matches_live(db, vendor.id, draft):
+                raise NOTHING_CHANGED
             # An image may have been deleted since the draft was saved.
             await self._check_assets(db, vendor.id, _content_of(draft))
             now = self._clock()
@@ -191,6 +198,25 @@ class BrandProfileService:
             .execution_options(populate_existing=True)
         )
         return draft
+
+    async def _matches_live(
+        self, db: AsyncSession, vendor_id: uuid.UUID, draft: BrandProfile
+    ) -> bool:
+        """Whether sending the draft would ask for a review of nothing: the latest version sent
+        before it is the live one, with the same content. After a send-back the latest is the
+        rejected one, so the seller can always send again."""
+        latest: BrandProfile | None = await db.scalar(
+            scoped_select(BrandProfile, vendor_id)
+            .where(BrandProfile.state != BrandProfileState.DRAFT)
+            .order_by(BrandProfile.version.desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        return (
+            latest is not None
+            and latest.state == BrandProfileState.PUBLISHED
+            and _content_of(latest) == _content_of(draft)
+        )
 
     async def _in_review_version(self, db: AsyncSession, vendor_id: uuid.UUID) -> int | None:
         return await db.scalar(
