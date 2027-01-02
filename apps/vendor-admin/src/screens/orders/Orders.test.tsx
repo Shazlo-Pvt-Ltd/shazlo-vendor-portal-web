@@ -520,6 +520,45 @@ describe('Order actions', { timeout: 60_000 }, () => {
     expect(screen.getByRole('status', { name: 'Done' })).toHaveTextContent('The order list updates in a moment.')
   })
 
+  // A payment does not have to move the order's version: the event for it carries its own.
+  it('shows the payment Core recorded at once, and offers the refund when the copy has it', async () => {
+    const { user, db } = await openOrder(ORDER_IDS.unpaid, 'SZ-1044')
+    const order = orderOf(db, ORDER_IDS.unpaid)
+    server.use(
+      http.post('*/v1/admin/orders/:id/payment-collected', async ({ request }) => {
+        const body = (await request.clone().json()) as { amount_paise: number; reference: string }
+        order.collections.push({ key: request.headers.get('Idempotency-Key')!, ...body, state: 'accepted', requested_at: '2026-11-21T09:00:00Z' })
+        return HttpResponse.json({ id: order.id, status: order.status, payment_status: 'paid', version: order.version })
+      }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Payment collected' }))
+    const d = await dialog('Record payment for SZ-1044')
+    await user.type(within(d).getByRole('textbox', { name: 'Remittance or UTR number' }), 'UTR 3')
+    await user.click(within(d).getByRole('button', { name: 'Record ₹1,050' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(region('Money')).toHaveTextContent('Payment statusPaid')
+    // vendor-api refuses a refund until its copy shows the money.
+    expect(screen.queryByRole('button', { name: 'Refund' })).not.toBeInTheDocument()
+    order.payment_status = 'paid'
+    expect(await screen.findByRole('button', { name: 'Refund' }, { timeout: 12_000 })).toBeInTheDocument()
+  })
+
+  it('reads the history again when the copy catches up', async () => {
+    const { user, db } = await openOrder(ORDER_IDS.shipped, 'SZ-1045')
+    const order = orderOf(db, ORDER_IDS.shipped)
+    const version = order.version + 1
+    server.use(http.post('*/v1/admin/orders/:id/deliver', () => HttpResponse.json({ id: order.id, status: 'delivered', payment_status: 'pending', version })))
+    await user.click(screen.getByRole('button', { name: 'Mark delivered' }))
+    const d = await dialog('Mark SZ-1045 delivered')
+    await user.click(within(d).getByRole('button', { name: 'Mark delivered' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // Core's event arrives after the page has read the order and its history again.
+    order.status = 'delivered'
+    order.version = version
+    order.history.push({ status: 'delivered', at: '2026-11-21T09:00:00Z', reason: null })
+    await waitFor(() => expect(within(region('History')).getByText('Delivered')).toBeInTheDocument(), { timeout: 12_000 })
+  })
+
   it('puts the keyboard on the outcome when the pressed button has gone', async () => {
     const { user } = await openOrder(ORDER_IDS.shipped, 'SZ-1045')
     await user.click(screen.getByRole('button', { name: 'Mark delivered' }))

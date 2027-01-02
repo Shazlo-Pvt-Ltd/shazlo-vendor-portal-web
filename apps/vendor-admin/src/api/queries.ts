@@ -435,9 +435,19 @@ export function useOrders(status?: M.OrderStatus) {
 // `waiting`: an action was taken that the copy does not show yet, so the order is read again shortly.
 export function useOrder(id: string, waiting: (order: M.Order) => boolean = () => false) {
   const { api } = useRuntime()
+  const qc = useQueryClient()
   return useQuery({
     queryKey: keys.order(id),
-    queryFn: () => api.call((c) => c.GET('/v1/admin/orders/{order_id}', { params: { path: { order_id: id } } })),
+    queryFn: async () => {
+      const order = await api.call((c) => c.GET('/v1/admin/orders/{order_id}', { params: { path: { order_id: id } } }))
+      const before = qc.getQueryData<M.Order>(keys.order(id))
+      // The copy has moved on (Core's event arrived): its history and the lists are read again.
+      if (before && (before.version !== order.version || before.payment_status !== order.payment_status)) {
+        void qc.invalidateQueries({ queryKey: [...keys.order(id), 'history'] })
+        void qc.invalidateQueries({ queryKey: keys.allOrders })
+      }
+      return order
+    },
     refetchInterval: (query) => (query.state.data && waiting(query.state.data) ? 5_000 : false),
   })
 }

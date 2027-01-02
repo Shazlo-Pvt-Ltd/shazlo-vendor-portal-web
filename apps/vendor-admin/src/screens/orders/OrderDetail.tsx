@@ -27,6 +27,14 @@ const REFUNDABLE: readonly M.OrderStatus[] = ['delivered', 'returned', 'cancelle
 
 type Action = { kind: OrderDialogKind; label: string }
 
+// How far the money has got, as vendor-api's copy ranks it: it only moves forward.
+const PAID_SO_FAR: Record<M.Order['payment_status'], number> = { pending: 0, failed: 1, paid: 2, refunded: 3 }
+
+// Whether Core's answer to an action says more than the copy does yet. A payment does not have to
+// move the order's version, so it is compared by itself.
+const newerStatus = (answer: M.OrderState, order: M.Order) => answer.version > order.version
+const newerPayment = (answer: M.OrderState, order: M.Order) => PAID_SO_FAR[answer.payment_status] > PAID_SO_FAR[order.payment_status]
+
 // What this order allows an admin to do, the next step first. Core has the final say. `copied` is
 // the payment status vendor-api's copy holds: a refund is offered once the copy shows the money,
 // because vendor-api refuses it before.
@@ -236,7 +244,13 @@ function OrderView({ order, answered, onAnswered }: { order: M.Order; answered: 
   const close = () => setDialog((d) => d && { ...d, open: false })
   const outcomeRef = useRef<HTMLDivElement>(null)
   // Core's answer is shown until the copy has caught up with it.
-  const shown = answered && answered.version > order.version ? { ...order, status: answered.status, payment_status: answered.payment_status } : order
+  const shown = answered
+    ? {
+        ...order,
+        status: newerStatus(answered, order) ? answered.status : order.status,
+        payment_status: newerPayment(answered, order) ? answered.payment_status : order.payment_status,
+      }
+    : order
   const actions = actionsFor(shown, order.payment_status)
 
   const open = (kind: OrderDialogKind) => {
@@ -356,7 +370,7 @@ function NotFound() {
 // admin routes do not have them.
 function OrderPage({ id }: { id: string }) {
   const [answered, setAnswered] = useState<M.OrderState | null>(null)
-  const query = useOrder(id, (order) => answered !== null && answered.version > order.version)
+  const query = useOrder(id, (order) => answered !== null && (newerStatus(answered, order) || newerPayment(answered, order)))
   // The shell sends the module nowhere until its page has a name, so loading and a failure have one too.
   useModuleTitle(query.data ? null : copy.pageTitle)
 
