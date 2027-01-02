@@ -19,11 +19,11 @@ from vendor_api.db.models import (
     PaymentMethod,
     PaymentStatus,
     VendorOrder,
-    VendorOrderFact,
     VendorOrderItem,
 )
 from vendor_api.db.scoped import scoped_select
 from vendor_api.services.order_actions import Actor, OrderState, ask_core, order_state
+from vendor_api.services.order_page import OrderHistoryOut, courier_of, order_history
 
 router = APIRouter(prefix="/vendor/orders", tags=["orders"])
 
@@ -85,6 +85,8 @@ class OrderPageOut(BaseModel):
     total: int
     limit: int
     offset: int
+    # The soonest confirm-by time of all the seller's `placed` orders, whatever the page shows.
+    next_confirmation_due_at: datetime | None
 
 
 class OrderItemOut(BaseModel):
@@ -124,16 +126,9 @@ class OrderDetailOut(OrderSummaryOut):
     cancelled_at: datetime | None
     cancel_reason: str | None
     version: int
-
-
-class OrderHistoryEntryOut(BaseModel):
-    status: OrderStatus
-    at: datetime | None
-    reason: str | None
-
-
-class OrderHistoryOut(BaseModel):
-    events: list[OrderHistoryEntryOut]
+    # As last taken by Core, from the seller's ship or our team's correction; null when not given.
+    courier_name: str | None
+    tracking_ref: str | None
 
 
 async def _own_order(db: Db, scope: VendorScope, order_id: uuid.UUID) -> VendorOrder:
@@ -182,8 +177,17 @@ async def list_orders(
         .offset(offset)
         .execution_options(populate_existing=True)
     )
+    waiting = scoped_select(VendorOrder, scope.vendor_id).where(
+        VendorOrder.status == OrderStatus.PLACED
+    )
     return OrderPageOut(
-        items=[_summary(o) for o in orders], total=total or 0, limit=limit, offset=offset
+        items=[_summary(o) for o in orders],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+        next_confirmation_due_at=await db.scalar(
+            select(func.min(waiting.subquery().c.confirmation_due_at))
+        ),
     )
 
 
@@ -199,6 +203,7 @@ async def get_order(
         .order_by(VendorOrderItem.position)
     )
     address = order.address_snapshot
+    courier_name, tracking_ref = await courier_of(db, order.order_id)
     return OrderDetailOut(
         **_summary(order).model_dump(),
         subtotal_paise=order.subtotal_paise,
@@ -215,6 +220,8 @@ async def get_order(
         cancelled_at=order.cancelled_at,
         cancel_reason=order.cancel_reason,
         version=order.version,
+        courier_name=courier_name,
+        tracking_ref=tracking_ref,
     )
 
 
@@ -225,25 +232,7 @@ async def get_order_history(
     """The statuses Core has reported for the order, in Core's order (its `version`)."""
     no_store(response)
     order = await _own_order(db, scope, order_id)
-    facts = await db.scalars(
-        select(VendorOrderFact)
-        .where(
-            VendorOrderFact.order_id == order.order_id,
-            VendorOrderFact.to_status.is_not(None),
-            VendorOrderFact.version.is_not(None),
-        )
-        # One per version: the one that says when (a re-sent `order.placed` does not).
-        .order_by(VendorOrderFact.version, VendorOrderFact.occurred_at.asc().nulls_last())
-    )
-    entries: dict[int | None, OrderHistoryEntryOut] = {}
-    for fact in facts:
-        status = OrderStatus(fact.to_status or "")
-        placed = order.placed_at if status == OrderStatus.PLACED else None
-        entries.setdefault(
-            fact.version,
-            OrderHistoryEntryOut(status=status, at=fact.occurred_at or placed, reason=fact.reason),
-        )
-    return OrderHistoryOut(events=list(entries.values()))
+    return await order_history(db, order.order_id, order.placed_at)
 
 
 async def _ask(

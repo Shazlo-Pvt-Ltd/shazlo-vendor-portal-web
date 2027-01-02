@@ -18,7 +18,7 @@ const packages = readdirSync(resolve(root, 'packages'), { withFileTypes: true })
 describe('.github/CODEOWNERS', () => {
   it.each([
     ...packages,
-    '/apps/', '/app/', '/backend/', '/services/', '/docker/', '/docker-compose.yml',
+    '/apps/', '/app/', '/backend/', '/services/', '/docker/', '/docker-compose.yml', '/deploy/',
     '/.github/', '/test/contracts/', '/docs/adr/',
     '/package.json', '/package-lock.json', '/.npmrc', '/tsconfig.base.json',
     '/.gitleaks.toml', '/.gitleaksignore', '/.gitignore',

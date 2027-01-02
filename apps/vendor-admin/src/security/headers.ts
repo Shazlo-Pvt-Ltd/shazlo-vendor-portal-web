@@ -7,8 +7,8 @@ export type HeaderMode = 'production' | 'preview' | 'development'
 /** Where product and brand images are served from in production (vendor-api stores them on Cloudinary). */
 export const CLOUDINARY_CDN_ORIGIN = 'https://res.cloudinary.com'
 /** The origins the committed `vercel.json` is written for. The Vercel build writes the real ones. */
-export const PLACEHOLDER_SHELL_ORIGIN = 'https://one.example.com'
-export const PLACEHOLDER_API_ORIGIN = 'https://vendor-admin-api.example.com'
+export const PRODUCTION_SHELL_ORIGIN = 'https://one.shazlo.store'
+export const PRODUCTION_API_ORIGIN = 'https://vendor-admin-api.shazlo.store'
 
 export interface HeaderOptions {
   mode: HeaderMode

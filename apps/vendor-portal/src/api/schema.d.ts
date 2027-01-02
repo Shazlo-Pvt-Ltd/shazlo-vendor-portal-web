@@ -416,7 +416,8 @@ export interface paths {
          * @description Sends the draft for review. It needs at least one category (a draft with none takes them
          *     from who the store details say the brand sells for), and only one version can be in
          *     review at a time (409 `review_pending`). While it waits, the vendor can keep editing a new
-         *     draft. The submitted version can no longer be changed.
+         *     draft. The submitted version can no longer be changed. A draft that matches the live page is
+         *     not sent (409 `nothing_to_submit`), unless the last version sent was turned down.
          */
         post: operations["submit_v1_vendor_brand_profile_submit_post"];
         delete?: never;
@@ -1589,6 +1590,8 @@ export interface components {
             confirmation_due_at: string | null;
             /** Confirmed At */
             confirmed_at: string | null;
+            /** Courier Name */
+            courier_name: string | null;
             /** Customer Name */
             customer_name: string | null;
             /** Customer Phone */
@@ -1620,6 +1623,8 @@ export interface components {
             subtotal_paise: number;
             /** Total Paise */
             total_paise: number;
+            /** Tracking Ref */
+            tracking_ref: string | null;
             /** Vendor Net Paise */
             vendor_net_paise: number;
             /** Version */
@@ -1669,6 +1674,8 @@ export interface components {
             items: components["schemas"]["OrderSummaryOut"][];
             /** Limit */
             limit: number;
+            /** Next Confirmation Due At */
+            next_confirmation_due_at: string | null;
             /** Offset */
             offset: number;
             /** Total */

@@ -4,6 +4,7 @@
  * returns these. The Build 2 types keep the names, fields and meaning of Build 2's draft contract,
  * so the screens did not change; `Schemas['X']` still names each one.
  */
+import type { OrderDetailOut, OrderHistoryOut, OrderItemOut, OrderStateOut, OrderSummaryOut, ShipOrderBody } from './wire'
 
 // ---- who and where -------------------------------------------------------------------------------
 
@@ -520,6 +521,33 @@ export interface SubmissionPage {
 }
 
 // ---- the old names -------------------------------------------------------------------------------
+
+// ---- orders (issue 459): vendor-api's own shapes, which need no translating --------------------------
+
+export type OrderStatus = OrderSummaryOut['status']
+export type PaymentMethod = OrderSummaryOut['payment_method']
+export type PaymentStatus = OrderSummaryOut['payment_status']
+export type OrderSummary = OrderSummaryOut
+export type OrderItem = OrderItemOut
+export type OrderState = OrderStateOut
+export type OrderHistoryEntry = OrderHistoryOut['events'][number]
+export type OrderDetail = OrderDetailOut & {
+  /** Core has answered an action, and the order read here has not caught up with it yet. */
+  awaiting_update: boolean
+}
+export interface OrderPage {
+  items: OrderSummary[]
+  total: number
+}
+export interface NewOrders {
+  count: number
+  /** The soonest confirm-by time among them; null when none has one. */
+  next_due_at: string | null
+}
+export type OrderAction =
+  | { action: 'confirm' }
+  | { action: 'ship'; body: ShipOrderBody }
+  | { action: 'cancel'; body: { reason: string } }
 
 /** Build 2's `Schemas['X']` names for every view model, so screens keep importing them that way. */
 export interface Schemas {

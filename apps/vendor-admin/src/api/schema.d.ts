@@ -110,6 +110,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Any Order
+         * @description One order: its items, money, courier and what is known of a payment and a refund.
+         */
+        get: operations["get_any_order_v1_admin_orders__order_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/orders/{order_id}/cancel": {
         parameters: {
             query?: never;
@@ -161,6 +181,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/orders/{order_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Any Order History
+         * @description The statuses Core has reported for the order, in Core's order.
+         */
+        get: operations["get_any_order_history_v1_admin_orders__order_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/orders/{order_id}/payment-collected": {
         parameters: {
             query?: never;
@@ -172,7 +212,11 @@ export interface paths {
         put?: never;
         /**
          * Record Payment Collected
-         * @description Cash or UPI collected on delivery.
+         * @description Cash or UPI collected on delivery: the order's total, once it is delivered. A short or
+         *     over amount is settled with the courier first, not recorded.
+         *
+         *     Send one new `Idempotency-Key` per record meant, and the same one to try it again. An order's
+         *     payment is recorded once from here, as a refund is.
          */
         post: operations["record_payment_collected_v1_admin_orders__order_id__payment_collected_post"];
         delete?: never;
@@ -193,7 +237,9 @@ export interface paths {
         /**
          * Refund Order
          * @description Send one new `Idempotency-Key` per refund meant, and the same one to try it again: Core
-         *     then pays it once.
+         *     then pays it once. An order is refunded once from here: while one refund is accepted, or may
+         *     have been made, another key is refused. An accepted one asked for again is answered from the
+         *     record, and one still waiting for Core is not sent a second time.
          */
         post: operations["refund_order_v1_admin_orders__order_id__refund_post"];
         delete?: never;
@@ -811,6 +857,28 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * AdminCollectionOut
+         * @description A collected payment Core took, or may have.
+         */
+        AdminCollectionOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /** Idempotency Key */
+            idempotency_key: string | null;
+            /** Reference */
+            reference: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepted" | "unconfirmed";
+        };
         /** AdminMe */
         AdminMe: {
             /**
@@ -820,6 +888,80 @@ export interface components {
             id: string;
             /** Roles */
             roles: string[];
+        };
+        /** AdminOrderDetailOut */
+        AdminOrderDetailOut: {
+            /** Cancel Reason */
+            cancel_reason: string | null;
+            /** Cancelled At */
+            cancelled_at: string | null;
+            collection: components["schemas"]["AdminCollectionOut"] | null;
+            /** Commission Bps */
+            commission_bps: number;
+            /** Commission Paise */
+            commission_paise: number;
+            /** Confirmation Due At */
+            confirmation_due_at: string | null;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Courier Name */
+            courier_name: string | null;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Delivery Fee Paise */
+            delivery_fee_paise: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["AdminOrderItemOut"][];
+            /** Number */
+            number: string;
+            payment_method: components["schemas"]["PaymentMethod"];
+            payment_status: components["schemas"]["PaymentStatus"];
+            /**
+             * Placed At
+             * Format: date-time
+             */
+            placed_at: string;
+            refund: components["schemas"]["AdminRefundOut"] | null;
+            /** Shipped At */
+            shipped_at: string | null;
+            status: components["schemas"]["OrderStatus"];
+            /** Subtotal Paise */
+            subtotal_paise: number;
+            /** Total Paise */
+            total_paise: number;
+            /** Tracking Ref */
+            tracking_ref: string | null;
+            /**
+             * Vendor Id
+             * Format: uuid
+             */
+            vendor_id: string;
+            /** Vendor Name */
+            vendor_name: string;
+            /** Vendor Net Paise */
+            vendor_net_paise: number;
+            /** Version */
+            version: number;
+        };
+        /** AdminOrderItemOut */
+        AdminOrderItemOut: {
+            /** Color */
+            color: string | null;
+            /** Image Url */
+            image_url: string | null;
+            /** Quantity */
+            quantity: number;
+            /** Size */
+            size: string | null;
+            /** Title */
+            title: string;
+            /** Unit Price Paise */
+            unit_price_paise: number;
         };
         /** AdminOrderOut */
         AdminOrderOut: {
@@ -847,6 +989,8 @@ export interface components {
              * Format: uuid
              */
             vendor_id: string;
+            /** Vendor Name */
+            vendor_name: string;
         };
         /** AdminOrderPageOut */
         AdminOrderPageOut: {
@@ -858,6 +1002,28 @@ export interface components {
             offset: number;
             /** Total */
             total: number;
+        };
+        /**
+         * AdminRefundOut
+         * @description A refund Core accepted, or one that may have been made.
+         */
+        AdminRefundOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /** Idempotency Key */
+            idempotency_key: string | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepted" | "unconfirmed";
         };
         /** AdminReviewOut */
         AdminReviewOut: {
@@ -1296,6 +1462,19 @@ export interface components {
              * @constant
              */
             v: 1;
+        };
+        /** OrderHistoryEntryOut */
+        OrderHistoryEntryOut: {
+            /** At */
+            at: string | null;
+            /** Reason */
+            reason: string | null;
+            status: components["schemas"]["OrderStatus"];
+        };
+        /** OrderHistoryOut */
+        OrderHistoryOut: {
+            /** Events */
+            events: components["schemas"]["OrderHistoryEntryOut"][];
         };
         /**
          * OrderState
@@ -2329,6 +2508,37 @@ export interface operations {
             };
         };
     };
+    get_any_order_v1_admin_orders__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOrderDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_cancel_order_v1_admin_orders__order_id__cancel_post: {
         parameters: {
             query?: never;
@@ -2434,10 +2644,43 @@ export interface operations {
             };
         };
     };
-    record_payment_collected_v1_admin_orders__order_id__payment_collected_post: {
+    get_any_order_history_v1_admin_orders__order_id__events_get: {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderHistoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_payment_collected_v1_admin_orders__order_id__payment_collected_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 order_id: string;
             };

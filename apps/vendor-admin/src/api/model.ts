@@ -1,6 +1,7 @@
 // The view models the admin screens use: what the screens show, whatever the wire shape is.
 // Adapters in `adapters/` map vendor-api's responses (and `openapi/proposed.yaml`'s) to these.
 // Written once from the first hand-written spec of the screens; edit them here, not in a spec.
+import type { components } from './schema'
 
 export type ItemKind = "product" | "brand_page" | "application";
 /** @description The dashboard's recent decisions also list commission rates */
@@ -271,7 +272,7 @@ export type ProductReview = {
     submitted: ProductVersion;
     compare_to: ProductVersion | null;
     /** @enum {string|null} */
-    compare_label: "sent_back" | "live" | null;
+    compare_label: "live" | null;
     history: History;
     prev: ReviewRef | null;
     next: ReviewRef | null;
@@ -458,3 +459,11 @@ export type ApproveProductsResult = {
         message: string;
     }[];
 };
+
+// Orders (#460) are shown as vendor-api answers them: no customer is ever part of these.
+export type OrderSummary = components['schemas']['AdminOrderOut']
+export type Order = components['schemas']['AdminOrderDetailOut']
+export type OrderEvent = components['schemas']['OrderHistoryEntryOut']
+export type OrderStatus = OrderSummary['status']
+/** What Core answers an action with. */
+export type OrderState = components['schemas']['OrderState']

@@ -77,12 +77,13 @@ keywords = ["mongodb", "postgres", "mysql", "mariadb", "redis", "amqp"]
 # entirely, for every rule and whatever its condition, so any other secret in those files would go
 # unreported.
 
-# Fake Cloudinary credentials for the portal's upload tests.
+# Fake Cloudinary credentials for the portal's upload tests. features/ is where the file was
+# before it moved to api/: the weekly full-history scan still reads those commits.
 [[allowlists]]
 description = "vendor-portal upload test fixture key"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^(?:b/)?apps/vendor-portal/src/api/uploads/testing\.ts$''']
+paths = ['''^(?:b/)?apps/vendor-portal/src/(?:api|features)/uploads/testing\.ts$''']
 regexes = ['''^key-123456789012345$''']
 
 # The signing secret the publishing end-to-end test shares between vendor-api and central-stub.

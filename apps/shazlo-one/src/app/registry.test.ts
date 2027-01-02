@@ -4,11 +4,13 @@ import { describe, expect, it } from 'vitest'
 import { campaigns, catalogue } from '../test/modules'
 import { currentLink, isModuleHome, isOnLink, moduleFor, modulePath, moduleTarget, registry, resolveModule } from './registry'
 
-// The committed registry files, as the build reads them (vite.config.ts). The example production one is
-// what CI builds with (exact https URLs on example.com); the others are for this machine.
+// The committed registry files, as the build reads them (vite.config.ts). production.json is the real
+// deployment's (#350), the example production one is what CI builds with (exact https URLs on
+// example.com), and the others are for this machine.
 const all = import.meta.glob<unknown>('../../registry/*.json', { import: 'default', eager: true })
 const EXAMPLE = '../../registry/example.production.json'
-const files = Object.fromEntries(Object.entries(all).filter(([path]) => path !== EXAMPLE))
+const PRODUCTION = '../../registry/production.json'
+const files = Object.fromEntries(Object.entries(all).filter(([path]) => path !== EXAMPLE && path !== PRODUCTION))
 
 describe('module registry files', () => {
   it('finds them', () => {
@@ -20,7 +22,20 @@ describe('module registry files', () => {
     expect(parseRegistry(raw, mode).length).toBeGreaterThan(0)
   })
 
-  it('keeps localhost out of production: every committed file is for local use', () => {
+  it('has the production registry, with the approved shazlo.store hosts (#350)', () => {
+    const entries = parseRegistry(all[PRODUCTION], 'production')
+    // Hosts only: the module's own paths are the registry's to say (noVendorCode.test.ts).
+    expect(entries.map((e) => [e.id, e.url, new URL(e.summaryUrl!).origin, e.audience, e.roles])).toEqual([
+      ['vendor-admin', 'https://vendors.shazlo.store/', 'https://vendor-admin-api.shazlo.store', 'vendor-api', ['vendor_reviewer', 'super_admin']],
+    ])
+  })
+
+  it('differs from the example only in where the module and its backend live', () => {
+    const withoutAddresses = (raw: unknown) => parseRegistry(raw, 'production').map(({ url, summaryUrl, origin, ...rest }) => [rest, url !== undefined, summaryUrl !== undefined, origin !== undefined])
+    expect(withoutAddresses(all[PRODUCTION])).toEqual(withoutAddresses(all[EXAMPLE]))
+  })
+
+  it('keeps localhost out of production: every other committed file is for local use', () => {
     for (const raw of Object.values(files)) expect(() => parseRegistry(raw, 'production')).toThrow(/must be https outside development/)
   })
 

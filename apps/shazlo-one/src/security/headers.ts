@@ -4,8 +4,11 @@
 
 export type HeaderMode = 'production' | 'preview' | 'development'
 
-/** The identity-api origin the committed `vercel.json` is written for. The Vercel build writes the real one. */
-export const PLACEHOLDER_IDENTITY_ORIGIN = 'https://identity.example.com'
+/**
+ * identity-api's production origin (#350). The committed `vercel.json` is written for it and for
+ * registry/production.json; the Vercel build writes it again from the deployment's own settings.
+ */
+export const PRODUCTION_IDENTITY_ORIGIN = 'https://identity.shazlo.store'
 
 export interface HeaderOptions {
   mode: HeaderMode

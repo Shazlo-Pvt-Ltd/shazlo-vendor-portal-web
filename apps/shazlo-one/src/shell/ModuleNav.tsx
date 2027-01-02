@@ -34,7 +34,8 @@ export function ModuleNav({ module, phone }: { module: ResolvedModule; phone: bo
       sx={{
         height: MODULE_NAV,
         // Lined up with the crumbs: the links' own padding makes up the rest of the gutter. Below
-        // 600 px the links are tighter (8 px, no gap between them), so all three fit at 360 px.
+        // 600 px the links are tighter (8 px, no gap between them, no icons), so that a module's
+        // pages fit, or the last one shows enough of itself to say there is more.
         ...(phone ? { px: { xs: 1, sm: 1.5 } } : navGutter),
         borderBottom: '1px solid',
         borderColor: 'divider',
@@ -77,9 +78,11 @@ export function ModuleNav({ module, phone }: { module: ResolvedModule; phone: bo
                   '&:focus-visible': focusRing,
                 }}
               >
-                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
+                  <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                </Box>
                 {/* As wide as its bold self, so the row does not move when a page is opened. Not below
-                    600 px, where the three would no longer fit. */}
+                    600 px, where the row has no room to spare. */}
                 <Box component="span" data-label={l.label} sx={{ display: 'inline-grid', '&::after': { content: { xs: 'none', sm: 'attr(data-label)' }, ...emphasis.semibold, height: 0, overflow: 'hidden', visibility: 'hidden' } }}>
                   {l.label}
                 </Box>

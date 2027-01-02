@@ -36,7 +36,7 @@ export function mayTakeFocus({ active, main, navigation, tookFocus }: FocusMomen
   return !main.contains(active)
 }
 
-function focusHeading(heading: HTMLElement) {
+export function focusHeading(heading: HTMLElement) {
   if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1')
   // A heading is not a control: no focus ring, and the scroll stays where the shell put it.
   heading.style.outline = 'none'

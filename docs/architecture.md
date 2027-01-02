@@ -249,7 +249,7 @@ Full column lists for every table are in `04-database-design.md`.
 
 ## 5. How the services talk
 
-Both services expose `/internal/v1/*` on the Docker network only (Caddy returns 404 for `/internal/*` on public hostnames). Calls are signed with `X-Service`, `X-Timestamp`, `X-Signature = HMAC_SHA256(secret, timestamp + "." + body)`, `X-Request-Id`; the receiver rejects skew over 60 seconds. One secret per direction `[MVP]`; short-lived signed service tokens later `[Target]`.
+Both services expose `/internal/v1/*` on the Docker network only (Caddy returns 404 for `/internal/*` on public hostnames). Calls carry `X-Service` and `X-Request-Id` and are signed with `X-Shazlo-Key-Id`, `X-Shazlo-Timestamp` and `X-Shazlo-Signature` (`v2=`, over the timestamp, method, path, query and body; [05](05-api-design.md) section 8.1); the receiver rejects skew over 60 seconds. One secret per direction `[MVP]`; short-lived signed service tokens later `[Target]`.
 
 ### 5.1 Commands: vendor-admin asks Core (synchronous, idempotent)
 | Call | Purpose | Notes |

@@ -12,6 +12,8 @@ const BrandReview = lazy(() => import('../screens/review/BrandReview'))
 const VendorList = lazy(() => import('../screens/vendors/VendorList'))
 const VendorDetail = lazy(() => import('../screens/vendors/VendorDetail'))
 const Publishing = lazy(() => import('../screens/publishing/Publishing'))
+const OrderList = lazy(() => import('../screens/orders/OrderList'))
+const OrderDetail = lazy(() => import('../screens/orders/OrderDetail'))
 
 export const modulePaths = {
   // The module's landing page: Shazlo One opens it when an admin clicks Vendors.
@@ -25,6 +27,8 @@ export const modulePaths = {
   // Vendors whose proposed commission waits for Shazlo.
   rates: '/vendors?commission=proposed',
   publishing: '/publishing',
+  orders: '/orders',
+  order: (id: string) => `/orders/${id}`,
 } as const
 
 function NotFound() {
@@ -51,6 +55,8 @@ export const routes: RouteObject[] = [
       { path: 'vendors', element: <VendorList /> },
       { path: 'vendors/:id', element: <VendorDetail /> },
       { path: 'publishing', element: <Publishing /> },
+      { path: 'orders', element: <OrderList /> },
+      { path: 'orders/:id', element: <OrderDetail /> },
       { path: '*', element: <NotFound /> },
     ],
   },

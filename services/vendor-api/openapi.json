@@ -1683,6 +1683,17 @@
             ],
             "title": "Confirmed At"
           },
+          "courier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Courier Name"
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -1771,6 +1782,17 @@
             "title": "Total Paise",
             "type": "integer"
           },
+          "tracking_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Ref"
+          },
           "vendor_net_paise": {
             "title": "Vendor Net Paise",
             "type": "integer"
@@ -1803,7 +1825,9 @@
           "delivered_at",
           "cancelled_at",
           "cancel_reason",
-          "version"
+          "version",
+          "courier_name",
+          "tracking_ref"
         ],
         "title": "OrderDetailOut",
         "type": "object"
@@ -1945,6 +1969,18 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_confirmation_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Confirmation Due At"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -1958,7 +1994,8 @@
           "items",
           "total",
           "limit",
-          "offset"
+          "offset",
+          "next_confirmation_due_at"
         ],
         "title": "OrderPageOut",
         "type": "object"
@@ -5014,7 +5051,7 @@
     },
     "/v1/vendor/brand-profile/submit": {
       "post": {
-        "description": "Sends the draft for review. It needs at least one category (a draft with none takes them\nfrom who the store details say the brand sells for), and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed.",
+        "description": "Sends the draft for review. It needs at least one category (a draft with none takes them\nfrom who the store details say the brand sells for), and only one version can be in\nreview at a time (409 `review_pending`). While it waits, the vendor can keep editing a new\ndraft. The submitted version can no longer be changed. A draft that matches the live page is\nnot sent (409 `nothing_to_submit`), unless the last version sent was turned down.",
         "operationId": "submit_v1_vendor_brand_profile_submit_post",
         "responses": {
           "200": {

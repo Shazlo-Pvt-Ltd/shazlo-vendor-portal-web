@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { createDb, DEMO_INVITED, DEMO_LOGIN, DEMO_STAFF, type MockDb } from './db'
 import { createHandlers } from './handlers'
+import { demoOrderId } from './orders'
 
 // Every answer the mock API gives must be what vendor-api documents in
 // services/vendor-api/openapi.json. Errors must be vendor-api's envelope. The scenario below calls every mock
@@ -289,6 +290,26 @@ describe('the mock API against the contract', () => {
     ok((await send('post', '/v1/vendor/products/import?mode=import', { raw: String(template.body), type: 'text/csv' })).status)
     expect((await send('post', '/v1/vendor/products/import?mode=validate', { raw: 'name,price\nx,1', type: 'text/csv' })).status).toBe(422)
     expect((await send('post', '/v1/vendor/products/import?mode=validate', { raw: 'x', type: 'application/pdf' })).status).toBe(415)
+
+    // Orders.
+    ok((await send('get', '/v1/vendor/orders')).status)
+    ok((await send('get', '/v1/vendor/orders?status=placed&limit=1')).status)
+    ok((await send('get', '/v1/vendor/orders?status=returned')).status)
+    expect((await send('get', '/v1/vendor/orders?status=lost')).status).toBe(422)
+    expect((await send('get', '/v1/vendor/orders?limit=101')).status).toBe(422)
+    ok((await send('get', `/v1/vendor/orders/${demoOrderId(1)}`)).status)
+    ok((await send('get', `/v1/vendor/orders/${demoOrderId(6)}`)).status)
+    ok((await send('get', `/v1/vendor/orders/${demoOrderId(7)}/events`)).status)
+    expect((await send('get', `/v1/vendor/orders/${demoOrderId(99)}`)).status).toBe(404)
+    expect((await send('get', '/v1/vendor/orders/nope')).status).toBe(422)
+    ok((await send('post', `/v1/vendor/orders/${demoOrderId(1)}/confirm`)).status)
+    expect((await send('post', `/v1/vendor/orders/${demoOrderId(1)}/confirm`)).status).toBe(409)
+    expect((await send('post', `/v1/vendor/orders/${demoOrderId(2)}/confirm`)).status).toBe(409)
+    expect((await send('post', `/v1/vendor/orders/${demoOrderId(1)}/ship`, { body: { courier_name: ' ' } })).status).toBe(422)
+    ok((await send('post', `/v1/vendor/orders/${demoOrderId(1)}/ship`, { body: {} })).status)
+    ok((await send('post', `/v1/vendor/orders/${demoOrderId(4)}/ship`, { body: { courier_name: 'Delhivery', tracking_ref: 'AB123' } })).status)
+    expect((await send('post', `/v1/vendor/orders/${demoOrderId(3)}/cancel`, { body: {} })).status).toBe(422)
+    ok((await send('post', `/v1/vendor/orders/${demoOrderId(3)}/cancel`, { body: { reason: 'Out of stock' } })).status)
 
     // Review decisions and the team.
     ok((await send('get', '/v1/vendor/submissions?limit=10')).status)

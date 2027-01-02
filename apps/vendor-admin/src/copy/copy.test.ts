@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dashboardCopy } from './dashboard'
+import { ordersCopy } from './orders'
 import { publishingCopy } from './publishing'
 import { queueCopy } from './queue'
 import { reviewCopy } from './review'
@@ -8,7 +9,7 @@ import { commissionCopy, rateErrors, sellsLabel, vendorActionsCopy, vendorDetail
 // The house rule: no full stop at the end of a heading, title, label, button, tab, chip or menu
 // item. Sentences (body text, hints, errors, toasts, banner messages) keep theirs.
 
-const COPY = { dashboardCopy, queueCopy, publishingCopy, reviewCopy, vendorsCopy, vendorActionsCopy, vendorDetailCopy, commissionCopy, rateErrors, sellsLabel, vendorTabs }
+const COPY = { dashboardCopy, ordersCopy, queueCopy, publishingCopy, reviewCopy, vendorsCopy, vendorActionsCopy, vendorDetailCopy, commissionCopy, rateErrors, sellsLabel, vendorTabs }
 
 // The strings that are sentences, by where they sit in the copy.
 const SENTENCES = [
@@ -17,6 +18,7 @@ const SENTENCES = [
   /^rateErrors\./,
   /\.(empty|none|notFoundBody|nothingToExport|exportFailed|changed|withdrawnBody|retriedAll|conflict|alreadyBody|noReason|notLive|noProposal|priceRuleText|proposedHint|noProposalHint|rulesHint|noteHint|noteLong|reasonHint|reasonShort|reasonLong|tryOnHint|shows|showsOnly|aboveMrp|forType|forTypePhoto|missingProduct|missingTryOn|blockedCommission|blockedAgreement|blockedOwnWork|blockedFields|emailHint)$/,
   /^reviewCopy\.decided\.(approved|approvedHeld|sentBack)$/,
+  /^ordersCopy\.(detail\.(courierText|historyText)|dialog\.(refund\.(lockedBody|cancelledBody)|collected\.lockedBody))$/,
   // A toast and a banner's message on the Publishing page.
   /^publishingCopy\.details\.(retried|notFound)$/,
   /^vendorDetailCopy\.commission\.(notSet|proposed|now|noneYet|sentBack|theyProposed|proposalAboveMax|proposalTooPrecise|approveBanner)$/,

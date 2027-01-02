@@ -21,6 +21,7 @@ from vendor_api.core.logging import configure_logging
 from vendor_api.core.middleware import RequestIdMiddleware
 from vendor_api.core.settings import Settings, get_settings
 from vendor_api.db.session import create_engine, create_sessionmaker
+from vendor_api.services import internal_auth
 from vendor_api.services.email import EmailService, build_sender
 
 # Core's events are one order each, mostly far below this. The longest order the contract allows
@@ -54,7 +55,9 @@ def create_events_app(
     )
     app.state.settings = settings
     app.state.web_app = "receiver"
-    app.state.inbound_secret = secret.get_secret_value().encode()
+    app.state.inbound_verifier = internal_auth.verifier(
+        settings.internal_hmac_key_id_inbound, secret.get_secret_value().encode()
+    )
     app.state.engine = create_engine(settings.database_url)
     app.state.sessionmaker = create_sessionmaker(app.state.engine)
     app.state.emails = EmailService(build_sender(settings), attempts=settings.email_send_attempts)

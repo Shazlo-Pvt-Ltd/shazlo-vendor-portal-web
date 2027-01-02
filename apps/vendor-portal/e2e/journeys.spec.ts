@@ -93,7 +93,31 @@ test('a signed-out deep link returns to its page after signing in', async ({ pag
   await expect(page.getByRole('heading', { level: 1, name: 'Store details' })).toBeVisible()
 })
 
-test('phones move between the four tabs and back from inner pages', async ({ page }, testInfo) => {
+test('a seller confirms and ships an order from a phone', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'The phone path; both widths are checked screen by screen')
+  await signIn(page)
+  await page.getByRole('region', { name: '3 new orders to confirm' }).getByRole('link', { name: 'See new orders' }).click()
+  await page.getByRole('link', { name: /Order SZ-10231/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Order SZ-10231' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^Call / })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Confirm order' }).click()
+  await expect(page.getByText('Order confirmed.')).toBeVisible()
+  await expect(page.getByRole('link', { name: /^Call / })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Mark as shipped' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Mark as shipped' })
+  await sheet.getByRole('textbox', { name: 'Courier' }).fill('Delhivery')
+  await sheet.getByRole('button', { name: 'Mark as shipped' }).click()
+  await expect(page.getByText('Marked as shipped.')).toBeVisible()
+  await expect(sheet).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Back to Orders' }).click()
+  await page.getByRole('tab', { name: 'Shipped' }).click()
+  await expect(page.getByRole('link', { name: /Order SZ-10231/ })).toBeVisible()
+})
+
+test('phones move between the tabs and back from inner pages', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'Phone navigation only')
   await signIn(page)
   const tabs = page.getByRole('navigation', { name: 'Main' })

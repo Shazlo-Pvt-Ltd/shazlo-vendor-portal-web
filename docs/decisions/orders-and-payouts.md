@@ -96,6 +96,8 @@ Each refund dialog makes one new `Idempotency-Key` and reuses it when retrying t
 
 **Signing decision.** Both directions use ADR 0003's `v2=` signature (`X-Shazlo-*`), which covers the path. #482 already sends commands this way. #485 receives events using design 8.1, which leaves the path unsigned; change it to `v2=` in #485 or a follow-up **before Core builds against it**, and update [05](../05-api-design.md) 8.1. Each direction keeps its own secret. HTTPS stays required outside development.
 
+**Built.** The receiver takes `v2=` only, and refuses the old form and `v1=`; [05](../05-api-design.md) 8.1 and [`contracts/`](../../contracts/README.md), with a test vector, describe it. Core has not accepted the form yet.
+
 **Returns.** No return screens or actions until Core publishes returns with an id and the vendor they belong to (#499 explains why ownership cannot be checked today).
 
 **Human input (the Core repository's owner):** accepts the signing form; `vendor.commission_changed` (#486); the order event and command field names (#485, #499); idempotency on refunds; and how returns are published. These are recorded in ADR 0003 (#179) only when Core has said so. **Meanwhile** build against the stand-ins in this repository; do not turn publishing or commands on against a real Core.

@@ -79,6 +79,12 @@ describe('toProductVersion', () => {
     expect(v.variants.map((x) => x.sku)).toEqual(['K-S', 'K-M', 'K-S-MAD'])
   })
 
+  it('shows a type saved in lower case, as the seller portal sends it, with a capital', () => {
+    // vendor-api keeps `category` as the portal writes it ("co-ords") and no subcategory.
+    expect(toProductVersion(productContent({ category: 'co-ords', subcategory: null })).product_type).toBe('Co-ords')
+    expect(toProductVersion(productContent({ category: '', subcategory: null })).product_type).toBe('')
+  })
+
   it('shows the product colours, photo slots, try-on photos and stock', () => {
     const v = toProductVersion(
       productContent({

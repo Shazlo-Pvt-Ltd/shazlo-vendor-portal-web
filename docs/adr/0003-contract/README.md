@@ -140,11 +140,11 @@ signature (v1): v1=634f5e1066ac490d1e347ddf886c874a5083ec5f01b38c706c069e3056470
 | Field | Type | Rule |
 | --- | --- | --- |
 | `event_id` | UUID | Unique per event |
-| `type` | string | One of the five event types |
+| `type` | string | One of the six event types (section 1) |
 | `version` | integer, at least 1 | Monotonic per aggregate. Increases with every publish or unpublish of that aggregate |
 | `occurred_at` | RFC 3339 time | When the decision happened |
 | `producer` | `"vendor-api"` | Constant |
-| `aggregate` | `{ type, id }` | `type` is `brand_profile`, `product` or `vendor`; `id` is a UUID |
+| `aggregate` | `{ type, id }` | `type` is `brand_profile`, `product`, `vendor` or `commission` (a commission's `id` is the vendor's); `id` is a UUID |
 | `payload` | object | Depends on `type` (section 4) |
 
 Schema: [`schemas/envelope.schema.json`](schemas/envelope.schema.json).

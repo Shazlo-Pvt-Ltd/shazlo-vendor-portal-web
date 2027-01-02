@@ -130,6 +130,17 @@ test.describe('the admin’s work in Vendors', () => {
     await expect.poll(async () => (await reviewer.read<{ status: string }>(`/outbox/${work.failed_event_id}`)).status).toBe('pending')
   })
 
+  test('the Orders page opens for a reviewer, and a mistyped order says it is not there', async ({ page, request }, testInfo) => {
+    await signInReviewer(page, request, 'orders')
+    const frame = await openModule(page, '/orders?status=all')
+    await expect(frame.getByRole('heading', { level: 1, name: 'Orders' })).toBeVisible()
+    // The stack has no Core, so there may be no orders: the list or its empty state, never an error.
+    await expect(frame.getByRole('table', { name: 'Orders' }).or(frame.getByRole('list', { name: 'Orders' })).or(frame.getByRole('heading', { name: 'No orders yet' }))).toBeVisible()
+    await expectAccessible(page, testInfo, 'Orders')
+    await openModule(page, '/orders/0a0d0000-0000-4000-8000-00000000ffff')
+    await expect(frame.getByRole('heading', { level: 1, name: 'We could not find that order' })).toBeVisible()
+  })
+
   test('sign out', async ({ page, request }) => {
     const work = seedWork()
     await signInReviewer(page, request, 'sign-out')

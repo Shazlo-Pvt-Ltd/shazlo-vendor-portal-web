@@ -10,7 +10,7 @@ import { ApiError, mayWorkAgain } from '../../../api/http'
 import { useCommissionAction } from '../../../api/queries'
 import type * as M from '../../../api/model'
 import { CardTitle } from '../../../components/CardTitle'
-import { onePress, useFocusAfter } from '../../../components/press'
+import { onePress, useFocusAfter, useOneAtATime } from '../../../components/press'
 import { vendorActionsCopy, vendorDetailCopy } from '../../../copy/vendors'
 import { allowedRate, formatRate, rateField, rateText, toBps } from '../../../lib/commission'
 import { formatDate } from '../../../lib/format'
@@ -69,7 +69,7 @@ function SetRateDialog({ open, title, initial, rules, onCancel, onSubmit }: { op
     if (open) reset({ rate: initial, note: '' })
   }, [open, initial, reset])
 
-  const submit = handleSubmit(async ({ rate, note }) => {
+  const send = useOneAtATime(async ({ rate, note }: SetValues) => {
     try {
       const problems = await onSubmit({ bps: toBps(rate), note: note.trim() })
       if (!problems) return
@@ -79,6 +79,7 @@ function SetRateDialog({ open, title, initial, rules, onCancel, onSubmit }: { op
       setError('root.server', { type: 'server', message: (error as Error).message })
     }
   })
+  const submit = handleSubmit(send)
 
   return (
     <Dialog open={open} onClose={busy ? undefined : onCancel} aria-labelledby={titleId} aria-describedby={bodyId} maxWidth="sm" fullWidth fullScreen={phone}>

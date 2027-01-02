@@ -34,6 +34,9 @@ export const keys = {
   outbox: (status?: M.OutboxStatus) => ['outbox', status ?? 'all'] as const,
   outboxEvent: (id: string) => ['outbox', 'event', id] as const,
   allOutbox: ['outbox'] as const,
+  orders: (status?: M.OrderStatus) => ['orders', status ?? 'all'] as const,
+  allOrders: ['orders'] as const,
+  order: (id: string) => ['order', id] as const,
 }
 
 // After any decision the queue, the counts and publishing all change.
@@ -410,3 +413,88 @@ export const useRetryEvent = () => useOutboxMutation((api, id: string) => api.ca
 
 // Pending until the list is read again, so the button does not offer the old number of failures.
 export const useRetryFailed = () => useOutboxMutation((api, _none: void) => api.call((c) => c.POST('/v1/admin/outbox/retry-dead')), { waitForList: true })
+
+export const ORDER_PAGE_SIZE = 25
+
+// Every vendor's orders, newest first, a page at a time. By offset, so an order placed meanwhile can
+// move one to the next page: it is listed once.
+export function useOrders(status?: M.OrderStatus) {
+  const { api } = useRuntime()
+  return useInfiniteQuery({
+    queryKey: keys.orders(status),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.call((c) => c.GET('/v1/admin/orders', { params: { query: { status, limit: ORDER_PAGE_SIZE, offset: pageParam } } })),
+    getNextPageParam: (page) => (page.items.length > 0 && page.offset + page.items.length < page.total ? page.offset + page.limit : undefined),
+    select: (data) => ({
+      items: [...new Map(data.pages.flatMap((page) => page.items).map((order) => [order.id, order])).values()],
+      total: data.pages.at(-1)!.total,
+    }),
+  })
+}
+
+// `waiting`: an action was taken that the copy does not show yet, so the order is read again shortly.
+export function useOrder(id: string, waiting: (order: M.Order) => boolean = () => false) {
+  const { api } = useRuntime()
+  const qc = useQueryClient()
+  return useQuery({
+    queryKey: keys.order(id),
+    queryFn: async () => {
+      const order = await api.call((c) => c.GET('/v1/admin/orders/{order_id}', { params: { path: { order_id: id } } }))
+      const before = qc.getQueryData<M.Order>(keys.order(id))
+      // The copy has moved on (Core's event arrived): its history and the lists are read again.
+      if (before && (before.version !== order.version || before.payment_status !== order.payment_status)) {
+        void qc.invalidateQueries({ queryKey: [...keys.order(id), 'history'] })
+        void qc.invalidateQueries({ queryKey: keys.allOrders })
+      }
+      return order
+    },
+    refetchInterval: (query) => (query.state.data && waiting(query.state.data) ? 5_000 : false),
+  })
+}
+
+export function useOrderHistory(id: string) {
+  const { api } = useRuntime()
+  return useQuery({
+    queryKey: [...keys.order(id), 'history'] as const,
+    queryFn: async () => (await api.call((c) => c.GET('/v1/admin/orders/{order_id}/events', { params: { path: { order_id: id } } }))).events,
+  })
+}
+
+export type OrderAction =
+  | { action: 'deliver'; body: { note?: string } }
+  | { action: 'cancel'; body: { reason: string } }
+  | { action: 'delivery'; body: { courier_name: string; tracking_ref: string } }
+  // One key per record or refund meant: sent again with it, it is taken once.
+  | { action: 'payment-collected'; body: { amount_paise: number; reference: string }; key: string }
+  | { action: 'refund'; body: { amount_paise: number; reason: string }; key: string }
+
+// Answers what Core says the order is now; a refund Core has only accepted says nothing (null).
+export function useOrderAction(id: string) {
+  const { api } = useRuntime()
+  const qc = useQueryClient()
+  const reread = () => {
+    void qc.invalidateQueries({ queryKey: keys.allOrders })
+    return qc.invalidateQueries({ queryKey: keys.order(id) })
+  }
+  return useMutation({
+    mutationFn: async (a: OrderAction): Promise<M.OrderState | null> => {
+      const path = { path: { order_id: id } }
+      switch (a.action) {
+        case 'deliver':
+          return api.call((c) => c.POST('/v1/admin/orders/{order_id}/deliver', { params: path, body: a.body }))
+        case 'cancel':
+          return api.call((c) => c.POST('/v1/admin/orders/{order_id}/cancel', { params: path, body: a.body }))
+        case 'delivery':
+          return api.call((c) => c.POST('/v1/admin/orders/{order_id}/delivery', { params: path, body: a.body }))
+        case 'payment-collected':
+          return api.call((c) => c.POST('/v1/admin/orders/{order_id}/payment-collected', { params: { ...path, header: { 'Idempotency-Key': a.key } }, body: a.body }))
+        case 'refund':
+          return (await api.call((c) => c.POST('/v1/admin/orders/{order_id}/refund', { params: { ...path, header: { 'Idempotency-Key': a.key } }, body: a.body }))).order
+      }
+    },
+    // The page shows what is on record before a dialog closes.
+    onSuccess: reread,
+    // Refused or unanswered: the order may not be what the page shows.
+    onError: () => void reread(),
+  })
+}

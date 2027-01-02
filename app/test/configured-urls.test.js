@@ -15,10 +15,10 @@ describe('Vendor Portal address', () => {
   it.each([
     undefined, '', '   ', 'portal.example.test', '//portal.example.test', '/portal', 'https:', 'https://', 'https:portal.example.test',
     'http://portal.example.test', 'javascript:alert(1)', 'data:text/html,x', 'ftp://portal.example.test',
-    'https://exa mple.test', 'https://vendors.shazlo.store@evil.example.test',
+    'https://exa mple.test', 'https://seller.shazlo.store@evil.example.test',
   ])('falls back to the live portal for %j', (value) => {
     vi.stubEnv('VITE_PORTAL_URL', value)
-    expect(portalUrl()).toBe('https://vendors.shazlo.store')
+    expect(portalUrl()).toBe('https://seller.shazlo.store')
   })
 })
 

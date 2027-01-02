@@ -9,6 +9,9 @@ import type {
   DraftOut,
   ImportReportOut,
   MeOut,
+  OrderDetailOut,
+  OrderHistoryOut,
+  OrderPageOut,
   ProductOut,
   ProductPageOut,
   RevisionOut,
@@ -53,6 +56,7 @@ import {
   type VendorRecord,
 } from './db'
 import { checkCsv, IMPORT_TEMPLATE } from './imports'
+import { actOnOrder, PHONE_SHOWN, type OrderRecord } from './orders'
 import {
   approve,
   CHART_GROUPS,
@@ -275,6 +279,14 @@ function brandVersions(db: MockDb, vendorId: string): BrandVersion[] {
     db.brands.set(vendorId, versions)
   }
   return versions
+}
+
+/** vendor-api's rule: the last version sent is the live one and the draft says the same. */
+function matchesLive(versions: BrandVersion[], draft: BrandVersion): boolean {
+  const latest = versions.filter((v) => v.state !== 'draft').sort((a, b) => b.version - a.version)[0]
+  if (latest?.state !== 'published') return false
+  const keys = Object.keys({ ...latest.content, ...draft.content }) as (keyof BrandContent)[]
+  return keys.every((key) => JSON.stringify(latest.content[key] ?? null) === JSON.stringify(draft.content[key] ?? null))
 }
 
 function brandOut(db: MockDb, vendorId: string, v: BrandVersion): BrandProfileOut {
@@ -546,6 +558,23 @@ function productSummary(db: MockDb, p: ProductRecord) {
 
 const PRODUCT_SORTS = ['updated_desc', 'price_asc', 'price_desc', 'stock_asc'] as const
 
+// ---- orders --------------------------------------------------------------------------------------
+
+const ORDER_STATUSES = ['placed', 'confirmed', 'shipped', 'delivered', 'cancelled', 'return_requested', 'returned', 'refunded']
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// The words vendor-api passes on for Core's refusals (services/core_client.py).
+const CORE_REFUSALS = {
+  invalid_transition: 'The order can no longer be changed this way. Reload it.',
+  payment_pending: 'This order has not been paid yet.',
+} as const
+
+const orderSummary = ({ id, number, status, payment_method, payment_status, total_paise, vendor_net_paise, placed_at, confirmation_due_at }: OrderRecord) =>
+  ({ id, number, status, payment_method, payment_status, total_paise, vendor_net_paise, placed_at, confirmation_due_at })
+
+function orderDetail({ vendor_id: _v, phone, history: _h, ...order }: OrderRecord): OrderDetailOut {
+  return { ...order, customer_phone: PHONE_SHOWN.has(order.status) ? phone : null }
+}
+
 // ---- brand page ----------------------------------------------------------------------------------
 
 // The published contract's pattern (docs/adr/0003-contract, brand_profile.published website_url).
@@ -694,6 +723,43 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       store.updated_at = iso()
       return json(db, storeOut(db, vendor))
     }, { owner }))
+
+  /** The seller's own order, or vendor-api's answer for one it will not show. */
+  function ownOrder(db: MockDb, vendor: VendorRecord, id: string): OrderRecord | Response {
+    if (!UUID.test(id)) return invalid(db, { order_id: 'Input should be a valid UUID' }, { prefix: ['path'] })
+    return db.orders.find((o) => o.id === id && o.vendor_id === vendor.id) ?? fail(db, 404, 'not_found', 'This order was not found.')
+  }
+
+  const orderAction = (action: 'confirm' | 'ship' | 'cancel') =>
+    http.post(at(`/v1/vendor/orders/:order_id/${action}`), authed(async ({ db, request, params, vendor }) => {
+      const order = ownOrder(db, vendor, param(params, 'order_id'))
+      if (order instanceof Response) return order
+      let reason: string | null = null
+      let courier: { courier_name: string | null; tracking_ref: string | null } | undefined
+      // Confirm takes no body and ship may have none.
+      const read = action === 'confirm' || (action === 'ship' && (await request.clone().text()) === '') ? null : await readJson(request)
+      if (read && !read.ok) return badJson(db)
+      if (read) {
+        const fields = extraFields(read.body, action === 'cancel' ? ['reason'] : ['courier_name', 'tracking_ref'])
+        if (action === 'cancel') {
+          reason = str(read.body.reason)
+          if (!reason) fields.reason = 'String should have at least 1 character'
+          else if (reason.length > 1000) fields.reason = 'String should have at most 1000 characters'
+        } else {
+          courier = { courier_name: str(read.body.courier_name) || null, tracking_ref: str(read.body.tracking_ref) || null }
+          for (const key of ['courier_name', 'tracking_ref']) {
+            const value = read.body[key]
+            if (value === undefined || value === null) continue
+            if (!str(value)) fields[key] = 'String should have at least 1 character'
+            else if (str(value).length > 100) fields[key] = 'String should have at most 100 characters'
+          }
+        }
+        if (hasErrors(fields)) return invalid(db, fields)
+      }
+      const answer = actOnOrder(order, action, iso(), reason, courier)
+      if (typeof answer === 'string') return fail(db, 409, answer, CORE_REFUSALS[answer])
+      return json(db, answer)
+    }))
 
   function findProduct(db: MockDb, vendor: VendorRecord, id: string): ProductRecord | undefined {
     return db.products.find((p) => p.id === id && p.vendor_id === vendor.id)
@@ -1015,6 +1081,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const { sells } = storeOf(db, vendor.id)
       if (draft.content.categories.length === 0 && sells) draft.content.categories = sells === 'both' ? ['women', 'men'] : [sells]
       if (draft.content.categories.length === 0) return fail(db, 422, 'profile_incomplete', 'Add at least one category before you submit')
+      if (matchesLive(versions, draft)) return fail(db, 409, 'nothing_to_submit', 'There are no changes to send for review: this draft matches your live brand page')
       const now = iso()
       draft.state = 'pending_review'
       draft.submitted_at = now
@@ -1225,6 +1292,36 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       db.submissions.push({ id: nextId(db), vendor_id: vendor.id, subject: 'product', product_id: product.id, was_live: Boolean(product.live), sku: product.sku, title: revision.content.title, version: revision.version, status: 'pending', reason: null, reason_code: null, submitted_at: now, decided_at: null })
       return json(db, productOut(db, product))
     })),
+
+    // ---- orders --------------------------------------------------------------------------------
+    http.get(at('/v1/vendor/orders'), authed(({ db, request, vendor }) => {
+      const url = new URL(request.url)
+      const status = url.searchParams.get('status')
+      const limit = Number(url.searchParams.get('limit') ?? 25)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const query = { prefix: ['query'] }
+      if (status !== null && !ORDER_STATUSES.includes(status)) return invalid(db, { status: 'Input should be an order status' }, query)
+      if (!isIntIn(limit, 1, 100)) return invalid(db, { limit: 'Input should be between 1 and 100' }, query)
+      if (!isIntIn(offset, 0, 100_000)) return invalid(db, { offset: 'Input should be between 0 and 100000' }, query)
+      const own = db.orders.filter((o) => o.vendor_id === vendor.id)
+      const matching = own.filter((o) => status === null || o.status === status).sort((a, b) => Date.parse(b.placed_at) - Date.parse(a.placed_at) || a.id.localeCompare(b.id))
+      const due = own.flatMap((o) => (o.status === 'placed' && o.confirmation_due_at ? [o.confirmation_due_at] : [])).sort()
+      return json(db, { items: matching.slice(offset, offset + limit).map(orderSummary), total: matching.length, limit, offset, next_confirmation_due_at: due[0] ?? null } satisfies OrderPageOut)
+    })),
+
+    http.get(at('/v1/vendor/orders/:order_id'), authed(({ db, params, vendor }) => {
+      const order = ownOrder(db, vendor, param(params, 'order_id'))
+      return order instanceof Response ? order : json(db, orderDetail(order))
+    })),
+
+    http.get(at('/v1/vendor/orders/:order_id/events'), authed(({ db, params, vendor }) => {
+      const order = ownOrder(db, vendor, param(params, 'order_id'))
+      return order instanceof Response ? order : json(db, { events: order.history } satisfies OrderHistoryOut)
+    })),
+
+    orderAction('confirm'),
+    orderAction('ship'),
+    orderAction('cancel'),
 
     // ---- bulk import ---------------------------------------------------------------------------
     http.get(at('/v1/vendor/products/import/template'), authed(({ db, request }) => {

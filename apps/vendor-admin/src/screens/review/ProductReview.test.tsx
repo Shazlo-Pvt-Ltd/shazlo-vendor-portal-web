@@ -48,9 +48,12 @@ describe('A-05 Product review: a resubmission', { timeout: 40_000 }, () => {
     await waitFor(() => expect(shell.titles()).toContainEqual({ path: `/review/product/${rev(PRODUCT_IDS.ajrakh)}`, title: AJRAKH }))
   })
 
-  it('offers no comparison with the version sent back: vendor-api compares with the live version only', async () => {
-    await open(PRODUCT_IDS.ajrakh, AJRAKH)
+  it('shows a resubmission without a comparison, and keeps the send-back reason in the history', async () => {
+    const { db } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
     expect(screen.queryByRole('region', { name: /^Compared with the/ })).toBeNull()
+    expect(screen.getByText(/The back photo is missing and there are only 3 try-on photos/)).toBeInTheDocument()
+    // The demo data holds an earlier version only where it is the live one.
+    for (const product of db.products.filter((p) => p.resubmission > 0)) expect(product.compareTo).toBeNull()
   })
 
   it('shows what the product is: gender, type, colours with swatches, material and description', async () => {
@@ -439,6 +442,25 @@ describe('A-06 Send back', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Send back to seller' }))
     expect(await screen.findByText('Already sent back by Reviewer · Today, 13:35')).toBeInTheDocument()
     expect(screen.getByText('Someone else decided this while you were reviewing.')).toBeInTheDocument()
+  })
+
+  it('sends it back once for two clicks that land before the button redraws, and blames nobody else', async () => {
+    let rejections = 0
+    server.use(http.post(`${VENDOR_API_URL}/v1/admin/reviews/:id/reject`, () => void (rejections += 1)))
+    const { user, shell } = await open(PRODUCT_IDS.ajrakh, AJRAKH)
+    await user.click(screen.getByRole('button', { name: 'Send back' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('radio', { name: 'Product photos' }))
+    const send = within(dialog).getByRole('button', { name: 'Send back to seller' })
+    act(() => {
+      send.click()
+      send.click()
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText(/^Sent back\. /)).toBeInTheDocument()
+    expect(rejections).toBe(1)
+    expect(shell.toasts()).toHaveLength(1)
+    expect(screen.queryByText('Someone else decided this while you were reviewing.')).not.toBeInTheDocument()
   })
 
   it('closes without sending on Cancel', async () => {

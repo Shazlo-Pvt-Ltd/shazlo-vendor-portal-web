@@ -1,5 +1,6 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import { ADMIN_IDS, aggregateOf, brandReviewId, checksFor, eventId, percent, productReviewId, type BrandRecord, type CommissionRules, type MockVendorApi, type OutboxRecord, type ProductRecord, type VendorRecord } from './db'
+import { createOrderHandlers } from './orderHandlers'
 import type * as S from './types'
 
 const QUEUE_URL = '*/v1/admin/queue'
@@ -207,9 +208,9 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
       product_id: p.id,
       sku: p.sku,
       content: { version, published_at: null, content: productContent(p.submitted) },
-      // vendor-api compares with the version that went live only; the version sent back last time is not offered.
-      base: p.compareTo && p.compareLabel === 'live' ? { version: Math.max(1, version - 1), published_at: p.submittedAt, content: productContent(p.compareTo) } : null,
-      changes: p.compareTo && p.compareLabel === 'live' ? productChanges(productContent(p.compareTo), productContent(p.submitted)) : Object.entries(productContent(p.submitted)).filter(([, v]) => v !== null && !(Array.isArray(v) && v.length === 0)).map(([field, after]) => ({ field, before: null, after })),
+      // vendor-api compares with the version that went live only.
+      base: p.compareTo ? { version: Math.max(1, version - 1), published_at: p.submittedAt, content: productContent(p.compareTo) } : null,
+      changes: p.compareTo ? productChanges(productContent(p.compareTo), productContent(p.submitted)) : Object.entries(productContent(p.submitted)).filter(([, v]) => v !== null && !(Array.isArray(v) && v.length === 0)).map(([field, after]) => ({ field, before: null, after })),
       resubmission: p.resubmission,
     }
   }
@@ -387,6 +388,8 @@ export function createVendorApiHandlers(getDb: () => MockVendorApi) {
   }
 
   return [
+    ...createOrderHandlers(getDb, (resolver) => guarded((info) => resolver(info)), fail),
+
     // `GET /v1/admin/summary` (services/vendor-api/vendor_api/api/admin_summary.py).
     http.get('*/v1/admin/summary', guarded(() => {
       const db = getDb()

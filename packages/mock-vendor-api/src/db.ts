@@ -1,5 +1,6 @@
 import type * as S from './types'
 import { chartPhoto, swatch } from './swatch'
+import { seedOrders, type OrderRecord } from './orders'
 
 // Seed data for the admin side of vendor-api: vendors with their sign-up details and commission,
 // products waiting for review, brand-page drafts and outbox events. Kalki Studio matches the seller
@@ -44,7 +45,6 @@ export interface ProductRecord {
   change: 'new' | 'edit'
   submitted: Version
   compareTo: Version | null
-  compareLabel: 'sent_back' | 'live' | null
   history: S.History
 }
 
@@ -111,6 +111,7 @@ export interface MockVendorApi {
   outbox: OutboxRecord[]
   decisions: Decision[]
   sizeCharts: SizeChartRecord[]
+  orders: OrderRecord[]
   seq: number
 }
 
@@ -435,24 +436,19 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
   const products: ProductRecord[] = SEEDS.map(([id, sku, vendorId, title, rupees, mrp, type, ageHours, kind, opts]) => {
     const submitted = version(sku, title, rupees, mrp, type, opts)
     let compareTo: Version | null = null
-    let compareLabel: ProductRecord['compareLabel'] = null
     const history: S.History = [{ at: at(ageHours * H), event: 'submitted', by: vendors.find((v) => v.id === vendorId)!.owner_name }]
     if (kind === 'resubmission') {
-      compareLabel = 'sent_back'
       if (sku === 'KS-AJR-014') {
-        compareTo = version(sku, title, rupees, mrp, type, { ...opts, slots: ['front', 'detail', 'worn', 'extra'], tryOn: 3, stock: [4, 8, 10, 6, 0] })
         history.push({ at: at((ageHours + 8) * H), event: 'rejected', by: 'Priya Mehta', note: 'The back photo is missing and there are only 3 try-on photos. Add the back photo and 5 try-on photos so shoppers can see the print and the fit.' }, { at: at((ageHours + 10) * H), event: 'submitted', by: 'Kiran Shah' })
       } else {
-        compareTo = { ...submitted, price_paise: 5999_00, material: 'Silk', description: 'Silk stole.' }
         history.push({ at: at((ageHours + 30) * H), event: 'rejected', by: 'Rahul Desai', note: 'Price ₹5,999 is above the MRP on the tag (₹5,499). Write a fuller description and material: weave, size and care.' }, { at: at((ageHours + 32) * H), event: 'submitted', by: 'Nikhil Shah' })
       }
     }
     if (kind === 'edit') {
-      compareLabel = 'live'
       compareTo = { ...submitted, price_paise: 1299_00, description: 'Handloom cotton shirt in rust.' }
       history.push({ at: at(12 * D), event: 'approved', by: 'Priya Mehta' }, { at: at(12 * D + 2 * H), event: 'submitted', by: 'Kiran Shah' })
     }
-    return { id, sku, vendorId, status: 'pending_review', submittedAt: at(ageHours * H), resubmission: kind === 'resubmission' ? 1 : 0, change: kind === 'edit' ? 'edit' : 'new', submitted, compareTo, compareLabel, history }
+    return { id, sku, vendorId, status: 'pending_review', submittedAt: at(ageHours * H), resubmission: kind === 'resubmission' ? 1 : 0, change: kind === 'edit' ? 'edit' : 'new', submitted, compareTo, history }
   })
 
   const brands: BrandRecord[] = [
@@ -529,5 +525,5 @@ export function createMockVendorApi({ now = () => new Date() }: { now?: () => Da
 
   const sizeCharts = KALKI_CHARTS.map((c) => ({ ...c, vendorId: VENDOR_IDS.kalki, updated_at: at(20 * D) }))
 
-  return { now, commissionRules: { max_bps: 4000, step_bps: 1 }, vendors, products, brands, outbox, decisions, sizeCharts, seq: 100 }
+  return { now, commissionRules: { max_bps: 4000, step_bps: 1 }, vendors, products, brands, outbox, decisions, sizeCharts, orders: seedOrders(t, { kalki: VENDOR_IDS.kalki, nila: VENDOR_IDS.nila }), seq: 100 }
 }

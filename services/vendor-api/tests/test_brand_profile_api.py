@@ -492,6 +492,113 @@ async def test_a_pending_vendor_can_edit_and_submit(tenants: Tenants) -> None:
     assert (await submit(tenants, tenants.a)).status_code == 200
 
 
+# --- A live page with nothing changed ----------------------------------------------------
+
+
+async def live_page(
+    tenants: Tenants, session: AsyncSession, logo_asset_id: uuid.UUID | None = None
+) -> None:
+    """A published version 1 with CONTENT's values."""
+    content = {k: v for k, v in CONTENT.items() if k != "logo_asset_id"}
+    await published(session, tenants.a.vendor, logo_asset_id=logo_asset_id, **content)
+
+
+async def test_a_draft_that_matches_the_live_page_is_not_sent_for_review(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await live_page(tenants, session)
+    assert (await get(tenants, tenants.a)).status_code == 200  # the draft, a copy of the live one
+    response = await submit(tenants, tenants.a)
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "nothing_to_submit"
+    assert response.json()["error"]["message"] == (
+        "There are no changes to send for review: this draft matches your live brand page"
+    )
+    assert await session.scalar(select(func.count()).select_from(Review)) == 0
+    states = [
+        p.state for p in await rows(session, BrandProfile, tenants.a.vendor, BrandProfile.version)
+    ]
+    assert states == ["published", "draft"]
+
+
+async def test_a_change_made_and_then_undone_is_nothing_to_send(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await live_page(tenants, session)
+    await put(tenants, tenants.a, {**CONTENT, "about": "Something else."})
+    await put(tenants, tenants.a, {**CONTENT, "about": f"  {CONTENT['about']}  "})
+    assert (await submit(tenants, tenants.a)).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"brand_name": "Atelier Rao Studio"},
+        {"tagline": None},
+        {"about": "A bigger studio."},
+        {"website_url": None},
+        {"instagram_handle": "atelier.jaipur"},
+        {"based_in": "Jaipur"},
+        {"categories": ["dupattas", "kurtas"]},
+        {"price_max_paise": 999_901},
+    ],
+)
+async def test_any_one_change_to_a_live_page_can_be_sent(
+    tenants: Tenants, session: AsyncSession, change: dict[str, Any]
+) -> None:
+    await live_page(tenants, session)
+    assert (await put(tenants, tenants.a, {**CONTENT, **change})).status_code == 200
+    response = await submit(tenants, tenants.a)
+    assert response.status_code == 200, response.text
+
+
+async def test_a_draft_that_differs_only_in_an_image_can_be_sent(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    old = await asset(session, tenants.a, public_id="a/logo")
+    new = await asset(session, tenants.a, public_id="a/logo-2")
+    await live_page(tenants, session, logo_asset_id=old.id)
+    await put(tenants, tenants.a, {**CONTENT, "logo_asset_id": str(new.id)})
+    assert (await submit(tenants, tenants.a)).status_code == 200
+
+
+async def test_a_page_sent_back_can_be_sent_again_even_if_it_now_matches_the_live_one(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await live_page(tenants, session)
+    content = {k: v for k, v in CONTENT.items() if k != "logo_asset_id"}
+    await saved_profile(
+        session,
+        tenants.a.vendor,
+        state="rejected",
+        version=2,
+        submitted_at=datetime.now(UTC),
+        **{**content, "about": "Refused words."},
+    )
+    await session.commit()
+    await put(tenants, tenants.a, CONTENT)  # back to what is live
+    response = await submit(tenants, tenants.a)
+    assert response.status_code == 200, response.text
+
+
+async def test_a_send_back_older_than_the_live_page_does_not_count(
+    tenants: Tenants, session: AsyncSession
+) -> None:
+    await saved_profile(
+        session,
+        tenants.a.vendor,
+        state="rejected",
+        brand_name="Refused",
+        categories=["kurtas"],
+        submitted_at=datetime.now(UTC),
+    )
+    await session.commit()
+    content = {k: v for k, v in CONTENT.items() if k != "logo_asset_id"}
+    await published(session, tenants.a.vendor, version=2, **content)
+    await get(tenants, tenants.a)
+    assert (await submit(tenants, tenants.a)).status_code == 409
+
+
 # --- One vendor never sees another's ----------------------------------------------------
 
 

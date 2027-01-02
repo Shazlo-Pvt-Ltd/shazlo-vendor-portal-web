@@ -30,6 +30,9 @@ const signedIn = [
   { name: 'account', path: '/account', heading: 'Account' },
   { name: 'change-password', path: '/account/password', heading: 'Change password' },
   { name: 'team', path: '/team', heading: 'Team' },
+  { name: 'orders', path: '/orders', heading: 'Orders' },
+  // The demo seed's order ids are fixed (src/mocks/orders.ts).
+  { name: 'order-detail', path: '/orders/00000000-0000-4000-9000-000000000001', heading: 'Order SZ-10231' },
 ]
 
 for (const screen of signedOut) {

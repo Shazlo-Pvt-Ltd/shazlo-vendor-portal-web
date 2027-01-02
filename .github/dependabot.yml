@@ -80,10 +80,11 @@ updates:
       docker:
         patterns: ["*"]
 
-  # docker-compose.yml (local development and services-ci's compose job). A Postgres or Redis
-  # major changes the on-disk format of the local volumes, so majors are upgraded by hand.
+  # docker-compose.yml (local development and services-ci's compose job) and deploy/compose.prod.yml,
+  # which run the same Postgres and Redis and so move together. A Postgres or Redis major changes the
+  # on-disk format of the volumes, so majors are upgraded by hand.
   - package-ecosystem: docker-compose
-    directory: "/"
+    directories: ["/", "/deploy"]
     schedule:
       interval: weekly
     cooldown:

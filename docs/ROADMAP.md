@@ -159,7 +159,7 @@ Planned scope:
 - Team (owner only: invite, resend, disable and enable staff) and account (profile, password change).
 
 ### Phase 6: Shazlo-One shell
-Status (2026-12-26): delivered. The shell in `apps/shazlo-one` is the one from Build 2 (#301), which replaced the first Phase 6 shell (#303 to #311 and #313) at the owner's choice; that shell's audited hardening (the session store, the module host's token handling, the protocol channel, the security headers and fail-closed settings, the return-to check, admin management) was ported into it. [ADR 0001](adr/0001-iframe-postmessage-protocol.md) records the decision. `apps/shazlo-one/README.md` describes what the app does today. Browser (Playwright) tests of the shell framing the real Vendors module against the real stack landed in #346 (`apps/shazlo-one/e2e`, CI workflow `e2e-shazlo-one.yml`). The production module registry (#350) goes with deployment (Phase 8, #444). [ADR 0001](adr/0001-iframe-postmessage-protocol.md) is still `proposed`.
+Status (2026-12-26): delivered. The shell in `apps/shazlo-one` is the one from Build 2 (#301), which replaced the first Phase 6 shell (#303 to #311 and #313) at the owner's choice; that shell's audited hardening (the session store, the module host's token handling, the protocol channel, the security headers and fail-closed settings, the return-to check, admin management) was ported into it. [ADR 0001](adr/0001-iframe-postmessage-protocol.md) records the decision. `apps/shazlo-one/README.md` describes what the app does today. Browser (Playwright) tests of the shell framing the real Vendors module against the real stack landed in #346 (`apps/shazlo-one/e2e`, CI workflow `e2e-shazlo-one.yml`). A whole reviewer's session also runs on slow 3G, and items are opened from the queue by clicking them (`work.spec.ts`, `slow3g.spec.ts`; #300, #483). The production module registry is `apps/shazlo-one/registry/production.json` (#350); deploying it is #444 ([go-live.md](go-live.md)). [ADR 0001](adr/0001-iframe-postmessage-protocol.md) is still `proposed`.
 
 - Scaffold, admin login against identity-api, and session handling.
 - Module registry and a nav that only shows the modules an admin's roles allow.
@@ -171,12 +171,16 @@ Status (2026-12-26): delivered. The shell in `apps/shazlo-one` is the one from B
 - Admin user management UI.
 
 ### Phase 7: Vendor admin module
-Status (2026-12-26): delivered (#301; #314, #318 to #320, #327 to #330, #337, #421, #431). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and every screen reads vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The shell's browser tests work through the module on the real stack (#346, #445, #300). Not built, each waiting on a decision:
+Status (2027-01-01): delivered (#301; #314, #318 to #320, #327 to #330, #337, #421, #431). The module runs only inside Shazlo One (frame-ancestors names the shell, its token comes only through the ADR 0001 protocol) and every screen reads vendor-api's admin app ([ADR 0011](adr/0011-vendor-portal-and-vendors-module-as-microservices.md)). The shell's browser tests work through the module on the real stack (#346, #445, #483, #300).
 
-- the seller's size chart on a product review (#439);
-- comparing a resubmission with the version sent back (#351, which also asks how precise a commission rate should be);
-- changing the owner's email on approval, and a blocked-sellers check: not built for launch (#438). The "own work" check is the reviewer's tick;
-- the deciding admin's name in the module's histories, which say "Reviewer" (#446).
+Built since the delivery: the seller's size chart on a product review (#439, #506; `ProductSizeChart.test.tsx`), and commission rates that follow rules kept in the database (the first half of #351, [A18](decisions/answers-2026-12-30.md)).
+
+Not built:
+
+- changing the owner's email on approval, and a blocked-sellers check: #438 is not answered, and the default built meanwhile (#516) is the reviewer's "own work" tick with the owner's email read-only;
+- the deciding admin's name in the module's histories, which say "Reviewer" (#446: it is to come from single sign-on, #402).
+
+Dropped (#351, 2027-01-02): comparing a resubmission with the version sent back. This is the suggested option of the follow-up on the issue, not an answer from the frontend owner, and can be reversed ([record](decisions/catalog-and-review.md#351-commission-precision-and-sent-back-comparison)).
 
 Decided (#443, 2026-12-30): the UI offers no way to copy an API payload. The Publishing page's "Copy payload" button and its raw payload view are gone, and the shell frames every module with `allow=""` again (#507's registry `allow` field is removed).
 
@@ -226,7 +230,7 @@ Status: not started. Needs Phase 11. Work: [milestone](https://github.com/Shazlo
 
 ## Open items
 - Central-app sign-off of the ingestion contract. The contract is written ([ADR 0003](adr/0003-central-app-publishing-contract.md) and [the contract folder](adr/0003-contract/README.md)) and vendor-api and `central-stub` implement it; what is open is the central-app team confirming the answers in the ADR (issue #179), after which the ADR becomes `accepted`. Also open: the final category and fabric lists. For products and orders, [ADR 0012](adr/0012-shared-supabase-products-and-orders-tables.md) replaces this with shared Supabase tables for now; its open questions (schemas, owner of the migrations, project, logins, timing) are the next step.
-- Hosting for the FastAPI services and Postgres. Needed by Phase 8.
+- Hosting: the FastAPI services, Postgres and Redis go on one virtual machine with Docker Compose ([`deploy/`](../deploy/compose.prod.yml), [go-live.md](go-live.md), #444). The provider is not chosen, and nothing is deployed. Needed by Phase 8.
 - Whether the service behind `/v1/seller-signup/` (called by the legacy sign-up form, removed in #384) holds vendor data we must migrate.
 
 ## Definition of done

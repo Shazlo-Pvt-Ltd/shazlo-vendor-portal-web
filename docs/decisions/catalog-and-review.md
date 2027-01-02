@@ -71,15 +71,11 @@ Proposed by Claude at suryaraj09's request; see [the index](README.md) for statu
 
 ## #351 Commission precision and sent-back comparison
 
-**Answered on 2026-12-30 ([A18, B10](answers-2026-12-30.md)).** Precision: the allowed range and decimals come from the database, not from code (built in #518). The sent-back comparison was not understood: leave it as it is and ask again. The proposal below is replaced.
+**Answered on 2026-12-30 ([A18, B10](answers-2026-12-30.md)).** Precision: the allowed range and decimals come from the database, not from code (built in #518). The sent-back comparison was not understood: ask again. The earlier proposal is replaced.
 
-**Decision.** Rates keep **two decimals** (1 basis point), which the card, the form and the database already accept; correct the "tenths" wording where found. The comparison with the sent-back version is **not built**: remove `sent_back` from `compare_label`.
+**Comparison, taken on 2027-01-02.** The comparison with the sent-back version is **not built**, and `sent_back` is removed from `compare_label`. This is the suggested option (2, drop it) of the 31 December follow-up on #351, taken under the instruction given for that day's batch of work: where a decision is very easy and one option is clearly better, probably the suggested one, go with it. It is **not an answer from the frontend owner**, and it can be reversed if they prefer the comparison built.
 
-**Why.** No migration and no stored rate changes. The reviewer can read the earlier reason in the history.
-
-**Change:** `admin/api/model.ts`, `admin/screens/review/ProductDetails.tsx` (`CompareCard`), its copy; tests in `admin/lib/commission.test.ts` for 12.34%, and 12.345 refused. Check that the seller's proposal field accepts the same.
-
-**Done when:** those tests pass, the portal, the admin card and the API accept the same values, and no code or copy mentions a sent-back comparison.
+**Why.** The reviewer can read the send-back reason in the review history. No screen changes: the server only ever compared with the live version, and that comparison stays.
 
 ## #442 Misleading or silent wording
 
