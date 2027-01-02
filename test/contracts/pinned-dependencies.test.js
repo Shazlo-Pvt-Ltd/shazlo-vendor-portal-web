@@ -179,13 +179,13 @@ describe('the Python locks (.github/scripts/lock-python.sh)', () => {
 
   it('services-ci installs each shared package the way requirements-shared.txt lists it', () => {
     const workflow = read('.github/workflows/services-ci.yml')
-    const prefix = /sed -n 's\/\^(.+?) \/\/p' requirements-shared\.txt/.exec(workflow)?.[1]
-    expect(prefix).toBe('--config-settings editable_mode=compat -e')
+    const script = /sed -n '([^']+)' requirements-shared\.txt/.exec(workflow)?.[1]
+    expect(script).toBe('s/^-e "\\(.*\\)" --config-settings editable_mode=compat$/\\1/p')
     for (const { dir } of pythonProjects) {
       const shared = resolve(root, dir, 'requirements-shared.txt')
       if (!existsSync(shared)) continue
       const lines = readFileSync(shared, 'utf8').split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('#'))
-      for (const line of lines) expect(line.startsWith(`${prefix} `), `${dir}: ${line}`).toBe(true)
+      for (const line of lines) expect(line, dir).toMatch(/^-e ".+" --config-settings editable_mode=compat$/)
     }
   })
 })

@@ -7,10 +7,10 @@ Verifies identity-api access tokens the same way in every service, so security c
 `shazlo-auth` is not published, and the name is not ours on PyPI. So a service must **not** list `shazlo-auth` in its `pyproject.toml` dependencies: pip could then satisfy it from an index with someone else's package (dependency confusion). Instead, the service puts the path in a `requirements-shared.txt` next to its `pyproject.toml`:
 
 ```text
---config-settings editable_mode=compat -e ../../packages/py-auth[fastapi]
+-e "../../packages/py-auth[fastapi]" --config-settings editable_mode=compat
 ```
 
-Keep the option **before** `-e`. Dependabot reads the text after `-e` as the path, so an option after it breaks every Python dependency update; pip accepts either order.
+Keep this form: `-e` first, then the quoted path, then the option. Any other form breaks every Python dependency update (`test/contracts/requirements-shared.test.js` explains why).
 
 and installs it from its path, after the service's hash-locked third-party packages and without
 dependencies (CI does the same whenever the file exists; the lock already holds this package's

@@ -81,7 +81,7 @@ jobs:
           if [ -f requirements-shared.txt ]; then
             while read -r path; do
               pip install --no-deps --no-build-isolation --config-settings editable_mode=compat -e "$path"
-            done < <(sed -n 's/^--config-settings editable_mode=compat -e //p' requirements-shared.txt)
+            done < <(sed -n 's/^-e "\(.*\)" --config-settings editable_mode=compat$/\1/p' requirements-shared.txt)
           fi
           pip install --no-deps --no-build-isolation -e .
           # vendor-api's publishing end-to-end test talks to the real stub receiver, which is a sibling

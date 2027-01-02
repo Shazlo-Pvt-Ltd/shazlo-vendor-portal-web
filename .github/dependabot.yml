@@ -38,6 +38,8 @@ updates:
   # lock-python.sh) is updated pin by pin, with hashes. Dependabot does not re-resolve the other pins,
   # so a bump that no longer fits them (a library and its exact-pinned core, say) fails services-ci's
   # install or pip check: then run lock-python.sh on the Dependabot branch and push the result.
+  # The services' requirements-shared.txt names the shared packages by path. The form of those lines
+  # matters to this job (see the comment there).
   # .github/requirements (the pip-audit workflow's own lock) is left out on purpose: Dependabot would
   # recompile its .in with pip-tools for its own Python, dropping the universal markers.
   - package-ecosystem: pip
