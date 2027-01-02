@@ -3,12 +3,12 @@ name = "vendor-api"
 version = "0.0.0"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115",
-    "uvicorn>=0.32",
-    "pydantic-settings>=2.7",
+    "fastapi>=0.168.5",
+    "uvicorn>=0.58.0",
+    "pydantic-settings>=2.16.4",
     "asyncpg>=0.30",
-    "redis>=5.2",
-    "sqlalchemy[asyncio]>=2.0.36",
+    "redis>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
     "alembic>=1.14",
     # Cloudinary Admin API calls (services/cloudinary.py).
     "httpx>=0.28",
@@ -21,7 +21,7 @@ dependencies = [
     # install someone else's package. They come from the repository path through
     # requirements-shared.txt (and the Dockerfile builds them from the path).
     # Sync driver for Alembic; the app itself uses asyncpg.
-    "psycopg[binary]>=3.2",
+    "psycopg[binary]>=3.3.11",
     # Events for the central app are validated against the ADR 0003 JSON Schemas before they are
     # returned (services/central_contract.py); date-time, uuid and uri formats are checked too.
     "jsonschema>=4.23",
@@ -39,9 +39,9 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=7",
     "httpx>=0.28",
-    "fakeredis[lua]>=2.41",
+    "fakeredis[lua]>=2.42.0",
     # Contract tests (tests/test_central_contract.py) read the OpenAPI file.
-    "pyyaml>=6",
+    "pyyaml>=6.0.5",
     "types-jsonschema",
     "types-pyyaml",
 ]
