@@ -32,6 +32,8 @@ const SLOTS = ['front', 'back', 'detail', 'worn', 'extra'] as const
 
 // ---- Product -------------------------------------------------------------------------------------
 
+const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
+
 export function toProductVersion(content: Rec): M.ProductVersion {
   const variants = list(content.variants).map(rec).filter((v) => v.is_active !== false)
   // The product's colours; one saved without them shows its variants' colours, in the order they appear.
@@ -54,7 +56,8 @@ export function toProductVersion(content: Rec): M.ProductVersion {
     title: text(content.title),
     description: text(content.description),
     gender: (GENDERS as readonly string[]).includes(gender) ? (gender as M.ProductVersion['gender']) : 'unisex',
-    product_type: text(content.subcategory) || text(content.category),
+    // Saved in lower case ("co-ords"), shown as the seller picked it ("Co-ords").
+    product_type: capitalised(text(content.subcategory) || text(content.category)),
     main_colour: names[0] ? colourOf(names[0]) : { name: NEEDS_NAME, hex: colourOf('').hex },
     other_colours: names.slice(1).map(colourOf),
     material: text(content.fabric),
