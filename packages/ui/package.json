@@ -37,7 +37,7 @@
   },
   "dependencies": {
     "@fontsource/bodoni-moda": "5.3.1",
-    "@fontsource/ovo": "5.3.1",
+    "@fontsource/ovo": "6.0.0",
     "@fontsource/schoolbell": "5.3.1",
     "lucide-react": "^1.94.0"
   }
