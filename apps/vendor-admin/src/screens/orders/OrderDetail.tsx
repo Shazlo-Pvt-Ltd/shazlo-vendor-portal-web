@@ -315,7 +315,7 @@ function OrderView({ order, answered, onAnswered }: { order: M.Order; answered: 
         )}
         {unsettled && <Banner tone="warning" title={(unsettled.idempotency_key ? ordersCopy.paymentUnconfirmed : ordersCopy.paymentUnknown).text(formatINR(unsettled.amount_paise), unsettled.reference)} />}
         {pending && <Banner tone="warning" title={(pending.idempotency_key ? ordersCopy.unconfirmed : ordersCopy.unknown).text(formatINR(pending.amount_paise))}>{pending.reason}</Banner>}
-        {sent && <Banner tone="info" title={ordersCopy.refunded.text(formatINR(sent.amount_paise))}>{sent.reason}</Banner>}
+        {sent && <Banner tone="info" title={ordersCopy.refunded[shown.payment_status === 'refunded' ? 'done' : 'text'](formatINR(sent.amount_paise))}>{sent.reason}</Banner>}
         <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 3fr) minmax(0, 2fr)' }, alignItems: 'start' }}>
           <Stack spacing={3} sx={{ minWidth: 0 }}>
             <Items items={shown.items} />

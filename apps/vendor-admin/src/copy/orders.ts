@@ -92,7 +92,11 @@ export const ordersCopy = {
   },
   paymentUnconfirmed: { text: (amount: string, reference: string) => `A payment of ${amount} with reference ${reference} was recorded and is not confirmed. Retry it with the same amount and reference.` },
   paymentUnknown: { text: (amount: string, reference: string) => `A payment of ${amount} with reference ${reference} was recorded and is not confirmed. Check with the store system before doing anything else.` },
-  refunded: { text: (amount: string) => `A refund of ${amount} was sent. The payment status changes when the store system reports the money paid back.` },
+  refunded: {
+    // The payment status has already changed once the money is back.
+    done: (amount: string) => `A refund of ${amount} was sent.`,
+    text: (amount: string) => `A refund of ${amount} was sent. The payment status changes when the store system reports the money paid back.`,
+  },
   unconfirmed: { text: (amount: string) => `A refund of ${amount} was asked for and is not confirmed. Retry it with the same amount and reason.` },
 
   unknown: { text: (amount: string) => `A refund of ${amount} was asked for and is not confirmed. Check the payment with the payment provider before doing anything else.` },

@@ -413,6 +413,17 @@ describe('Order actions', { timeout: 60_000 }, () => {
     expect(screen.queryByRole('button', { name: 'Payment collected' })).not.toBeInTheDocument()
   })
 
+  it('stops saying the payment status will change once the money has gone back', async () => {
+    const view = renderModule({ route: '/orders' })
+    const order = orderOf(view.db, ORDER_IDS.unpaid)
+    order.payment_status = 'refunded'
+    order.refunds.push({ key: crypto.randomUUID(), amount_paise: 50_000, reason: 'Arrived damaged.', state: 'accepted', requested_at: '2026-11-21T09:00:00Z' })
+    await act(() => view.router.navigate(`/orders/${ORDER_IDS.unpaid}`))
+    await heading('SZ-1044')
+    expect(screen.getByText('A refund of ₹500 was sent.')).toBeInTheDocument()
+    expect(screen.queryByText(/payment status changes/)).not.toBeInTheDocument()
+  })
+
   it('locks a payment that may have been recorded, and sends it again only as it was', async () => {
     const { user, db } = await openOrder(ORDER_IDS.unpaid, 'SZ-1044')
     const collected = watch('payment-collected')
