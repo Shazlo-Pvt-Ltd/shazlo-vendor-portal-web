@@ -561,6 +561,80 @@ describe('V-05 Brand page: discard and submit', () => {
   }, SLOW)
 })
 
+describe('V-05 Brand page: nothing changed since it went live', () => {
+  /** The draft says what the live page says (a page with no old tagline left on it). */
+  const matchLive = () => {
+    const live = versions().find((v) => v.state === 'published')!.content
+    live.tagline = null
+    versions().find((v) => v.state === 'draft')!.content = { ...live }
+  }
+  const submitButton = () => screen.queryByRole('button', { name: 'Submit for review' })
+  const SENT = 'Sent for review. Your live page stays as it is until we approve the changes.'
+  const NOTHING = 'There are no changes to send for review: this draft matches your live brand page'
+
+  it('offers nothing to send until something changes, and takes it back when the change is undone', async () => {
+    matchLive()
+    const { user } = await openBrandPage()
+    expect(submitButton()).toBeNull()
+    await user.type(textbox('Based in'), '!')
+    expect(submitButton()).toBeEnabled()
+    await user.type(textbox('Based in Changed'), '{Backspace}')
+    expect(submitButton()).toBeNull()
+  }, SLOW)
+
+  it('counts what would be saved: a website without https or a space after the story is no change', async () => {
+    matchLive()
+    const { user } = await openBrandPage()
+    await replace(user, textbox('Website (optional)'), 'kalkistudio.in')
+    await append(user, textbox('Story'), '   ')
+    expect(screen.queryAllByText('Changed')).toHaveLength(0)
+    expect(submitButton()).toBeNull()
+  }, SLOW)
+
+  it('sends a draft that differs only in an image', async () => {
+    matchLive()
+    const { user } = await openBrandPage()
+    await user.upload(screen.getByLabelText('Logo file'), new File(['logo'], 'logo.png', { type: 'image/png' }))
+    await waitFor(() => expect(draftOf().logo_asset_id).not.toBeNull(), AUTOSAVE_WAIT)
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText(SENT)).toBeInTheDocument()
+  }, SLOW)
+
+  it('offers Submit while a picture is still on its way', async () => {
+    matchLive()
+    server.use(http.post('*/v1/vendor/assets', () => delay(600)))
+    const { user } = await openBrandPage()
+    await user.upload(screen.getByLabelText('Logo file'), new File(['logo'], 'logo.png', { type: 'image/png' }))
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText(SENT, {}, AUTOSAVE_WAIT)).toBeInTheDocument()
+  }, SLOW)
+
+  it('sends a page that was sent back even when the draft now matches the live one', async () => {
+    sendDraftForReview(db())
+    decide(db(), { brandOf: kalki().id }, { approve: false, reason: 'Logo is cut off.' })
+    const { user } = await openBrandPage()
+    await replace(user, textbox(/^Story/), LIVE_STORY)
+    // The cover is still the refused one: put everything back.
+    await user.click(screen.getByRole('button', { name: 'Discard draft' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard draft' }))
+    await screen.findByText('Draft discarded. Your page matches the live version again.')
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText(SENT)).toBeInTheDocument()
+  }, SLOW)
+
+  it('says so when the server finds nothing changed, as when another tab put the draft back', async () => {
+    const { user } = await openBrandPage()
+    matchLive()
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOTHING)
+    expect(versions().some((v) => v.state === 'pending_review')).toBe(false)
+    // A change here makes it sendable again.
+    await append(user, textbox('Based in'), ', India')
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText(SENT)).toBeInTheDocument()
+  }, SLOW)
+})
+
 describe('V-05 Brand page: logo and cover', () => {
   afterEach(() => {
     vi.unstubAllGlobals()

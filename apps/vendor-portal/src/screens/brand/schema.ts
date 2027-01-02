@@ -108,7 +108,14 @@ export function emptyProfile(brandName: string): Profile {
   return { brand_name: brandName, based_in: '', story: '', logo_url: null, cover_url: null, return_policy: '7_day', dispatch_time: '2_3_days', instagram: '', website: '' }
 }
 
-const comparable = (key: EditableField, value: string | null) => (key === 'instagram' && value !== null ? (normaliseInstagram(value) ?? value) : value)
+/** A value as it would be saved, so that retyping it another way is not a change. */
+function comparable(key: EditableField, value: string | null): string | null {
+  if (value === null) return null
+  if (key === 'instagram') return normaliseInstagram(value) ?? value
+  if (key === 'website') return savedWebsite(visibleLine(value))
+  if (key === 'story') return visibleText(value)
+  return key === 'based_in' ? visibleLine(value) : value
+}
 
 // Fields whose current value differs from the live page. Nothing is "changed" before a page has gone live.
 export function changedFields(values: BrandValues, live: Profile | null): ReadonlySet<EditableField> {

@@ -281,6 +281,14 @@ function brandVersions(db: MockDb, vendorId: string): BrandVersion[] {
   return versions
 }
 
+/** vendor-api's rule: the last version sent is the live one and the draft says the same. */
+function matchesLive(versions: BrandVersion[], draft: BrandVersion): boolean {
+  const latest = versions.filter((v) => v.state !== 'draft').sort((a, b) => b.version - a.version)[0]
+  if (latest?.state !== 'published') return false
+  const keys = Object.keys({ ...latest.content, ...draft.content }) as (keyof BrandContent)[]
+  return keys.every((key) => JSON.stringify(latest.content[key] ?? null) === JSON.stringify(draft.content[key] ?? null))
+}
+
 function brandOut(db: MockDb, vendorId: string, v: BrandVersion): BrandProfileOut {
   const review = db.submissions
     .filter((s) => s.vendor_id === vendorId && s.subject === 'brand_profile' && s.version === v.version)
@@ -1073,6 +1081,7 @@ export function createHandlers(getDb: GetDb, { base = '*' }: { base?: string } =
       const { sells } = storeOf(db, vendor.id)
       if (draft.content.categories.length === 0 && sells) draft.content.categories = sells === 'both' ? ['women', 'men'] : [sells]
       if (draft.content.categories.length === 0) return fail(db, 422, 'profile_incomplete', 'Add at least one category before you submit')
+      if (matchesLive(versions, draft)) return fail(db, 409, 'nothing_to_submit', 'There are no changes to send for review: this draft matches your live brand page')
       const now = iso()
       draft.state = 'pending_review'
       draft.submitted_at = now

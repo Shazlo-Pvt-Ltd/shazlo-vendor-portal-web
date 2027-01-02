@@ -343,6 +343,10 @@ function BrandForm({
     await handleSubmit(sendForReview)()
   }
   const busySending = holding || formState.isSubmitting
+  // As for a live product, there is no send button until there is something to send (vendor-api
+  // refuses it too). A page sent back can always go again; a picture on its way counts, and after a
+  // refusal the button stays, so focus is not lost.
+  const nothingToSend = live !== null && changed.size === 0 && review.state !== 'rejected' && uploading === 0 && !busySending && outcome?.tone !== 'error'
 
   // The submit button disappears once the page is in review, and the discard dialog closes, so
   // focus moves to what happened.
@@ -405,9 +409,11 @@ function BrandForm({
           {copy.discard}
         </Button>
       )}
-      <Button variant="contained" startIcon={<Send size={18} strokeWidth={1.75} aria-hidden="true" />} onClick={() => void onSubmit()} disabled={busySending} sx={touchTarget}>
-        {busySending ? copy.submitting : copy.submit}
-      </Button>
+      {!nothingToSend && (
+        <Button variant="contained" startIcon={<Send size={18} strokeWidth={1.75} aria-hidden="true" />} onClick={() => void onSubmit()} disabled={busySending} sx={touchTarget}>
+          {busySending ? copy.submitting : copy.submit}
+        </Button>
+      )}
     </Box>
   )
 
